@@ -83,12 +83,14 @@ class CoinsState(
     fun toggleMuted(symbol: String) =
         settings.change { it.copy(muted = if (symbol in it.muted) it.muted - symbol else it.muted + symbol) }
 
-    /** False when the list is full. */
-    fun toggleWatched(symbol: String): Boolean {
-        val old = (watched ?: return true).value.orEmpty()
-        if (symbol !in old && old.size >= MAX_WATCHED) return false
-        app.database.saveWatched(if (symbol in old) old - symbol else old + symbol)
-        return true
+    /** Does nothing until the list was read, because it writes all of it. */
+    fun toggleWatched(symbol: String, context: Context) {
+        val old = (watched ?: return).value.orEmpty()
+        if (symbol in old || old.size < MAX_WATCHED) {
+            app.database.saveWatched(if (symbol in old) old - symbol else old + symbol)
+        } else {
+            Toast.makeText(context, "You can watch up to $MAX_WATCHED coins", Toast.LENGTH_SHORT).show()
+        }
     }
 }
 
@@ -150,11 +152,7 @@ private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, h
     BackHandler { panel.go(if (panel.place == Place.FULL) Place.PREVIEW else Place.CLOSED) }
     val actions = CoinActions(
         onBell = { state.toggleMuted(symbol) },
-        onStar = {
-            if (!state.toggleWatched(symbol)) {
-                Toast.makeText(context, "You can watch up to $MAX_WATCHED coins", Toast.LENGTH_SHORT).show()
-            }
-        },
+        onStar = { state.toggleWatched(symbol, context) },
         onCopy = { context.copy(it) },
         onBinance = { context.browse("https://www.binance.com/en/futures/$symbol") },
         onTradingView = { context.browse("https://www.tradingview.com/chart/?symbol=BINANCE:$symbol.P") },

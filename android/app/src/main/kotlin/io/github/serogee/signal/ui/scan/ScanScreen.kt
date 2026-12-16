@@ -1,0 +1,181 @@
+package io.github.serogee.signal.ui.scan
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.Kind
+import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Scan
+import io.github.serogee.signal.data.ScannedCoin
+import io.github.serogee.signal.ui.IconButton
+import io.github.serogee.signal.ui.Message
+import io.github.serogee.signal.ui.TitleBar
+import io.github.serogee.signal.ui.millions
+import io.github.serogee.signal.ui.percent
+import io.github.serogee.signal.ui.signed
+import io.github.serogee.signal.ui.symbolText
+import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.Txt
+import kotlin.math.abs
+
+// What the server looks for in a volume spike.
+private const val SPIKE = 3.0
+const val CALM = 0.08
+
+fun ratio(value: Double) = signed(value, 1, plus = false) + "×"
+
+/** 3.1%, but 21% from 10% up. */
+private fun move(change: Double) = abs(change).let { percent(it, if (it < 0.0995) 1 else 0, plus = false) }
+
+/** [scanning] while the server reads the list again. */
+@Composable
+fun ScanScreen(scan: Read<Scan>?, scanning: Boolean, onAdd: () -> Unit, onScan: () -> Unit) =
+    Column(Modifier.fillMaxSize()) {
+        TitleBar("Scan") {
+            Row(Modifier.offset(x = 12.dp)) {
+                IconButton(Icon.Plus, "Add coin", onAdd, stroke = 1.9)
+                val turn = if (scanning) turning() else 0f
+                IconButton(
+                    Icon.Refresh,
+                    if (scanning) "Scanning" else "Scan again",
+                    onScan,
+                    Modifier.graphicsLayer { rotationZ = turn },
+                    stroke = 1.9,
+                )
+            }
+        }
+        val value = scan?.value
+        if (value != null) ScanList(value) else if (scan != null) Message("No scan yet", "Start the server")
+    }
+
+@Composable
+private fun turning(): Float {
+    val turn by rememberInfiniteTransition("scanning")
+        .animateFloat(0f, 360f, infiniteRepeatable(tween(1_000, easing = LinearEasing)), "turn")
+    return turn
+}
+
+@Composable
+private fun ScanList(scan: Scan) {
+    val bySymbol = remember(scan) { scan.coins.associateBy { it.symbol } }
+    fun picked(kind: Kind) = scan.picked.filter { it.kind == kind }.mapNotNull { bySymbol[it.symbol] }
+    val rest = remember(scan) {
+        val names = scan.picked.map { it.symbol }.toSet()
+        scan.coins.filter { it.symbol !in names }.sortedByDescending { it.swing }
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp)) {
+        item { Funnel(scan) }
+        section("Top volatility", picked(Kind.VOLATILE), head = true) { Row(it, swingOn = true) }
+        section("Top volume spike", picked(Kind.SPIKE)) { Row(it) }
+        section("Not picked", rest) { Row(it, picked = false) }
+    }
+}
+
+private fun LazyListScope.section(
+    title: String,
+    coins: List<ScannedCoin>,
+    head: Boolean = false,
+    row: @Composable (ScannedCoin) -> Unit,
+) {
+    if (coins.isEmpty()) return
+    item {
+        Column(Modifier.padding(top = 22.dp, bottom = if (head) 10.dp else 2.dp)) {
+            Txt(title, Modifier.semantics { heading() }, 13, weight = FontWeight.SemiBold)
+        }
+        if (head) Head()
+    }
+    items(coins, { it.symbol }) { row(it) }
+}
+
+/** How many coins are left after each step. */
+@Composable
+private fun Funnel(scan: Scan) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Colors.Surface, RoundedCornerShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        Arrangement.spacedBy(10.dp),
+        Alignment.CenterVertically,
+    ) {
+        Stage(scan.total, "Coins", Colors.Text)
+        Box(Modifier.weight(1f).height(1.dp).background(Colors.Tag))
+        Stage(scan.coins.size, "Over $20M", Colors.Text)
+        Box(Modifier.weight(1f).height(1.dp).background(Colors.Tag))
+        Stage(scan.picked.size, "Picked", Colors.Green)
+    }
+}
+
+@Composable
+private fun Stage(count: Int, name: String, color: Color) = Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+    Txt("$count", size = 17, color = color, weight = FontWeight.SemiBold)
+    Txt(name, size = 12, color = Colors.Muted)
+}
+
+/** The right edges of the numbers are 20%, 20%, 18%, and 18% of the row apart. The coin gets all that is left. */
+private val COLUMNS = listOf(46.dp, 64.dp, 57.dp, 61.dp)
+
+@Composable
+private fun Head() = Row(Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
+    Txt("Coin", Modifier.weight(1f), 12, Colors.Muted)
+    listOf("Volume", "vs usual", "Move", "Swing").forEachIndexed { i, name ->
+        Txt(name, Modifier.width(COLUMNS[i]), 12, Colors.Muted, align = TextAlign.End)
+    }
+}
+
+/** The numbers that count for the strategy are green. */
+@Composable
+private fun Row(coin: ScannedCoin, picked: Boolean = true, swingOn: Boolean = false) =
+    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Txt(
+            symbolText(coin.symbol),
+            Modifier.weight(1f),
+            color = if (picked) Colors.Text else Colors.Muted,
+            weight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
+        )
+        Number(millions(coin.volume), COLUMNS[0], false)
+        Number(ratio(coin.volumeRatio), COLUMNS[1], coin.volumeRatio >= SPIKE)
+        Number(move(coin.change), COLUMNS[2], abs(coin.change) < CALM)
+        Number(percent(coin.swing, 0, plus = false), COLUMNS[3], swingOn)
+    }
+
+@Composable
+private fun Number(text: String, width: Dp, on: Boolean) = Txt(
+    text,
+    Modifier.width(width),
+    color = if (on) Colors.Green else Colors.Muted,
+    weight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+    align = TextAlign.End,
+)
