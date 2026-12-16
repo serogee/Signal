@@ -12,6 +12,7 @@ service cloud.firestore {
     match /charts/{id} { allow read: if isOwner(); }
     match /scan/{id} { allow read: if isOwner(); }
     match /results/{id} { allow read: if isOwner(); }
+    match /history/{symbol} { allow read: if isOwner(); }
     match /alerts/{id} { allow read: if isOwner(); }
 
     match /config/settings {

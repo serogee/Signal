@@ -8,9 +8,10 @@ import { pickCoins, startOfDay, type PickedCoin } from '../scan/pick-coins.ts';
 import { fetchRules, scanMarket, type DayCache, type Scan } from '../scan/scan.ts';
 import type { Settings } from '../settings.ts';
 import { dropOrder, follow, type CoinEvent, type CoinMemory } from '../strategy/follow.ts';
-import type { Analysis, Setup } from '../strategy/setup.ts';
+import type { Analysis, Setup, Side } from '../strategy/setup.ts';
 import { alertOf, newListAlert, type Alert } from './alerts.ts';
 import { CoinFeed } from './coin-feed.ts';
+import type { CoinHistory, HistoryDocument } from './coin-history.ts';
 import { coinChart, coinView, liveDocument, scanDocument } from './documents.ts';
 import type { ChartDocument, CoinView, LiveDocument, ScanDocument } from './documents.ts';
 
@@ -62,6 +63,8 @@ export interface Changes {
   scan: (SavedScan & { document: ScanDocument }) | null;
   orders: PlacedOrder[] | null;
   results: Summary | null;
+  /** The last year of the coins that had a signal, or that are new. */
+  history: Map<string, HistoryDocument>;
   /** Coins that could not be read, for the log. */
   problems: string[];
 }
@@ -78,6 +81,7 @@ export const joinChanges = (older: Changes | null, newer: Changes): Changes =>
         scan: newer.scan ?? older.scan,
         orders: newer.orders ?? older.orders,
         results: newer.results ?? older.results,
+        history: new Map([...older.history, ...newer.history]),
       };
 
 interface Coin extends CoinRecord {
@@ -99,10 +103,18 @@ export class Watcher {
   /** What happened to the coins and is not part of a finished check yet. */
   private readonly events: Found[] = [];
   private readonly stream: CandleStream | null;
+  private readonly history: CoinHistory | null;
+  private histories = new Map<string, HistoryDocument>();
   private readonly log: (text: string) => void;
 
-  constructor(saved: Saved, stream: CandleStream | null = null, log: (text: string) => void = () => {}) {
+  constructor(
+    saved: Saved,
+    stream: CandleStream | null = null,
+    log: (text: string) => void = () => {},
+    history: CoinHistory | null = null,
+  ) {
     this.stream = stream;
+    this.history = history;
     this.log = log;
     this.scan = saved.scan;
     this.orders = saved.orders;
@@ -175,6 +187,9 @@ export class Watcher {
     }
     if (orders) this.orders = orders;
     this.forget(listed);
+    this.history?.keepOnly(listed);
+    const { histories } = this;
+    this.histories = new Map();
 
     return {
       ...this.documents(listed, settings, now),
@@ -190,6 +205,7 @@ export class Watcher {
       scan: newScan && { ...scan, document: scanDocument(scan.scan, picked) },
       orders,
       results: this.results(settings, now, changed.size > 0 || orders !== null),
+      history: histories,
       problems,
     };
   }
@@ -257,15 +273,20 @@ export class Watcher {
     const analysis = await coin.feed.read(now);
     const { scan } = this.scan!;
     const isNew = coin.memory.candle === 0;
+    // A coin that left the list gets no new orders. It is only followed until its trade ends.
+    const reason = (side: Side) => (listed ? blockReason(scan.market, settings, side) : 'Left the coin list');
     const { memory, setup, events } = follow(isNew ? null : coin.memory, analysis, {
       ...{ now, bigger: coin.feed.bigger, freshFor: settings.expiryMinutes * 60_000 },
       terms: { stopLoss: settings.stopLoss, takeProfit: settings.takeProfit, risk: settings.risk },
-      // A coin that left the list gets no new orders. It is only followed until its trade ends.
-      blockReason: (side) => (listed ? blockReason(scan.market, settings, side) : 'Left the coin list'),
+      blockReason: reason,
     });
     coin.memory = memory;
     coin.last = { analysis, setup };
     report(events);
+    if (!listed) return;
+    const { symbol, rules } = coin;
+    const history = this.history?.update({ symbol, rules, analysis, settings, now, blockReason: reason });
+    if (history) this.histories.set(symbol, history);
   }
 
   private addTrade(changed: Map<string, TradeRecord>, trade: TradeRecord): void {

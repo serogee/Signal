@@ -2,6 +2,7 @@ import type { CandleStream } from '../binance/candle-stream.ts';
 import { fetchTime } from '../binance/client.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
 import type { Alert } from './alerts.ts';
+import type { CoinHistory } from './coin-history.ts';
 import { joinChanges, Watcher } from './watcher.ts';
 import type { Changes, Inputs, Saved } from './watcher.ts';
 
@@ -41,6 +42,7 @@ export class Server {
   private readonly send: Send;
   private readonly log: Log;
   private readonly stream: CandleStream | null;
+  private readonly history: CoinHistory | null;
   private watcher: Watcher | null = null;
   private inputs: LiveInputs | null = null;
   private scannedFor = 0;
@@ -54,18 +56,25 @@ export class Server {
   private offset = 0;
   private clockReadAt = 0;
 
-  constructor(store: Store, send: Send, log: Log, stream: CandleStream | null = null) {
+  constructor(
+    store: Store,
+    send: Send,
+    log: Log,
+    stream: CandleStream | null = null,
+    history: CoinHistory | null = null,
+  ) {
     this.store = store;
     this.send = send;
     this.log = log;
     this.stream = stream;
+    this.history = history;
   }
 
   private now = (): number => Date.now() + this.offset;
 
   async start(): Promise<void> {
     const saved = await this.store.load(this.now());
-    this.watcher = new Watcher(saved, this.stream, this.log);
+    this.watcher = new Watcher(saved, this.stream, this.log, this.history);
     this.waiting = this.watcher.takeUnsent(this.now());
     this.scannedFor = saved.scan?.scan.time ?? 0;
     this.store.watch((inputs) => {

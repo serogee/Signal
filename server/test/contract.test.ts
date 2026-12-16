@@ -18,7 +18,7 @@ const toJson = (document: object): string =>
 test('the documents for the app match contract/', async (t) => {
   // The periods of the results start at local midnight, so the files need one time zone.
   process.env.TZ = 'UTC';
-  const { live, charts, scan, results, alerts } = await sampleChanges(t);
+  const { live, charts, scan, results, history, alerts } = await sampleChanges(t);
   const [symbol, lines] = Object.entries(charts.get(1)!.coins)[0];
   const types = new Map(alerts.map((alert) => [alert.type, alert]));
   const documents = {
@@ -26,6 +26,7 @@ test('the documents for the app match contract/', async (t) => {
     'charts-1': { ...charts.get(1), coins: { [symbol]: lines } },
     'scan-latest': scan!.document,
     'results-summary': results!,
+    history: history.get('COIN0USDT')!,
     alerts: [...types.values()],
   };
   for (const [name, document] of Object.entries(documents)) {

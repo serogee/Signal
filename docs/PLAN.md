@@ -102,6 +102,7 @@ One owner, so the paths are flat.
 | `charts/{n}`       | Server     | Trend Magic, MACD, and signal lines for the last 300 candles of both time frames, 4 coins in each document. `charts/1` is Today's list |
 | `scan/latest`      | Server     | Counts, picked coins, next coins, and every coin that can be added                                                                     |
 | `results/summary`  | Server     | Finished numbers for day, week, and month                                                                                              |
+| `history/{symbol}` | Server     | Break-even, and every signal of the coin in the last year, also from days when it was not in the list                                  |
 | `trades/{id}`      | Server     | Each triggered signal: entry, stop, target, time frames, how the coin was picked (such as spike 2), risk in dollars, outcome           |
 | `alerts/{id}`      | Server     | Alert history. The server deletes entries after 30 days                                                                                |
 | `memory/{name}`    | Server     | Each coin's last state, so a restart sends nothing twice. The app cannot read it                                                       |
@@ -133,6 +134,13 @@ One owner, so the paths are flat.
 6. Save to Firestore, then send the alerts.
 
 If the laptop was asleep, the next check goes through every candle it missed.
+
+**The last year of each coin**
+
+- When a coin joins the list, the server replays the strategy on its one-minute candles of the last year, with the same code as the live checks and the settings in use. After that, each check adds the newest candle.
+- The old candles come from the files on `data.binance.vision`, which do not count toward Binance's request limit. They are kept in `.local/history`, about 20 MB for each coin, until a coin was away for 3 days.
+- A replay takes about 15 seconds the first time, in its own thread, one coin at a time. A change of the stop, target, filters, or bigger time frame starts it again for every coin.
+- The market filters are applied with the numbers of each day.
 
 **Alerts**, worded as in the approved screens
 
@@ -304,6 +312,7 @@ A week checks the alerts. It is too short to judge whether the strategy makes mo
 - [ ] Full view of the coin panel: candles, Trend Magic, MACD with its signal, entry, stop, and target, both time frames, with dragging and zooming
 - [ ] The slide from preview to full view and back, with the spring, drawn without rebuilding the screen on each frame
 - [ ] Screenshot tests of the panel, and a count of late frames on your Xiaomi
+- [ ] Coin history below the checks: win rates and signals
 - [ ] Scan, Scan again, and Add coin
 
 **Done when** at most 1 in 100 frames is late while the panel moves on your phone, at its full refresh rate.
@@ -415,7 +424,15 @@ How the approved screens in [docs/design](design/README.md) behave.
 - **Smooth from start to end.** One number, the height of the panel, drives everything: position, chart size, fades, corners, and the Back button. Nothing switches halfway, the panel keeps the finger's speed when let go, and the buttons stay at the bottom edge.
 - The chart lines and the candles start loading the moment a finger touches the coin. The panel never waits for them, because on a slow connection that would feel stuck.
 - Everything except the chart is already in `live/coins`, so it is there from the first frame. The chart shows the last saved copy if the coin was opened before. Otherwise its space stays empty and the chart fades in once the panel rests, never during the slide. New prices wait for that moment too.
-- On a screen too short for the full view, the content scrolls, and only a pull from the very top returns to the preview.
+- The full view scrolls, and only a pull from the very top returns to the preview. The Binance and TradingView buttons stay at the bottom.
+
+**Coin history**, below the checks in the full view
+
+- **Win rate** since the last daily list (8 AM in the Philippines), and for the past 24 hours, week, month, and year, with the number of signals below each. A signal counts in the period in which it was triggered, once it has ended.
+- Green is above break-even and red is below. Gray means no signals, or the same whole percent as break-even.
+- **Signals** lists every signal of the past year, newest first: won or lost, side, entry, and when. The time is relative up to yesterday ("10 h ago", "Yesterday, 6:47 PM"), then the date and time, with the year only when it is not this year. A signal that is still open has a clock in place of the result.
+- It counts every signal of the coin, also from days when the coin was not in the list. Results counts only signals of coins that were followed, so the two differ.
+- Most coins have a few signals a week, so the short periods are often empty and say little.
 
 **Add coin**
 

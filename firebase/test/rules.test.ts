@@ -21,7 +21,7 @@ const others = () => [
   environment.unauthenticatedContext().firestore(),
 ];
 
-const READABLE = ['live/coins', 'charts/1', 'scan/latest', 'results/summary', 'alerts/1'];
+const READABLE = ['live/coins', 'charts/1', 'scan/latest', 'results/summary', 'history/KAIAUSDT', 'alerts/1'];
 const WRITABLE = {
   'config/settings': { bigger: '15m' },
   'config/watchlist': { symbols: ['KAIAUSDT'] },
