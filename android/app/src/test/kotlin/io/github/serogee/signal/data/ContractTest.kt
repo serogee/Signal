@@ -1,0 +1,109 @@
+package io.github.serogee.signal.data
+
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** The app reads what the server writes. The server tests fail when the files in contract/ are out of date. */
+@RunWith(RobolectricTestRunner::class)
+class ContractTest {
+    @Test
+    fun `reads the coins`() {
+        val live = Contract.fields("live-coins").toLive()
+        assertEquals("1m", live.current)
+        assertEquals("15m", live.bigger)
+        assertEquals(setOf(Kind.VOLATILE, Kind.SPIKE, Kind.WATCHED), live.coins.map { it.kind }.toSet())
+        val coin = live.coins.first()
+        assertEquals("COIN7USDT", coin.symbol)
+        assertEquals(CoinStatus.NOT_READY, coin.status)
+        assertEquals(Side.LONG, coin.side)
+        assertEquals(0.5237, coin.entry)
+        assertEquals(Check.Name.entries, coin.checks.map { it.name })
+        assertEquals(listOf(false, true, true, true), coin.checks.map { it.passed })
+        val mini = assertNotNull(coin.mini)
+        assertEquals(12, mini.macd.size)
+        // The drawings and the checks tell the same story.
+        for (each in live.coins.filter { it.mini != null }) {
+            assertEquals(each.checks[0].up, each.mini!!.macd.last() > 0, each.symbol)
+            assertEquals(each.checks[1].up, each.mini.macd.last() > each.mini.signal.last(), each.symbol)
+            assertEquals(each.checks[3].up, each.mini.biggerMacd.last() > 0, each.symbol)
+        }
+    }
+
+    @Test
+    fun `reads the chart lines`() {
+        val charts = Contract.fields("charts-1").toCharts()
+        val live = Contract.fields("live-coins").toLive()
+        // The sample keeps only the first coin of the document, so that the file stays small.
+        assertEquals(setOf(live.coins.first { it.chart == 1 }.symbol), charts.keys)
+        for (lines in charts.values.flatMap { listOf(it.current, it.bigger) }) {
+            assertTrue(lines.step > 0)
+            assertTrue(lines.line.isNotEmpty())
+            assertEquals(setOf(lines.line.size), setOf(lines.trend.size, lines.macd.size, lines.signal.size))
+        }
+        assertEquals(60_000, charts.values.first().current.step)
+        assertEquals(900_000, charts.values.first().bigger.step)
+    }
+
+    @Test
+    fun `reads the scan`() {
+        val scan = Contract.fields("scan-latest").toScan()
+        assertTrue(scan.picked.isNotEmpty())
+        assertTrue(scan.total >= scan.coins.size)
+        assertTrue(scan.symbols.containsAll(scan.coins.map { it.symbol }))
+    }
+
+    @Test
+    fun `reads the results`() {
+        val results = Contract.fields("results-summary").toResults()
+        assertTrue(results.breakEven in 0.0..1.0)
+        assertEquals(results.month.trades, results.month.curve.size)
+        assertEquals(results.month.r, results.month.curve.lastOrNull()?.toDouble() ?: 0.0, 0.01)
+        assertTrue(results.day.trades <= results.week.trades)
+    }
+
+    @Test
+    fun `reads every alert`() {
+        val alerts = Contract.list("alerts").map { it.toAlert() }
+        val place = alerts.first { it.type == AlertType.PLACE }
+        assertEquals("COIN2USDT", place.symbol)
+        assertEquals(Side.LONG, place.side)
+        assertEquals(1.4503, place.entry)
+        assertTrue(place.expiresAt > place.time)
+        assertEquals(AlertType.NEW_LIST, alerts.first().type)
+        assertEquals(alerts.map { it.number }.sorted(), alerts.map { it.number })
+    }
+
+    @Test
+    fun `settings survive the way to the server and back`() {
+        assertEquals(Settings(), settingsOf(null))
+        assertEquals(Settings(), settingsOf(Settings().toMap()))
+        val changed = Settings(
+            bigger = "1h",
+            stopLoss = 2.5,
+            takeProfit = 6.0,
+            risk = 1.0,
+            altFilter = false,
+            btcFilter = false,
+            spikeCoins = 1,
+            alertsOff = setOf(AlertType.ALMOST),
+            expiryMinutes = 5,
+            muted = setOf("WIFUSDT"),
+        )
+        assertEquals(changed, settingsOf(changed.toMap()))
+        assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["almost"])
+        assertEquals(10.0, Settings().position)
+    }
+
+    @Test
+    fun `reads whole numbers as prices`() {
+        // Firestore gives a Long when a price has nothing after the point.
+        val fields = Fields(mapOf("entry" to 2L, "open" to true))
+        assertEquals(2.0, fields.double("entry"))
+        assertFalse(runCatching { fields.double("open") }.isSuccess)
+    }
+}
