@@ -5,12 +5,19 @@
   "engines": {
     "node": ">=24"
   },
+  "workspaces": [
+    "server"
+  ],
   "scripts": {
     "doctor": "node scripts/doctor.ts",
-    "typecheck": "tsc --project scripts",
+    "server:scan": "node server/src/main.ts scan",
+    "server:check": "node server/src/main.ts check",
+    "server:compare": "node server/test/compare-live.ts",
+    "test": "npm test --workspaces",
+    "typecheck": "tsc --project scripts && npm run typecheck --workspaces",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run typecheck"
+    "check": "npm run format:check && npm run typecheck && npm test"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",

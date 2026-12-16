@@ -1,0 +1,78 @@
+import type { Candle } from '../strategy/candles.ts';
+
+const DAY = 86_400_000;
+const MIN_VOLUME = 20_000_000;
+
+export const startOfDay = (time: number): number => Math.floor(time / DAY) * DAY;
+
+export interface ScannedCoin {
+  symbol: string;
+  /** Yesterday's volume in USDT. */
+  volume: number;
+  /** Yesterday's volume compared with the average of the 7 days before. */
+  volumeRatio: number;
+  change: number;
+  swing: number;
+}
+
+export type PickKind = 'volatile' | 'spike';
+
+export interface PickedCoin {
+  symbol: string;
+  kind: PickKind;
+  /** Place within its kind, from 1. Results use it to compare 2 + 2 with 2 + 1. */
+  rank: number;
+}
+
+export interface SymbolInfo {
+  symbol: string;
+  contractType: string;
+  quoteAsset: string;
+  status: string;
+  filters: { filterType: string; tickSize?: string }[];
+}
+
+export const isTradable = (s: SymbolInfo): boolean =>
+  s.contractType === 'PERPETUAL' &&
+  s.quoteAsset === 'USDT' &&
+  s.status === 'TRADING' &&
+  !/^(USDC|FDUSD|BTCDOM)/.test(s.symbol);
+
+/** Reads yesterday's numbers, or returns null when the coin is too new, has gaps, or trades under $20M. */
+export function scanCoin(symbol: string, daily: Candle[], now: number): ScannedCoin | null {
+  const today = startOfDay(now);
+  const days = daily.filter((c) => c.openTime < today).slice(-8);
+  if (days.length < 8 || days[7].openTime !== today - DAY) return null;
+  if (days.some((c, i) => i > 0 && c.openTime - days[i - 1].openTime !== DAY)) return null;
+
+  const yesterday = days[7];
+  if (yesterday.quoteVolume < MIN_VOLUME) return null;
+  const average = days.slice(0, 7).reduce((sum, c) => sum + c.quoteVolume, 0) / 7;
+  return {
+    symbol,
+    volume: yesterday.quoteVolume,
+    volumeRatio: yesterday.quoteVolume / average,
+    change: yesterday.close / days[6].close - 1,
+    swing: (yesterday.high - yesterday.low) / yesterday.close,
+  };
+}
+
+/** Coins that count as a volume spike, strongest first. */
+export const spikesOf = (coins: ScannedCoin[]): ScannedCoin[] =>
+  coins
+    .filter((c) => c.volumeRatio >= 3 && Math.abs(c.change) < 0.08)
+    .sort((a, b) => b.volumeRatio - a.volumeRatio);
+
+/**
+ * Today's list: up to [spikeCoins] volume spikes, and then the most volatile coins until there are 2 more than
+ * that. On a day with fewer spikes, volatile coins take their place.
+ */
+export function pickCoins(coins: ScannedCoin[], spikeCoins: number): PickedCoin[] {
+  const spikes = spikesOf(coins).slice(0, spikeCoins);
+  const volatile = coins
+    .filter((c) => !spikes.includes(c))
+    .sort((a, b) => b.swing - a.swing)
+    .slice(0, spikeCoins + 2 - spikes.length);
+  const label = (kind: PickKind) => (c: ScannedCoin, i: number) => ({ symbol: c.symbol, kind, rank: i + 1 });
+  return [...volatile.map(label('volatile')), ...spikes.map(label('spike'))];
+}
