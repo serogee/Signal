@@ -9,7 +9,7 @@ const TRIES = 3;
 let pausedUntil = 0;
 
 // Binance allows 2400 a minute for each address. A VPN shares its address, so others can use most of it.
-const ROOM_FOR_CHECKS = 1200;
+const SCAN_LIMIT = 1900;
 let used = { weight: 0, minute: 0 };
 const minuteNow = (): number => Math.floor(Date.now() / 60_000);
 
@@ -49,7 +49,7 @@ async function get<T>(path: string): Promise<T> {
 
 /** Waits for the next minute when this address has used a lot, so that a scan never blocks the checks. */
 export async function waitForRoom(): Promise<void> {
-  while (used.weight > ROOM_FOR_CHECKS && used.minute === minuteNow()) await wait(1000);
+  while (used.weight > SCAN_LIMIT && used.minute === minuteNow()) await wait(1000);
 }
 
 /** For tests. */
