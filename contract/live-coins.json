@@ -1,0 +1,470 @@
+{
+  "checkedAt": 1797409803000,
+  "current": "1m",
+  "bigger": "15m",
+  "alt14": 0.0038462259007375765,
+  "btc7": 0.12049680775546823,
+  "longsBlocked": false,
+  "shortsBlocked": false,
+  "coins": [
+    {
+      "symbol": "COIN7USDT",
+      "kind": "volatile",
+      "chart": 1,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "LONG",
+      "price": 0.5171,
+      "entry": 0.5237,
+      "stopLoss": 0.5028,
+      "takeProfit": 0.5656,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "signal",
+          "passed": true,
+          "up": true
+        },
+        {
+          "name": "biggerTrend",
+          "passed": true,
+          "up": true
+        },
+        {
+          "name": "biggerMacd",
+          "passed": true,
+          "up": true
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "SJQLutBQ4bmpZd25h8fOuTfC0rlaT7K5fAlguVZFQrnZoEC5SbCIuWsulLksdG65"
+        },
+        "signal": {
+          "bytes": "4lk/usmcL7oyoSK6HMgWuoKzDbokMQO6k0/ouZhGzbnDe7e53R+uuZPvqLl6/p65"
+        },
+        "biggerLine": {
+          "bytes": "pCgBP7psAT+6bAE/umwBP7psAT+6bAE/umwBP7psAT+6bAE/umwBP7psAT+6bAE/"
+        },
+        "biggerClose": {
+          "bytes": "KCAJPxbhCD8dOQg/egwIPyEIBz8jBgY/AjYFP/j8BD+07gQ/8YEEP8v8Az82RAQ/"
+        },
+        "biggerMacd": {
+          "bytes": "XTdEPJXjPDxSpTE8H+wlPIOnFTzjDgI89STaO9N/tDseYZQ7vl5qO5syLDu4cf46"
+        }
+      }
+    },
+    {
+      "symbol": "COIN4USDT",
+      "kind": "volatile",
+      "chart": 1,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "LONG",
+      "price": 1.4197,
+      "entry": 1.4213,
+      "stopLoss": 1.3645,
+      "takeProfit": 1.535,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "signal",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "biggerTrend",
+          "passed": true,
+          "up": true
+        },
+        {
+          "name": "biggerMacd",
+          "passed": true,
+          "up": true
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "eqL+OXG5hTnjOcq2gd+nuWvJ9rmKKRm6UGQDutQCGLrvEh26UANAuh8uN7oDLiW6"
+        },
+        "signal": {
+          "bytes": "8gC1OT+Mqzk3m4g5vmsXOTVgszc5L9G4isk8ub9RiLmS4qu5L1DWuf+49LnN7AK6"
+        },
+        "biggerLine": {
+          "bytes": "TJuvP0ybrz9Mm68/TJuvP0ybrz9Mm68/TJuvP0ybrz9Mm68/TJuvP0ybrz9Mm68/"
+        },
+        "biggerClose": {
+          "bytes": "+2C2P7tXtz84PLg/fEW4Pw9itz/K/7Y/Mzy4P79atz+OerU/OiS2P7wOtj8u7bU/"
+        },
+        "biggerMacd": {
+          "bytes": "+cxBu6Usy7roVgQ5TnS/OiW+/TrpJQY7Oc08O+p/QTs6uuw6rm+qOqllWzoansg5"
+        }
+      }
+    },
+    {
+      "symbol": "SOLUSDT",
+      "kind": "spike",
+      "chart": 1,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "SHORT",
+      "price": 7.1108,
+      "entry": 6.986,
+      "stopLoss": 7.2654,
+      "takeProfit": 6.4271,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "signal",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "biggerTrend",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "biggerMacd",
+          "passed": false,
+          "up": true
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "Lr0JPDACGjxHEzU8x2o7PGbrQTwd5jQ8vQU6PGEeSjzkZF88XR16PGSFfjxtYH48"
+        },
+        "signal": {
+          "bytes": "QGvwO0bw/Tteygk8P7cTPOH0HDy6viE8upkmPEK0LTxipDc8yO9EPBp0UDxeo1k8"
+        },
+        "biggerLine": {
+          "bytes": "8NLUQPDS1EDw0tRA8NLUQPDS1EDw0tRA8NLUQPDS1EDw0tRA8NLUQPDS1EDw0tRA"
+        },
+        "biggerClose": {
+          "bytes": "HZvfQK8W4kB5OuJALKThQLVA4kB+2+FANYThQA5N4EAOTuBAhg3iQMf14UCSdeNA"
+        },
+        "biggerMacd": {
+          "bytes": "32BjPO+GnjyAtMI8RtfQPPkF5jx17Os8IeXmPJuAxzybtqw8tHO5PMZsvzz7ieA8"
+        }
+      }
+    },
+    {
+      "symbol": "COIN6USDT",
+      "kind": "spike",
+      "chart": 1,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "SHORT",
+      "price": 0.2525,
+      "entry": 0.2483,
+      "stopLoss": 0.2582,
+      "takeProfit": 0.2284,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "signal",
+          "passed": true,
+          "up": false
+        },
+        {
+          "name": "biggerTrend",
+          "passed": true,
+          "up": false
+        },
+        {
+          "name": "biggerMacd",
+          "passed": true,
+          "up": false
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "86E6OgjnQzo2SlM6Im5gOmchXzqQNGQ6pK1vOgzAdzpfr3Y6AcluOjxLZzrf6Vs6"
+        },
+        "signal": {
+          "bytes": "6hUpOvByLjox0TU6+1Y+Ot3lRDrOKEs6knZSOqvrWTporF86IbJiOo2dYzo3E2I6"
+        },
+        "biggerLine": {
+          "bytes": "O4eEPjuHhD47h4Q+O4eEPjuHhD47h4Q+O4eEPjuHhD47h4Q+O4eEPjuHhD47h4Q+"
+        },
+        "biggerClose": {
+          "bytes": "m0Z6PgIwej76Yno+eWx7PhLLez5o2Xs+HJB9Ph6LfT7HrH0+SVh/Pvd3gD5pe4E+"
+        },
+        "biggerMacd": {
+          "bytes": "X3tguwXAXbvyEFi7INtLu3AUPrug1TC7W7Ebu0B0CbuF2vG6+yXEuj/Yjbrn+Bm6"
+        }
+      }
+    },
+    {
+      "symbol": "COIN0USDT",
+      "kind": "watched",
+      "chart": 2,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "SHORT",
+      "price": 3.8992,
+      "entry": 3.8958,
+      "stopLoss": 4.0516,
+      "takeProfit": 3.5841,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "signal",
+          "passed": true,
+          "up": false
+        },
+        {
+          "name": "biggerTrend",
+          "passed": true,
+          "up": false
+        },
+        {
+          "name": "biggerMacd",
+          "passed": true,
+          "up": false
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "ZcsgPLZ3KDyCoTE8xBo7PJS6OzzbQTQ8St0lPNWnHDymWBI8GJ7/Oxn0zjvI5Jk7"
+        },
+        "signal": {
+          "bytes": "IkYFPAxQDDy9xhM8WKQbPDEPIjztsiU8ZrslPK/qIzwUZyA8ReIZPG3NDzxrbgI8"
+        },
+        "biggerLine": {
+          "bytes": "qLiEQJ8sg0CfLINAnyyDQJ8sg0CfLINAnyyDQJ8sg0CfLINAnyyDQJ8sg0CfLINA"
+        },
+        "biggerClose": {
+          "bytes": "giN1QJCRdUBTLXZABGN3QEC5eEAzkXdAorp3QF3FeEAHpnhAcW14QJjeekAkAHpA"
+        },
+        "biggerMacd": {
+          "bytes": "mpyIvbYTi73S3om9CUSEvdrodb3oa2q9UuxdvVJITL0mwjy9spIvvT7GFr08EAa9"
+        }
+      }
+    },
+    {
+      "symbol": "COIN1USDT",
+      "kind": "watched",
+      "chart": 2,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "LONG",
+      "price": 2.6076,
+      "entry": 2.609,
+      "stopLoss": 2.5047,
+      "takeProfit": 2.8177,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "signal",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "biggerTrend",
+          "passed": true,
+          "up": true
+        },
+        {
+          "name": "biggerMacd",
+          "passed": true,
+          "up": true
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "EpkwOb+2jzgNfCG57aWnubvIH7op05y6yMHVupNb17pu5AC7xFoku00gSrtUaFO7"
+        },
+        "signal": {
+          "bytes": "LO1XOoJVMDo0/gQ6V0KzOcL8Hjm0dfe4Xn/cuZNXLrpnlnK63saiumoS07qqa/26"
+        },
+        "biggerLine": {
+          "bytes": "GlkfQBpZH0AaWR9AGlkfQBpZH0AaWR9AGlkfQBpZH0AaWR9AGlkfQBpZH0AaWR9A"
+        },
+        "biggerClose": {
+          "bytes": "M+AkQOtIJUDTiyVAjwwlQJEmJUCbCyZASD8mQNuNJkBxUSdAb7EnQKFuJ0BtkCZA"
+        },
+        "biggerMacd": {
+          "bytes": "ngs0vK34KLxFCBm83fMUvOj7DbxRRem7zKW2u0pegLt9stS6wUUtOtTECjt7EQ07"
+        }
+      }
+    },
+    {
+      "symbol": "COIN2USDT",
+      "kind": "watched",
+      "chart": 2,
+      "decimals": 4,
+      "status": "IN_TRADE",
+      "side": "LONG",
+      "price": 1.4539,
+      "entry": 1.4503,
+      "stopLoss": 1.3923,
+      "takeProfit": 1.5663,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "signal",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "biggerTrend",
+          "passed": false,
+          "up": true
+        },
+        {
+          "name": "biggerMacd",
+          "passed": false,
+          "up": true
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "Vz79ORU/zzlFvtc5KJGmOblvizkCTdA3JKarODGNNjkTWDw5V7GlOSUCnTl5hes5"
+        },
+        "signal": {
+          "bytes": "qvLiOfIB3zkDjt05pI7SOUJVxDmSq585kFGIOb2efjloXXE5O6+BOTcmhzlEOZs5"
+        },
+        "biggerLine": {
+          "bytes": "aAWwP2gFsD9oBbA/aAWwP2gFsD9oBbA/aAWwP2gFsD9oBbA/aAWwP2gFsD9oBbA/"
+        },
+        "biggerClose": {
+          "bytes": "QyG4P/FfuD+L/Lc/Ydi3P1lBuT/jbLg/0SC4P8F+uT9ic7o/YVK5P/TquT+sQbo/"
+        },
+        "biggerMacd": {
+          "bytes": "cegsPBvCHjz+5Q08ZkL7O++y+zv3Oeg7ZUHQO1AE1zviYO07gSPlOyk+6Dsg8u47"
+        }
+      }
+    },
+    {
+      "symbol": "COIN3USDT",
+      "kind": "watched",
+      "chart": 2,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "LONG",
+      "price": 0.702,
+      "entry": 0.7103,
+      "stopLoss": 0.6819,
+      "takeProfit": 0.7671,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "signal",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "biggerTrend",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "biggerMacd",
+          "passed": false,
+          "up": false
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "dv+JuBdHV7j7X5C4qK8DucMZYrnYYlK5UJYSuVIUxriDpC65DaaWuXsnv7l1K9W5"
+        },
+        "signal": {
+          "bytes": "iKGgt6qd1reomA+42jlcuNiHsrid+uK40TfwuFHK57gPSv+4C2AiuaBcTrl8W3q5"
+        },
+        "biggerLine": {
+          "bytes": "3ktDP95LQz/eS0M/3ktDP95LQz/eS0M/3ktDP95LQz/eS0M/ioZBP4qGQT8DIkE/"
+        },
+        "biggerClose": {
+          "bytes": "Vh04Pyt9Nj+3MTc/bQk2P17oMz+ycTQ/baszP4UaMz/+SzQ/HJ00Py4rND8DgTM/"
+        },
+        "biggerMacd": {
+          "bytes": "M19CvBqYPbzzFjS87X8wvLyLNry7dja8MkY4vIZ7OrzV/jO8fD4rvEq1JLyoGiG8"
+        }
+      }
+    },
+    {
+      "symbol": "COIN5USDT",
+      "kind": "watched",
+      "chart": 3,
+      "decimals": 4,
+      "status": "NOT_READY",
+      "side": "LONG",
+      "price": 2.3108,
+      "entry": 2.3489,
+      "stopLoss": 2.255,
+      "takeProfit": 2.5368,
+      "checks": [
+        {
+          "name": "macd",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "signal",
+          "passed": true,
+          "up": true
+        },
+        {
+          "name": "biggerTrend",
+          "passed": false,
+          "up": false
+        },
+        {
+          "name": "biggerMacd",
+          "passed": false,
+          "up": false
+        }
+      ],
+      "mini": {
+        "macd": {
+          "bytes": "+PoFu3f25rq48Lu6iCO4ureeproSVrK678aZupFSP7r7fJy5P8SjuXSWH7oM9ma6"
+        },
+        "signal": {
+          "bytes": "1GJeu08BSbsfmTO7phciu/5VErsA5wa7Y5n2ul1p2Lok9LS6hvOYut5Rirp/wIW6"
+        },
+        "biggerLine": {
+          "bytes": "cmcZQHJnGUByZxlAcmcZQHJnGUByZxlAcmcZQHJnGUByZxlAcmcZQHJnGUByZxlA"
+        },
+        "biggerClose": {
+          "bytes": "XlgWQNxDF0Av8BZAX+wWQI0QFkDMFhZAGjIWQKIPFkDL5xRAlqMTQGwHFEBP0xNA"
+        },
+        "biggerMacd": {
+          "bytes": "2LwfvbqYJ70/gy29Fz8wvYHDNL1GHja9QI80vdr3Mb1EzzO9QKs5vRMnOr0Rczm9"
+        }
+      }
+    }
+  ]
+}

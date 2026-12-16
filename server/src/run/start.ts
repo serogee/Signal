@@ -1,0 +1,51 @@
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { CandleStream } from '../binance/candle-stream.ts';
+import { connect, isEmulator, ROOT } from '../firebase/connect.ts';
+import { phoneSender } from '../firebase/send.ts';
+import { FirestoreStore } from '../firebase/store.ts';
+import { fileLog } from './log.ts';
+import { sampleAlert } from './samples.ts';
+import { Server, type Send } from './server.ts';
+import { claim, stopRunning } from './single.ts';
+
+/** npm run server:run */
+export async function runServer(): Promise<void> {
+  const log = fileLog(join(ROOT, '.local', 'logs'));
+  const db = connect();
+  const store = new FirestoreStore(db, log);
+  const send: Send = isEmulator()
+    ? async (alerts) => log(`${alerts.length} alerts not sent, because the emulator has no phones`)
+    : phoneSender(db, log);
+  const server = new Server(store, send, log, new CandleStream());
+
+  const stop = async () => {
+    log('Stopping');
+    store.stop();
+    // A check that takes long is dropped. Nothing is lost, because the next start catches up.
+    await Promise.race([server.stop(), wait(5000)]);
+    process.exit(0);
+  };
+  if (!(await claim(stop))) throw new Error('The server is already running on this computer.');
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+
+  store.watchTests(() => {
+    log('The app asked for a test alert');
+    send([sampleAlert('test', Date.now())]).catch((error) => log(`The test alert failed: ${error.message}`));
+  });
+  await server.start();
+  log(`Started${isEmulator() ? ' with the emulators' : ''}. Press Ctrl+C to stop`);
+}
+
+/** npm run server:alert -- <type> */
+export async function sendSample(name = 'place'): Promise<void> {
+  const alert = sampleAlert(name, Date.now());
+  await phoneSender(connect(), console.log)([alert]);
+  console.log(`Sent a sample ${name} alert.`);
+}
+
+/** npm run server:stop */
+export async function stopServer(): Promise<void> {
+  console.log((await stopRunning()) ? 'The server is stopping.' : 'No server runs on this computer.');
+}
