@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -36,6 +35,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.CoinStatus
@@ -84,31 +84,32 @@ fun CoinsScreen(
     if (offline) OfflineBox(data.checkedAt) else MarketBar(data)
     LazyColumn(Modifier.fillMaxSize()) {
         if (!offline) item { ColumnNames() }
-        item { Heading("Today's list", old) }
         val row: @Composable (Coin) -> Unit = { CoinRow(it, data, it.symbol in muted, old, onTouch, onOpen) }
-        group("Top volatility", data.coins.filter { it.kind == Kind.VOLATILE }, old, row)
-        group("Top volume spike", data.coins.filter { it.kind == Kind.SPIKE }, old, row)
-        item { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).fillMaxWidth().height(1.dp).background(Colors.Line)) }
-        item { Heading("Watched coins", old) }
-        // A coin can be in both lists, so the key has to differ from the one in today's list.
-        items(watchedCoins(data.coins, watched), { "watched ${it.symbol}" }) { row(it) }
+        val groups = listOf(
+            "Top volatility" to data.coins.filter { it.kind == Kind.VOLATILE },
+            "Top volume spike" to data.coins.filter { it.kind == Kind.SPIKE },
+            "Watched coins" to watchedCoins(data.coins, watched),
+        ).filter { (title, coins) -> coins.isNotEmpty() || title == "Watched coins" }
+        groups.forEachIndexed { i, (title, coins) ->
+            item(title) { Heading(title, coins.size, if (i == 0) 2.dp else 12.dp, old) }
+            // A coin can be in two groups.
+            items(coins, { "$title ${it.symbol}" }) { row(it) }
+        }
         // The server has to check a new coin, so there is nothing to add while it is offline.
         if (!offline) item { AddCoin(onAdd) }
     }
 }
 
-private fun LazyListScope.group(title: String, coins: List<Coin>, modifier: Modifier, row: @Composable (Coin) -> Unit) {
-    if (coins.isEmpty()) return
-    item(title) {
-        Txt(title, modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 6.dp), 12, Colors.Muted)
-    }
-    items(coins, { it.symbol }) { row(it) }
-}
-
+/** A line across the screen with the name of a group below it. [space] is kept free above the line. */
 @Composable
-private fun Heading(text: String, modifier: Modifier) {
-    Box(modifier.fillMaxWidth().height(32.dp).padding(horizontal = 16.dp), Alignment.CenterStart) {
-        Txt(text, Modifier.semantics { heading() }, 15, weight = FontWeight.SemiBold)
+private fun Heading(text: String, count: Int, space: Dp, modifier: Modifier) {
+    Box(Modifier.padding(top = space).fillMaxWidth().height(1.dp).background(Colors.Tag))
+    Row(
+        modifier.fillMaxWidth().height(33.dp).padding(start = 16.dp, top = 6.dp, end = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Txt(text, Modifier.weight(1f).semantics { heading() }, 14, Colors.Muted, weight = FontWeight.SemiBold)
+        Txt("$count", size = 12, color = Colors.Muted)
     }
 }
 

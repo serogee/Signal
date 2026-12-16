@@ -54,7 +54,7 @@ class NotifierTest {
     fun `an order has the approved words and three copy buttons`() {
         assertTrue(notifier.show(place, now))
         val notification = assertNotNull(shown("KAIAUSDT"))
-        assertEquals("place", notification.channelId)
+        assertEquals(AlertChannel.Place.id, notification.channelId)
         assertEquals("KAIAUSDT.P short: place order", notification.title())
         assertEquals("Entry 0.02517 · SL 0.02617\nTP 0.02316", notification.text())
         assertEquals(listOf("Copy entry", "Copy SL", "Copy TP"), notification.actions.map { it.title.toString() })
@@ -112,7 +112,7 @@ class NotifierTest {
         val sounds = AlertChannel.entries.map { context.notifications.getNotificationChannel(it.id).sound }
         assertNull(sounds[AlertChannel.Move.ordinal])
         assertEquals(5, sounds.filterNotNull().toSet().size)
-        assertEquals("android.resource://${context.packageName}/raw/tone_ping", sounds[0].toString())
+        assertEquals("android.resource://${context.packageName}/raw/tone_rise", sounds[0].toString())
         assertEquals(
             NotificationManager.IMPORTANCE_HIGH,
             context.notifications.getNotificationChannel("triggered").importance,

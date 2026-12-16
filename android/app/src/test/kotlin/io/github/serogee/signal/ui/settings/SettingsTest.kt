@@ -136,12 +136,12 @@ class SettingsTest : Screenshots() {
         compare("notifications")
         compose.onNodeWithContentDescription("Triggered").performClick()
         compose.onNodeWithContentDescription("Server offline").performClick()
-        compose.onNodeWithContentDescription("Play Ping").performClick()
+        compose.onNodeWithContentDescription("Play Rise").performClick()
         compose.onNodeWithContentDescription("Change the remove order sound, Drop").performClick()
         compose.onNodeWithContentDescription("Longer").performClick()
         compose.onNodeWithContentDescription("Unmute WIF").performClick()
         assertEquals(Settings(alertsOff = setOf(AlertType.TRIGGERED), expiryMinutes = 5), settings)
-        assertEquals(listOf("offline false", "play Ping", "sound Drop"), pressed)
+        assertEquals(listOf("offline false", "play Rise", "sound Drop"), pressed)
         compose.onAllNodesWithText("Muted coins").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 

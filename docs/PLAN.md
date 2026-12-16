@@ -412,8 +412,8 @@ How the approved screens in [docs/design](design/README.md) behave.
 
 **Coins**
 
-- **Today's list** has two groups: **Top volatility** first, then **Top volume spike**, normally 2 coins each. On a day with fewer than 2 spikes, volatility fills the list to 4, as the rules say.
-- **Watched coins** holds up to 20 coins that you add. They get the same checks, filters, and alerts, and stay until you remove them. A coin in both shows in both lists, and gets its alerts once.
+- Today's list has two groups: **Top volatility** first, then **Top volume spike**, normally 2 coins each. A line and a muted name with the number of coins separate the groups. On a day with fewer than 2 spikes, volatility fills the list to 4, as the rules say.
+- **Watched coins** holds up to 20 coins that you add. They get the same checks, filters, and alerts, and stay until you remove them. A coin that is also in today's list shows in both places, and gets its alerts once.
 - Symbols are written in full everywhere, such as `KAIAUSDT.P`.
 - **Short** is red and **Long** is green. In the list, a passed check has no background. Only a check that has not passed gets a dark red box with an outline.
 

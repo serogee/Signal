@@ -4,10 +4,6 @@ import { ROOT } from './common.ts';
 
 /** Writes the approved alert tones into the app. Each note is [start, length, from Hz, to Hz], in seconds. */
 const TONES: Record<string, [number, number, number, number][]> = {
-  tone_ping: [
-    [0, 0.16, 1318, 1318],
-    [0.17, 0.3, 1760, 1760],
-  ],
   tone_drop: [
     [0, 0.16, 784, 784],
     [0.16, 0.34, 784, 440],
@@ -25,6 +21,26 @@ const TONES: Record<string, [number, number, number, number][]> = {
 };
 
 const RATE = 22_050;
+
+/** Place order has a fuller tone: rising notes, each with higher parts that fade sooner, as in a bell. */
+const RISE = {
+  rate: 44_100,
+  seconds: 1.2,
+  peak: 0.9,
+  /** Start, length, Hz, how fast it fades, and loudness. */
+  notes: [
+    [0, 0.4, 784, 0.13, 0.8],
+    [0.1, 0.4, 988, 0.13, 0.8],
+    [0.2, 0.4, 1175, 0.13, 0.8],
+    [0.3, 0.85, 1568, 0.26, 1],
+  ],
+  /** How many times the note's Hz, and loudness. */
+  parts: [
+    [1, 1],
+    [2, 0.4],
+    [4, 0.14],
+  ],
+};
 const ATTACK = 0.012;
 const SILENT = 0.0001;
 const PEAK = 0.35;
@@ -49,12 +65,36 @@ for (const [name, notes] of Object.entries(TONES)) {
       sound[Math.round(start * RATE) + i] += triangle * level * GAIN;
     }
   }
-  writeFileSync(join(folder, `${name}.wav`), wav(sound));
-  console.log(`${name}.wav, ${length.toFixed(2)} s`);
+  save(name, sound, RATE);
+}
+save('tone_rise', rise(), RISE.rate);
+
+function rise(): Float64Array {
+  const { rate, seconds, peak, notes, parts } = RISE;
+  const sound = new Float64Array(seconds * rate);
+  for (const [start, long, hz, fade, loud] of notes) {
+    for (let i = 0; i < long * rate; i++) {
+      const t = i / rate;
+      let value = 0;
+      for (const [times, part] of parts) {
+        value += part * Math.sin(2 * Math.PI * hz * times * t) * Math.exp((-t * times ** 0.7) / fade);
+      }
+      // Soft edges, because a sudden start or end clicks.
+      const edges = (0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, t / 0.006))) * Math.min(1, (long - t) / 0.04);
+      sound[Math.round(start * rate) + i] += value * edges * loud;
+    }
+  }
+  const highest = sound.reduce((most, value) => Math.max(most, Math.abs(value)), 0);
+  return sound.map((value) => (value / highest) * peak);
+}
+
+function save(name: string, sound: Float64Array, rate: number) {
+  writeFileSync(join(folder, `${name}.wav`), wav(sound, rate));
+  console.log(`${name}.wav, ${(sound.length / rate).toFixed(2)} s`);
 }
 
 /** 16 bits, one channel. */
-function wav(sound: Float64Array): Buffer {
+function wav(sound: Float64Array, rate: number): Buffer {
   const file = Buffer.alloc(44 + sound.length * 2);
   file.write('RIFF', 0);
   file.writeUInt32LE(file.length - 8, 4);
@@ -62,8 +102,8 @@ function wav(sound: Float64Array): Buffer {
   file.writeUInt32LE(16, 16);
   file.writeUInt16LE(1, 20);
   file.writeUInt16LE(1, 22);
-  file.writeUInt32LE(RATE, 24);
-  file.writeUInt32LE(RATE * 2, 28);
+  file.writeUInt32LE(rate, 24);
+  file.writeUInt32LE(rate * 2, 28);
   file.writeUInt16LE(2, 32);
   file.writeUInt16LE(16, 34);
   file.write('data', 36);
