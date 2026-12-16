@@ -73,3 +73,22 @@ The checks run by themselves on every pull request, and need no secrets. To prot
 - **Require a pull request before merging**, with 0 approvals, because GitHub does not let you approve your own
 - **Require status checks to pass**: `Server` and `App`
 - Allowed merge methods: **Merge** only
+
+## 8. Releases
+
+1. Make the signing key once. Its password goes into the `gradle.properties` of your Windows user, and a copy of both goes into Documents. Keep another copy outside this computer, because an installed app accepts updates only with the same key.
+
+   ```powershell
+   npm run app:release -- --setup-key
+   ```
+
+2. In Firebase, open **Project settings > General > Your apps > Add fingerprint**, and paste the SHA-1 that the command printed. Download `google-services.json` again and save it as `android/app/google-services.json`. Without this, sign-in fails in a release.
+3. On an up-to-date `main`, publish a version. The command tests and builds the app, and asks before it publishes.
+
+   ```powershell
+   npm run app:release -- 0.1.0
+   ```
+
+4. Uninstall the version from `npm run app:dev` once, and install the app from the GitHub release. Sign in, and go through **Phone setup** again. Later versions install from **Settings > Version**.
+
+To try a signed app without a release, run `npm run app:release -- --build 0.1.0`. It is saved in `.local/releases`.
