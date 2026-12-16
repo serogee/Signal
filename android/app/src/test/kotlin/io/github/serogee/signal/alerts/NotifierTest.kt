@@ -10,10 +10,12 @@ import androidx.core.graphics.drawable.toBitmap
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Contract
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.toAlert
 import io.github.serogee.signal.ui.OFFLINE_AFTER
+import io.github.serogee.signal.ui.Samples
 import org.junit.Before
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -89,6 +91,36 @@ class NotifierTest {
     fun `an old alert is not shown`() {
         assertFalse(notifier.show(place, place.expiresAt + 1))
         assertNull(shown("KAIAUSDT"))
+    }
+
+    @Test
+    fun `a late order shows with the prices of now, only while it waits`() {
+        val later = now + 20 * 60_000
+        val late = place.copy(keepUntil = now + 24 * 60 * 60_000)
+        assertFalse(notifier.isLateOrder(late, now))
+        assertTrue(notifier.isLateOrder(late, later))
+        assertFalse(notifier.isLateOrder(late.copy(type = AlertType.MOVE), later))
+        assertFalse(notifier.isLateOrder(late, late.keepUntil + 1))
+
+        val coin = Samples.live.coins.first { it.symbol == "KAIAUSDT" }.copy(entry = 0.02531)
+        val live = Samples.live.copy(checkedAt = later - 30_000, coins = listOf(coin))
+        fun with(status: CoinStatus, side: Side) = live.copy(coins = listOf(coin.copy(status = status, side = side)))
+        assertFalse(notifier.showWaitingOrder(late, with(CoinStatus.IN_TRADE, Side.SHORT), later))
+        assertFalse(notifier.showWaitingOrder(late, with(CoinStatus.NOT_READY, Side.SHORT), later))
+        assertFalse(notifier.showWaitingOrder(late, with(CoinStatus.READY, Side.LONG), later))
+        assertFalse(notifier.showWaitingOrder(late, live.copy(coins = emptyList()), later))
+        assertFalse(notifier.showWaitingOrder(late, live, later + OFFLINE_AFTER))
+        assertNull(shown("KAIAUSDT"))
+
+        // A silent Move order may come first.
+        val moved = place.copy(number = 15, type = AlertType.MOVE, time = later - 60_000, expiresAt = later, from = 0.02517)
+        assertTrue(notifier.show(moved, later))
+        assertTrue(notifier.showWaitingOrder(late, live, later))
+        val notification = assertNotNull(shown("KAIAUSDT"))
+        assertEquals(AlertChannel.Place.id, notification.channelId)
+        assertTrue(notification.text().startsWith("Entry 0.02531 "))
+        // The order was made twice while the phone was offline, and one alert is enough.
+        assertFalse(notifier.showWaitingOrder(late.copy(number = 14, time = now + 10 * 60_000), live, later))
     }
 
     @Test

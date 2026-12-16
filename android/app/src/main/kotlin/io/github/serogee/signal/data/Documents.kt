@@ -149,6 +149,8 @@ fun Fields.toAlert() = Alert(
     from = doubleOrNull("from"),
     text = stringOrNull("text"),
     decimals = int("decimals"),
+    // Alerts from before this field are still in the list.
+    keepUntil = doubleOrNull("keepUntil")?.toLong() ?: long("expiresAt"),
 )
 
 private val SWITCHES = mapOf(

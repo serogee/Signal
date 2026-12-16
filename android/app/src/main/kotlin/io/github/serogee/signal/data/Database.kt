@@ -26,9 +26,10 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
     val settings = document("config/settings") { settingsOf(it) }
     val watched = document("config/watchlist") { Fields(it).strings("symbols") }
 
-    /** When the server last wrote, asked from Firebase itself. Null when that did not work. */
-    suspend fun lastCheck(): Long? = try {
-        firestore.document("live/coins").get(Source.SERVER).await().getLong("checkedAt")
+    /** The last check of the server, asked from Firebase itself. Null when that did not work. */
+    suspend fun lastCheck(): Live? = try {
+        val path = "live/coins"
+        read(path, firestore.document(path).get(Source.SERVER).await().data) { Fields(it).toLive() }
     } catch (error: FirebaseFirestoreException) {
         Log.w("Database", "Could not ask for the last check", error)
         null

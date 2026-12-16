@@ -144,7 +144,7 @@ export class Server {
         this.waiting.push(...changes.alerts.filter((a) => a.notify));
         if (changes.scan) await this.store.deleteOld(this.now());
       }
-      this.waiting = this.waiting.filter((a) => a.expiresAt > this.now());
+      this.waiting = this.waiting.filter((a) => a.keepUntil > this.now());
       if (this.waiting.length === 0) return;
       await this.send(this.waiting);
       this.waiting = [];

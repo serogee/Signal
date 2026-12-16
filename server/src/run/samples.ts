@@ -20,7 +20,15 @@ export function sampleAlert(name: string, now: number): Alert {
   const sample = SAMPLES[name];
   if (!sample) throw new Error(`Use one of: ${SAMPLE_NAMES.join(', ')}`);
   return {
-    ...{ id: `sample-${now}`, number: 0, type: 'TEST', time: now, expiresAt: now + DAY, notify: true },
+    ...{
+      id: `sample-${now}`,
+      number: 0,
+      type: 'TEST',
+      time: now,
+      expiresAt: now + DAY,
+      keepUntil: now + DAY,
+      notify: true,
+    },
     ...{ symbol: 'KAIAUSDT', side: 'SHORT', ...NO_ORDER, from: null, text: null, decimals: 5 },
     ...sample,
   };

@@ -116,4 +116,12 @@ class ContractTest {
         assertEquals(2.0, fields.double("entry"))
         assertFalse(runCatching { fields.double("open") }.isSuccess)
     }
+
+    @Test
+    fun `an alert from before keepUntil is still read`() {
+        val old = mapOf(
+            "id" to "1", "number" to 1L, "type" to "PLACE", "time" to 5L, "expiresAt" to 7L, "decimals" to 2L,
+        )
+        assertEquals(7L, Fields(old).toAlert().keepUntil)
+    }
 }
