@@ -1,5 +1,9 @@
 package io.github.serogee.signal.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +35,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
+import io.github.serogee.signal.alerts.notifications
 import io.github.serogee.signal.data.AccountState
 import io.github.serogee.signal.ui.coins.CoinPanelHost
 import io.github.serogee.signal.ui.coins.CoinsTab
@@ -38,6 +44,7 @@ import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 enum class Tab(val icon: Icon) {
@@ -91,6 +98,16 @@ private fun MainScreens(app: SignalApp) {
     var tab by rememberSaveable { mutableStateOf(Tab.Coins) }
     val now by rememberNow()
     val coins = rememberCoins(app)
+    AlertsEffect(app)
+    LaunchedEffect(coins) {
+        app.pressedSymbol.filterNotNull().collect {
+            app.pressedSymbol.value = null
+            tab = Tab.Coins
+            coins.openOnceListed(it)
+        }
+    }
+    val checkedAt = coins.live?.value?.checkedAt
+    LaunchedEffect(checkedAt, now) { if (checkedAt != null && !isOffline(checkedAt, now)) app.notifier.hideOffline() }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (tab) {
@@ -101,6 +118,18 @@ private fun MainScreens(app: SignalApp) {
         BottomBar(tab) { tab = it }
     }
     CoinPanelHost(coins, now)
+}
+
+/** Asks once whether the app may show notifications, and tells the server where to send them. */
+@Composable
+private fun AlertsEffect(app: SignalApp) {
+    val ask = rememberLauncherForActivityResult(RequestPermission()) {}
+    LaunchedEffect(Unit) {
+        app.startAlerts()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !app.notifications.areNotificationsEnabled()) {
+            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 }
 
 @Composable

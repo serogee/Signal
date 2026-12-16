@@ -6,9 +6,11 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
 
 /** A document that was read. [value] is null when the server has not written it yet. */
 data class Read<T>(val value: T?)
@@ -23,6 +25,14 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
     val results = document("results/summary") { Fields(it).toResults() }
     val settings = document("config/settings") { settingsOf(it) }
     val watched = document("config/watchlist") { Fields(it).strings("symbols") }
+
+    /** When the server last wrote, asked from Firebase itself. Null when that did not work. */
+    suspend fun lastCheck(): Long? = try {
+        firestore.document("live/coins").get(Source.SERVER).await().getLong("checkedAt")
+    } catch (error: FirebaseFirestoreException) {
+        Log.w("Database", "Could not ask for the last check", error)
+        null
+    }
 
     /** The lines of up to four coins, about 80 KB. Follow it only while a coin is open. */
     fun charts(number: Int) = document("charts/$number") { Fields(it).toCharts() }
