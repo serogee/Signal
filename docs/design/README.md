@@ -22,6 +22,7 @@ These pictures are the spec for the app. The app must match them: layout, sizes,
 | Server offline | `12-server-offline`                                          | `N-Offline`                 |
 | Alerts outside | `13-lock-screen`, `14-pop-up`, `15-order-moved`              | `N-Lock`, `N-Pop`, `N-Move` |
 | Check drawings | `16-check-drawings`                                          | `G-Icons`                   |
+| Coin history   | `17-coin-history`, approved on 2026-12-17                    | The picture itself          |
 
 ## Not drawn
 
