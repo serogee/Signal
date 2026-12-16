@@ -15,7 +15,7 @@ import io.github.serogee.signal.data.AlertType
 
 /**
  * Each kind of alert has its own Android channel, so that each has its own tone. Android does not let the app change a
- * channel later, so only the owner can, on Android's own page.
+ * channel later, so only the owner can, on Android's own page. A new tone of the app needs a channel with a new id.
  */
 enum class AlertChannel(
     val id: String,
@@ -25,7 +25,7 @@ enum class AlertChannel(
     @RawRes val tone: Int?,
     private val importance: Int,
 ) {
-    Place("place", "Place order", "Ping", R.raw.tone_ping, NotificationManager.IMPORTANCE_HIGH),
+    Place("place-rise", "Place order", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
     Move("move", "Move order", "Silent", null, NotificationManager.IMPORTANCE_LOW),
     Remove("remove", "Remove order", "Drop", R.raw.tone_drop, NotificationManager.IMPORTANCE_DEFAULT),
     Triggered("triggered", "Triggered", "Chime", R.raw.tone_chime, NotificationManager.IMPORTANCE_HIGH),
@@ -65,7 +65,13 @@ enum class AlertChannel(
         .putExtra(Settings.EXTRA_CHANNEL_ID, id)
 
     companion object {
-        fun createAll(context: Context) = context.notifications.createNotificationChannels(entries.map { it.create(context) })
+        /** Channels of earlier versions, with a tone that the app no longer has. */
+        private val OLD = listOf("place")
+
+        fun createAll(context: Context) {
+            OLD.forEach(context.notifications::deleteNotificationChannel)
+            context.notifications.createNotificationChannels(entries.map { it.create(context) })
+        }
 
         /** A test uses the alert that matters most. */
         fun of(type: AlertType) = when (type) {
