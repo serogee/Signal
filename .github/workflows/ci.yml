@@ -70,7 +70,10 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # Only main saves its downloads by default. Pull requests can read what dev saved.
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Check the tests, pictures, and lint, and build the debug app
         working-directory: android
         run: ./gradlew :app:verifyRoborazziDebug :app:lintDebug :app:assembleDebug --console=plain
