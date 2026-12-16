@@ -104,7 +104,9 @@ test('an alert that could not be sent is sent later, unless it is too old', asyn
   await check(0);
   const waiting = store.saves.flatMap((s) => s.alerts).filter((a) => a.notify);
   assert.ok(sent.length > 0 && sent.length < waiting.length);
-  assert.ok(sent.every((a) => a.expiresAt > NOW + 90 * 60_000));
+  assert.ok(sent.every((a) => a.keepUntil > NOW + 90 * 60_000));
+  assert.ok(sent.some((a) => a.type === 'PLACE' && a.expiresAt < NOW + 90 * 60_000));
+  assert.ok(!sent.some((a) => a.type === 'MOVE' && a.expiresAt < NOW + 90 * 60_000));
 });
 
 test('a restarted server sends what the last one saved but did not send', async (t) => {
@@ -119,7 +121,7 @@ test('a restarted server sends what the last one saved but did not send', async 
   const second = new FakeStore();
   second.saved = structuredClone(saved);
   const { sent } = await start(t, second);
-  const fresh = memory.unsent.filter((a) => a.expiresAt > NOW);
+  const fresh = memory.unsent.filter((a) => a.keepUntil > NOW);
   assert.deepEqual(sent.slice(0, fresh.length), fresh);
 });
 

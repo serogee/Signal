@@ -155,6 +155,8 @@ data class Alert(
     val from: Double?,
     val text: String?,
     val decimals: Int,
+    /** A Place order that comes after [expiresAt] is shown until this time, when the order still waits. */
+    val keepUntil: Long = expiresAt,
 )
 
 /** The same settings as in the server. Percentages are 4 for 4%. */

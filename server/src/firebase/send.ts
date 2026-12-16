@@ -32,7 +32,7 @@ export function phoneSender(
       const { responses } = await multicast({
         tokens: left.map((phone) => phone.data().token as string),
         data: { alert: JSON.stringify(alert) },
-        android: { priority: 'high', ttl: Math.max(0, alert.expiresAt - Date.now()) },
+        android: { priority: 'high', ttl: Math.max(0, alert.keepUntil - Date.now()) },
       });
       const failed = responses.filter((r) => !r.success);
       for (const [i, { error }] of responses.entries()) {

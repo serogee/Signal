@@ -6,6 +6,8 @@ import com.google.firebase.messaging.RemoteMessage
 import io.github.serogee.signal.app
 import io.github.serogee.signal.data.fieldsOfJson
 import io.github.serogee.signal.data.toAlert
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 
 /** Receives the alerts of the server, also while the app is closed. */
@@ -19,7 +21,13 @@ class AlertService : FirebaseMessagingService() {
         } catch (error: IllegalArgumentException) {
             return unreadable(error)
         }
-        app.notifier.show(alert)
+        if (!app.notifier.isLateOrder(alert)) {
+            app.notifier.show(alert)
+            return
+        }
+        // This runs outside the main thread, and Android gives it about 20 seconds.
+        val live = runBlocking { withTimeoutOrNull(10_000) { app.database.lastCheck() } }
+        if (live != null) app.notifier.showWaitingOrder(alert, live)
     }
 
     private fun unreadable(error: Exception) {

@@ -40,7 +40,7 @@ class OfflineAlert(private val notifier: Notifier, private val saved: SharedPref
 class OfflineCheck(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val app = applicationContext.app
-        if (app.offlineAlert.isOn) app.database.lastCheck()?.let { app.offlineAlert.check(it) }
+        if (app.offlineAlert.isOn) app.database.lastCheck()?.let { app.offlineAlert.check(it.checkedAt) }
         return Result.success()
     }
 

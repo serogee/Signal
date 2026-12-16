@@ -35,6 +35,9 @@ import io.github.serogee.signal.MainActivity
 import io.github.serogee.signal.R
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.CoinStatus
+import io.github.serogee.signal.data.Live
+import io.github.serogee.signal.ui.isOffline
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.pathOf
@@ -55,7 +58,29 @@ class Notifier(private val context: Context, private val saved: SharedPreference
             .setContentIntent(openApp(alert.symbol))
         for (button in text.buttons) builder.addAction(copyAction(tag, button))
         context.notifications.notify(tag, ID, builder.build())
+        if (alert.type == AlertType.PLACE && alert.number != 0L) saved.edit { putLong("$PLACED $tag", alert.time) }
         return true
+    }
+
+    /** The phone was offline, so the prices in the alert are old. */
+    fun isLateOrder(alert: Alert, now: Long = System.currentTimeMillis()) =
+        alert.type == AlertType.PLACE && now > alert.expiresAt && now <= alert.keepUntil
+
+    /** Shows a late order with the prices of now. Returns false when the order no longer waits, or when that is not known. */
+    fun showWaitingOrder(alert: Alert, live: Live, now: Long = System.currentTimeMillis()): Boolean {
+        val coin = live.coins.find { it.symbol == alert.symbol } ?: return false
+        if (coin.status != CoinStatus.READY || coin.side != alert.side || isOffline(live.checkedAt, now)) return false
+        // An earlier late alert already showed the order of now.
+        if (alert.time <= saved.getLong("$PLACED ${alert.symbol}", 0)) return false
+        val current = alert.copy(
+            time = live.checkedAt,
+            expiresAt = now,
+            entry = coin.entry,
+            stopLoss = coin.stopLoss,
+            takeProfit = coin.takeProfit,
+            decimals = coin.decimals,
+        )
+        return show(current, now)
     }
 
     /** A late alert must not cover a newer one of the same coin. Samples have the number 0 and always show. */
@@ -138,6 +163,9 @@ class Notifier(private val context: Context, private val saved: SharedPreference
     private companion object {
         const val ID = 1
         const val OFFLINE = "offline"
+
+        /** Before a symbol: the time of its last Place order. */
+        const val PLACED = "placed"
         const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     }
 }

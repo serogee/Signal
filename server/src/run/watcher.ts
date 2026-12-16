@@ -129,7 +129,7 @@ export class Watcher {
 
   /** Alerts that an earlier run saved but did not send, without the ones that are too old. */
   takeUnsent(now: number): Alert[] {
-    const alerts = this.unsent.filter((a) => a.expiresAt > now);
+    const alerts = this.unsent.filter((a) => a.keepUntil > now);
     this.unsent = [];
     return alerts;
   }

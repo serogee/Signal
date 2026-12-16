@@ -147,7 +147,7 @@ If the laptop was asleep, the next check goes through every candle it missed.
 
 | Alert        | Sent when                                                                    | Sound            | If the phone is offline |
 | ------------ | ---------------------------------------------------------------------------- | ---------------- | ----------------------- |
-| Place order  | All four checks pass and the side is allowed                                 | Yes, pops up     | Dropped after 2 min     |
+| Place order  | All four checks pass and the side is allowed                                 | Yes, pops up     | Shown if it still waits |
 | Move order   | The entry moved more than 0.05% since the last alert                         | Silent           | Dropped after 2 min     |
 | Remove order | A check fails, the side is blocked, or the coin leaves the list              | Yes              | Kept for a day          |
 | Triggered    | The price touched the order                                                  | Loudest, pops up | Kept for a day          |
@@ -157,7 +157,9 @@ The Alerts screen also lists **New list** after each daily scan. It sends no not
 
 Each coin has one notification, which newer alerts replace. Each alert has a number, so a late one never covers a newer one.
 
-Place, Move, and Almost ready alerts are dropped after 2 minutes, because an old price is no use. In a 60-day check, 69% of the orders that filled did so within 2 minutes. The app also checks the age of an alert before showing it.
+Move and Almost ready alerts are dropped after 2 minutes, because an old price is no use. In a 60-day check, 69% of the orders that filled did so within 2 minutes. The app also checks the age of an alert before showing it.
+
+An order can wait much longer than 2 minutes. So a Place order alert that comes later, up to a day, makes the app ask for the last check of the server. When the order still waits, the alert shows with its sound and the prices of now. Otherwise it is dropped.
 
 **One trade per coin**
 

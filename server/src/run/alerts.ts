@@ -13,8 +13,13 @@ export interface Alert {
   number: number;
   type: AlertType;
   time: number;
-  /** The phone does not show it after this time. */
+  /** After this time its prices are too old to show. */
   expiresAt: number;
+  /**
+   * It is sent until this time. A Place order that comes after expiresAt is still useful while the order waits, so
+   * the phone then asks for the prices of now.
+   */
+  keepUntil: number;
   /** False when it is only listed: the coin is muted, the alert is switched off, or it is too old. */
   notify: boolean;
   symbol: string | null;
@@ -64,9 +69,11 @@ export function alertOf(
   const { type, side, time } = event;
   const entry = roundPrice(event.entry, rules);
   const lasts = type === 'REMOVE' || type === 'TRIGGERED' ? DAY : settings.expiryMinutes * 60_000;
+  const keepUntil = time + (type === 'PLACE' ? DAY : lasts);
   const draft: Draft = {
-    ...{ ...EMPTY, type, time, symbol, side, entry, expiresAt: time + lasts, decimals: rules.decimals },
-    notify: settings.alerts[SWITCH[type]] && !settings.muted.includes(symbol) && time + lasts > now,
+    ...{ ...EMPTY, type, time, symbol, side, entry, decimals: rules.decimals },
+    ...{ expiresAt: time + lasts, keepUntil },
+    notify: settings.alerts[SWITCH[type]] && !settings.muted.includes(symbol) && keepUntil > now,
   };
   if (event.type === 'REMOVE') return { ...draft, text: describeReason(event.reason, settings.bigger) };
   if (event.type === 'ALMOST') return { ...draft, text: describeCheck(event.missing, settings.bigger) };
@@ -80,5 +87,13 @@ export function alertOf(
 
 export const newListAlert = (time: number, coins: number): Draft => ({
   ...EMPTY,
-  ...{ type: 'NEW_LIST', time, expiresAt: time, notify: false, text: `${coins} coins`, decimals: 0 },
+  ...{
+    type: 'NEW_LIST',
+    time,
+    expiresAt: time,
+    keepUntil: time,
+    notify: false,
+    text: `${coins} coins`,
+    decimals: 0,
+  },
 });
