@@ -1,0 +1,27 @@
+node_modules/
+.local/
+
+# Settings and keys. Never commit these.
+.env
+server/.env
+*service-account*.json
+*firebase-adminsdk*.json
+google-services.json
+*.jks
+*.keystore
+
+# Firebase emulators
+*-debug.log
+.firebase/
+
+# Android
+.gradle/
+.kotlin/
+build/
+captures/
+local.properties
+
+# Editors
+.idea/
+*.iml
+.DS_Store
