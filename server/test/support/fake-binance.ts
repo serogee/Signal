@@ -131,6 +131,9 @@ export class FakeBinance {
     return out;
   }
 
+  klinesNow = (symbol: string, interval: string, limit: number): RawCandle[] =>
+    this.klines(new URLSearchParams({ symbol, interval, limit: `${limit}` }));
+
   fetch = async (url: string | URL | Request): Promise<Response> => {
     const { pathname, searchParams } = new URL(String(url));
     this.requests.push(`${pathname}?${searchParams}`);

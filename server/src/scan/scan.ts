@@ -1,4 +1,5 @@
 import { fetchCandles, fetchSymbols, pool, waitForRoom } from '../binance/client.ts';
+import type { Candle } from '../strategy/candles.ts';
 import { priceRules, type PriceRules } from '../price.ts';
 import { ALTCOINS, readMarket, type Market } from './market.ts';
 import { isTradable, scanCoin, startOfDay, type ScannedCoin } from './pick-coins.ts';
@@ -23,20 +24,26 @@ export async function fetchRules(): Promise<Map<string, PriceRules>> {
   return rules;
 }
 
-/** Reads yesterday's finished candle of every coin. One failed request fails the whole scan, so no coin is missed. */
-export async function scanMarket(symbols: string[], now: number): Promise<Scan> {
+/** Daily candles that were read today. They stay the same until the next day. */
+export type DayCache = Map<string, Candle[]>;
+
+/**
+ * Reads yesterday's finished candle of every coin. One failed request stops the scan, so no coin is missed. The
+ * next try goes on where it stopped when it gets the same [read].
+ */
+export async function scanMarket(symbols: string[], now: number, read: DayCache = new Map()): Promise<Scan> {
+  const day = startOfDay(now);
+  if (read.values().next().value?.at(-1)?.openTime !== day) read.clear();
   const daily = async (symbol: string, limit: number) => {
+    const known = read.get(symbol);
+    if (known && known.length >= limit) return known.slice(-limit);
     await waitForRoom();
-    return fetchCandles({ symbol, interval: '1d', limit });
+    const candles = await fetchCandles({ symbol, interval: '1d', limit });
+    if (candles.at(-1)?.openTime === day) read.set(symbol, candles);
+    return candles;
   };
   const closed = async (symbol: string) => (await daily(symbol, 20)).filter((c) => c.closeTime < now);
   const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 8, closed);
   const coins = await pool(symbols, 8, async (symbol) => scanCoin(symbol, await daily(symbol, 10), now));
-  return {
-    time: now,
-    day: startOfDay(now),
-    market: readMarket(btc, alts),
-    symbols,
-    coins: coins.filter((c) => c !== null),
-  };
+  return { time: now, day, market: readMarket(btc, alts), symbols, coins: coins.filter((c) => c !== null) };
 }

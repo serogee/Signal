@@ -194,6 +194,13 @@ Place, Move, and Almost ready alerts are dropped after 2 minutes, because an old
 - The backtest mark shows the tested win rate of the time frames in use: 41% for 15m, 40% for 30m and 1h. With another stop or target, or a filter off, it is hidden, because that was not the test.
 - Numbers cover only trades made with the time frames in use now. Under 20 trades shows "too few to judge".
 
+**Where candles come from**
+
+- History, gaps, and the daily scan are requests to Binance. Live candles come from its stream, which does not count as requests.
+- Binance limits requests for each address, and a VPN such as Cloudflare WARP shares its address with strangers. On 2026-12-16 such an address was refused with error 418 although we had sent little. With the stream, checks go on during a refusal.
+- A scan that is stopped goes on where it was. Until it is done, the old list stays.
+- The server waits as long as Binance asks before it sends another request.
+
 **Two ways to run the same check**
 
 |                  | Laptop (`watch`)     | Cloud Run (`http`), later      |
@@ -328,7 +335,7 @@ This needs a card on file. Only one server may run at a time, so the laptop stop
 | `server/test/strategy`        | Each check for long and short, blocked sides, each alert, missed minutes, no repeated alerts, nothing sent for a muted coin, old risk kept after a change, quiet during a trade, armed again after it |
 | `server/test/scan`            | Volume limit, spike rule, new coins, missing days, fewer than 2 spikes, filter limits, price and quantity steps, stop rounded toward the entry on both sides                                          |
 | `server/test/results`         | Win, loss, both in one candle, the entry candle, a gap past the entry, all costs, periods, trades from other time frames                                                                              |
-| `server/test/binance`         | Candle cache, gaps, errors, and rate limits, with recorded answers                                                                                                                                    |
+| `server/test/binance`         | Candle cache, live stream, gaps, errors, and rate limits, with made-up answers                                                                                                                        |
 | `server/test/firebase`        | Saving, reading, and contract files, on the emulator                                                                                                                                                  |
 | `server/test/rules`           | Owner, another account, and signed out, for every document                                                                                                                                            |
 | `android/app/src/test`        | Reading contract files, price format, alert texts, old alerts ignored, offline rule, screen states                                                                                                    |

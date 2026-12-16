@@ -79,14 +79,19 @@ export const fetchSymbols = async (): Promise<SymbolInfo[]> =>
 export const fetchTime = async (): Promise<number> =>
   (await get<{ serverTime: number }>('/fapi/v1/time')).serverTime;
 
-/** Runs [work] on every item, at most [size] at a time, and keeps the order of the results. */
+/** Runs [work] on every item, at most [size] at a time, and keeps the order of the results. A failure stops it. */
 export async function pool<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {
     while (next < items.length) {
       const i = next++;
-      results[i] = await work(items[i]);
+      try {
+        results[i] = await work(items[i]);
+      } catch (error) {
+        next = items.length;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { blockReason } from '../src/scan/market.ts';
+import { ALTCOINS, blockReason } from '../src/scan/market.ts';
 import { pickCoins, scanCoin, startOfDay, type ScannedCoin } from '../src/scan/pick-coins.ts';
+import { scanMarket } from '../src/scan/scan.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
 import type { Candle } from '../src/strategy/candles.ts';
+import { FakeBinance } from './support/fake-binance.ts';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 16, 0, 0, 30);
@@ -89,4 +91,21 @@ test('market filters stop the sides that lost in the backtest', () => {
   assert.deepEqual(reason(-0.124, 0), ['Altcoins fell 12% in 14 days', null]);
   assert.deepEqual(reason(0, -0.06), ['BTC fell 6% in 7 days', 'BTC fell 6% in 7 days']);
   assert.deepEqual(reason(-0.2, -0.2, { altFilter: false, btcFilter: false }), [null, null]);
+});
+
+test('a scan that was stopped goes on where it was', async (t) => {
+  const coins = Array.from({ length: 30 }, (_, i) => `COIN${i}USDT`);
+  const binance = new FakeBinance(NOW, ['BTCUSDT', ...ALTCOINS, ...coins]);
+  let left = 20;
+  t.mock.method(globalThis, 'fetch', async (url: string) =>
+    left-- > 0 ? binance.fetch(url) : new Response('', { status: 400 }),
+  );
+  const read = new Map();
+  await assert.rejects(scanMarket(coins, NOW, read), /Binance answered 400/);
+  assert.equal(binance.requests.length, 20);
+  left = 1000;
+  const scan = await scanMarket(coins, NOW, read);
+  assert.equal(binance.requests.length, 39, 'each coin is asked once');
+  assert.deepEqual(scan, await scanMarket(coins, NOW));
+  assert.equal((await scanMarket(coins, NOW + DAY, read)).day, NOW - 30_000 + DAY);
 });

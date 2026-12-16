@@ -1,37 +1,56 @@
 import { fetchCandles } from './client.ts';
+import type { CandleStream } from './candle-stream.ts';
 import type { Candle } from '../strategy/candles.ts';
 
 const PAGE = 1500;
 // Binance counts a request for fewer than 100 candles as the smallest size.
 const UPDATE = 99;
-const REFRESH_AFTER = 6 * 3_600_000;
+const SETTLED = 10_000;
 
 /**
- * Keeps the candles of one coin and time frame in memory. The first call loads the full history, and later calls
- * only ask for what is new, so that a check stays small.
+ * Keeps the candles of one coin and time frame in memory. The first call loads the full history. Later calls take
+ * the new candles from the stream, and ask Binance only when the stream missed some.
  */
 export class CandleCache {
   private candles: Candle[] = [];
-  private loadedAt = 0;
+  private readAt = 0;
   private readonly symbol: string;
   private readonly interval: string;
   private readonly size: number;
+  private readonly stream: CandleStream | null;
 
-  constructor(symbol: string, interval: string, size: number) {
+  constructor(symbol: string, interval: string, size: number, stream: CandleStream | null = null) {
     this.symbol = symbol;
     this.interval = interval;
     this.size = size;
+    this.stream = stream;
+    stream?.add(symbol, interval);
+  }
+
+  close(): void {
+    this.stream?.remove(this.symbol, this.interval);
   }
 
   async read(now: number): Promise<Candle[]> {
-    const last = this.candles.at(-1);
-    if (!last || now - this.loadedAt > REFRESH_AFTER) return this.load(now);
+    const [previous, last] = this.candles.slice(-2);
+    if (!last) return this.load(now);
+    // The last candle may have been live. The one before it can still change right after its close.
+    const first = previous.closeTime > this.readAt - SETTLED ? previous : last;
 
     const { symbol, interval } = this;
-    // The last candle may have been live, so it is read again.
-    const fresh = await fetchCandles({ symbol, interval, limit: UPDATE, startTime: last.openTime });
-    if (fresh.length >= UPDATE || fresh[0]?.openTime !== last.openTime) return this.load(now);
-    this.candles = [...this.candles.slice(0, -1), ...fresh].slice(-this.size);
+    const streamed = this.stream?.since(symbol, interval, first.openTime, now);
+    if (streamed) return this.append(streamed, now);
+
+    const fresh = await fetchCandles({ symbol, interval, limit: UPDATE, startTime: first.openTime });
+    if (fresh.length >= UPDATE || fresh[0]?.openTime !== first.openTime) return this.load(now);
+    return this.append(fresh, now);
+  }
+
+  /** Adds [fresh], which starts with newer versions of the last candles. */
+  private append(fresh: Candle[], now: number): Candle[] {
+    const known = this.candles.slice(-3).filter((c) => c.openTime >= fresh[0].openTime).length;
+    this.candles = [...this.candles.slice(0, -known), ...fresh].slice(-this.size);
+    this.readAt = now;
     return this.candles;
   }
 
@@ -46,7 +65,7 @@ export class CandleCache {
       if (page.length < limit) break;
     }
     this.candles = candles;
-    this.loadedAt = now;
+    this.readAt = now;
     return candles;
   }
 }
