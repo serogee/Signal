@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V5 coin scanner</title>
+<style>
+:root{color-scheme:dark;--bg:#0f1216;--panel:#171b21;--cell:#20262e;--line:#2a313a;--ink:#e9edf1;--dim:#8a95a2;--green:#1f8f55;--red:#a83434;--amber:#c97a0a;--yellow:#7d6a12;--blue:#245fa8;--gray:#39414b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:14px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+h1{font-size:22px;margin:0}
+.sub{color:var(--dim);font-size:13px}
+button,input{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:9px 14px;min-height:44px}
+button{cursor:pointer;font-weight:600}
+button.go{background:#2f7de1;border-color:#2f7de1;color:#fff}
+button.stop{background:#3a2020;border-color:#5a2a2a}
+button:focus-visible,input:focus-visible{outline:2px solid #2f7de1;outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.tog{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--dim);min-height:44px}
+.tog input{min-height:auto;width:18px;height:18px}
+.mkt{border-radius:10px;padding:10px 14px;margin:10px 0;font-size:14px;background:var(--panel);border:1px solid var(--line)}
+.mkt.ok{border-color:var(--green)}.mkt.warn{border-color:var(--amber)}
+.mkt b.ok{color:#3ddc84}.mkt b.warn{color:#ffb020}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.card.armed{border-color:#ffb020;box-shadow:0 0 0 1px #ffb020}
+.card.trig{border-color:#3ddc84;box-shadow:0 0 0 2px #3ddc84}
+.card.prime{border-color:#b89a1c}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+.sym{font-size:19px;font-weight:700}
+.tag{font-size:12px;color:var(--dim)}
+.price{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+table{width:100%;border-collapse:separate;border-spacing:3px;font-size:13px;font-variant-numeric:tabular-nums}
+td{padding:6px 8px;border-radius:5px;background:var(--cell);white-space:nowrap}
+td.l{background:none;color:var(--dim);padding-left:0;width:1%}
+td.g{background:var(--green)}td.r{background:var(--red)}td.n{background:var(--gray)}
+td.st{white-space:normal;font-weight:600}
+td.a{background:var(--amber)}td.y{background:var(--yellow)}td.b{background:var(--blue)}td.t{background:#17804c}
+.links{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.links a,.links button{font-size:13px;padding:6px 10px;min-height:36px;border-radius:7px;border:1px solid var(--line);color:var(--ink);text-decoration:none;background:var(--cell);font-weight:500}
+.mini{font-size:12px;color:var(--dim);margin-top:6px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+#log{font-size:13px;color:var(--dim);max-height:200px;overflow:auto;white-space:pre-wrap}
+details summary{cursor:pointer;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div><h1>V5 coin scanner</h1><div class="sub" id="when">Press Start to load today's coins.</div></div>
+ <div class="bar" style="margin:0">
+  <button class="go" id="bStart">Start</button>
+  <button id="bRefresh" disabled>Refresh list</button>
+ </div>
+</header>
+
+<div class="bar">
+ <label class="tog"><input type="checkbox" id="snd" checked> Sound</label>
+ <label class="tog"><input type="checkbox" id="useAlt" checked> Altcoin filter</label>
+ <label class="tog"><input type="checkbox" id="useBtc" checked> Skip when BTC fell &gt;5% in 7 days</label>
+ <label class="tog">Stop / target <select id="sltp" style="font:inherit;min-height:36px;border-radius:8px;background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:4px 8px">
+  <option value="4/8" selected>4% / 8% ($10 position)</option><option value="4/6">4% / 6% ($10 position)</option><option value="5/7.5">5% / 7.5% ($8 position)</option><option value="3/6">3% / 6% (~$13 position)</option><option value="2/6">2% / 6% ($20 position)</option></select></label>
+ <input id="addSym" placeholder="Add coin, e.g. BULLAUSDT" style="flex:1 1 180px">
+ <button id="bAdd">Add</button>
+</div>
+
+<div class="mkt" id="mkt">BTC check appears after Start.</div>
+<div class="grid" id="cards"></div>
+
+<div class="box"><b>Events</b><div id="log"></div></div>
+
+<details class="box"><summary>How to read a card</summary>
+<div class="sub" style="margin-top:8px;line-height:1.6">
+<b>1m TM</b>: 1-minute Trend Magic. ▼ trend (red line) means a LONG setup, ▲ trend (green line) means a SHORT setup.<br>
+<b>1m MACD</b>: ▲/▼ zero and ▲/▼ signal. Green = what the setup needs, red = blocking.<br>
+<b>15m TM</b> and <b>15m MACD</b>: from the last finished 15-minute candle.<br><b>Market</b>: altcoin 14-day change and BTC 7-day change. Green = allowed for this setup, red = blocking it, gray = filter off.<br>
+<b>Setup row</b>: WAITING (no order), PRIMING (one check away, get ready), ARMED (place a stop order at the price shown, with the SL and TP), TRIGGERED (price reached it, check your fill). If an ARMED setup turns back to WAITING, cancel your order.<br>
+<b>Filters</b>: no shorts while altcoins are up 10%+ over 14 days, no longs while they're down 10%+; optionally no trades after BTC fell more than 5% in 7 days.<br>Coin list: refreshed at 8:00 AM Manila. 2 volume-spike coins + 2 most volatile, from yesterday's candle, min $20M volume.<br>
+Stop and target follow the selector at the top. Keep the loss per trade the same by using the position size shown next to each option. Updates 3 seconds after every minute. Not financial advice.
+</div></details>
+</main>
+
+<script>
+{
+const API='https://fapi.binance.com';let SL=0.04,TP=0.08;
+const $=id=>document.getElementById(id);
+let coins=[],watching=false,timer=null,prev={},actx=null,listDay=null,btcDown=false,alt14=0,btc7=0;
+const ALTS=['ETHUSDT','SOLUSDT','XRPUSDT','DOGEUSDT','BNBUSDT','ADAUSDT','LINKUSDT','AVAXUSDT'];
+
+const j=async u=>{const r=await fetch(API+u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json();};
+const pool=async(arr,n,fn)=>{let i=0;await Promise.all(Array.from({length:n},async()=>{while(i<arr.length){const x=arr[i++];try{await fn(x);}catch(e){}}}));};
+const fmt=x=>{if(!isFinite(x))return '-';const a=Math.abs(x);return x.toFixed(a>=100?2:a>=1?4:a>=0.01?5:7);};
+const pct=x=>(x>=0?'+':'')+(x*100).toFixed(1)+'%';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const arw=up=>up?'▲':'▼';
+const log=m=>{const el=$('log');el.textContent=new Date().toLocaleTimeString()+'  '+m+'\n'+el.textContent;};
+const btcBlock=()=>$('useBtc').checked&&btcDown;
+const sideBlocked=dir=>btcBlock()?'BTC fell '+pct(btc7)+' in 7 days':!$('useAlt').checked?'':(dir===-1&&alt14>=0.10)?'altcoin rally '+pct(alt14):(dir===1&&alt14<=-0.10)?'altcoin dump '+pct(alt14):'';
+const beep=f=>{if(!$('snd').checked)return;try{actx=actx||new AudioContext();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=f;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(0.2,actx.currentTime);g.gain.exponentialRampToValueAtTime(0.001,actx.currentTime+0.6);o.start();o.stop(actx.currentTime+0.6);}catch(e){}};
+const notify=m=>{try{if(window.Notification&&Notification.permission==='granted')new Notification('V5',{body:m});}catch(e){}};
+
+// indicators (same maths as the backtest)
+const sma=(a,p)=>{const o=new Array(a.length).fill(NaN);let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i>=p)s-=a[i-p];if(i>=p-1)o[i]=s/p;}return o;};
+const ema=(a,p)=>{const k=2/(p+1),o=new Array(a.length);o[0]=a[0];for(let i=1;i<a.length;i++)o[i]=a[i]*k+o[i-1]*(1-k);return o;};
+const macd=C=>{const a=ema(C,12),b=ema(C,26),m=C.map((_,i)=>a[i]-b[i]);return {m,s:ema(m,9)};};
+const tm=(H,L,C,mult=10,cciP=20,atrP=5)=>{const n=C.length,tr=new Array(n);tr[0]=H[0]-L[0];
+ for(let i=1;i<n;i++)tr[i]=Math.max(H[i]-L[i],Math.abs(H[i]-C[i-1]),Math.abs(L[i]-C[i-1]));
+ const atr=sma(tr,atrP),ma=sma(C,cciP),line=new Array(n).fill(0),col=new Array(n).fill(0);let prev=0,dir=0;
+ for(let i=0;i<n;i++){let cci=NaN;if(i>=cciP-1){let d=0;for(let k=i-cciP+1;k<=i;k++)d+=Math.abs(C[k]-ma[i]);d/=cciP;cci=d>0?(C[i]-ma[i])/(0.015*d):0;}
+  let v=prev;if(!isNaN(atr[i])&&!isNaN(cci)){const up=L[i]-atr[i]*mult,dn=H[i]+atr[i]*mult;v=cci>=0?Math.max(prev,up):Math.min(prev,dn);}
+  line[i]=v;if(i>0){if(L[i]>line[i]&&L[i-1]<=line[i-1])dir=1;else if(H[i]<line[i]&&H[i-1]>=line[i-1])dir=-1;}col[i]=dir;prev=v;}
+ return {line,col};};
+
+// coin list + BTC check
+async function findCoins(){
+ $('when').textContent='Loading all USDT perpetuals...';
+ const info=await j('/fapi/v1/exchangeInfo');
+ const syms=info.symbols.filter(s=>s.contractType==='PERPETUAL'&&s.quoteAsset==='USDT'&&s.status==='TRADING'&&!/^(USDC|FDUSD|BTCDOM)/.test(s.symbol)).map(s=>s.symbol);
+ const today0=Math.floor(Date.now()/864e5)*864e5,rows=[];let done=0;
+ await pool(syms,10,async s=>{const k=(await j(`/fapi/v1/klines?symbol=${s}&interval=1d&limit=10`)).filter(x=>x[0]<today0);done++;
+  if(done%50===0)$('when').textContent=`Checked ${done} of ${syms.length} coins...`;
+  if(k.length<8||k[k.length-1][0]!==today0-864e5)return;const y=k[k.length-1],p=k.slice(-8,-1);
+  if(p.some((x,i)=>i&&x[0]-p[i-1][0]!==864e5))return;const qv=+y[7];if(qv<20e6)return;
+  rows.push({s,qv,volr:qv/(p.reduce((a,x)=>a+ +x[7],0)/7),chg:+y[4]/+k[k.length-2][4]-1,rng:(+y[2]-+y[3])/+y[4]});});
+ const spike=rows.filter(r=>r.volr>=3&&Math.abs(r.chg)<0.08).sort((a,b)=>b.volr-a.volr).slice(0,2);
+ const vol=rows.filter(r=>!spike.includes(r)).sort((a,b)=>b.rng-a.rng).slice(0,4-spike.length);
+ const added=coins.filter(c=>c.type==='Added'&&!spike.concat(vol).some(r=>r.s===c.s));
+ coins=[...spike.map(r=>({...r,type:'Volume spike'})),...vol.map(r=>({...r,type:'Most volatile'})),...added];
+ listDay=Math.floor(Date.now()/864e5);
+ $('when').textContent=`List for ${new Date(today0).toISOString().slice(0,10)} UTC · refreshes 8:00 AM Manila`;
+ log('Coin list: '+coins.map(c=>c.s).join(', '));
+ await marketCheck();render(coins.map(c=>({...c,pending:true})));}
+
+async function marketCheck(){
+ try{
+  const close=async(sym,n)=>(await j(`/fapi/v1/klines?symbol=${sym}&interval=1d&limit=${n}`)).filter(x=>x[6]<Date.now()).map(x=>+x[4]);
+  const b=await close('BTCUSDT',10);btc7=b[b.length-1]/b[b.length-8]-1;btcDown=btc7<-0.05;
+  let sum=0,n=0;for(const a of ALTS){try{const c=await close(a,20);if(c.length>=15){sum+=c[c.length-1]/c[c.length-15]-1;n++;}}catch(e){}}
+  alt14=n?sum/n:0;
+  const altTxt=alt14>=0.10?`<b class="warn">Altcoins ${pct(alt14)} in 14 days: rally, so shorts are blocked.</b>`:alt14<=-0.10?`<b class="warn">Altcoins ${pct(alt14)} in 14 days: dump, so longs are blocked.</b>`:`<b class="ok">Altcoins ${pct(alt14)} in 14 days: both sides allowed.</b>`;
+  const btcTxt=btcDown?`<b class="warn">BTC ${pct(btc7)} in 7 days: sell-off, skip V5 today${$('useBtc').checked?'':' (filter off)'}.</b>`:`<b class="ok">BTC ${pct(btc7)} in 7 days: OK.</b>`;
+  const m=$('mkt');m.className='mkt '+((btcBlock()||(Math.abs(alt14)>=0.10&&$('useAlt').checked))?'warn':'ok');
+  m.innerHTML=altTxt+'<br>'+btcTxt+'<br><span class="sub">Altcoins = average of ETH, SOL, XRP, DOGE, BNB, ADA, LINK, AVAX. Blocked setups still show on the cards but don\'t sound or notify.</span>';
+ }catch(e){$('mkt').textContent='Market check failed.';}}
+
+// live analysis of one coin
+async function analyze(c){
+ const now=Date.now();
+ const a=await j(`/fapi/v1/klines?symbol=${c.s}&interval=1m&limit=1500`);
+ const b=await j(`/fapi/v1/klines?symbol=${c.s}&interval=1m&limit=1500&endTime=${a[0][0]-1}`);
+ const all=[...b,...a];const live=all[all.length-1][6]>=now?all[all.length-1]:null;const k1=all.filter(x=>x[6]<now);
+ const H=k1.map(x=>+x[2]),L=k1.map(x=>+x[3]),C=k1.map(x=>+x[4]);
+ const k15=(await j(`/fapi/v1/klines?symbol=${c.s}&interval=15m&limit=500`)).filter(x=>x[6]<now);
+ const t1=tm(H,L,C),m1=macd(C),t15=tm(k15.map(x=>+x[2]),k15.map(x=>+x[3]),k15.map(x=>+x[4])),m15=macd(k15.map(x=>+x[4]));
+ const k=C.length-1,q=k15.length-1,cur=t1.col[k],dir=-cur,lv=t1.line[k];
+ const z1=m1.m[k]>0,s1=m1.m[k]>m1.s[k],tr15=t15.col[q],z15=m15.m[q]>0;
+ const ok={z1:dir===1?z1:!z1,s1:dir===1?s1:!s1,t15:tr15===dir,z15:dir===1?z15:!z15};
+ const fails=Object.values(ok).filter(v=>!v).length;
+ const armed=cur!==0&&fails===0,primed=cur!==0&&fails===1;
+ const need=!ok.z1?`1m ${arw(dir===1)}zero`:!ok.s1?`1m ${arw(dir===1)}signal`:!ok.t15?`15m ${arw(dir===1)}trend`:!ok.z15?`15m ${arw(dir===1)}zero`:'';
+ const price=live?+live[4]:C[k];const touched=armed&&live&&(dir===-1?+live[3]<=lv:+live[2]>=lv);
+ return {...c,cur,dir,lv,z1,s1,tr15,z15,ok,armed,primed,need,touched,price,asOf:k1[k][6]};}
+
+function card(r){
+ const links=`<div class="links"><a href="https://www.tradingview.com/chart/?symbol=BINANCE:${esc(r.s)}.P" target="_blank" rel="noopener">TradingView</a><a href="https://www.binance.com/en/futures/${esc(r.s)}" target="_blank" rel="noopener">Binance</a>${r.armed?`<button data-copy="${fmt(r.lv)}">Copy entry</button>`:''}</div>`;
+ const head=`<div class="head"><span class="sym">${esc(r.s.replace('USDT',''))}</span><span class="tag">${esc(r.type||'')}</span></div>`;
+ const yest=r.qv?`<div class="mini">Yesterday: $${(r.qv/1e6).toFixed(0)}M vol (${r.volr.toFixed(1)}× avg), ${pct(r.chg)}, range ${(r.rng*100).toFixed(0)}%</div>`:'';
+ if(r.pending||r.err)return `<div class="card">${head}<div class="sub">${r.err?'Could not load: '+esc(r.err):'Loading…'}</div>${yest}${links}</div>`;
+ const side=r.dir===-1?'SHORT':'LONG',e=r.lv,sl=e*(1-r.dir*SL),tp=e*(1+r.dir*TP);
+ const c=v=>v?'g':'r';
+ let st,stc;
+ const blk=sideBlocked(r.dir);
+ if(blk&&(r.armed||r.primed||r.touched)){st=`BLOCKED (${blk}): no order`;stc='n';}
+ else if(r.touched){st=`TRIGGERED @ ${fmt(e)}. Check your fill`;stc='t';}
+ else if(r.armed){st=`ARMED @ ${fmt(e)}`;stc='a';}
+ else if(r.primed){st=`PRIMING ~${fmt(e)}, needs ${r.need}`;stc='y';}
+ else{st='WAITING';stc='n';}
+ return `<div class="card ${blk?'':r.touched?'trig':r.armed?'armed':r.primed?'prime':''}">${head}
+ <div class="price">Price ${fmt(r.price)} · line ${fmt(e)} · ${(Math.abs(r.price-e)/r.price*100).toFixed(2)}% away · as of ${new Date(r.asOf).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}</div>
+ <table>
+  <tr><td class="l">1m TM</td><td class="n" colspan="2">${r.cur===0?'-':arw(r.cur===1)+' trend'}</td></tr>
+  <tr><td class="l">1m MACD</td><td class="${c(r.ok.z1)}">${arw(r.z1)} zero</td><td class="${c(r.ok.s1)}">${arw(r.s1)} signal</td></tr>
+  <tr><td class="l">15m TM</td><td class="${c(r.ok.t15)}" colspan="2">${r.tr15===0?'-':arw(r.tr15===1)+' trend'}</td></tr>
+  <tr><td class="l">15m MACD</td><td class="${c(r.ok.z15)}" colspan="2">${arw(r.z15)} zero</td></tr>
+  <tr><td class="l">Market</td><td class="${!$('useAlt').checked?'n':((r.dir===-1&&alt14>=0.10)||(r.dir===1&&alt14<=-0.10))?'r':'g'}">${arw(alt14>=0)} alt ${Math.round(Math.abs(alt14)*100)}%</td><td class="${!$('useBtc').checked?'n':btcDown?'r':'g'}">${arw(btc7>=0)} BTC ${Math.round(Math.abs(btc7)*100)}%</td></tr>
+  <tr><td class="l">${r.cur===0?'Setup':side+' Setup'}</td><td class="st ${stc}" colspan="2">${esc(st)}</td></tr>
+  <tr><td class="l">SL / TP</td><td colspan="2">${(r.armed||r.touched)&&!blk?fmt(sl)+' / '+fmt(tp):'-'}</td></tr>
+ </table>${yest}${links}</div>`;}
+
+function render(list){$('cards').innerHTML=list.map(card).join('');}
+
+async function tick(){
+ if(listDay!==null&&Math.floor(Date.now()/864e5)!==listDay){log('New day: refreshing coin list and BTC check');try{await findCoins();}catch(e){log('List refresh failed: '+e.message);}}
+ const res=[];for(const c of coins){try{res.push(await analyze(c));}catch(e){res.push({...c,err:e.message});}}
+ for(const r of res){if(r.err)continue;if(sideBlocked(r.dir)){prev[r.s]={...r,armed:false,primed:false,touched:false};continue;}const p=prev[r.s]||{};const side=r.dir===-1?'SHORT':'LONG',nm=r.s.replace('USDT','');
+  if(r.touched&&!p.touched){const m=`${nm} ${side} TRIGGERED @ ${fmt(r.lv)}`;log(m);beep(1320);notify(m);}
+  else if(r.armed&&!p.armed){const m=`${nm} ${side} ARMED @ ${fmt(r.lv)} · SL ${fmt(r.lv*(1-r.dir*SL))} · TP ${fmt(r.lv*(1+r.dir*TP))}`;log(m);beep(880);notify(m);}
+  else if(!r.armed&&p.armed&&!p.touched){const m=`${nm} setup CANCELLED: remove your order`;log(m);beep(440);notify(m);}
+  else if(r.primed&&!p.primed&&!p.armed){const m=`${nm} ${side} PRIMING ~${fmt(r.lv)}, needs ${r.need}`;log(m);beep(660);notify(m);}
+  else if(r.armed&&p.armed&&Math.abs(r.lv-p.lv)/r.lv>0.0005)log(`${nm} move your order to ${fmt(r.lv)}`);
+  prev[r.s]=r;}
+ render(res);
+ if(watching){timer=setTimeout(tick,60000-(Date.now()%60000)+3000);}}
+
+async function start(){
+ if(watching){watching=false;clearTimeout(timer);$('bStart').textContent='Start';$('bStart').className='go';log('Stopped');return;}
+ $('bStart').disabled=true;try{actx=actx||new AudioContext();}catch(e){}
+ try{if(window.Notification&&Notification.permission==='default')Notification.requestPermission();}catch(e){}
+ try{if(listDay===null)await findCoins();}catch(e){$('when').textContent='Could not reach Binance ('+e.message+'). Check your connection.';$('bStart').disabled=false;return;}
+ watching=true;$('bStart').disabled=false;$('bStart').textContent='Stop';$('bStart').className='stop';$('bRefresh').disabled=false;
+ log('Watching (updates 3 seconds after every minute)');tick();}
+
+const setSL=v=>{const [a,b]=v.split('/').map(Number);SL=a/100;TP=b/100;};
+try{const saved=localStorage.getItem('v5sltp');if(saved){$('sltp').value=saved;}}catch(e){}
+setSL($('sltp').value);
+$('sltp').addEventListener('change',()=>{setSL($('sltp').value);try{localStorage.setItem('v5sltp',$('sltp').value);}catch(e){}log('Stop / target set to '+$('sltp').value+'%');if(watching){clearTimeout(timer);tick();}});
+$('bStart').addEventListener('click',start);
+$('bRefresh').addEventListener('click',async()=>{try{await findCoins();if(watching){clearTimeout(timer);tick();}}catch(e){log('Refresh failed: '+e.message);}});
+$('bAdd').addEventListener('click',()=>{let s=$('addSym').value.trim().toUpperCase();if(!s)return;if(!s.endsWith('USDT'))s+='USDT';if(!coins.find(c=>c.s===s))coins.push({s,type:'Added'});$('addSym').value='';log('Added '+s);if(watching){clearTimeout(timer);tick();}else render(coins.map(c=>({...c,pending:true})));});
+for(const id of ['useAlt','useBtc'])$(id).addEventListener('change',async()=>{await marketCheck();if(watching){clearTimeout(timer);tick();}});
+$('cards').addEventListener('click',e=>{const b=e.target.closest('[data-copy]');if(!b)return;try{navigator.clipboard.writeText(b.dataset.copy).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy entry',1500);});}catch(err){}});
+}
+</script>
+</body>
+</html>
