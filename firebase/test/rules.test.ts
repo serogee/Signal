@@ -1,0 +1,94 @@
+import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, setLogLevel } from 'firebase/firestore';
+import { readFileSync } from 'node:fs';
+import { after, before, test } from 'node:test';
+
+// Most of these tests are refusals, and the library prints every one.
+setLogLevel('silent');
+
+let environment: RulesTestEnvironment;
+before(async () => {
+  const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  environment = await initializeTestEnvironment({ projectId: 'demo-signal', firestore: { rules } });
+});
+after(() => environment.cleanup());
+
+const owner = () => environment.authenticatedContext('me', { owner: true }).firestore();
+const others = () => [
+  environment.authenticatedContext('someone').firestore(),
+  environment.authenticatedContext('someone', { owner: 'true' }).firestore(),
+  environment.unauthenticatedContext().firestore(),
+];
+
+const READABLE = ['live/coins', 'charts/1', 'scan/latest', 'results/summary', 'alerts/1'];
+const WRITABLE = {
+  'config/settings': { bigger: '15m' },
+  'config/watchlist': { symbols: ['KAIAUSDT'] },
+  'requests/rescan': { at: serverTimestamp() },
+  'requests/test': { at: serverTimestamp() },
+  'devices/phone': { token: 'abc', updatedAt: serverTimestamp() },
+};
+
+test('the owner reads what the server writes, and cannot change it', async () => {
+  for (const path of READABLE) {
+    await assertSucceeds(getDoc(doc(owner(), path)));
+    await assertFails(setDoc(doc(owner(), path), { checkedAt: 1 }));
+    await assertFails(deleteDoc(doc(owner(), path)));
+  }
+});
+
+test('the owner writes settings, coins, requests, and phones', async () => {
+  for (const [path, data] of Object.entries(WRITABLE)) await assertSucceeds(setDoc(doc(owner(), path), data));
+  await assertSucceeds(getDoc(doc(owner(), 'config/settings')));
+  await assertSucceeds(deleteDoc(doc(owner(), 'devices/phone')));
+  await assertFails(deleteDoc(doc(owner(), 'config/settings')));
+});
+
+test('nobody else reads or writes anything', async () => {
+  for (const db of others()) {
+    for (const path of [...READABLE, ...Object.keys(WRITABLE)]) await assertFails(getDoc(doc(db, path)));
+    for (const [path, data] of Object.entries(WRITABLE)) await assertFails(setDoc(doc(db, path), data));
+  }
+});
+
+test('the memory of the server and unknown documents stay closed', async () => {
+  for (const path of ['memory/server', 'trades/1', 'other/1', 'config/other', 'requests/other']) {
+    await assertFails(getDoc(doc(owner(), path)));
+    await assertFails(setDoc(doc(owner(), path), { at: serverTimestamp() }));
+  }
+});
+
+test('only valid settings are accepted', async () => {
+  const save = (data: object) => setDoc(doc(owner(), 'config/settings'), data);
+  await assertSucceeds(
+    save({
+      ...{ bigger: '1h', stopLoss: 2.5, takeProfit: 8, risk: 0.5, altFilter: false, btcFilter: true },
+      ...{ spikeCoins: 1, expiryMinutes: 10, muted: ['KAIAUSDT'], alerts: { place: true, almost: false } },
+    }),
+  );
+  for (const wrong of [
+    { bigger: '4h' },
+    { stopLoss: 0 },
+    { stopLoss: 51 },
+    { takeProfit: '8' },
+    { risk: -1 },
+    { altFilter: 1 },
+    { spikeCoins: 3 },
+    { expiryMinutes: 3 },
+    { muted: 'KAIAUSDT' },
+    { alerts: { place: 'yes' } },
+    { alerts: { other: true } },
+    { other: true },
+  ]) {
+    await assertFails(save(wrong));
+  }
+});
+
+test('at most 20 watched coins, and requests carry the time of the server', async () => {
+  const coins = Array.from({ length: 21 }, (_, i) => `COIN${i}USDT`);
+  await assertFails(setDoc(doc(owner(), 'config/watchlist'), { symbols: coins }));
+  await assertSucceeds(setDoc(doc(owner(), 'config/watchlist'), { symbols: coins.slice(1) }));
+  await assertFails(setDoc(doc(owner(), 'requests/rescan'), { at: new Date(2030, 1, 1) }));
+  await assertFails(setDoc(doc(owner(), 'devices/phone'), { token: '', updatedAt: serverTimestamp() }));
+});

@@ -42,8 +42,8 @@ The app and the server never connect to each other. The server does every calcul
 Signal/
 ├─ .local/                 keys, logs, and emulator data. Ignored by Git
 ├─ package.json            all commands, run from the root
-├─ firebase.json           rules and emulator settings
-├─ firestore.rules
+├─ firebase.json           emulator settings
+├─ firebase/               Firestore rules and their tests
 ├─ contract/               sample Firestore documents, tested by the server and the app
 ├─ docs/                   this plan, and design/ with the approved screens
 ├─ reference/              handoff, browser scanner, Pine helper
@@ -60,8 +60,7 @@ Signal/
 │  │  ├─ firebase/         reading, saving, sending
 │  │  └─ run/              minute loop, one check, web endpoint
 │  ├─ test/
-│  ├─ .env.example
-│  └─ Dockerfile
+│  └─ test-firebase/        tests that need the emulator
 ├─ android/                its own Gradle build, with app/
 └─ .github/workflows/
 ```
@@ -82,7 +81,7 @@ The same flow as Hive, with `npm run` in place of `.\run`. Options go after `--`
 | `npm run server:run`                               | Runs the real server with `server/.env`                        | 3     |
 | `npm run firebase:emulators`                       | Starts a local Firestore and sign-in                           | 2     |
 | `npm run firebase:deploy`                          | Publishes the Firestore rules                                  | 2     |
-| `npm run firebase:owner -- <email>`                | Gives one Google account access                                | 2     |
+| `npm run firebase:owner -- <email>`                | Gives one Google account access, after its first sign-in       | 2     |
 | `npm run server:alert -- <type>`                   | Sends a sample alert to the phone                              | 3     |
 | `npm run server:install` (`-- --remove`)           | Starts the server when you sign in to Windows                  | 3     |
 | `npm run app:dev`                                  | Builds, installs, and opens the debug app on a connected phone | 4     |
@@ -225,9 +224,9 @@ Each phase ends with something that works, and starts only when the one before i
 
 ### Phase 1: Strategy, without Firebase
 
-- [ ] Indicators, four checks, alerts, filters, and 2 + 2 picking (first drafts exist, untested)
-- [ ] Binance requests, candle cache, and the minute loop, printing to the terminal
-- [ ] Tests against the original browser scanner (section 8)
+- [x] Indicators, four checks, alerts, filters, and 2 + 2 picking
+- [x] Binance requests, candle cache, live stream, and the minute loop
+- [x] Tests against the original browser scanner (section 8)
 
 **Done when** `server:compare` shows the same coins, entries, and checks as the scanner on live prices.
 
@@ -243,8 +242,8 @@ You do these in the [Firebase console](https://console.firebase.google.com), and
 
 Then in the repository:
 
-- [ ] `firebase-tools` as a dev dependency, `firebase.json`, emulators
-- [ ] `firestore.rules` with tests, `firebase:deploy`, `firebase:owner`
+- [x] `firebase-tools` as a dev dependency, `firebase.json`, emulators
+- [x] `firestore.rules` with tests, `firebase:deploy`, `firebase:owner`
 
 **Done when** the rule tests pass and the rules are published.
 

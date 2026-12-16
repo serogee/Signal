@@ -13,14 +13,22 @@
     "server:scan": "node server/src/main.ts scan",
     "server:check": "node server/src/main.ts check",
     "server:compare": "node server/test/compare-live.ts",
+    "firebase:emulators": "node scripts/firebase.ts emulators",
+    "firebase:deploy": "node scripts/firebase.ts deploy",
+    "firebase:owner": "node scripts/firebase.ts owner",
     "test": "npm test --workspaces",
-    "typecheck": "tsc --project scripts && npm run typecheck --workspaces",
+    "test:firebase": "node scripts/firebase.ts test",
+    "typecheck": "tsc --project scripts && tsc --project firebase && npm run typecheck --workspaces",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "check": "npm run format:check && npm run typecheck && npm test"
+    "check": "npm run format:check && npm run typecheck && npm test && npm run test:firebase"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@types/node": "^24.19.5",
+    "firebase": "^13.5.1",
+    "firebase-admin": "^14.7.0",
+    "firebase-tools": "^15.40.0",
     "prettier": "^3.10.3",
     "typescript": "^7.0.2"
   }
