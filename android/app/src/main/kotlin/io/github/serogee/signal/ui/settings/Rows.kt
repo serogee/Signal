@@ -62,9 +62,15 @@ fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-/** One line of a group, with a thin line below it unless it is the [last]. */
+/** One line of a group, with a thin line below it unless it is the [last]. [detail] is small, after the name. */
 @Composable
-fun Line(name: String, last: Boolean = false, onClick: (() -> Unit)? = null, end: @Composable () -> Unit) {
+fun Line(
+    name: String,
+    last: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    detail: String? = null,
+    end: @Composable () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -74,7 +80,10 @@ fun Line(name: String, last: Boolean = false, onClick: (() -> Unit)? = null, end
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        Txt(name)
+        Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+            Txt(name)
+            if (detail != null) Txt(detail, size = 12, color = Colors.Muted)
+        }
         end()
     }
 }

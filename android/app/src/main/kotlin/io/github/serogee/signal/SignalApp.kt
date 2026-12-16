@@ -15,6 +15,8 @@ import io.github.serogee.signal.data.Account
 import io.github.serogee.signal.data.AccountState
 import io.github.serogee.signal.data.Candles
 import io.github.serogee.signal.data.Database
+import io.github.serogee.signal.data.GitHubUpdates
+import io.github.serogee.signal.data.Updates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +35,11 @@ class SignalApp : Application() {
     }
     val notifier by lazy { Notifier(this, getSharedPreferences("alerts", MODE_PRIVATE)) }
     val offlineAlert by lazy { OfflineAlert(notifier, phone) }
+
+    val updates by lazy {
+        val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+        Updates(version, scope, GitHubUpdates(this))
+    }
 
     /** The coin of an alert that was pressed, until the screen has opened it. */
     val pressedSymbol = MutableStateFlow<String?>(null)

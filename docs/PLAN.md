@@ -329,7 +329,10 @@ Until this phase, an alert opens its coin in the preview.
 
 ### Phase 9: Release 0.1.0
 
-- [ ] Signing key, release SHA-1 in Firebase, `app:release -- 0.1.0`
+- [x] Signing key, `app:release`, and updates from GitHub in Settings
+- [ ] Release SHA-1 in Firebase, then `app:release -- 0.1.0` from `main`
+
+**Updates:** the version row in Settings asks GitHub for the latest release only when it is pressed. It downloads the app, checks its name, version, and signing key, and opens Android's installer. A version from `npm run app:dev` has another key, so it has to be uninstalled once before the first release.
 
 ### Phase 10: Cloud Run, optional
 

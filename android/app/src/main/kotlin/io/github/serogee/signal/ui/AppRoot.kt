@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,7 @@ import io.github.serogee.signal.ui.settings.NotificationsPage
 import io.github.serogee.signal.ui.settings.PhoneSetupPage
 import io.github.serogee.signal.ui.settings.SettingsScreen
 import io.github.serogee.signal.ui.settings.TimeFrameSheet
+import io.github.serogee.signal.ui.settings.nextUpdateStep
 import io.github.serogee.signal.ui.settings.rememberSettings
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
@@ -133,14 +135,21 @@ private fun MainScreens(app: SignalApp) {
                 Tab.Scan -> ScanTab(app, onAdd = { page = Page.AddCoin })
                 Tab.Results -> ResultsScreen(app.database.results.collectAsStateWithLifecycle(null).value, now)
                 Tab.Alerts -> AlertsScreen(app.database.alerts.collectAsStateWithLifecycle(null).value, now)
-                Tab.Settings -> SettingsScreen(
-                    settings.value,
-                    serverIsOn,
-                    settings::change,
-                    onBigger = { page = Page.TimeFrames },
-                    onNotifications = { page = Page.Notifications },
-                    onPhoneSetup = { page = Page.PhoneSetup },
-                )
+                Tab.Settings -> {
+                    val context = LocalContext.current
+                    DisposableEffect(Unit) { onDispose(app.updates::forgetUpToDate) }
+                    SettingsScreen(
+                        settings.value,
+                        serverIsOn,
+                        app.updates.version,
+                        app.updates.state,
+                        settings::change,
+                        onBigger = { page = Page.TimeFrames },
+                        onNotifications = { page = Page.Notifications },
+                        onPhoneSetup = { page = Page.PhoneSetup },
+                        onUpdate = { context.nextUpdateStep(app.updates) },
+                    )
+                }
             }
         }
         BottomBar(tab) { tab = it }

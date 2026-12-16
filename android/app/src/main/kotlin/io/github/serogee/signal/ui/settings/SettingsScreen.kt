@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.StatusDot
 import io.github.serogee.signal.ui.TitleBar
 import io.github.serogee.signal.ui.WideButton
@@ -60,10 +61,13 @@ fun dollars(value: Double) = "$" + cents(value).removeSuffix(".00")
 fun SettingsScreen(
     settings: Settings?,
     serverIsOn: Boolean?,
+    version: String,
+    update: UpdateState,
     onChange: ((Settings) -> Settings) -> Unit,
     onBigger: () -> Unit,
     onNotifications: () -> Unit,
     onPhoneSetup: () -> Unit,
+    onUpdate: () -> Unit,
 ) = Column(Modifier.fillMaxSize()) {
     TitleBar("Settings")
     if (settings == null) return@Column
@@ -108,13 +112,32 @@ fun SettingsScreen(
         Group("App") {
             Line("Notifications", onClick = onNotifications) { Arrow() }
             Line("Phone setup", onClick = onPhoneSetup) { Arrow() }
-            Line("Server", last = true) {
+            Line("Server") {
                 when (serverIsOn) {
                     true -> StatusDot("Running", Colors.Green, size = 13)
                     false -> StatusDot("Offline", Colors.Red, size = 13)
                     null -> Unit
                 }
             }
+            VersionLine(version, update, onUpdate)
+        }
+    }
+}
+
+/** The installed version, and the next step to a newer one. */
+@Composable
+private fun VersionLine(version: String, update: UpdateState, onUpdate: () -> Unit) {
+    @Composable
+    fun Step(text: String) = SmallButton(text, 30, 14, onClick = onUpdate)
+    Line("Version", last = true, detail = version) {
+        when (update) {
+            UpdateState.Idle -> Step("Check")
+            UpdateState.Checking -> Txt("Checking", size = 13, color = Colors.Muted)
+            UpdateState.UpToDate -> Txt("Up to date", size = 13, color = Colors.Green)
+            is UpdateState.Found -> Step("Get ${update.release.name}")
+            is UpdateState.Downloading -> Txt("${update.percent}%", size = 13, color = Colors.Muted)
+            is UpdateState.Ready -> Step("Install")
+            UpdateState.Failed -> Step("Try again")
         }
     }
 }
