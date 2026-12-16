@@ -45,6 +45,7 @@ export class FirestoreStore implements Store {
     for (const [number, chart] of changes.charts) set(`charts/${number}`, chart);
     for (const alert of changes.alerts) set(`alerts/${alert.id}`, alert);
     for (const trade of changes.trades) set(`trades/${trade.id}`, trade);
+    for (const history of changes.history.values()) set(`history/${history.symbol}`, history);
     if (changes.results) set('results/summary', changes.results);
     if (changes.scan) {
       const { scan, rules, document } = changes.scan;
@@ -57,15 +58,12 @@ export class FirestoreStore implements Store {
   }
 
   async deleteOld(now: number): Promise<void> {
-    const old = await inTime(
-      this.db
-        .collection('alerts')
-        .where('time', '<', now - 30 * DAY)
-        .limit(400)
-        .get(),
-    );
+    const before = now - 30 * DAY;
+    const old = (collection: string, field: string) =>
+      inTime(this.db.collection(collection).where(field, '<', before).limit(200).get());
+    const [alerts, histories] = await Promise.all([old('alerts', 'time'), old('history', 'updatedAt')]);
     const batch = this.db.batch();
-    for (const alert of old.docs) batch.delete(alert.ref);
+    for (const { ref } of [...alerts.docs, ...histories.docs]) batch.delete(ref);
     await inTime(batch.commit());
   }
 

@@ -27,7 +27,11 @@ export function readMarket(btcDaily: Candle[], altDaily: Candle[][]): Market {
 const percent = (share: number): string => `${Math.round(Math.abs(share) * 100)}%`;
 
 /** Why the market filters stop [side], or null when they allow it. */
-export function blockReason(market: Market, settings: Settings, side: Side): string | null {
+export function blockReason(
+  market: Market,
+  settings: Pick<Settings, 'altFilter' | 'btcFilter'>,
+  side: Side,
+): string | null {
   const { alt14, btc7 } = market;
   if (settings.btcFilter && btc7 < -0.05) return `BTC fell ${percent(btc7)} in 7 days`;
   if (settings.altFilter && side === 'SHORT' && alt14 >= 0.1)

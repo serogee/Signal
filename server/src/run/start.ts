@@ -4,6 +4,7 @@ import { CandleStream } from '../binance/candle-stream.ts';
 import { connect, isEmulator, ROOT } from '../firebase/connect.ts';
 import { phoneSender } from '../firebase/send.ts';
 import { FirestoreStore } from '../firebase/store.ts';
+import { archiveReplay, CoinHistory } from './coin-history.ts';
 import { fileLog } from './log.ts';
 import { sampleAlert } from './samples.ts';
 import { Server, type Send } from './server.ts';
@@ -17,7 +18,8 @@ export async function runServer(): Promise<void> {
   const send: Send = isEmulator()
     ? async (alerts) => log(`${alerts.length} alerts not sent, because the emulator has no phones`)
     : phoneSender(db, log);
-  const server = new Server(store, send, log, new CandleStream());
+  const history = new CoinHistory(archiveReplay(join(ROOT, '.local', 'history')), log);
+  const server = new Server(store, send, log, new CandleStream(), history);
 
   const stop = async () => {
     log('Stopping');

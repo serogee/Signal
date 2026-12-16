@@ -1,0 +1,44 @@
+{
+  "symbol": "COIN0USDT",
+  "updatedAt": 1797402663000,
+  "since": 1795674660000,
+  "breakEven": 0.34768211920529807,
+  "trades": [
+    {
+      "side": "SHORT",
+      "entry": 3.6041,
+      "time": 1797021779999,
+      "won": false
+    },
+    {
+      "side": "SHORT",
+      "entry": 3.5498,
+      "time": 1796903159999,
+      "won": false
+    },
+    {
+      "side": "SHORT",
+      "entry": 3.4862,
+      "time": 1796827739999,
+      "won": false
+    },
+    {
+      "side": "SHORT",
+      "entry": 3.6016,
+      "time": 1796717759999,
+      "won": false
+    },
+    {
+      "side": "SHORT",
+      "entry": 3.1892,
+      "time": 1796263379999,
+      "won": false
+    },
+    {
+      "side": "LONG",
+      "entry": 3.6534,
+      "time": 1796001839999,
+      "won": true
+    }
+  ]
+}
