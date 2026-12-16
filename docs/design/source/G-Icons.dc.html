@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Check drawings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#e7e9ee;text-decoration:none}a:hover{color:#ffffff}
+button,input{font:inherit}button{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #aab2c2;outline-offset:1px}
+.sw{appearance:none;flex:none;margin:0;width:38px;height:22px;border-radius:11px;background:#343a45;position:relative;cursor:pointer}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#e7e9ee}
+.sw:checked{background:#3fbf8f}.sw:checked::after{left:19px;background:#04130d}
+.t{border-collapse:separate;border-spacing:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 300px; box-sizing: border-box; background: #000000; color: #e7e9ee; font-family: 'IBM Plex Sans', 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.35; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; overflow: hidden">
+<main style="flex: 1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-content: center; padding: 0 16px"><h1 style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0">Check drawings</h1><div style="display: flex; flex-direction: column; gap: 14px"><div style="font-size: 15px; font-weight: 600">MACD</div><div style="padding: 12px 10px; border-radius: 8px; background: #0f1115; box-shadow: inset 0 0 0 1px #1a1d23"><svg aria-hidden="true" width="90" height="44" viewBox="0 0 90 44" fill="none" stroke-linejoin="round" style="display: block"><path d="M0 22H90" stroke="#5b6270"></path><path d="M5.1 22V29.9" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M11.2 22V31.8" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M17.4 22V33.5" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M23.5 22V35.2" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M29.6 22V36.8" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M35.8 22V38.2" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M41.9 22V39.4" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M48.1 22V40.4" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M54.2 22V41.2" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M60.4 22V41.7" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M66.5 22V42.0" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M72.6 22V42.0" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M78.8 22V41.7" stroke="#3fbf8f" stroke-width="4.1"></path><path d="M84.9 22V41.2" stroke="#3fbf8f" stroke-width="4.1"></path></svg><div style="margin-top: 8px; font-size: 12px; color: #3fbf8f">Below 0</div></div><div style="padding: 12px 10px; border-radius: 8px; background: #32151b; box-shadow: inset 0 0 0 1px #e8677a"><svg aria-hidden="true" width="90" height="44" viewBox="0 0 90 44" fill="none" stroke-linejoin="round" style="display: block"><path d="M0 22H90" stroke="#5b6270"></path><path d="M5.1 22V14.1" stroke="#e8677a" stroke-width="4.1"></path><path d="M11.2 22V12.2" stroke="#e8677a" stroke-width="4.1"></path><path d="M17.4 22V10.5" stroke="#e8677a" stroke-width="4.1"></path><path d="M23.5 22V8.8" stroke="#e8677a" stroke-width="4.1"></path><path d="M29.6 22V7.2" stroke="#e8677a" stroke-width="4.1"></path><path d="M35.8 22V5.8" stroke="#e8677a" stroke-width="4.1"></path><path d="M41.9 22V4.6" stroke="#e8677a" stroke-width="4.1"></path><path d="M48.1 22V3.6" stroke="#e8677a" stroke-width="4.1"></path><path d="M54.2 22V2.8" stroke="#e8677a" stroke-width="4.1"></path><path d="M60.4 22V2.3" stroke="#e8677a" stroke-width="4.1"></path><path d="M66.5 22V2.0" stroke="#e8677a" stroke-width="4.1"></path><path d="M72.6 22V2.0" stroke="#e8677a" stroke-width="4.1"></path><path d="M78.8 22V2.3" stroke="#e8677a" stroke-width="4.1"></path><path d="M84.9 22V2.8" stroke="#e8677a" stroke-width="4.1"></path></svg><div style="margin-top: 8px; font-size: 12px; color: #e8677a">Above 0</div></div></div><div style="display: flex; flex-direction: column; gap: 14px"><div style="font-size: 15px; font-weight: 600">MACD signal</div><div style="padding: 12px 10px; border-radius: 8px; background: #0f1115; box-shadow: inset 0 0 0 1px #1a1d23"><svg aria-hidden="true" width="90" height="44" viewBox="0 0 90 44" fill="none" stroke-linejoin="round" style="display: block"><path d="M2 15.8C36 13.2 54 22.0 88 25.5" stroke="#5b6270" stroke-width="2"></path><path d="M2 4.4C31.499999999999996 4.4 45 35.2 88 41.4" stroke="#3fbf8f" stroke-width="2.4"></path></svg><div style="margin-top: 8px; font-size: 12px; color: #3fbf8f">Below</div></div><div style="padding: 12px 10px; border-radius: 8px; background: #32151b; box-shadow: inset 0 0 0 1px #e8677a"><svg aria-hidden="true" width="90" height="44" viewBox="0 0 90 44" fill="none" stroke-linejoin="round" style="display: block"><path d="M2 28.2C36 30.8 54 22.0 88 18.5" stroke="#5b6270" stroke-width="2"></path><path d="M2 39.6C31.499999999999996 39.6 45 8.8 88 2.6" stroke="#e8677a" stroke-width="2.4"></path></svg><div style="margin-top: 8px; font-size: 12px; color: #e8677a">Above</div></div></div><div style="display: flex; flex-direction: column; gap: 14px"><div style="font-size: 15px; font-weight: 600">Trend</div><div style="padding: 12px 10px; border-radius: 8px; background: #0f1115; box-shadow: inset 0 0 0 1px #1a1d23"><svg aria-hidden="true" width="90" height="44" viewBox="0 0 90 44" fill="none" stroke-linejoin="round" style="display: block"><path d="M2.0 19.4L7.7 25.9L13.5 21.8L19.2 28.3L24.9 24.3L30.7 30.8L36.4 26.8L42.1 33.3L47.9 29.2L53.6 35.7L59.3 31.7L65.1 38.2L70.8 34.1L76.5 40.7L82.3 36.6L88.0 43.1" stroke="#5b6270" stroke-width="1.6"></path><path d="M2 3.5H30.4V14.1H58.8V25.5H88" stroke="#3fbf8f" stroke-width="2.4"></path></svg><div style="margin-top: 8px; font-size: 12px; color: #3fbf8f">Down</div></div><div style="padding: 12px 10px; border-radius: 8px; background: #32151b; box-shadow: inset 0 0 0 1px #e8677a"><svg aria-hidden="true" width="90" height="44" viewBox="0 0 90 44" fill="none" stroke-linejoin="round" style="display: block"><path d="M2.0 24.6L7.7 18.1L13.5 22.2L19.2 15.7L24.9 19.7L30.7 13.2L36.4 17.2L42.1 10.7L47.9 14.8L53.6 8.3L59.3 12.3L65.1 5.8L70.8 9.9L76.5 3.3L82.3 7.4L88.0 0.9" stroke="#5b6270" stroke-width="1.6"></path><path d="M2 40.5H30.4V29.9H58.8V18.5H88" stroke="#e8677a" stroke-width="2.4"></path></svg><div style="margin-top: 8px; font-size: 12px; color: #e8677a">Up</div></div></div></main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":300}}'>
+class Component extends DCLogic {
+state = { copied: '' };
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
