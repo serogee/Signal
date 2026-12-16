@@ -20,6 +20,7 @@ class Fields(private val values: Map<*, *>) {
     fun long(name: String) = need(name, values[name] as? Number).toLong()
     fun int(name: String) = long(name).toInt()
     fun boolean(name: String) = need(name, values[name] as? Boolean)
+    fun booleanOrNull(name: String) = values[name] as? Boolean
     fun map(name: String) = Fields(need(name, values[name] as? Map<*, *>))
     fun mapOrNull(name: String) = (values[name] as? Map<*, *>)?.let(::Fields)
     fun list(name: String) = need(name, values[name] as? List<*>)
@@ -91,6 +92,14 @@ fun Fields.toScan() = Scan(
         ScannedCoin(it.string("symbol"), it.double("volume"), it.double("volumeRatio"), it.double("change"), it.double("swing"))
     },
     symbols = strings("symbols"),
+)
+
+fun Fields.toHistory() = History(
+    since = long("since"),
+    breakEven = double("breakEven"),
+    signals = maps("trades").map {
+        PastSignal(it.enum("side"), it.double("entry"), it.long("time"), it.booleanOrNull("won"))
+    },
 )
 
 fun Fields.toResults() = Results(

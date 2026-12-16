@@ -17,6 +17,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 private val TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+private val DAY_AND_YEAR = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 private val DAY = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 
 private fun fixed(value: Double, digits: Int) = BigDecimal.valueOf(value).setScale(digits, RoundingMode.HALF_UP)
@@ -48,6 +49,25 @@ fun dayOf(ms: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
         else -> DAY.format(day)
+    }
+}
+
+/** 8 AM, or 5:30 AM where the hour is not whole. */
+fun shortTime(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    TIME.format(Instant.ofEpochMilli(ms).atZone(zone)).replace(":00", "")
+
+/**
+ * When something happened: 5 min ago, 10 h ago, or Yesterday, 6:47 PM. Older ones get the date and time, with the year
+ * only when it is not this one.
+ */
+fun pastTime(ms: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    val then = Instant.ofEpochMilli(ms).atZone(zone)
+    val today = Instant.ofEpochMilli(now).atZone(zone)
+    val minutes = ((now - ms) / 60_000).coerceAtLeast(0)
+    return when (then.toLocalDate()) {
+        today.toLocalDate() -> if (minutes == 0L) "Just now" else if (minutes < 60) "$minutes min ago" else "${minutes / 60} h ago"
+        today.toLocalDate().minusDays(1) -> "Yesterday, ${TIME.format(then)}"
+        else -> (if (then.year == today.year) DAY else DAY_AND_YEAR).format(then) + ", ${TIME.format(then)}"
     }
 }
 

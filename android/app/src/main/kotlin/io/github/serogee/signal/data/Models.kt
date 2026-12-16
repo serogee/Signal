@@ -71,6 +71,17 @@ class Lines(
 
 class CoinLines(val current: Lines, val bigger: Lines)
 
+/** Every signal of a coin in the last year, newest first. */
+data class History(
+    /** The first moment that was checked. Less than a year ago for a young coin. */
+    val since: Long,
+    val breakEven: Double,
+    val signals: List<PastSignal>,
+)
+
+/** [won] is null while the trade is open. */
+data class PastSignal(val side: Side, val entry: Double, val time: Long, val won: Boolean?)
+
 data class PickedCoin(val symbol: String, val kind: Kind)
 
 /** Yesterday's numbers of a coin. Shares are 0.12 for 12%. */

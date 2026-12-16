@@ -27,6 +27,9 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
     /** The lines of up to four coins, about 80 KB. Follow it only while a coin is open. */
     fun charts(number: Int) = document("charts/$number") { Fields(it).toCharts() }
 
+    /** The last year of a coin. Follow it only while the coin is open. */
+    fun history(symbol: String) = document("history/$symbol") { Fields(it).toHistory() }
+
     /** The newest alerts first. */
     val alerts: Flow<List<Alert>> = callbackFlow {
         val query = firestore.collection("alerts").orderBy("number", Query.Direction.DESCENDING).limit(ALERTS)

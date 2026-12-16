@@ -5,6 +5,7 @@ import android.content.Context
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import io.github.serogee.signal.data.Account
+import io.github.serogee.signal.data.Candles
 import io.github.serogee.signal.data.Database
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +17,7 @@ class SignalApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     val account by lazy { Account(FirebaseAuth.getInstance(), getSharedPreferences("account", MODE_PRIVATE)) }
+    val candles = Candles()
     val database by lazy {
         Database(FirebaseFirestore.getInstance(), onRefused = { scope.launch { account.checkAccess() } })
     }
