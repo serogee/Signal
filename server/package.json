@@ -1,0 +1,9 @@
+{
+  "name": "@signal/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test \"test/**/*.test.ts\""
+  }
+}
