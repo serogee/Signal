@@ -17,7 +17,7 @@ import java.util.TimeZone
 
 /**
  * Pictures of the screens, in the size of docs/design. A test fails when a picture differs from the one in
- * src/test/screenshots. "gradlew recordRoborazziDebug" takes them again after a change that was approved.
+ * src/test/screenshots. "npm run app:pictures" takes them again after a change that was approved.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
