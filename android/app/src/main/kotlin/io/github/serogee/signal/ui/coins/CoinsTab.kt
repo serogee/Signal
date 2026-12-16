@@ -117,12 +117,17 @@ fun withWatched(coins: List<Coin>, watched: List<String>?): List<Coin> {
     return shown + watched.filter { it !in known }.map(::newCoin)
 }
 
+/** The coins under Watched coins, in the order they were added. They include the watched coins of today's list. */
+fun watchedCoins(coins: List<Coin>, watched: List<String>): List<Coin> =
+    coins.filter { it.kind == Kind.WATCHED || it.symbol in watched }.sortedBy { watched.indexOf(it.symbol) }
+
 @Composable
 fun CoinsTab(state: CoinsState, now: Long, onAdd: () -> Unit) {
     val live = state.live?.let { read ->
         Read(read.value?.copy(coins = state.listed.orEmpty()))
     }
-    CoinsScreen(live, now, state.muted, { state.touched = it?.symbol }, { state.open(it.symbol) }, onAdd)
+    val watched = state.watched?.value.orEmpty()
+    CoinsScreen(live, now, watched, state.muted, { state.touched = it?.symbol }, { state.open(it.symbol) }, onAdd)
 }
 
 /** Loads the open coin, or the one under a finger, and shows it in the panel. */
@@ -154,7 +159,7 @@ private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, h
         onBell = { state.toggleMuted(symbol) },
         onStar = { state.toggleWatched(symbol, context) },
         onCopy = { context.copy(it) },
-        onBinance = { context.browse("https://www.binance.com/en/futures/$symbol") },
+        onBinance = { context.openBinance(symbol) },
         onTradingView = { context.browse("https://www.tradingview.com/chart/?symbol=BINANCE:$symbol.P") },
     )
     CoinPanel(panel, view, symbol in state.muted, symbol in state.watched?.value.orEmpty(), actions)
@@ -185,6 +190,14 @@ private fun rememberCandles(app: SignalApp, symbol: String, interval: String): L
 
 fun Context.copy(text: String) =
     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Price", text))
+
+/** Opens the chart in the Binance app, which does not accept links of the Binance website. */
+fun Context.openBinance(symbol: String) = try {
+    val chart = Uri.parse("bnc://app.binance.com/markets/marketsDetail?at=futures&symbol=$symbol")
+    startActivity(Intent(Intent.ACTION_VIEW, chart).setPackage("com.binance.dev").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+} catch (_: ActivityNotFoundException) {
+    browse("https://www.binance.com/en/futures/$symbol")
+}
 
 fun Context.browse(url: String) = try {
     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
