@@ -23,6 +23,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Keep the Firestore emulator between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: firebase-emulators-${{ hashFiles('package-lock.json') }}
       - run: npm ci
-      - name: Check the format, types, and tests
+      - name: Check the format, types, tests, and Firestore rules
         run: npm run check
