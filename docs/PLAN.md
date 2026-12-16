@@ -78,7 +78,8 @@ The same flow as Hive, with `npm run` in place of `.\run`. Options go after `--`
 | `npm run server:check`                             | Checks the coins once and prints them                          | 1     |
 | `npm run server:compare`                           | Compares the server with the browser scanner on live prices    | 1     |
 | `npm run server:dev`                               | Runs the server against the emulators and restarts on changes  | 1, 3  |
-| `npm run server:run`                               | Runs the real server with `server/.env`                        | 3     |
+| `npm run server:run`                               | Runs the real server                                           | 3     |
+| `npm run server:stop`                              | Stops the server that runs on this computer                    | 3     |
 | `npm run firebase:emulators`                       | Starts a local Firestore and sign-in                           | 2     |
 | `npm run firebase:deploy`                          | Publishes the Firestore rules                                  | 2     |
 | `npm run firebase:owner -- <email>`                | Gives one Google account access, after its first sign-in       | 2     |
@@ -102,7 +103,7 @@ One owner, so the paths are flat.
 | `results/summary`  | Server     | Finished numbers for day, week, and month                                                                                              |
 | `trades/{id}`      | Server     | Each triggered signal: entry, stop, target, time frames, how the coin was picked (such as spike 2), risk in dollars, outcome           |
 | `alerts/{id}`      | Server     | Alert history. The server deletes entries after 30 days                                                                                |
-| `memory/server`    | Server     | Each coin's last state, so a restart sends nothing twice. The app cannot read it                                                       |
+| `memory/{name}`    | Server     | Each coin's last state, so a restart sends nothing twice. The app cannot read it                                                       |
 | `config/settings`  | App        | Time frames, risk per trade, stop loss, take profit, filters, coins a day, alert switches, muted coins                                 |
 | `config/watchlist` | App        | Coins added by hand                                                                                                                    |
 | `requests/{name}`  | App        | `rescan`: when **Scan again** was last pressed. `test`: when **Send test alert** was                                                   |
@@ -232,7 +233,7 @@ Each phase ends with something that works, and starts only when the one before i
 
 ### Phase 2: Firebase
 
-You do these in the [Firebase console](https://console.firebase.google.com), and I guide you through each:
+You do these in the [Firebase console](https://console.firebase.google.com). [SETUP.md](SETUP.md) has the exact steps:
 
 1. Create a project on the free Spark plan, without Analytics.
 2. Create a Firestore database: Standard edition, region `asia-southeast1`. The region cannot be changed later.
@@ -249,11 +250,11 @@ Then in the repository:
 
 ### Phase 3: Server with Firebase
 
-- [ ] Read settings, watchlist, and rescan requests. Save coins, charts, scan, alerts, and memory
-- [ ] Send alerts, and forget phones that no longer exist
-- [ ] Trades and results
-- [ ] `server/.env`, `server:install`, and log files in `.local/logs`, kept for 14 days
-- [ ] Contract files
+- [x] Read settings, watchlist, and rescan requests. Save coins, charts, scan, alerts, and memory
+- [x] Send alerts, and forget phones that no longer exist
+- [x] Trades and results
+- [x] `server:install`, and log files in `.local/logs`, kept for 14 days. No `.env` file is needed
+- [x] Contract files
 
 **Done when** the server runs for 24 hours, survives a restart and a sleep, and sends nothing twice.
 

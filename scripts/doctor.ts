@@ -48,12 +48,12 @@ function checks(): Result[] {
     {
       name: 'Server key',
       found: file(SERVICE_ACCOUNT),
-      fix: 'Save it as .local/keys/service-account.json. See phase 2 in docs/PLAN.md',
+      fix: 'Save it as .local/keys/service-account.json. See docs/SETUP.md',
     },
     {
       name: 'App settings',
       found: file(GOOGLE_SERVICES),
-      fix: 'Save it as android/app/google-services.json. See phase 2 in docs/PLAN.md',
+      fix: 'Save it as android/app/google-services.json. See docs/SETUP.md',
     },
   ];
 }

@@ -23,6 +23,7 @@ npm run doctor
 
 ## More
 
+- [docs/SETUP.md](docs/SETUP.md): Firebase, the phone, the server at startup, and GitHub
 - [docs/PLAN.md](docs/PLAN.md): how it works, the rules, and the build order
 - [docs/design](docs/design/README.md): the approved screens
 - [reference](reference): the original scanner and TradingView helper that the server must agree with
