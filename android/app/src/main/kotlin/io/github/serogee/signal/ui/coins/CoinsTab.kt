@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +38,8 @@ import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MAX_WATCHED
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The coins, what the owner chose for them, and which one is open. */
 @Stable
@@ -61,6 +64,20 @@ class CoinsState(
     fun open(symbol: String) {
         opened = symbol
         panel.go(Place.PREVIEW)
+    }
+
+    /** The coins to show, with the latest change of the watched coins. */
+    val listed get() = live?.value?.let { withWatched(it.coins, watched?.value) }
+
+    /**
+     * Opens the coin of an alert. Just after the app started, the phone's copy of the list can be older than the alert.
+     * A coin that has left the list since then does not open.
+     */
+    suspend fun openOnceListed(symbol: String) {
+        val found = withTimeoutOrNull(5_000) {
+            snapshotFlow { listed?.any { it.symbol == symbol } == true }.first { it }
+        }
+        if (found != null) open(symbol)
     }
 
     /** Does nothing until the settings were read, because it writes all of them. */
@@ -105,7 +122,7 @@ fun withWatched(coins: List<Coin>, watched: List<String>?): List<Coin> {
 @Composable
 fun CoinsTab(state: CoinsState, now: Long, onAdd: () -> Unit) {
     val live = state.live?.let { read ->
-        Read(read.value?.let { it.copy(coins = withWatched(it.coins, state.watched?.value)) })
+        Read(read.value?.copy(coins = state.listed.orEmpty()))
     }
     CoinsScreen(live, now, state.muted, { state.touched = it?.symbol }, { state.open(it.symbol) }, onAdd)
 }

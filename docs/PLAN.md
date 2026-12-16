@@ -88,6 +88,7 @@ The same flow as Hive, with `npm run` in place of `.\run`. Options go after `--`
 | `npm run app:dev`                                  | Builds, installs, and opens the debug app on a connected phone | 4     |
 | `npm run app:build`                                | Runs the app tests and builds the debug APK                    | 4     |
 | `npm run app:pictures`                             | Takes the screenshots again after an approved change           | 4     |
+| `npm run app:tones`                                | Writes the alert tones again after a change                    | 5     |
 | `npm run app:release -- --setup-key` / `<version>` | Makes the signing key once / publishes a signed release        | 9     |
 | `npm run server:docker`                            | Runs the server image locally                                  | 10    |
 | `npm run server:deploy`                            | Deploys to Cloud Run                                           | 10    |
@@ -150,7 +151,7 @@ If the laptop was asleep, the next check goes through every candle it missed.
 | Move order   | The entry moved more than 0.05% since the last alert                         | Silent           | Dropped after 2 min     |
 | Remove order | A check fails, the side is blocked, or the coin leaves the list              | Yes              | Kept for a day          |
 | Triggered    | The price touched the order                                                  | Loudest, pops up | Kept for a day          |
-| Almost ready | One check is missing and the price is within 2% of the entry, about 29 a day | Silent           | Dropped after 2 min     |
+| Almost ready | One check is missing and the price is within 2% of the entry, about 29 a day | Yes              | Dropped after 2 min     |
 
 The Alerts screen also lists **New list** after each daily scan. It sends no notification.
 
@@ -287,9 +288,9 @@ The last item comes early because it is the riskiest part. If HyperOS gets in th
 - [ ] The states listed under Not drawn in docs/design, in the approved style
 - [x] Coins: list with mini charts, opened coin, copy buttons
 - [x] Coin panel: the preview, which slides up and closes smoothly. Sliding up to the full view comes in phase 7, with the big chart
-- [ ] All alerts with their own channels, copy buttons, and opening the right coin
+- [x] All alerts with their own channels, copy buttons, and opening the right coin
 - [ ] Phone setup with the test alert
-- [ ] Server offline: after 3 minutes without an update while the app is open, and from a background check about every 15 minutes
+- [x] Server offline: after 3 minutes without an update while the app is open, and from a background check about every 15 minutes
 - [ ] Settings, with the time frame picker
 
 **Done when** you can use it for real signals from alert to order.

@@ -1,0 +1,159 @@
+package io.github.serogee.signal.alerts
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.graphics.drawable.Icon as SystemIcon
+import android.os.Build
+import android.text.SpannableString
+import android.text.style.StyleSpan
+import android.widget.Toast
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.content.edit
+import io.github.serogee.signal.MainActivity
+import io.github.serogee.signal.R
+import io.github.serogee.signal.data.Alert
+import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.pathOf
+
+/** Shows alerts as notifications. Each coin has one, which its newer alerts replace. */
+class Notifier(private val context: Context, private val saved: SharedPreferences) {
+    /** Returns false for an alert that is of no more use. */
+    fun show(alert: Alert, now: Long = System.currentTimeMillis()): Boolean {
+        val channel = AlertChannel.of(alert.type) ?: return false
+        if (now > alert.expiresAt || !isNewest(alert)) return false
+        val text = textOf(alert)
+        val tag = alert.symbol ?: alert.type.name
+        val first = boldEnd(text.lines[0], alert.type == AlertType.MOVE)
+        val all = boldEnd(text.lines.joinToString("\n"), alert.type == AlertType.MOVE, text.lines[0].length)
+        val builder = builder(channel, text.title, alert.time, look(alert.type))
+            .setContentText(first)
+            .setStyle(Notification.BigTextStyle().bigText(all))
+            .setContentIntent(openApp(alert.symbol))
+        for (button in text.buttons) builder.addAction(copyAction(tag, button))
+        context.notifications.notify(tag, ID, builder.build())
+        return true
+    }
+
+    /** A late alert must not cover a newer one of the same coin. Samples have the number 0 and always show. */
+    private fun isNewest(alert: Alert): Boolean {
+        if (alert.number == 0L || alert.symbol == null) return true
+        // The time comes first, because the numbers start again when the server's data was deleted.
+        val last = saved.getString(alert.symbol, null)?.split(' ')?.map { it.toLong() }
+        val isNewer = last == null || alert.time > last[0] || (alert.time == last[0] && alert.number > last[1])
+        if (isNewer) saved.edit { putString(alert.symbol, "${alert.time} ${alert.number}") }
+        return isNewer
+    }
+
+    fun showOffline(since: Long) {
+        val notification = builder(AlertChannel.Offline, "Server offline", since, Look(Icon.Cross, Colors.Red, Colors.RedBack))
+            .setContentText("No alerts until it is back")
+            .setContentIntent(openApp(null))
+            .build()
+        context.notifications.notify(OFFLINE, ID, notification)
+    }
+
+    fun hideOffline() = context.notifications.cancel(OFFLINE, ID)
+
+    private fun builder(channel: AlertChannel, title: String, time: Long, look: Look) =
+        Notification.Builder(context, channel.id)
+            .setSmallIcon(R.drawable.ic_alert)
+            .setColor(Colors.Green.toArgb())
+            .setLargeIcon(draw(look))
+            .setContentTitle(title)
+            .setWhen(time)
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setCategory(Notification.CATEGORY_STATUS)
+
+    private fun openApp(symbol: String?): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.SYMBOL, symbol)
+        return PendingIntent.getActivity(context, symbol.hashCode(), intent, FLAGS)
+    }
+
+    private fun copyAction(tag: String, button: CopyButton): Notification.Action {
+        val intent = Intent(context, CopyReceiver::class.java).putExtra(CopyReceiver.PRICE, button.price)
+        val press = PendingIntent.getBroadcast(context, "$tag ${button.label}".hashCode(), intent, FLAGS)
+        val icon = SystemIcon.createWithResource(context, R.drawable.ic_alert)
+        return Notification.Action.Builder(icon, button.label, press).build()
+    }
+
+    /** The new price of a moved order is bold. */
+    private fun boldEnd(text: String, bold: Boolean, end: Int = text.length): CharSequence {
+        if (!bold) return text
+        val from = text.indexOf("→") + 2
+        return SpannableString(text).apply { setSpan(StyleSpan(Typeface.BOLD), from, end, 0) }
+    }
+
+    private class Look(val icon: Icon, val color: Color, val back: Color)
+
+    private fun look(type: AlertType) = when (type) {
+        AlertType.MOVE -> Look(Icon.Move, Colors.Text, Colors.Tag)
+        AlertType.REMOVE -> Look(Icon.Cross, Colors.Red, Colors.RedBack)
+        AlertType.TRIGGERED, AlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
+        AlertType.ALMOST -> Look(Icon.Clock, Colors.Text, Colors.Tag)
+        else -> Look(Icon.Plus, Colors.Text, Colors.Tag)
+    }
+
+    /** The round symbol at the right of the card. */
+    private fun draw(look: Look): Bitmap {
+        val size = 128f
+        val image = ImageBitmap(size.toInt(), size.toInt())
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(image), Size(size, size)) {
+            drawCircle(look.back)
+            val part = size * 17 / 30
+            translate((size - part) / 2, (size - part) / 2) {
+                scale(part / 24, Offset.Zero) {
+                    drawPath(pathOf(look.icon), look.color, style = Stroke(2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+            }
+        }
+        return image.asAndroidBitmap()
+    }
+
+    private companion object {
+        const val ID = 1
+        const val OFFLINE = "offline"
+        const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    }
+}
+
+/** Copies a price without opening the app, also from the lock screen. */
+class CopyReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val price = intent.getStringExtra(PRICE) ?: return
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Price", price))
+        // Newer versions of Android show what was copied themselves.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            Toast.makeText(context, "Copied $price", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    companion object {
+        const val PRICE = "price"
+    }
+}

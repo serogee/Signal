@@ -2,15 +2,25 @@ package io.github.serogee.signal
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
+import androidx.core.content.edit
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
+import io.github.serogee.signal.alerts.AlertChannel
+import io.github.serogee.signal.alerts.Notifier
+import io.github.serogee.signal.alerts.OfflineAlert
+import io.github.serogee.signal.alerts.OfflineCheck
 import io.github.serogee.signal.data.Account
+import io.github.serogee.signal.data.AccountState
 import io.github.serogee.signal.data.Candles
 import io.github.serogee.signal.data.Database
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 class SignalApp : Application() {
     /** For work that a closing screen must not stop. */
@@ -20,6 +30,32 @@ class SignalApp : Application() {
     val candles = Candles()
     val database by lazy {
         Database(FirebaseFirestore.getInstance(), onRefused = { scope.launch { account.checkAccess() } })
+    }
+    val notifier by lazy { Notifier(this, getSharedPreferences("alerts", MODE_PRIVATE)) }
+    val offlineAlert by lazy { OfflineAlert(notifier, phone) }
+
+    /** The coin of an alert that was pressed, until the screen has opened it. */
+    val pressedSymbol = MutableStateFlow<String?>(null)
+
+    private val phone by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
+
+    override fun onCreate() {
+        super.onCreate()
+        AlertChannel.createAll(this)
+    }
+
+    /** Makes alerts reach this phone. Called each time the owner opens the app. */
+    fun startAlerts() {
+        OfflineCheck.schedule(this)
+        FirebaseMessaging.getInstance().token
+            .addOnSuccessListener(::saveDevice)
+            .addOnFailureListener { Log.w("SignalApp", "No address for alerts yet", it) }
+    }
+
+    fun saveDevice(token: String) {
+        if (account.state.value != AccountState.Owner) return
+        val id = phone.getString("id", null) ?: UUID.randomUUID().toString().also { phone.edit { putString("id", it) } }
+        database.saveDevice(id, token)
     }
 }
 

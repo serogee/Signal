@@ -24,6 +24,7 @@
     "app:dev": "node scripts/app.ts dev",
     "app:build": "node scripts/app.ts build",
     "app:pictures": "node scripts/app.ts pictures",
+    "app:tones": "node scripts/tones.ts",
     "test": "npm test --workspaces",
     "test:firebase": "node scripts/firebase.ts test",
     "typecheck": "tsc --project scripts && tsc --project firebase && npm run typecheck --workspaces",
