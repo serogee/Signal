@@ -58,6 +58,16 @@ class ContractTest {
     }
 
     @Test
+    fun `reads the history of a coin`() {
+        val history = Contract.fields("history").toHistory()
+        assertTrue(history.breakEven in 0.0..1.0)
+        assertTrue(history.signals.isNotEmpty())
+        assertTrue(history.signals.all { it.entry > 0 && it.time >= history.since })
+        // The newest first.
+        assertEquals(history.signals.sortedByDescending { it.time }, history.signals)
+    }
+
+    @Test
     fun `reads the results`() {
         val results = Contract.fields("results-summary").toResults()
         assertTrue(results.breakEven in 0.0..1.0)

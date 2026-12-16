@@ -4,8 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -119,4 +121,13 @@ fun Modifier.press(
 ): Modifier {
     val named = if (label == null) this else semantics { contentDescription = label }
     return named.clickable(interactionSource = null, indication = null, enabled = enabled, role = role, onClick = onClick)
+}
+
+/** What an empty screen says, and what to do about it. */
+@Composable
+fun Message(title: String, hint: String? = null) {
+    Column(Modifier.fillMaxSize(), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        Txt(title, size = 15, weight = FontWeight.SemiBold)
+        if (hint != null) Txt(hint, size = 13, color = Colors.Muted)
+    }
 }

@@ -285,8 +285,8 @@ The last item comes early because it is the riskiest part. If HyperOS gets in th
 ### Phase 5: Coins and alerts (first useful version)
 
 - [ ] The states listed under Not drawn in docs/design, in the approved style
-- [ ] Coins: list with mini charts, opened coin, copy buttons
-- [ ] Coin panel: the preview, which slides up and closes smoothly. Sliding up to the full view comes in phase 7, with the big chart
+- [x] Coins: list with mini charts, opened coin, copy buttons
+- [x] Coin panel: the preview, which slides up and closes smoothly. Sliding up to the full view comes in phase 7, with the big chart
 - [ ] All alerts with their own channels, copy buttons, and opening the right coin
 - [ ] Phone setup with the test alert
 - [ ] Server offline: after 3 minutes without an update while the app is open, and from a background check about every 15 minutes
@@ -309,10 +309,10 @@ A week checks the alerts. It is too short to judge whether the strategy makes mo
 
 ### Phase 7: Coin chart and scan
 
-- [ ] Full view of the coin panel: candles, Trend Magic, MACD with its signal, entry, stop, and target, both time frames, with dragging and zooming
-- [ ] The slide from preview to full view and back, with the spring, drawn without rebuilding the screen on each frame
+- [x] Full view of the coin panel: candles, Trend Magic, MACD with its signal, entry, stop, and target, both time frames, with dragging and zooming
+- [x] The slide from preview to full view and back, with the spring, drawn without rebuilding the screen on each frame
 - [ ] Screenshot tests of the panel, and a count of late frames on your Xiaomi
-- [ ] Coin history below the checks: win rates and signals
+- [x] Coin history below the checks: win rates and signals
 - [ ] Scan, Scan again, and Add coin
 
 **Done when** at most 1 in 100 frames is late while the panel moves on your phone, at its full refresh rate.
@@ -428,7 +428,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 
 **Coin history**, below the checks in the full view
 
-- **Win rate** since the last daily list (8 AM in the Philippines), and for the past 24 hours, week, month, and year, with the number of signals below each. A signal counts in the period in which it was triggered, once it has ended.
+- **Win rate** since the last daily list (8 AM in the Philippines), and for the past 7, 30, 90, and 365 days, with the number of signals below each. A signal counts in the period in which it was triggered, once it has ended.
 - Green is above break-even and red is below. Gray means no signals, or the same whole percent as break-even.
 - **Signals** lists every signal of the past year, newest first: won or lost, side, entry, and when. The time is relative up to yesterday ("10 h ago", "Yesterday, 6:47 PM"), then the date and time, with the year only when it is not this year. A signal that is still open has a clock in place of the result.
 - It counts every signal of the coin, also from days when the coin was not in the list. Results counts only signals of coins that were followed, so the two differ.

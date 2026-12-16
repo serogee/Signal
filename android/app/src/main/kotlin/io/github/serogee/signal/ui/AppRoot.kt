@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.data.AccountState
+import io.github.serogee.signal.ui.coins.CoinPanelHost
+import io.github.serogee.signal.ui.coins.CoinsTab
+import io.github.serogee.signal.ui.coins.rememberCoins
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
@@ -87,13 +90,17 @@ fun AppFrame(content: @Composable () -> Unit) {
 private fun MainScreens(app: SignalApp) {
     var tab by rememberSaveable { mutableStateOf(Tab.Coins) }
     val now by rememberNow()
-    val live by app.database.live.collectAsStateWithLifecycle(null)
+    val coins = rememberCoins(app)
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            TitleBar(tab.name) { live?.value?.takeIf { tab == Tab.Coins }?.let { LiveDot(it.checkedAt, now) } }
+            when (tab) {
+                Tab.Coins -> CoinsTab(coins, now, onAdd = {})
+                else -> TitleBar(tab.name)
+            }
         }
         BottomBar(tab) { tab = it }
     }
+    CoinPanelHost(coins, now)
 }
 
 @Composable
