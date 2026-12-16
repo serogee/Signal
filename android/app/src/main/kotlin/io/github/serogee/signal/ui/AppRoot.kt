@@ -39,9 +39,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.alerts.notifications
 import io.github.serogee.signal.data.AccountState
+import io.github.serogee.signal.ui.alerts.AlertsScreen
 import io.github.serogee.signal.ui.coins.CoinPanelHost
 import io.github.serogee.signal.ui.coins.CoinsTab
 import io.github.serogee.signal.ui.coins.rememberCoins
+import io.github.serogee.signal.ui.results.ResultsScreen
+import io.github.serogee.signal.ui.scan.AddCoinPage
+import io.github.serogee.signal.ui.scan.ScanTab
 import io.github.serogee.signal.ui.settings.NotificationsPage
 import io.github.serogee.signal.ui.settings.PhoneSetupPage
 import io.github.serogee.signal.ui.settings.SettingsScreen
@@ -63,7 +67,7 @@ enum class Tab(val icon: Icon) {
 }
 
 /** A screen that opens over the tabs. */
-private enum class Page { Notifications, PhoneSetup, TimeFrames }
+private enum class Page { AddCoin, Notifications, PhoneSetup, TimeFrames }
 
 @Composable
 fun AppRoot(app: SignalApp) = AppFrame {
@@ -125,7 +129,10 @@ private fun MainScreens(app: SignalApp) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (tab) {
-                Tab.Coins -> CoinsTab(coins, now, onAdd = {})
+                Tab.Coins -> CoinsTab(coins, now, onAdd = { page = Page.AddCoin })
+                Tab.Scan -> ScanTab(app, onAdd = { page = Page.AddCoin })
+                Tab.Results -> ResultsScreen(app.database.results.collectAsStateWithLifecycle(null).value, now)
+                Tab.Alerts -> AlertsScreen(app.database.alerts.collectAsStateWithLifecycle(null).value, now)
                 Tab.Settings -> SettingsScreen(
                     settings.value,
                     serverIsOn,
@@ -134,8 +141,6 @@ private fun MainScreens(app: SignalApp) {
                     onNotifications = { page = Page.Notifications },
                     onPhoneSetup = { page = Page.PhoneSetup },
                 )
-
-                else -> TitleBar(tab.name)
             }
         }
         BottomBar(tab) { tab = it }
@@ -144,6 +149,7 @@ private fun MainScreens(app: SignalApp) {
     val close = { page = null }
     if (page != null) BackHandler(onBack = close)
     when (page) {
+        Page.AddCoin -> FullPage { AddCoinPage(app, coins, close) }
         Page.Notifications -> FullPage { NotificationsPage(app, settings, close) }
         Page.PhoneSetup -> FullPage { PhoneSetupPage(app, close) }
         Page.TimeFrames -> settings.value?.let { value ->

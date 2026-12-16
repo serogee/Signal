@@ -21,7 +21,7 @@ In the [Firebase console](https://console.firebase.google.com), on the free Spar
 2. **Project settings > General > Your apps > Android**: package name `io.github.serogee.signal`, and paste the SHA-1.
 3. Download `google-services.json` and save it as `android/app/google-services.json`.
 
-Turn on Google under Authentication first. If `google-services.json` was downloaded before that, download it again, because sign-in needs an entry that is added then.
+Turn on Google under Authentication first. If `google-services.json` was downloaded before that, download it again, because sign-in needs an entry that is added then. If sign-in still fails, check that the SHA-1 is listed under **Your apps**.
 
 ## 3. The server key
 

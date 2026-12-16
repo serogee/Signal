@@ -285,7 +285,7 @@ The last item comes early because it is the riskiest part. If HyperOS gets in th
 
 ### Phase 5: Coins and alerts (first useful version)
 
-- [ ] The states listed under Not drawn in docs/design, in the approved style
+- [x] The states listed under Not drawn in docs/design, in the approved style
 - [x] Coins: list with mini charts, opened coin, copy buttons
 - [x] Coin panel: the preview, which slides up and closes smoothly. Sliding up to the full view comes in phase 7, with the big chart
 - [x] All alerts with their own channels, copy buttons, and opening the right coin
@@ -314,7 +314,7 @@ A week checks the alerts. It is too short to judge whether the strategy makes mo
 - [x] The slide from preview to full view and back, with the spring, drawn without rebuilding the screen on each frame
 - [ ] Screenshot tests of the panel, and a count of late frames on your Xiaomi
 - [x] Coin history below the checks: win rates and signals
-- [ ] Scan, Scan again, and Add coin
+- [x] Scan, Scan again, and Add coin
 
 **Done when** at most 1 in 100 frames is late while the panel moves on your phone, at its full refresh rate.
 
@@ -322,8 +322,8 @@ Until this phase, an alert opens its coin in the preview.
 
 ### Phase 8: Results and alert history
 
-- [ ] Results by day, week, and month
-- [ ] Alerts history
+- [x] Results by day, week, and month
+- [x] Alerts history
 
 ### Phase 9: Release 0.1.0
 
