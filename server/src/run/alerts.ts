@@ -1,0 +1,84 @@
+import { describeCheck, describeReason } from '../messages.ts';
+import { roundOrder, roundPrice, type PriceRules } from '../price.ts';
+import type { Settings } from '../settings.ts';
+import type { CoinEvent } from '../strategy/follow.ts';
+import type { Side } from '../strategy/setup.ts';
+
+export type AlertType = 'PLACE' | 'MOVE' | 'REMOVE' | 'TRIGGERED' | 'ALMOST' | 'NEW_LIST';
+
+/** An alert as it is saved for the Alerts screen and sent to the phone. */
+export interface Alert {
+  id: string;
+  /** Rises with every alert, so that a late one never covers a newer one. */
+  number: number;
+  type: AlertType;
+  time: number;
+  /** The phone does not show it after this time. */
+  expiresAt: number;
+  /** False when it is only listed: the coin is muted, the alert is switched off, or it is too old. */
+  notify: boolean;
+  symbol: string | null;
+  side: Side | null;
+  entry: number | null;
+  stopLoss: number | null;
+  takeProfit: number | null;
+  /** The old entry of a moved order. */
+  from: number | null;
+  /** Why an order is removed, what an Almost ready setup misses, or how many coins are new. */
+  text: string | null;
+  /** Digits after the point in the prices. */
+  decimals: number;
+}
+
+type Draft = Omit<Alert, 'id' | 'number'>;
+
+const DAY = 86_400_000;
+
+const SWITCH = {
+  PLACE: 'place',
+  MOVE: 'move',
+  REMOVE: 'remove',
+  TRIGGERED: 'triggered',
+  ALMOST: 'almost',
+} as const;
+
+const EMPTY = {
+  symbol: null,
+  side: null,
+  entry: null,
+  stopLoss: null,
+  takeProfit: null,
+  from: null,
+  text: null,
+};
+
+/** Turns what happened to a coin into an alert, or null when it needs none. */
+export function alertOf(
+  event: CoinEvent,
+  symbol: string,
+  rules: PriceRules,
+  settings: Settings,
+  now: number,
+): Draft | null {
+  if (event.type === 'ORDERED' || event.type === 'CLOSED') return null;
+  const { type, side, time } = event;
+  const entry = roundPrice(event.entry, rules);
+  const lasts = type === 'REMOVE' || type === 'TRIGGERED' ? DAY : settings.expiryMinutes * 60_000;
+  const draft: Draft = {
+    ...{ ...EMPTY, type, time, symbol, side, entry, expiresAt: time + lasts, decimals: rules.decimals },
+    notify: settings.alerts[SWITCH[type]] && !settings.muted.includes(symbol) && time + lasts > now,
+  };
+  if (event.type === 'REMOVE') return { ...draft, text: describeReason(event.reason, settings.bigger) };
+  if (event.type === 'ALMOST') return { ...draft, text: describeCheck(event.missing, settings.bigger) };
+
+  Object.assign(draft, roundOrder(side, event.entry, event.terms, rules));
+  if (event.type !== 'MOVE') return draft;
+  const from = roundPrice(event.from, rules);
+  // With large price steps, a small move can end on the same price.
+  return from === entry ? null : { ...draft, from };
+}
+
+export const newListAlert = (time: number, coins: number): Draft => ({
+  ...EMPTY,
+  ...{ type: 'NEW_LIST', time, expiresAt: time, notify: false, text: `${coins} coins`, decimals: 0 },
+});
