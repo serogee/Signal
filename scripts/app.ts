@@ -11,7 +11,7 @@ function sdk(): string {
   return found;
 }
 
-function gradle(...tasks: string[]): void {
+export function gradle(...tasks: string[]): void {
   const options = { cwd: ANDROID, env: { ...process.env, ANDROID_HOME: sdk() } };
   const args = [...tasks, '--console=plain'];
   // Windows starts a .bat file only through its own shell.
@@ -42,8 +42,10 @@ const commands: Record<string, () => void> = {
   pictures: () => gradle(':app:recordRoborazziDebug'),
 };
 
-await main(() => {
-  const command = commands[process.argv[2] ?? ''];
-  if (!command) throw new Stopped(`Use one of these: ${Object.keys(commands).join(', ')}`);
-  command();
-});
+if (import.meta.main) {
+  await main(() => {
+    const command = commands[process.argv[2] ?? ''];
+    if (!command) throw new Stopped(`Use one of these: ${Object.keys(commands).join(', ')}`);
+    command();
+  });
+}

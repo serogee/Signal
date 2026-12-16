@@ -18,10 +18,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.Tab
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -36,14 +39,17 @@ class SettingsTest : Screenshots() {
     }
 
     @Composable
-    private fun Main(serverIsOn: Boolean? = true) = WithBar {
+    private fun Main(serverIsOn: Boolean? = true, update: UpdateState = UpdateState.Idle) = WithBar {
         SettingsScreen(
             settings,
             serverIsOn,
+            "0.1.0",
+            update,
             { settings = it(settings) },
             { pressed += "bigger" },
             { pressed += "notifications" },
             { pressed += "phone" },
+            { pressed += "update" },
         )
     }
 
@@ -60,6 +66,34 @@ class SettingsTest : Screenshots() {
         show { Main(serverIsOn = false) }
         compose.onNodeWithText("Offline").performScrollTo()
         compare("settings-offline")
+    }
+
+    @Test
+    fun `each step of an update`() {
+        var update by mutableStateOf<UpdateState>(UpdateState.Idle)
+        show { Main(update = update) }
+        compose.onNodeWithText("Check").performScrollTo()
+        compare("settings-end")
+        val buttons = listOf(
+            UpdateState.Idle to "Check",
+            UpdateState.Found(Release("0.2.0", 200)) to "Get 0.2.0",
+            UpdateState.Ready(File("new.apk")) to "Install",
+            UpdateState.Failed to "Try again",
+        )
+        for ((state, text) in buttons) {
+            update = state
+            compose.onNodeWithText(text).performScrollTo().performClick()
+        }
+        assertEquals(List(buttons.size) { "update" }, pressed)
+        val waiting = listOf(
+            UpdateState.Checking to "Checking",
+            UpdateState.Downloading(40) to "40%",
+            UpdateState.UpToDate to "Up to date",
+        )
+        for ((state, text) in waiting) {
+            update = state
+            compose.onNodeWithText(text).performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test

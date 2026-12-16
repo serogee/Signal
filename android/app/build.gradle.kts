@@ -10,6 +10,9 @@ plugins {
 val appVersionName = providers.gradleProperty("signal.versionName").getOrElse("0.1.0")
 val appVersionCode = providers.gradleProperty("signal.versionCode").map(String::toInt).getOrElse(1)
 
+/** From the Gradle file of this user, so the key is never in the project. Without it, a release is not signed. */
+fun signing(name: String): String? = providers.gradleProperty("signal.signing.$name").orNull
+
 /**
  * The values that Firebase reads from the app. Without google-services.json the app still builds, so that tests
  * need no Firebase project, but nobody can sign in.
@@ -52,6 +55,16 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         firebaseValues().forEach { (name, value) -> resValue("string", name, value) }
+    }
+
+    signing("storeFile")?.let { store ->
+        signingConfigs.create("release") {
+            storeFile = file(store)
+            storePassword = signing("storePassword")
+            keyAlias = signing("keyAlias")
+            keyPassword = signing("keyPassword")
+        }
+        buildTypes.getByName("release") { signingConfig = signingConfigs.getByName("release") }
     }
 
     buildFeatures {

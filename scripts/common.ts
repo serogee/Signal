@@ -22,7 +22,9 @@ export async function main(script: () => void | Promise<void>): Promise<void> {
   } catch (error) {
     if (!(error instanceof Stopped)) console.error(error);
     console.error(`\nStopped: ${error instanceof Error ? error.message : error}`);
-    process.exit(1);
+    process.exitCode = 1;
+    // Node on Windows can crash when it is told to stop at once. This only waits when something still runs.
+    setTimeout(() => process.exit(), 200).unref();
   }
 }
 

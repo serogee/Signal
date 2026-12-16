@@ -1,5 +1,6 @@
 package io.github.serogee.signal.ui.settings
 
+import android.content.Context
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -15,6 +16,10 @@ import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.alerts.notifications
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.UpdateState
+import io.github.serogee.signal.data.Updates
+import io.github.serogee.signal.data.installIntent
+import io.github.serogee.signal.data.isTestVersion
 import kotlinx.coroutines.delay
 
 @Composable
@@ -62,6 +67,19 @@ fun NotificationsPage(app: SignalApp, state: SettingsState, onBack: () -> Unit) 
         onSound = { context.startActivity(it.settingsIntent(context)) },
         onBack = onBack,
     )
+}
+
+/** What the button of the version row does now. */
+fun Context.nextUpdateStep(updates: Updates) {
+    when (val state = updates.state) {
+        UpdateState.Idle, UpdateState.Failed -> updates.check()
+        is UpdateState.Found ->
+            if (isTestVersion) Toast.makeText(this, "Uninstall this test version first", Toast.LENGTH_LONG).show()
+            else updates.get(state.release)
+        // Android may have deleted the file to make space.
+        is UpdateState.Ready -> if (state.file.exists()) startActivity(installIntent(state.file)) else updates.check()
+        UpdateState.Checking, UpdateState.UpToDate, is UpdateState.Downloading -> Unit
+    }
 }
 
 @Composable
