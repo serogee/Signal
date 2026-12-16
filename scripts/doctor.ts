@@ -7,8 +7,9 @@ import {
   makeLocalFolder,
   output,
   SERVICE_ACCOUNT,
+  step,
+  Stopped,
 } from './common.ts';
-import { step, Stopped } from './common.ts';
 
 interface Result {
   name: string;
