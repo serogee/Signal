@@ -87,6 +87,7 @@ The same flow as Hive, with `npm run` in place of `.\run`. Options go after `--`
 | `npm run server:install` (`-- --remove`)           | Starts the server when you sign in to Windows                  | 3     |
 | `npm run app:dev`                                  | Builds, installs, and opens the debug app on a connected phone | 4     |
 | `npm run app:build`                                | Runs the app tests and builds the debug APK                    | 4     |
+| `npm run app:pictures`                             | Takes the screenshots again after an approved change           | 4     |
 | `npm run app:release -- --setup-key` / `<version>` | Makes the signing key once / publishes a signed release        | 9     |
 | `npm run server:docker`                            | Runs the server image locally                                  | 10    |
 | `npm run server:deploy`                            | Deploys to Cloud Run                                           | 10    |
@@ -260,12 +261,12 @@ Then in the repository:
 
 ### Phase 4: Android boilerplate
 
-- [ ] Gradle project with Hive's version catalog, plus Firebase and WorkManager
-- [ ] `app:dev`, `app:build`, and the Android workflow
-- [ ] Theme: pure black, the greens, reds, and grays from the canvas, IBM Plex Sans
-- [ ] The sign-in screen and the launcher icon, in the approved style
-- [ ] Five tabs with empty screens, and Google sign-in
-- [ ] Firestore reading with its offline copy, and data classes tested against `contract/`
+- [x] Gradle project with Hive's version catalog, plus Firebase and WorkManager
+- [x] `app:dev`, `app:build`, and the Android workflow
+- [x] Theme: pure black, the greens, reds, and grays from the canvas, IBM Plex Sans
+- [x] The sign-in screen and the launcher icon, in the approved style
+- [x] Five tabs with empty screens, and Google sign-in
+- [x] Firestore reading with its offline copy, and data classes tested against `contract/`
 - [ ] Listening stops when the app leaves the screen or a panel closes. Measure the data used in 10 minutes, with and without a panel open
 - [ ] **Early test on your Xiaomi:** an alert with copy buttons, with the app closed and the phone locked
 

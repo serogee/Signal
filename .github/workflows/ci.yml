@@ -35,3 +35,56 @@ jobs:
       - run: npm ci
       - name: Check the format, types, tests, and Firestore rules
         run: npm run check
+
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.compare.outputs.app }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Look for changes of the app
+        id: compare
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          app=true
+          if git cat-file -e "$BASE^{commit}" && git diff --quiet "$BASE...HEAD" -- android contract .github/workflows/ci.yml; then
+            app=false
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
+  # A skipped job counts as passed, so that it can be a required check.
+  app:
+    name: App
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check the tests, pictures, and lint, and build the debug app
+        working-directory: android
+        run: ./gradlew :app:verifyRoborazziDebug :app:lintDebug :app:assembleDebug --console=plain
+      - name: Keep the pictures that differ
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: differences
+          path: |
+            android/app/build/outputs/roborazzi
+            android/app/build/reports
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v-signal-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

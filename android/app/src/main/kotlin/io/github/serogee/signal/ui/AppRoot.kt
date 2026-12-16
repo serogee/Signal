@@ -1,0 +1,118 @@
+package io.github.serogee.signal.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.serogee.signal.SignalApp
+import io.github.serogee.signal.data.AccountState
+import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.IconView
+import io.github.serogee.signal.ui.theme.Txt
+import kotlinx.coroutines.launch
+
+enum class Tab(val icon: Icon) {
+    Coins(Icon.Coins),
+    Scan(Icon.Scan),
+    Results(Icon.Results),
+    Alerts(Icon.Bell),
+    Settings(Icon.Settings),
+}
+
+@Composable
+fun AppRoot(app: SignalApp) = AppFrame {
+    val account by app.account.state.collectAsStateWithLifecycle()
+    if (account == AccountState.Owner) {
+        MainScreens(app)
+        return@AppFrame
+    }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    fun work(block: suspend () -> Unit) {
+        scope.launch {
+            busy = true
+            block()
+            busy = false
+        }
+    }
+    SignInScreen(
+        account,
+        busy,
+        onSignIn = { work { app.account.signIn(context) } },
+        onTryAgain = { work { app.account.checkAccess() } },
+        onOtherAccount = { app.account.signOut() },
+    )
+}
+
+private const val MAX_FONT_SCALE = 1.15f
+
+/** Black behind everything, and a limit on the text size, because the rows have fixed heights. */
+@Composable
+fun AppFrame(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val limited = Density(density.density, density.fontScale.coerceAtMost(MAX_FONT_SCALE))
+    CompositionLocalProvider(LocalDensity provides limited) {
+        Box(Modifier.fillMaxSize().background(Colors.Black).safeDrawingPadding()) { content() }
+    }
+}
+
+@Composable
+private fun MainScreens(app: SignalApp) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Coins) }
+    val now by rememberNow()
+    val live by app.database.live.collectAsStateWithLifecycle(null)
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            TitleBar(tab.name) { live?.value?.takeIf { tab == Tab.Coins }?.let { LiveDot(it.checkedAt, now) } }
+        }
+        BottomBar(tab) { tab = it }
+    }
+}
+
+@Composable
+fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
+    Column {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 6.dp, end = 4.dp, bottom = 10.dp)) {
+            for (tab in Tab.entries) {
+                val on = tab == current
+                val color = if (on) Colors.Text else Colors.Muted
+                Column(
+                    Modifier.weight(1f).height(46.dp).semantics { selected = on }.press(role = Role.Tab) { onSelect(tab) },
+                    Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    Alignment.CenterHorizontally,
+                ) {
+                    IconView(tab.icon, 20, color, if (on) 2.2 else 1.7)
+                    Txt(tab.name, size = 11, color = color, weight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
