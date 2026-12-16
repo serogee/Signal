@@ -12,6 +12,7 @@
     "doctor": "node scripts/doctor.ts",
     "server:scan": "node server/src/main.ts scan",
     "server:check": "node server/src/main.ts check",
+    "server:compare": "node server/test/compare-live.ts",
     "test": "npm test --workspaces",
     "typecheck": "tsc --project scripts && npm run typecheck --workspaces",
     "format": "prettier --write .",
