@@ -37,7 +37,7 @@ import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MAX_WATCHED
 import io.github.serogee.signal.data.Read
-import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.ui.settings.SettingsState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -45,6 +45,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Stable
 class CoinsState(
     val app: SignalApp,
+    private val settings: SettingsState,
     symbol: MutableState<String?>,
     newPanel: (onClosed: () -> Unit) -> PanelState,
 ) {
@@ -57,9 +58,8 @@ class CoinsState(
     val panel = newPanel { opened = null }
 
     var live by mutableStateOf<Read<Live>?>(null)
-    var settings by mutableStateOf<Read<Settings>?>(null)
     var watched by mutableStateOf<Read<List<String>>?>(null)
-    val muted get() = settings?.value?.muted.orEmpty()
+    val muted get() = settings.value?.muted.orEmpty()
 
     fun open(symbol: String) {
         opened = symbol
@@ -80,11 +80,8 @@ class CoinsState(
         if (found != null) open(symbol)
     }
 
-    /** Does nothing until the settings were read, because it writes all of them. */
-    fun toggleMuted(symbol: String) {
-        val old = (settings ?: return).value ?: Settings()
-        app.database.save(old.copy(muted = if (symbol in old.muted) old.muted - symbol else old.muted + symbol))
-    }
+    fun toggleMuted(symbol: String) =
+        settings.change { it.copy(muted = if (symbol in it.muted) it.muted - symbol else it.muted + symbol) }
 
     /** False when the list is full. */
     fun toggleWatched(symbol: String): Boolean {
@@ -96,12 +93,11 @@ class CoinsState(
 }
 
 @Composable
-fun rememberCoins(app: SignalApp): CoinsState {
+fun rememberCoins(app: SignalApp, settings: SettingsState): CoinsState {
     val scope = rememberCoroutineScope()
     val symbol = rememberSaveable { mutableStateOf<String?>(null) }
-    val state = remember { CoinsState(app, symbol) { PanelState(scope, it) } }
+    val state = remember { CoinsState(app, settings, symbol) { PanelState(scope, it) } }
     state.live = app.database.live.collectAsStateWithLifecycle(null).value
-    state.settings = app.database.settings.collectAsStateWithLifecycle(null).value
     state.watched = app.database.watched.collectAsStateWithLifecycle(null).value
     return state
 }

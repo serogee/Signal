@@ -1,0 +1,170 @@
+package io.github.serogee.signal.ui.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import io.github.serogee.signal.alerts.AlertChannel
+import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.ui.BottomBar
+import io.github.serogee.signal.ui.Screenshots
+import io.github.serogee.signal.ui.Tab
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class SettingsTest : Screenshots() {
+    private var settings by mutableStateOf(Settings())
+    private val pressed = mutableListOf<String>()
+
+    @Composable
+    private fun WithBar(content: @Composable () -> Unit) = Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) { content() }
+        BottomBar(Tab.Settings) {}
+    }
+
+    @Composable
+    private fun Main(serverIsOn: Boolean? = true) = WithBar {
+        SettingsScreen(
+            settings,
+            serverIsOn,
+            { settings = it(settings) },
+            { pressed += "bigger" },
+            { pressed += "notifications" },
+            { pressed += "phone" },
+        )
+    }
+
+    @Test
+    fun `the approved settings`() {
+        show { Main() }
+        compare("settings")
+        for (row in listOf("Bigger", "Notifications", "Phone setup")) compose.onNodeWithText(row).performScrollTo().performClick()
+        assertEquals(listOf("bigger", "notifications", "phone"), pressed)
+    }
+
+    @Test
+    fun `the server is offline`() {
+        show { Main(serverIsOn = false) }
+        compose.onNodeWithText("Offline").performScrollTo()
+        compare("settings-offline")
+    }
+
+    @Test
+    fun `steps and typed numbers change the position`() {
+        show { Main() }
+        compose.onNodeWithContentDescription("Raise risk per trade (1r)").performClick()
+        assertEquals(0.5, settings.risk)
+        compose.onNodeWithText("$12.50").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Lower stop loss").performClick()
+        assertEquals(3.5, settings.stopLoss)
+        compose.onNodeWithContentDescription("Take profit").performTextReplacement("7,25")
+        assertEquals(7.25, settings.takeProfit)
+        // Half a number is not saved, and the box goes back to the last good one.
+        compose.onNodeWithContentDescription("Take profit").performTextReplacement(".")
+        compose.onNodeWithContentDescription("Take profit").performImeAction()
+        assertEquals(7.25, settings.takeProfit)
+    }
+
+    @Test
+    fun `a step never leaves the limits`() {
+        settings = Settings(stopLoss = 0.5, risk = 0.1)
+        show { Main() }
+        compose.onNodeWithContentDescription("Lower stop loss").performClick()
+        compose.onNodeWithContentDescription("Lower risk per trade (1r)").performClick()
+        assertEquals(Settings(stopLoss = 0.5, risk = 0.1), settings)
+    }
+
+    @Test
+    fun `a position that Binance does not accept is red`() {
+        settings = Settings(risk = 0.1)
+        show { Main() }
+        compose.onNodeWithText("$2.50, minimum is $5").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the filters and the number of spike coins`() {
+        show { Main() }
+        compose.onNodeWithContentDescription("Altcoins").performClick()
+        compose.onNodeWithContentDescription("1 volume spike coin").performClick()
+        assertEquals(Settings(altFilter = false, spikeCoins = 1), settings)
+    }
+
+    @Test
+    fun `the approved time frames`() {
+        show {
+            Main()
+            TimeFrameSheet(settings.bigger, { settings = settings.copy(bigger = it) }) { pressed += "done" }
+        }
+        compare("time-frames")
+        compose.onNodeWithText("1h").performClick()
+        compose.onNodeWithText("Bigger time frame").performClick()
+        compose.onNodeWithText("Done").performClick()
+        assertEquals("1h", settings.bigger)
+        assertEquals(listOf("done"), pressed)
+    }
+
+    @Composable
+    private fun Notifications(playing: AlertChannel? = null) = NotificationsScreen(
+        settings,
+        offlineOn = true,
+        sounds = emptyMap(),
+        playing = playing,
+        onChange = { settings = it(settings) },
+        onOffline = { pressed += "offline $it" },
+        onPlay = { pressed += "play ${it.sound}" },
+        onSound = { pressed += "sound ${it.sound}" },
+        onBack = {},
+    )
+
+    @Test
+    fun `the approved notifications`() {
+        settings = Settings(muted = setOf("WIFUSDT"))
+        show { Notifications() }
+        compare("notifications")
+        compose.onNodeWithContentDescription("Triggered").performClick()
+        compose.onNodeWithContentDescription("Server offline").performClick()
+        compose.onNodeWithContentDescription("Play Ping").performClick()
+        compose.onNodeWithContentDescription("Change the remove order sound, Drop").performClick()
+        compose.onNodeWithContentDescription("Longer").performClick()
+        compose.onNodeWithContentDescription("Unmute WIF").performClick()
+        assertEquals(Settings(alertsOff = setOf(AlertType.TRIGGERED), expiryMinutes = 5), settings)
+        assertEquals(listOf("offline false", "play Ping", "sound Drop"), pressed)
+        compose.onAllNodesWithText("Muted coins").fetchSemanticsNodes().let { assertEquals(0, it.size) }
+    }
+
+    @Test
+    fun `a tone plays`() {
+        show { Notifications(playing = AlertChannel.Triggered) }
+        compare("notifications-playing")
+    }
+
+    @Composable
+    private fun Phone(on: Boolean) = PhoneSetupScreen(on, batteryOn = false, testSent = false, { pressed += it.name }, {}, {})
+
+    @Test
+    fun `the approved phone setup`() {
+        show { Phone(on = true) }
+        compare("phone-setup")
+        compose.onNodeWithContentDescription("Open battery").performClick()
+        assertEquals(listOf("Battery"), pressed)
+    }
+
+    @Test
+    fun `notifications are turned off`() {
+        show { Phone(on = false) }
+        compare("phone-setup-off")
+    }
+}

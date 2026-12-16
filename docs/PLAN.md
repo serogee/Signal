@@ -289,9 +289,9 @@ The last item comes early because it is the riskiest part. If HyperOS gets in th
 - [x] Coins: list with mini charts, opened coin, copy buttons
 - [x] Coin panel: the preview, which slides up and closes smoothly. Sliding up to the full view comes in phase 7, with the big chart
 - [x] All alerts with their own channels, copy buttons, and opening the right coin
-- [ ] Phone setup with the test alert
+- [x] Phone setup with the test alert
 - [x] Server offline: after 3 minutes without an update while the app is open, and from a background check about every 15 minutes
-- [ ] Settings, with the time frame picker
+- [x] Settings, with the time frame picker
 
 **Done when** you can use it for real signals from alert to order.
 

@@ -2,6 +2,7 @@ package io.github.serogee.signal.ui
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -40,6 +42,11 @@ import io.github.serogee.signal.data.AccountState
 import io.github.serogee.signal.ui.coins.CoinPanelHost
 import io.github.serogee.signal.ui.coins.CoinsTab
 import io.github.serogee.signal.ui.coins.rememberCoins
+import io.github.serogee.signal.ui.settings.NotificationsPage
+import io.github.serogee.signal.ui.settings.PhoneSetupPage
+import io.github.serogee.signal.ui.settings.SettingsScreen
+import io.github.serogee.signal.ui.settings.TimeFrameSheet
+import io.github.serogee.signal.ui.settings.rememberSettings
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
@@ -54,6 +61,9 @@ enum class Tab(val icon: Icon) {
     Alerts(Icon.Bell),
     Settings(Icon.Settings),
 }
+
+/** A screen that opens over the tabs. */
+private enum class Page { Notifications, PhoneSetup, TimeFrames }
 
 @Composable
 fun AppRoot(app: SignalApp) = AppFrame {
@@ -96,29 +106,58 @@ fun AppFrame(content: @Composable () -> Unit) {
 @Composable
 private fun MainScreens(app: SignalApp) {
     var tab by rememberSaveable { mutableStateOf(Tab.Coins) }
+    var page by rememberSaveable { mutableStateOf<Page?>(null) }
     val now by rememberNow()
-    val coins = rememberCoins(app)
+    val settings = rememberSettings(app)
+    val coins = rememberCoins(app, settings)
     AlertsEffect(app)
     LaunchedEffect(coins) {
         app.pressedSymbol.filterNotNull().collect {
             app.pressedSymbol.value = null
             tab = Tab.Coins
+            page = null
             coins.openOnceListed(it)
         }
     }
     val checkedAt = coins.live?.value?.checkedAt
-    LaunchedEffect(checkedAt, now) { if (checkedAt != null && !isOffline(checkedAt, now)) app.notifier.hideOffline() }
+    val serverIsOn = coins.live?.let { checkedAt != null && !isOffline(checkedAt, now) }
+    LaunchedEffect(serverIsOn) { if (serverIsOn == true) app.notifier.hideOffline() }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (tab) {
                 Tab.Coins -> CoinsTab(coins, now, onAdd = {})
+                Tab.Settings -> SettingsScreen(
+                    settings.value,
+                    serverIsOn,
+                    settings::change,
+                    onBigger = { page = Page.TimeFrames },
+                    onNotifications = { page = Page.Notifications },
+                    onPhoneSetup = { page = Page.PhoneSetup },
+                )
+
                 else -> TitleBar(tab.name)
             }
         }
         BottomBar(tab) { tab = it }
     }
     CoinPanelHost(coins, now)
+    val close = { page = null }
+    if (page != null) BackHandler(onBack = close)
+    when (page) {
+        Page.Notifications -> FullPage { NotificationsPage(app, settings, close) }
+        Page.PhoneSetup -> FullPage { PhoneSetupPage(app, close) }
+        Page.TimeFrames -> settings.value?.let { value ->
+            TimeFrameSheet(value.bigger, { bigger -> settings.change { it.copy(bigger = bigger) } }, close)
+        }
+
+        null -> Unit
+    }
 }
+
+/** Covers the tabs, and keeps presses from reaching them. */
+@Composable
+private fun FullPage(content: @Composable () -> Unit) =
+    Box(Modifier.fillMaxSize().background(Colors.Black).pointerInput(Unit) {}) { content() }
 
 /** Asks once whether the app may show notifications, and tells the server where to send them. */
 @Composable

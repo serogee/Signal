@@ -96,13 +96,13 @@ fun SideTag(side: Side) {
     ) { Txt(if (long) "Long" else "Short", size = 11, color = color, weight = FontWeight.Medium) }
 }
 
-/** A button of 46 dp as wide as the screen. The main one is white. */
+/** A button as wide as the screen. The main one is white. */
 @Composable
-fun WideButton(text: String, onClick: () -> Unit, main: Boolean = true, enabled: Boolean = true) {
+fun WideButton(text: String, onClick: () -> Unit, main: Boolean = true, enabled: Boolean = true, height: Int = 46) {
     Box(
         Modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .height(height.dp)
             .background(if (main && enabled) Colors.Text else Colors.Raised, RoundedCornerShape(8.dp))
             .press(enabled = enabled, onClick = onClick),
         Alignment.Center,
