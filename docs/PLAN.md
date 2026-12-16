@@ -413,13 +413,13 @@ How the approved screens in [docs/design](design/README.md) behave.
 **Coins**
 
 - **Today's list** has two groups: **Top volatility** first, then **Top volume spike**, normally 2 coins each. On a day with fewer than 2 spikes, volatility fills the list to 4, as the rules say.
-- **Watched coins** holds up to 20 coins that you add. They get the same checks, filters, and alerts, and stay until you remove them. A coin in both shows only in Today's list.
+- **Watched coins** holds up to 20 coins that you add. They get the same checks, filters, and alerts, and stay until you remove them. A coin in both shows in both lists, and gets its alerts once.
 - Symbols are written in full everywhere, such as `KAIAUSDT.P`.
 - **Short** is red and **Long** is green. In the list, a passed check has no background. Only a check that has not passed gets a dark red box with an outline.
 
 **Coin panel**
 
-- Pressing a coin slides up a preview: chart, entry, stop, target, checks, and buttons for Binance and TradingView. The star adds the coin to Watched coins or removes it.
+- Pressing a coin slides up a preview: chart, entry, stop, target, checks, and buttons for Binance and TradingView, which open their apps. The star adds the coin to Watched coins or removes it.
 - Sliding up, or the expand button, opens the full view with a Back button, both time frames, and the MACD pane. This replaces the separate coin screen.
 - Pulling down or Back returns to the preview. A short pull springs back, and a quick flick counts as a full pull. Pulling the preview down or pressing outside closes it.
 - **Smooth from start to end.** One number, the height of the panel, drives everything: position, chart size, fades, corners, and the Back button. Nothing switches halfway, the panel keeps the finger's speed when let go, and the buttons stay at the bottom edge.

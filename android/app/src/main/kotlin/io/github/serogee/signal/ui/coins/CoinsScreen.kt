@@ -66,6 +66,7 @@ import kotlin.math.abs
 fun CoinsScreen(
     live: Read<Live>?,
     now: Long,
+    watched: List<String>,
     muted: Set<String>,
     onTouch: (Coin?) -> Unit,
     onOpen: (Coin) -> Unit,
@@ -89,7 +90,8 @@ fun CoinsScreen(
         group("Top volume spike", data.coins.filter { it.kind == Kind.SPIKE }, old, row)
         item { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).fillMaxWidth().height(1.dp).background(Colors.Line)) }
         item { Heading("Watched coins", old) }
-        items(data.coins.filter { it.kind == Kind.WATCHED }, { it.symbol }) { row(it) }
+        // A coin can be in both lists, so the key has to differ from the one in today's list.
+        items(watchedCoins(data.coins, watched), { "watched ${it.symbol}" }) { row(it) }
         // The server has to check a new coin, so there is nothing to add while it is offline.
         if (!offline) item { AddCoin(onAdd) }
     }

@@ -1,14 +1,19 @@
 package io.github.serogee.signal.ui.coins
 
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
+import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.BottomBar
@@ -17,14 +22,20 @@ import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.Tab
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 class CoinsScreenTest : Screenshots() {
     private val opened = mutableListOf<String>()
 
     @Composable
-    private fun Coins(live: Read<Live>?, now: Long = Samples.now) = Column(Modifier.fillMaxSize()) {
+    private fun Coins(
+        live: Read<Live>?,
+        now: Long = Samples.now,
+        watched: List<String> = emptyList(),
+    ) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().weight(1f)) {
-            CoinsScreen(live, now, setOf("WIFUSDT"), {}, { opened += it.symbol }, { opened += "add" })
+            CoinsScreen(live, now, watched, setOf("WIFUSDT"), {}, { opened += it.symbol }, { opened += "add" })
         }
         BottomBar(Tab.Coins) {}
     }
@@ -60,9 +71,33 @@ class CoinsScreenTest : Screenshots() {
     }
 
     @Test
-    fun `a watched coin of today's list shows once`() {
-        val coins = withWatched(Samples.live.coins, listOf("KAIAUSDT"))
+    fun `a watched coin of today's list shows in both lists`() {
+        val watched = listOf("ENAUSDT", "KAIAUSDT")
+        val coins = withWatched(Samples.live.coins, watched)
         assertEquals(1, coins.count { it.symbol == "KAIAUSDT" })
-        assertEquals(0, coins.count { it.kind == Kind.WATCHED })
+        assertEquals(watched, watchedCoins(coins, watched).map { it.symbol })
+        show { Coins(Read(Samples.live.copy(coins = coins)), watched = watched) }
+        compare("coins-watched-today")
+        compose.onAllNodesWithText("KAIAUSDT.P").assertCountEquals(2)
+    }
+
+    @Test
+    fun `a coin opens in the Binance app, or on the website without it`() {
+        val app = RuntimeEnvironment.getApplication()
+        val phone = shadowOf(app)
+        phone.checkActivities(true)
+        val website = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.binance.com/en/futures/KAIAUSDT"))
+        val browser = ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply { packageName = "browser"; name = "Browser" }
+        }
+        shadowOf(app.packageManager).addResolveInfoForIntent(website, browser)
+        app.openBinance("KAIAUSDT")
+        assertEquals(website.data, phone.nextStartedActivity.data)
+
+        phone.checkActivities(false)
+        app.openBinance("KAIAUSDT")
+        val opened = phone.nextStartedActivity
+        assertEquals("com.binance.dev", opened.`package`)
+        assertEquals("bnc://app.binance.com/markets/marketsDetail?at=futures&symbol=KAIAUSDT", opened.dataString)
     }
 }
