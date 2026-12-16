@@ -1,0 +1,49 @@
+package io.github.serogee.signal.ui.settings
+
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** The settings, with changes shown at once and saved together a moment later. */
+@Stable
+class SettingsState(private val scope: CoroutineScope, private val save: (Settings) -> Unit) {
+    private var read by mutableStateOf<Read<Settings>?>(null)
+    private var draft by mutableStateOf<Settings?>(null)
+    private var saving: Job? = null
+
+    /** Null until the settings were read. They are written as a whole, so nothing can change before that. */
+    val value get() = draft ?: read?.let { it.value ?: Settings() }
+
+    fun onRead(settings: Read<Settings>?) {
+        read = settings
+    }
+
+    fun change(with: (Settings) -> Settings) {
+        draft = with(value ?: return)
+        saving?.cancel()
+        saving = scope.launch {
+            delay(WAIT)
+            saveNow()
+        }
+    }
+
+    private fun saveNow() {
+        val changed = draft ?: return
+        save(changed)
+        // Firestore gives the change back before it reaches the server, but not in the same moment.
+        read = Read(changed)
+        draft = null
+    }
+
+    private companion object {
+        /** Long enough to press plus a few times with one write. */
+        const val WAIT = 600L
+    }
+}
