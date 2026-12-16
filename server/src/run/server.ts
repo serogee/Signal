@@ -65,7 +65,7 @@ export class Server {
 
   async start(): Promise<void> {
     const saved = await this.store.load(this.now());
-    this.watcher = new Watcher(saved, this.stream);
+    this.watcher = new Watcher(saved, this.stream, this.log);
     this.waiting = this.watcher.takeUnsent(this.now());
     this.scannedFor = saved.scan?.scan.time ?? 0;
     this.store.watch((inputs) => {

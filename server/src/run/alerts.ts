@@ -4,7 +4,7 @@ import type { Settings } from '../settings.ts';
 import type { CoinEvent } from '../strategy/follow.ts';
 import type { Side } from '../strategy/setup.ts';
 
-export type AlertType = 'PLACE' | 'MOVE' | 'REMOVE' | 'TRIGGERED' | 'ALMOST' | 'NEW_LIST';
+export type AlertType = 'PLACE' | 'MOVE' | 'REMOVE' | 'TRIGGERED' | 'ALMOST' | 'NEW_LIST' | 'TEST';
 
 /** An alert as it is saved for the Alerts screen and sent to the phone. */
 export interface Alert {

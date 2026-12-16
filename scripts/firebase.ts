@@ -50,7 +50,7 @@ function emulators(): void {
 
 /** npm run test:firebase */
 function test(): void {
-  const files = 'node --test "firebase/test/*.test.ts"';
+  const files = 'node --test --test-concurrency=1 "firebase/test/*.test.ts" "server/test-firebase/*.test.ts"';
   runTool(TOOLS, ['emulators:exec', ...DEMO, '--only', 'firestore,auth', files]);
 }
 

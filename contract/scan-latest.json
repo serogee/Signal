@@ -1,0 +1,178 @@
+{
+  "time": 1797402603000,
+  "day": 1797379200000,
+  "total": 21,
+  "picked": [
+    {
+      "symbol": "COIN7USDT",
+      "kind": "volatile",
+      "rank": 1
+    },
+    {
+      "symbol": "COIN4USDT",
+      "kind": "volatile",
+      "rank": 2
+    },
+    {
+      "symbol": "SOLUSDT",
+      "kind": "spike",
+      "rank": 1
+    },
+    {
+      "symbol": "COIN6USDT",
+      "kind": "spike",
+      "rank": 2
+    }
+  ],
+  "coins": [
+    {
+      "symbol": "BTCUSDT",
+      "volume": 32053831.769153476,
+      "volumeRatio": 1.9358551946328386,
+      "change": -0.06944190370850267,
+      "swing": 0.18006520993863118
+    },
+    {
+      "symbol": "ETHUSDT",
+      "volume": 28673853.017389774,
+      "volumeRatio": 0.5334974647187986,
+      "change": 0.042134999716654464,
+      "swing": 0.10396300300889613
+    },
+    {
+      "symbol": "SOLUSDT",
+      "volume": 219170987.34527826,
+      "volumeRatio": 7.075017449024667,
+      "change": -0.06311170901171859,
+      "swing": 0.1978110423524049
+    },
+    {
+      "symbol": "XRPUSDT",
+      "volume": 35105415.80617428,
+      "volumeRatio": 1.2432308468606164,
+      "change": 0.09379017548635593,
+      "swing": 0.12416707631518338
+    },
+    {
+      "symbol": "DOGEUSDT",
+      "volume": 40232646.87508345,
+      "volumeRatio": 0.9916647433072558,
+      "change": -0.03943601944483821,
+      "swing": 0.13217427696755246
+    },
+    {
+      "symbol": "BNBUSDT",
+      "volume": 22395030.03656864,
+      "volumeRatio": 0.4465261672827754,
+      "change": -0.07618135651573532,
+      "swing": 0.16760169040146514
+    },
+    {
+      "symbol": "ADAUSDT",
+      "volume": 114590574.24217463,
+      "volumeRatio": 3.057142137997235,
+      "change": 0.05974269690923384,
+      "swing": 0.164290836361379
+    },
+    {
+      "symbol": "LINKUSDT",
+      "volume": 28329550.41900277,
+      "volumeRatio": 1.0274412685645509,
+      "change": -0.0032717762514948845,
+      "swing": 0.09328720365809816
+    },
+    {
+      "symbol": "COIN0USDT",
+      "volume": 22093983.38571191,
+      "volumeRatio": 0.35892926358962685,
+      "change": -0.048246324574574784,
+      "swing": 0.18638353252901205
+    },
+    {
+      "symbol": "COIN1USDT",
+      "volume": 29504548.218101263,
+      "volumeRatio": 1.1296316430566322,
+      "change": -0.008506504399701909,
+      "swing": 0.03806162159130892
+    },
+    {
+      "symbol": "COIN2USDT",
+      "volume": 25998448.124155402,
+      "volumeRatio": 0.9152459172198709,
+      "change": -0.05590497995726762,
+      "swing": 0.15550291290198992
+    },
+    {
+      "symbol": "COIN3USDT",
+      "volume": 21005274.886265397,
+      "volumeRatio": 0.27774072391989707,
+      "change": -0.07935797292739155,
+      "swing": 0.21492169051859314
+    },
+    {
+      "symbol": "COIN4USDT",
+      "volume": 38007431.61700666,
+      "volumeRatio": 0.36102682604158176,
+      "change": -0.0998503069858998,
+      "swing": 0.21723327192670805
+    },
+    {
+      "symbol": "COIN6USDT",
+      "volume": 148502927.90681124,
+      "volumeRatio": 6.955048886570344,
+      "change": 0.023443434713408262,
+      "swing": 0.14920917058238448
+    },
+    {
+      "symbol": "COIN7USDT",
+      "volume": 27509844.8805511,
+      "volumeRatio": 1.417987275501687,
+      "change": 0.05735554867424075,
+      "swing": 0.2216469299014412
+    },
+    {
+      "symbol": "COIN8USDT",
+      "volume": 22327082.632109523,
+      "volumeRatio": 0.7340386754389352,
+      "change": 0.09989679851569244,
+      "swing": 0.16252805056721487
+    },
+    {
+      "symbol": "COIN10USDT",
+      "volume": 42479075.64043999,
+      "volumeRatio": 1.8647668126446322,
+      "change": 0.052225374756381004,
+      "swing": 0.15579251095039895
+    },
+    {
+      "symbol": "COIN11USDT",
+      "volume": 35669922.83798754,
+      "volumeRatio": 0.6349805669395049,
+      "change": -0.035640235897153594,
+      "swing": 0.1989181375371376
+    }
+  ],
+  "symbols": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "XRPUSDT",
+    "DOGEUSDT",
+    "BNBUSDT",
+    "ADAUSDT",
+    "LINKUSDT",
+    "AVAXUSDT",
+    "COIN0USDT",
+    "COIN1USDT",
+    "COIN2USDT",
+    "COIN3USDT",
+    "COIN4USDT",
+    "COIN5USDT",
+    "COIN6USDT",
+    "COIN7USDT",
+    "COIN8USDT",
+    "COIN9USDT",
+    "COIN10USDT",
+    "COIN11USDT"
+  ]
+}

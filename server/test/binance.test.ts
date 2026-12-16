@@ -143,7 +143,7 @@ test('a problem at Binance is tried again', async (t) => {
 
 test('a scan waits for the next minute when the address is busy', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
-  const headers = { 'x-mbx-used-weight-1m': '1500' };
+  const headers = { 'x-mbx-used-weight-1m': '2000' };
   t.mock.method(globalThis, 'fetch', async () => Response.json({ serverTime: 5 }, { headers }));
   await fetchTime();
   let free = false;

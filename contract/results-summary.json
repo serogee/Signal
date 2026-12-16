@@ -1,0 +1,107 @@
+{
+  "bigger": "15m",
+  "breakEven": 0.34768211920529807,
+  "backtest": null,
+  "day": {
+    "from": 1797379200000,
+    "won": 0,
+    "trades": 0,
+    "r": 0,
+    "dollars": 0,
+    "risk": null,
+    "orders": 0,
+    "triggered": 0,
+    "losingStreak": 0,
+    "deepestDrop": 0,
+    "curve": [],
+    "shorts": {
+      "won": 0,
+      "trades": 0
+    },
+    "longs": {
+      "won": 0,
+      "trades": 0
+    },
+    "volatile": {
+      "won": 0,
+      "trades": 0
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "recent": []
+  },
+  "week": {
+    "from": 1796803203000,
+    "won": 0,
+    "trades": 0,
+    "r": 0,
+    "dollars": 0,
+    "risk": null,
+    "orders": 0,
+    "triggered": 0,
+    "losingStreak": 0,
+    "deepestDrop": 0,
+    "curve": [],
+    "shorts": {
+      "won": 0,
+      "trades": 0
+    },
+    "longs": {
+      "won": 0,
+      "trades": 0
+    },
+    "volatile": {
+      "won": 0,
+      "trades": 0
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "recent": []
+  },
+  "month": {
+    "from": 1794816003000,
+    "won": 0,
+    "trades": 0,
+    "r": 0,
+    "dollars": 0,
+    "risk": null,
+    "orders": 0,
+    "triggered": 0,
+    "losingStreak": 0,
+    "deepestDrop": 0,
+    "curve": [],
+    "shorts": {
+      "won": 0,
+      "trades": 0
+    },
+    "longs": {
+      "won": 0,
+      "trades": 0
+    },
+    "volatile": {
+      "won": 0,
+      "trades": 0
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "recent": []
+  }
+}

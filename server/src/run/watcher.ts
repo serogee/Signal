@@ -99,9 +99,11 @@ export class Watcher {
   /** What happened to the coins and is not part of a finished check yet. */
   private readonly events: Found[] = [];
   private readonly stream: CandleStream | null;
+  private readonly log: (text: string) => void;
 
-  constructor(saved: Saved, stream: CandleStream | null = null) {
+  constructor(saved: Saved, stream: CandleStream | null = null, log: (text: string) => void = () => {}) {
     this.stream = stream;
+    this.log = log;
     this.scan = saved.scan;
     this.orders = saved.orders;
     this.trades = saved.trades;
@@ -200,7 +202,9 @@ export class Watcher {
     try {
       if (rescan && old?.scan.day === day) this.dayCache.clear();
       const rules = await fetchRules();
+      this.log(`Reading the daily candles of ${rules.size} coins`);
       const scan = await scanMarket([...rules.keys()], now, this.dayCache);
+      this.log(`New list: ${scan.coins.length} coins are above $20M`);
       this.scan = { scan, rules: Object.fromEntries(rules) };
       return { isNewDay: old?.scan.day !== day };
     } catch (error) {

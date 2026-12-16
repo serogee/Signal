@@ -1,0 +1,137 @@
+import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import type { TradeRecord } from '../results/trades.ts';
+import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
+import type { LiveInputs, Log, Store } from '../run/server.ts';
+import type { Changes, Saved } from '../run/watcher.ts';
+
+const DAY = 86_400_000;
+/** Firestore tries for minutes when it is offline, which would hold up the next checks. */
+const PATIENCE = 30_000;
+const LISTEN_AGAIN = 30_000;
+
+/** Saves everything in Firestore. docs/PLAN.md lists the documents. */
+export class FirestoreStore implements Store {
+  private readonly db: Firestore;
+  private readonly log: Log;
+  private readonly stops: (() => void)[] = [];
+  private stopped = false;
+
+  constructor(db: Firestore, log: Log) {
+    this.db = db;
+    this.log = log;
+  }
+
+  async load(now: number): Promise<Saved> {
+    const trades = this.db.collection('trades');
+    const [[server, scan, orders], open, closed] = await Promise.all([
+      this.db.getAll(...['server', 'scan', 'orders'].map((id) => this.db.doc(`memory/${id}`))),
+      trades.where('closedAt', '==', null).get(),
+      trades.where('closedAt', '>', now - 32 * DAY).get(),
+    ]);
+    return {
+      memory: read(server) ?? null,
+      scan: read(scan) ?? null,
+      orders: read(orders) ?? [],
+      trades: [...open.docs, ...closed.docs].map((d) => d.data() as TradeRecord),
+    };
+  }
+
+  async save(changes: Changes): Promise<void> {
+    const batch = this.db.batch();
+    const set = (path: string, data: object) => batch.set(this.db.doc(path), data);
+    const remember = (name: string, data: unknown) => set(`memory/${name}`, { json: JSON.stringify(data) });
+
+    set('live/coins', changes.live);
+    for (const [number, chart] of changes.charts) set(`charts/${number}`, chart);
+    for (const alert of changes.alerts) set(`alerts/${alert.id}`, alert);
+    for (const trade of changes.trades) set(`trades/${trade.id}`, trade);
+    if (changes.results) set('results/summary', changes.results);
+    if (changes.scan) {
+      const { scan, rules, document } = changes.scan;
+      set('scan/latest', document);
+      remember('scan', { scan, rules });
+    }
+    if (changes.orders) remember('orders', changes.orders);
+    remember('server', changes.memory);
+    await inTime(batch.commit());
+  }
+
+  async deleteOld(now: number): Promise<void> {
+    const old = await inTime(
+      this.db
+        .collection('alerts')
+        .where('time', '<', now - 30 * DAY)
+        .limit(400)
+        .get(),
+    );
+    const batch = this.db.batch();
+    for (const alert of old.docs) batch.delete(alert.ref);
+    await inTime(batch.commit());
+  }
+
+  watch(changed: (inputs: LiveInputs) => void): void {
+    let settings: Settings | null = null;
+    let watchlist: string[] | null = null;
+    let rescanAt: number | null = null;
+    const report = () => {
+      if (settings && watchlist && rescanAt !== null) changed({ settings, watchlist, rescanAt });
+    };
+    this.listen('config/settings', (document) => {
+      try {
+        settings = readSettings(document.data());
+      } catch (error) {
+        this.log(`${error instanceof Error ? error.message : error}. The last good settings stay in use`);
+        settings ??= DEFAULT_SETTINGS;
+      }
+      report();
+    });
+    this.listen('config/watchlist', (document) => {
+      const symbols: unknown = document.data()?.symbols;
+      watchlist = Array.isArray(symbols) ? symbols.filter((s) => typeof s === 'string') : [];
+      report();
+    });
+    this.listen('requests/rescan', (document) => {
+      rescanAt = document.data()?.at?.toMillis() ?? 0;
+      report();
+    });
+  }
+
+  /** Calls [asked] when the test button in the app is pressed. */
+  watchTests(asked: () => void): void {
+    let first = true;
+    this.listen('requests/test', () => {
+      // The first answer is what was there before the server started.
+      if (!first) asked();
+      first = false;
+    });
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const stop of this.stops) stop();
+  }
+
+  private listen(path: string, changed: (document: DocumentSnapshot) => void): void {
+    this.stops.push(
+      this.db.doc(path).onSnapshot(changed, (error) => {
+        // Firestore connects again by itself after a short break. This is for the rest.
+        this.log(`Changes of ${path} could not be read: ${error.message}`);
+        setTimeout(() => !this.stopped && this.listen(path, changed), LISTEN_AGAIN).unref();
+      }),
+    );
+  }
+}
+
+/** The memory is one text, because only the server reads it and Firestore would index every part. */
+const read = (document: DocumentSnapshot) => {
+  const json: unknown = document.data()?.json;
+  return typeof json === 'string' ? JSON.parse(json) : null;
+};
+
+async function inTime<T>(work: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('no answer in 30 seconds')), PATIENCE);
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}

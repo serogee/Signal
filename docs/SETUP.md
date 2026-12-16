@@ -1,0 +1,75 @@
+# Setup
+
+Do these once. `npm run doctor` shows what is still missing.
+
+## 1. Firebase project
+
+In the [Firebase console](https://console.firebase.google.com), on the free Spark plan. No card is needed.
+
+1. **Create a project**, for example `v-signal`. Turn Google Analytics off.
+2. **Build > Firestore Database > Create database**: Standard edition, location `asia-southeast1`, production mode. The location cannot be changed later.
+3. **Build > Authentication > Get started > Google**: turn it on and pick a support email.
+
+## 2. The app in Firebase
+
+1. Print the SHA-1 of the debug key on this computer:
+
+   ```powershell
+   keytool -list -v -alias androiddebugkey -keystore "$env:USERPROFILE\.android\debug.keystore" -storepass android
+   ```
+
+2. **Project settings > General > Your apps > Android**: package name `io.github.serogee.signal`, and paste the SHA-1.
+3. Download `google-services.json` and save it as `android/app/google-services.json`.
+
+Turn on Google under Authentication first. If `google-services.json` was downloaded before that, download it again, because sign-in needs an entry that is added then.
+
+## 3. The server key
+
+1. **Project settings > Service accounts > Generate new private key**.
+2. Save the file as `.local/keys/service-account.json`.
+
+This key gives full access to the project. Git ignores it. Never share it or paste it anywhere. If it leaks, delete it in the same place and make a new one.
+
+## 4. Publish the rules and start
+
+```powershell
+npm install
+npm run firebase:deploy
+npm run server:run
+```
+
+The server needs no environment variables and no `.env` file.
+
+## 5. Your phone
+
+1. Connect the phone with USB debugging on, and run `npm run app:dev`.
+2. Sign in with Google in the app. It says that the account has no access yet.
+3. Give your account access, then press **Try again** in the app:
+
+   ```powershell
+   npm run firebase:owner -- you@gmail.com
+   ```
+
+4. In the app, open **Settings > Phone setup**, follow the steps, and send a test alert.
+
+## 6. Keep the server running
+
+```powershell
+npm run server:install
+```
+
+The server then starts by itself when you sign in to Windows, without a window. Its log is in `.local/logs`. Stop it with `npm run server:stop`, and undo this with `npm run server:install -- --remove`.
+
+Also set Windows to never sleep while plugged in: **Settings > System > Power**.
+
+**VPN:** Binance limits requests for each internet address. Cloudflare WARP and other VPNs share theirs with strangers, who can get it blocked for minutes. Live checks go on during a block, but the daily scan and newly added coins wait. If Binance works without the VPN on this computer, leave the VPN off, or exclude `fapi.binance.com` and `fstream.binance.com` from it.
+
+## 7. GitHub
+
+The checks run by themselves on every pull request, and need no secrets. To protect the branches, open **Settings > Rules > Rulesets > New branch ruleset**:
+
+- Target branches `main` and `dev`
+- **Restrict deletions** and **Block force pushes**
+- **Require a pull request before merging**, with 0 approvals, because GitHub does not let you approve your own
+- **Require status checks to pass**: `Server` and `App`
+- Allowed merge methods: **Merge** only
