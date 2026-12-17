@@ -8,36 +8,42 @@
       "side": "SHORT",
       "entry": 3.6041,
       "time": 1797021779999,
+      "closedAt": 1797043919999,
       "won": false
     },
     {
       "side": "SHORT",
       "entry": 3.5498,
       "time": 1796903159999,
+      "closedAt": 1796947079999,
       "won": false
     },
     {
       "side": "SHORT",
       "entry": 3.4862,
       "time": 1796827739999,
+      "closedAt": 1796835839999,
       "won": false
     },
     {
       "side": "SHORT",
       "entry": 3.6016,
       "time": 1796717759999,
+      "closedAt": 1796734739999,
       "won": false
     },
     {
       "side": "SHORT",
       "entry": 3.1892,
       "time": 1796263379999,
+      "closedAt": 1796278379999,
       "won": false
     },
     {
       "side": "LONG",
       "entry": 3.6534,
       "time": 1796001839999,
+      "closedAt": 1796081999999,
       "won": true
     }
   ]

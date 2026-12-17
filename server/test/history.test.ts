@@ -73,11 +73,18 @@ test('following every minute gives the same history as a replay', async (t) => {
   replayed.update(await checkAt(feed, NOW));
   await replayed.idle();
   const whole = replayed.update(await checkAt(feed, NOW))!;
+  for (const { time, closedAt, won } of [...latest.trades, ...whole.trades]) {
+    assert.equal(closedAt === null, won === null, 'only an open trade has no end');
+    assert.ok(closedAt === null || (closedAt >= time && closedAt <= NOW));
+  }
   // The two start on different days, and the indicators need some days to agree.
   const key = (trades: typeof whole.trades) =>
     trades
       .filter((x) => x.time > whole.since + 7 * DAY)
-      .map(({ side, won, time }) => [side, won, Math.floor(time / MINUTE)]);
+      .map(({ side, won, time, closedAt }) => {
+        const minutes = [time, closedAt ?? 0].map((t) => Math.floor(t / MINUTE));
+        return [side, won, ...minutes];
+      });
   assert.deepEqual(key(latest.trades), key(whole.trades));
 });
 

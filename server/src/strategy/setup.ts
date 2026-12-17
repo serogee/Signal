@@ -60,6 +60,23 @@ export function biggerIndexAt(a: Analysis, closeTime: number): number {
   return i;
 }
 
+/** The four checks for a trade on [side], as they stood when candle [index] closed. */
+export function checksAt(a: Analysis, index: number, side: Side): Check[] {
+  const bigger = biggerIndexAt(a, a.candles[index].closeTime);
+  const direction = directionOf(side);
+  const check = (name: CheckName, value: number): Check => ({
+    name,
+    passed: direction * value > 0,
+    up: value > 0,
+  });
+  return [
+    check('macd', a.macd.macd[index]),
+    check('signal', a.macd.macd[index] - a.macd.signal[index]),
+    check('biggerTrend', a.biggerTrend.trend[bigger]),
+    check('biggerMacd', a.biggerMacd.macd[bigger]),
+  ];
+}
+
 /** The setup as it stood when candle [index] closed. */
 export function setupAt(a: Analysis, index: number, blockReason: BlockReason): Setup {
   const candle = a.candles[index];
@@ -72,18 +89,7 @@ export function setupAt(a: Analysis, index: number, blockReason: BlockReason): S
     return { phase: 'LOADING', side, level, checks: [], blocked: null };
   }
 
-  const direction = directionOf(side);
-  const check = (name: CheckName, value: number): Check => ({
-    name,
-    passed: direction * value > 0,
-    up: value > 0,
-  });
-  const checks = [
-    check('macd', a.macd.macd[index]),
-    check('signal', a.macd.macd[index] - a.macd.signal[index]),
-    check('biggerTrend', a.biggerTrend.trend[bigger]),
-    check('biggerMacd', a.biggerMacd.macd[bigger]),
-  ];
+  const checks = checksAt(a, index, side);
   const failed = checks.filter((c) => !c.passed).length;
   if (failed > 1) return { phase: 'WAITING', side, level, checks, blocked: null };
   const blocked = blockReason(side);
