@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.data.Candle
@@ -58,9 +59,18 @@ class CoinsState(
     var touched by mutableStateOf<String?>(null)
     val panel = newPanel { opened = null }
 
+    /** What the rows show. The phone keeps it for the next time. */
+    var view by mutableStateOf(RowView.entries.find { it.name == app.screen.getString("rows", null) } ?: RowView.Mixed)
+        private set
+
     var live by mutableStateOf<Read<Live>?>(null)
     var watched by mutableStateOf<Read<List<String>>?>(null)
     val muted get() = settings.value?.muted.orEmpty()
+
+    fun nextView() {
+        view = view.next
+        app.screen.edit { putString("rows", view.name) }
+    }
 
     fun open(symbol: String) {
         opened = symbol
@@ -132,7 +142,7 @@ fun CoinsTab(state: CoinsState, now: Long, onAdd: () -> Unit) {
         Read(read.value?.copy(coins = state.listed.orEmpty()))
     }
     val watched = state.watched?.value.orEmpty()
-    CoinsScreen(live, now, watched, state.muted, { state.touched = it?.symbol }, { state.open(it.symbol) }, onAdd)
+    CoinsScreen(live, now, watched, state.muted, state.view, state::nextView, { state.touched = it?.symbol }, { state.open(it.symbol) }, onAdd)
 }
 
 /** Loads the open coin, or the one under a finger, and shows it in the panel. */

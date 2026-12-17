@@ -41,7 +41,7 @@ class CoinPanelTest : Screenshots() {
             panel = remember { PanelState(scope) { done += "closed" } }
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
-                    CoinsScreen(Read(Samples.live), Samples.now, emptyList(), setOf("WIFUSDT"), {}, {}, {})
+                    CoinsScreen(Read(Samples.live), Samples.now, emptyList(), setOf("WIFUSDT"), RowView.Mixed, {}, {}, {}, {})
                 }
                 BottomBar(Tab.Coins) {}
             }

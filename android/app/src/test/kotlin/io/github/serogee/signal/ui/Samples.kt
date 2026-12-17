@@ -50,8 +50,9 @@ object Samples {
             if (long) Side.LONG else Side.SHORT,
             row.getDouble("price"),
             row.getDouble("entry"),
-            order?.getDouble(1) ?: 0.0,
-            order?.getDouble(2) ?: 0.0,
+            // The server sends these for every coin, also without an order.
+            order?.getDouble(1) ?: (row.getDouble("entry") * if (long) 0.96 else 1.04),
+            order?.getDouble(2) ?: (row.getDouble("entry") * if (long) 1.08 else 0.92),
             row.getInt("decimals"),
             Check.Name.entries.mapIndexed { i, name -> Check(name, passed[i], ups[i]) },
             mini(ups),

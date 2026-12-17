@@ -9,7 +9,7 @@ These pictures are the spec for the app. The app must match them: layout, sizes,
 
 | Screen         | Pictures                                                                                                                       | Source                                                |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
-| Coins          | `01-coins`, separators and market line changed on 2026-12-17                                                                   | `N-Home`, and the picture itself for both changes     |
+| Coins          | `01-coins`, `01-coins-checks`, `01-coins-open`, redesigned on 2026-12-17                                                       | The pictures themselves                               |
 | Coin panel     | `02-panel-ready`, `-not-ready`, `-blocked`, `-in-trade`                                                                        | `N-Home`                                              |
 | Full view      | `03-full-ready`, `03-full-ready-bigger`, `03-full-not-ready`                                                                   | `N-Home`                                              |
 | Add coin       | `04-add-coin`, `04-add-coin-spike`, `04-add-coin-change`                                                                       | `N-Add`                                               |
@@ -19,13 +19,13 @@ These pictures are the spec for the app. The app must match them: layout, sizes,
 | Settings       | `08-settings`, `08-settings-end` with the filters and version row of 2026-12-17, `09-time-frames` without the old test results | `N-Settings`                                          |
 | Notifications  | `10-notifications`, Place order sound changed on 2026-12-17                                                                    | `N-Sounds`                                            |
 | Phone setup    | `11-phone-setup`                                                                                                               | `N-Setup`                                             |
-| Server offline | `12-server-offline`                                                                                                            | `N-Offline`                                           |
+| Server offline | `12-server-offline`, with the new list                                                                                         | `N-Offline`, and the picture itself                   |
 | Alerts outside | `13-lock-screen`, `14-pop-up`, `15-order-moved`                                                                                | `N-Lock`, `N-Pop`, `N-Move`                           |
 | Check drawings | `16-check-drawings`                                                                                                            | `G-Icons`                                             |
 | Coin history   | `17-coin-history`, approved on 2026-12-17                                                                                      | The picture itself                                    |
 | App icon       | `18-app-icon`, the cut V of 2026-12-17                                                                                         | `res/drawable/ic_launcher_v.xml`                      |
 
-The panel pictures still show the old separators and market line in the list behind the panel.
+The panel pictures still show the old list behind the panel.
 
 ## Not drawn
 
