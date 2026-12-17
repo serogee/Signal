@@ -3,6 +3,7 @@ import { beforeEach, test, type TestContext } from 'node:test';
 import { resetLimits } from '../src/binance/client.ts';
 import type { Alert } from '../src/run/alerts.ts';
 import { nextCheck, Server, type LiveInputs, type Store } from '../src/run/server.ts';
+import { ProgressWriter, type ScanProgress } from '../src/run/scan-progress.ts';
 import type { Changes, Saved } from '../src/run/watcher.ts';
 import { ALTCOINS } from '../src/scan/market.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
@@ -27,6 +28,10 @@ class FakeStore implements Store {
     this.saves.push(changes);
   }
   async deleteOld(): Promise<void> {}
+  progress: ScanProgress[] = [];
+  async saveProgress(progress: ScanProgress): Promise<void> {
+    this.progress.push(progress);
+  }
 }
 
 const INPUTS: LiveInputs = {
@@ -149,4 +154,53 @@ test('a change in the app is checked at once, and Scan again reads the list agai
   store.changed({ ...INPUTS, rescanAt: NOW + 1 });
   while (server['running']) await server['running'];
   assert.equal(scans(), 2, 'the same press counts once');
+});
+
+test('the app hears how far its scan is, and how it ended', async (t) => {
+  const { store, server, binance } = await start(t);
+  const answers = async (): Promise<ScanProgress[]> => {
+    while (server['running']) await server['running'];
+    await server['progress'].idle();
+    return store.progress.splice(0);
+  };
+  assert.deepEqual(await answers(), [], 'the daily scan has nobody to tell');
+
+  store.changed({ ...INPUTS, rescanAt: NOW + 1 });
+  const good = await answers();
+  assert.deepEqual(good[0], { request: NOW + 1, state: 'SCANNING', done: 0, total: 0 });
+  assert.deepEqual(good.at(-1), { request: NOW + 1, state: 'DONE', done: 0, total: 0 });
+
+  // The list counts only once it is saved.
+  store.failSaves = 1;
+  store.changed({ ...INPUTS, rescanAt: NOW + 2 });
+  assert.deepEqual(new Set((await answers()).map((p) => p.state)), new Set(['SCANNING']));
+  server.checkNow();
+  assert.deepEqual(
+    (await answers()).map((p) => [p.request, p.state]),
+    [[NOW + 2, 'DONE']],
+  );
+
+  const { fetch } = binance;
+  t.mock.method(globalThis, 'fetch', (url: string) =>
+    url.includes('exchangeInfo') ? Promise.resolve(new Response('', { status: 400 })) : fetch(url),
+  );
+  store.changed({ ...INPUTS, rescanAt: NOW + 3 });
+  assert.equal((await answers()).at(-1)?.state, 'FAILED');
+});
+
+test('progress is saved now and then, with the newest last', async () => {
+  const saved: number[] = [];
+  const problems: unknown[] = [];
+  const writer = new ProgressWriter(
+    async ({ done }) => {
+      if (done === 0) throw new Error('offline');
+      saved.push(done);
+    },
+    (error) => problems.push(error),
+  );
+  for (let done = 0; done <= 50; done++) writer.write({ request: 1, state: 'SCANNING', done, total: 50 });
+  writer.write({ request: 1, state: 'DONE', done: 50, total: 50 });
+  await writer.idle();
+  assert.equal(problems.length, 1);
+  assert.deepEqual(saved, [50]);
 });

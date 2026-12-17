@@ -134,11 +134,19 @@ export class Watcher {
     return alerts;
   }
 
-  /** Checks every coin once. [rescan] reads the coin list again, even when there is one for today. */
-  async check(inputs: Inputs, now: number, rescan = false): Promise<Changes> {
+  /**
+   * Checks every coin once. [rescan] reads the coin list again, even when there is one for today, and [report] hears
+   * how far that is.
+   */
+  async check(
+    inputs: Inputs,
+    now: number,
+    rescan = false,
+    report?: (done: number, total: number) => void,
+  ): Promise<Changes> {
     const { settings } = inputs;
     const problems: string[] = [];
-    const newScan = await this.updateScan(now, rescan, problems);
+    const newScan = await this.updateScan(now, rescan, problems, report);
     const scan = this.scan!;
     const picked = pickCoins(scan.scan.coins, settings.spikeCoins);
     const listed = this.updateList(picked, inputs.watchlist, settings);
@@ -211,7 +219,12 @@ export class Watcher {
   }
 
   /** Reads the coin list when there is none for today. The old one stays when that fails. */
-  private async updateScan(now: number, rescan: boolean, problems: string[]) {
+  private async updateScan(
+    now: number,
+    rescan: boolean,
+    problems: string[],
+    report?: (done: number, total: number) => void,
+  ) {
     const day = startOfDay(now);
     const old = this.scan;
     if (old && !rescan && (old.scan.day === day || now - day < SCAN_DELAY)) return null;
@@ -219,7 +232,7 @@ export class Watcher {
       if (rescan && old?.scan.day === day) this.dayCache.clear();
       const rules = await fetchRules();
       this.log(`Reading the daily candles of ${rules.size} coins`);
-      const scan = await scanMarket([...rules.keys()], now, this.dayCache);
+      const scan = await scanMarket([...rules.keys()], now, this.dayCache, report);
       this.log(`New list: ${scan.coins.length} coins are above $20M`);
       this.scan = { scan, rules: Object.fromEntries(rules) };
       return { isNewDay: old?.scan.day !== day };

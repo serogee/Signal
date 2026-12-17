@@ -2,6 +2,7 @@ package io.github.serogee.signal.ui.scan
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -16,19 +17,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -36,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.RescanState
 import io.github.serogee.signal.data.Scan
 import io.github.serogee.signal.data.ScannedCoin
 import io.github.serogee.signal.ui.IconButton
@@ -47,6 +56,7 @@ import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import kotlin.math.abs
 
@@ -59,33 +69,69 @@ fun ratio(value: Double) = signed(value, 1, plus = false) + "×"
 /** 3.1%, but 21% from 10% up. */
 private fun move(change: Double) = abs(change).let { percent(it, if (it < 0.0995) 1 else 0, plus = false) }
 
-/** [scanning] while the server reads the list again. */
 @Composable
-fun ScanScreen(scan: Read<Scan>?, scanning: Boolean, onAdd: () -> Unit, onScan: () -> Unit) =
+fun ScanScreen(scan: Read<Scan>?, rescan: RescanState, onAdd: () -> Unit, onScan: () -> Unit) =
     Column(Modifier.fillMaxSize()) {
         TitleBar("Scan") {
-            Row(Modifier.offset(x = 12.dp)) {
+            Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                ScanButton(rescan, onScan)
                 IconButton(Icon.Plus, "Add coin", onAdd, stroke = 1.9)
-                val turn = if (scanning) turning() else 0f
-                IconButton(
-                    Icon.Refresh,
-                    if (scanning) "Scanning" else "Scan again",
-                    onScan,
-                    Modifier.graphicsLayer { rotationZ = turn },
-                    stroke = 1.9,
-                )
             }
         }
         val value = scan?.value
         if (value != null) ScanList(value) else if (scan != null) Message("No scan yet", "Start the server")
     }
 
+/** The button shows how far the scan is, with a few words to its left. */
 @Composable
-private fun turning(): Float {
-    val turn by rememberInfiniteTransition("scanning")
-        .animateFloat(0f, 360f, infiniteRepeatable(tween(1_000, easing = LinearEasing)), "turn")
-    return turn
+private fun ScanButton(state: RescanState, onScan: () -> Unit) {
+    when (state) {
+        is RescanState.Scanning -> Txt(percent(state.share.toDouble(), 0, plus = false), size = 12, color = Colors.Muted)
+        is RescanState.Failed -> Txt(
+            state.reason,
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            12,
+            Colors.Red,
+        )
+        else -> {}
+    }
+    when (state) {
+        RescanState.Asking -> {
+            val turn = turning()
+            Ring("Asking the server", Colors.Muted, { turn.value }, { 0.25f })
+        }
+        is RescanState.Scanning -> {
+            val share = animateFloatAsState(state.share, tween(500, easing = LinearEasing), label = "share")
+            Ring("Scanning", Colors.Green, { 0f }, { share.value })
+        }
+        RescanState.Done -> Box(Modifier.size(44.dp), Alignment.Center) {
+            IconView(Icon.Check, 22, Colors.Green, 2.2, label = "List updated")
+        }
+        else -> {
+            val color = if (state is RescanState.Failed) Colors.Red else Colors.Text
+            IconButton(Icon.Refresh, "Scan again", onScan, color = color, stroke = 1.9)
+        }
+    }
 }
+
+/** A circle with [share] of it in [color], from the top. */
+@Composable
+private fun Ring(label: String, color: Color, turn: () -> Float, share: () -> Float) = Box(
+    Modifier
+        .size(44.dp)
+        .semantics { contentDescription = label }
+        .drawBehind {
+            val stroke = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round)
+            val ring = Size(17.4.dp.toPx(), 17.4.dp.toPx())
+            val corner = center - Offset(ring.width / 2, ring.height / 2)
+            drawArc(Colors.Tag, 0f, 360f, false, corner, ring, style = stroke)
+            if (share() > 0) drawArc(color, turn() - 90, share() * 360, false, corner, ring, style = stroke)
+        },
+)
+
+@Composable
+private fun turning() = rememberInfiniteTransition("asking")
+    .animateFloat(0f, 360f, infiniteRepeatable(tween(1_000, easing = LinearEasing)), "turn")
 
 @Composable
 private fun ScanList(scan: Scan) {

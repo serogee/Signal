@@ -58,6 +58,12 @@ class ContractTest {
     }
 
     @Test
+    fun `reads the progress of a scan`() {
+        val progress = Contract.fields("scan-progress").toScanProgress()
+        assertEquals(ScanProgress(1_797_402_603_000, ScanProgress.State.SCANNING, 12, 21), progress)
+    }
+
+    @Test
     fun `reads the history of a coin`() {
         val history = Contract.fields("history").toHistory()
         assertTrue(history.breakEven in 0.0..1.0)

@@ -104,6 +104,7 @@ One owner, so the paths are flat.
 | `scan/latest`      | Server     | Counts, picked coins, next coins, and every coin that can be added                                                                     |
 | `results/summary`  | Server     | Finished numbers for day, week, and month                                                                                              |
 | `history/{symbol}` | Server     | Break-even, and every signal of the coin in the last year, also from days when it was not in the list                                  |
+| `scan/progress`    | Server     | How far the scan is that the app asked for, and how it ended                                                                           |
 | `trades/{id}`      | Server     | Each triggered signal: entry, stop, target, time frames, how the coin was picked (such as spike 2), risk in dollars, outcome           |
 | `alerts/{id}`      | Server     | Alert history. The server deletes entries after 30 days                                                                                |
 | `memory/{name}`    | Server     | Each coin's last state, so a restart sends nothing twice. The app cannot read it                                                       |
@@ -211,6 +212,8 @@ An order can wait much longer than 2 minutes. So a Place order alert that comes 
 - History, gaps, and the daily scan are requests to Binance. Live candles come from its stream, which does not count as requests.
 - Binance limits requests for each address, and a VPN such as Cloudflare WARP shares its address with strangers. On 2026-12-16 such an address was refused with error 418 although we had sent little. With the stream, checks go on during a refusal.
 - A scan that is stopped goes on where it was. Until it is done, the old list stays.
+- **Scan again** shows how it goes in its own button: a gray ring until the server answers, a green ring with the percentage, and a check when the new list is there. It says **No internet** or **Server offline** at once, **Server offline** also after 10 seconds without an answer, and **Binance did not answer** when the scan fails.
+- The server writes `scan/progress` at most twice a second, so a scan is about 15 to 60 writes.
 - The server waits as long as Binance asks before it sends another request.
 
 **Two ways to run the same check**

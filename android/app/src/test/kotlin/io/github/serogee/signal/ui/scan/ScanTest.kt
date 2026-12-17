@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.performTextInput
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.PickedCoin
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.RescanState
 import io.github.serogee.signal.data.Scan
 import io.github.serogee.signal.data.ScannedCoin
 import io.github.serogee.signal.data.Ticker
@@ -59,8 +61,8 @@ class ScanTest : Screenshots() {
     private val pressed = mutableListOf<String>()
 
     @Composable
-    private fun Screen(scan: Read<Scan>?) = Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) { ScanScreen(scan, false, { pressed += "add" }, { pressed += "scan" }) }
+    private fun Screen(scan: Read<Scan>?, rescan: RescanState = RescanState.Idle) = Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) { ScanScreen(scan, rescan, { pressed += "add" }, { pressed += "scan" }) }
         BottomBar(Tab.Scan) {}
     }
 
@@ -73,6 +75,31 @@ class ScanTest : Screenshots() {
         compose.onNodeWithContentDescription("Add coin").performClick()
         compose.onNodeWithContentDescription("Scan again").performClick()
         assertEquals(listOf("add", "scan"), pressed)
+    }
+
+    @Test
+    fun `the button shows how the scan goes`() {
+        var state by mutableStateOf<RescanState>(RescanState.Asking)
+        // The ring turns without an end, so the clock moves by hand.
+        compose.mainClock.autoAdvance = false
+        show { Screen(Read(scan), state) }
+        fun picture(next: RescanState, name: String) {
+            compose.runOnUiThread {
+                state = next
+                Snapshot.sendApplyNotifications()
+            }
+            compose.mainClock.advanceTimeBy(1_000)
+            compare(name)
+        }
+        compare("scan-asking")
+        picture(RescanState.Scanning(0.57f), "scan-scanning")
+        compose.onNodeWithText("57%").assertIsDisplayed()
+        picture(RescanState.Done, "scan-done")
+        compose.onNodeWithText("57%").assertDoesNotExist()
+        compose.onNodeWithContentDescription("List updated").assertIsDisplayed()
+        picture(RescanState.Failed("Binance did not answer"), "scan-failed")
+        compose.onNodeWithContentDescription("Scan again").performClick()
+        assertEquals(listOf("scan"), pressed)
     }
 
     @Test
