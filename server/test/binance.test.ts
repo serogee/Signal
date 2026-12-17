@@ -154,6 +154,22 @@ test('a scan waits for the next minute when the address is busy', async (t) => {
   await waiting;
 });
 
+test('the minute of Binance counts, also when the clock here is ahead', async (t) => {
+  // It is 12:00:00 here, and 11:59:58 at Binance.
+  const noon = Date.UTC(2026, 11, 17, 12);
+  t.mock.timers.enable({ apis: ['Date'], now: noon });
+  const headers = { 'x-mbx-used-weight-1m': '2000', date: new Date(noon - 2000).toUTCString() };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ serverTime: 5 }, { headers }));
+  await fetchTime();
+  let free = false;
+  const waiting = waitForRoom().then(() => (free = true));
+  t.mock.timers.tick(1900);
+  await new Promise((done) => setTimeout(done, 1100));
+  assert.equal(free, false);
+  t.mock.timers.tick(1100);
+  await waiting;
+});
+
 test('a pool keeps the order and the size', async () => {
   let busy = 0;
   let most = 0;

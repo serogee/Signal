@@ -10,8 +10,14 @@ let pausedUntil = 0;
 
 // Binance allows 2400 a minute for each address. A VPN shares its address, so others can use most of it.
 const SCAN_LIMIT = 1900;
-let used = { weight: 0, minute: 0 };
-const minuteNow = (): number => Math.floor(Date.now() / 60_000);
+let used = { weight: 0, until: 0 };
+
+/** When Binance starts to count from 0 again. Its own clock counts, because the one here can be ahead. */
+function nextMinute(response: Response): number {
+  const clock = Date.parse(response.headers.get('date') ?? '') || Date.now();
+  // The header has no parts of a second, so there is one more.
+  return Date.now() + 60_000 - (clock % 60_000) + 1000;
+}
 
 const MEANING: Record<number, string> = {
   418: 'too many requests, so this address is banned for a while',
@@ -30,7 +36,10 @@ async function get<T>(path: string): Promise<T> {
     let failure: string;
     try {
       const response = await fetch(API + path, { signal: AbortSignal.timeout(10_000) });
-      used = { weight: Number(response.headers.get('x-mbx-used-weight-1m')), minute: minuteNow() };
+      used = {
+        weight: Number(response.headers.get('x-mbx-used-weight-1m')),
+        until: nextMinute(response),
+      };
       if (response.ok) return (await response.json()) as T;
       const { status } = response;
       failure = `Binance answered ${status}${MEANING[status] ? `: ${MEANING[status]}` : ''}`;
@@ -49,13 +58,13 @@ async function get<T>(path: string): Promise<T> {
 
 /** Waits for the next minute when this address has used a lot, so that a scan never blocks the checks. */
 export async function waitForRoom(): Promise<void> {
-  while (used.weight > SCAN_LIMIT && used.minute === minuteNow()) await wait(1000);
+  while (used.weight > SCAN_LIMIT && Date.now() < used.until) await wait(1000);
 }
 
 /** For tests. */
 export function resetLimits(): void {
   pausedUntil = 0;
-  used = { weight: 0, minute: 0 };
+  used = { weight: 0, until: 0 };
 }
 
 export interface CandleRequest {
