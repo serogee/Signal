@@ -26,6 +26,9 @@ class ContractTest {
         assertEquals(0.5237, coin.entry)
         assertEquals(Check.Name.entries, coin.checks.map { it.name })
         assertEquals(listOf(false, true, true, true), coin.checks.map { it.passed })
+        assertEquals(0.0001, coin.tick)
+        assertTrue(live.coins.all { (it.openedAt != null) == (it.status == CoinStatus.IN_TRADE) })
+        assertTrue(live.coins.any { it.openedAt != null })
         val mini = assertNotNull(coin.mini)
         assertEquals(12, mini.macd.size)
         // The drawings and the checks tell the same story.
@@ -89,6 +92,7 @@ class ContractTest {
         assertTrue(history.breakEven in 0.0..1.0)
         assertTrue(history.signals.isNotEmpty())
         assertTrue(history.signals.all { it.entry > 0 && it.time >= history.since })
+        assertTrue(history.signals.all { (it.closedAt == null) == (it.won == null) && (it.closedAt ?: it.time) >= it.time })
         // The newest first.
         assertEquals(history.signals.sortedByDescending { it.time }, history.signals)
     }
