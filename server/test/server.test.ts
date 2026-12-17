@@ -38,7 +38,10 @@ const INPUTS: LiveInputs = {
 async function start(t: TestContext, store = new FakeStore(), send?: (alerts: Alert[]) => Promise<void>) {
   t.mock.timers.enable({ apis: ['Date'], now: NOW });
   const binance = new FakeBinance(NOW, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
-  t.mock.method(globalThis, 'fetch', binance.fetch);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
   const sent: Alert[] = [];
   const log: string[] = [];
   const server = new Server(store, send ?? (async (a) => void sent.push(...a)), (text) => log.push(text));
@@ -79,6 +82,12 @@ test('saves first, then sends only the alerts that should make a notification', 
     numbers,
     numbers.map((_, i) => i + 1),
   );
+});
+
+test('the clock has whole milliseconds, because Binance refuses parts of one', async (t) => {
+  const { store } = await start(t);
+  assert.match(JSON.stringify(store.saves), /\d{13}/);
+  assert.doesNotMatch(JSON.stringify(store.saves), /\d{13}\.\d/);
 });
 
 test('nothing is lost when Firebase does not answer', async (t) => {
