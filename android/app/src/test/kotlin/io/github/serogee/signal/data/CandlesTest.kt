@@ -17,10 +17,12 @@ class CandlesTest {
     private val asked = mutableListOf<String>()
     private var newest = 1000L
     private var works = true
+    private var listed = true
 
     private val candles = Candles { path ->
         asked += path.substringAfter('?')
         if (!works) throw IOException("No connection")
+        if (!listed) return@Candles "[]"
         val limit = path.substringAfter("limit=").toInt()
         (0 until limit).joinToString(",", "[", "]") {
             val time = newest - limit + 1 + it
@@ -48,6 +50,14 @@ class CandlesTest {
         newest += 100
         val next = candles.follow("KAIAUSDT", "1m").first()
         assertEquals((801L..1100L).toList(), next.map { it.openTime })
+    }
+
+    @Test
+    fun `a new coin gets its first candles later`() = runTest {
+        listed = false
+        assertEquals(emptyList(), candles.follow("NEWUSDT", "1m").first())
+        listed = true
+        assertEquals(300, candles.follow("NEWUSDT", "1m").first().size)
     }
 
     @Test

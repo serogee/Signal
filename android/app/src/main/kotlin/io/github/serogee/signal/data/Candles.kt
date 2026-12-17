@@ -38,11 +38,11 @@ class Candles(private val get: suspend (path: String) -> String = ::fromBinance)
     }
 
     private suspend fun load(symbol: String, interval: String): List<Candle> {
-        val old = saved(symbol, interval)
-        val fresh = old?.let { request(symbol, interval, FEW) }
+        // A coin that was just listed can have none yet.
+        val old = saved(symbol, interval).orEmpty()
+        val fresh = if (old.isEmpty()) emptyList() else request(symbol, interval, FEW)
         val candles = when {
-            fresh == null -> request(symbol, interval, ALL)
-            // Too long ago to join, so everything is loaded again.
+            // None to join, or too long ago, so everything is loaded.
             fresh.isEmpty() || fresh.first().openTime > old.last().openTime -> request(symbol, interval, ALL)
             else -> (old.filter { it.openTime < fresh.first().openTime } + fresh).takeLast(ALL)
         }

@@ -40,6 +40,7 @@ import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.settings.SettingsState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
+import java.math.BigDecimal
 
 /** The coins, what the owner chose for them, and which one is open. */
 @Stable
@@ -108,6 +109,10 @@ fun rememberCoins(app: SignalApp, settings: SettingsState): CoinsState {
 private fun newCoin(symbol: String) = Coin(
     symbol, Kind.WATCHED, CoinStatus.LOADING, null, 0.0, 0.0, 0.0, 0.0, 0, emptyList(), null, 0,
 )
+
+/** The digits after the point that the prices of these candles have. */
+fun decimalsOf(candles: List<Candle>): Int =
+    candles.maxOfOrNull { BigDecimal.valueOf(it.close).stripTrailingZeros().scale() }?.coerceAtLeast(0) ?: 0
 
 /** The server takes up to a minute to follow a change of the watched coins, so the list applies it at once. */
 fun withWatched(coins: List<Coin>, watched: List<String>?): List<Coin> {
@@ -178,7 +183,11 @@ private fun rememberCoinView(app: SignalApp, coin: Coin, live: Live, now: Long):
     val biggerChart = remember(biggerCandles, lines) { biggerCandles?.let { ChartData(it, lines?.bigger) } }
     // The price of the open candle is newer than that of the last check, unless it is an old copy.
     val price = candles?.lastOrNull()?.takeIf { it.openTime > live.checkedAt - 2 * 60_000 }?.close ?: coin.price
-    return CoinView(coin, price, live.current, live.bigger, chart, biggerChart, history, now)
+    // The server has not told the digits of a new coin yet.
+    val isNew = coin.status == CoinStatus.LOADING && coin.decimals == 0
+    val digits = remember(candles, isNew) { if (isNew) decimalsOf(candles.orEmpty()) else 0 }
+    val shown = if (isNew) coin.copy(decimals = digits) else coin
+    return CoinView(shown, price, live.current, live.bigger, chart, biggerChart, history, now)
 }
 
 @Composable

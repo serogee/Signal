@@ -1,8 +1,8 @@
 package io.github.serogee.signal.alerts
 
+import android.app.Activity
 import android.app.Notification
 import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -121,8 +121,10 @@ class Notifier(private val context: Context, private val saved: SharedPreference
     }
 
     private fun copyAction(tag: String, button: CopyButton): Notification.Action {
-        val intent = Intent(context, CopyReceiver::class.java).putExtra(CopyReceiver.PRICE, button.price)
-        val press = PendingIntent.getBroadcast(context, "$tag ${button.label}".hashCode(), intent, FLAGS)
+        val intent = Intent(context, CopyActivity::class.java)
+            .putExtra(CopyActivity.PRICE, button.price)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val press = PendingIntent.getActivity(context, "$tag ${button.label}".hashCode(), intent, FLAGS)
         val icon = SystemIcon.createWithResource(context, R.drawable.ic_alert)
         return Notification.Action.Builder(icon, button.label, press).build()
     }
@@ -170,14 +172,23 @@ class Notifier(private val context: Context, private val saved: SharedPreference
     }
 }
 
-/** Copies a price without opening the app, also from the lock screen. */
-class CopyReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        val price = intent.getStringExtra(PRICE) ?: return
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Price", price))
+/**
+ * Copies a price for a button of a notification. It is a screen that nobody sees, because HyperOS lets an app copy only
+ * while it is in front.
+ */
+class CopyActivity : Activity() {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || isFinishing) return
+        intent.getStringExtra(PRICE)?.let(::copy)
+        finish()
+    }
+
+    private fun copy(price: String) {
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Price", price))
         // Newer versions of Android show what was copied themselves.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            Toast.makeText(context, "Copied $price", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Copied $price", Toast.LENGTH_SHORT).show()
         }
     }
 

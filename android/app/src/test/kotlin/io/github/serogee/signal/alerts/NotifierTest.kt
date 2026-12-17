@@ -5,7 +5,6 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.core.graphics.drawable.toBitmap
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.serogee.signal.data.Alert
@@ -18,6 +17,7 @@ import io.github.serogee.signal.ui.OFFLINE_AFTER
 import io.github.serogee.signal.ui.Samples
 import org.junit.Before
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -67,8 +67,9 @@ class NotifierTest {
         notifier.show(place, now)
         notifier.show(place.copy(symbol = "MYXUSDT", takeProfit = 0.5, decimals = 1), now)
         val intents = shown("KAIAUSDT")!!.actions.map { shadowOf(it.actionIntent).savedIntent }
-        assertEquals(listOf("0.02517", "0.02617", "0.02316"), intents.map { it.getStringExtra(CopyReceiver.PRICE) })
-        CopyReceiver().onReceive(context, Intent(intents[2]))
+        assertEquals(listOf("0.02517", "0.02617", "0.02316"), intents.map { it.getStringExtra(CopyActivity.PRICE) })
+        val screen = Robolectric.buildActivity(CopyActivity::class.java, intents[2]).setup().windowFocusChanged(true).get()
+        assertTrue(screen.isFinishing)
         val copied = context.getSystemService(ClipboardManager::class.java).primaryClip
         assertEquals("0.02316", copied?.getItemAt(0)?.text.toString())
     }
