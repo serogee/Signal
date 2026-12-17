@@ -47,6 +47,7 @@ import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.ui.LiveDot
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
@@ -118,7 +119,7 @@ private fun Heading(text: String, count: Int, space: Dp, modifier: Modifier) {
     }
 }
 
-/** The changes that the market filters look at, and which side they leave. A change is muted until it stops a side. */
+/** The changes that the market filters look at, and which side they leave. A change is muted until it stops a side, and then has its color. */
 @Composable
 private fun MarketBar(live: Live) {
     // Bigger text would cut off the side, which matters most here.
@@ -135,8 +136,7 @@ private fun MarketLine(live: Live) =
         fun Change(name: String, days: String, share: Double, change: MarketChange, space: Dp) = Txt(
             buildAnnotatedString {
                 append(name)
-                val color = if (change in live.blockedBy) Colors.Text else Colors.Muted
-                withStyle(SpanStyle(color)) { append("$days ${percent(share, plus = true)}") }
+                withStyle(SpanStyle(live.stopped[change].color)) { append("$days ${percent(share, plus = true)}") }
             },
             Modifier.padding(end = space),
             12,
@@ -147,10 +147,19 @@ private fun MarketLine(live: Live) =
         if (live.btc30 != null) Change("", "30d", live.btc30, MarketChange.Btc30, 0.dp)
         Spacer(Modifier.weight(1f))
         when {
-            live.longsBlocked && live.shortsBlocked -> Txt("No orders", size = 12, color = Colors.Yellow)
-            live.longsBlocked -> Txt("Shorts only", size = 12, color = Colors.Red)
-            live.shortsBlocked -> Txt("Longs only", size = 12, color = Colors.Green)
+            live.longsBlocked && live.shortsBlocked -> Txt("No orders", size = 12, color = Stopped.Both.color)
+            live.longsBlocked -> Txt("Shorts only", size = 12, color = Stopped.Longs.color)
+            live.shortsBlocked -> Txt("Longs only", size = 12, color = Stopped.Shorts.color)
         }
+    }
+
+/** The color of the side that is left, or yellow without one. Muted when nothing is stopped. */
+val Stopped?.color
+    get() = when (this) {
+        Stopped.Longs -> Colors.Red
+        Stopped.Shorts -> Colors.Green
+        Stopped.Both -> Colors.Yellow
+        null -> Colors.Muted
     }
 
 @Composable

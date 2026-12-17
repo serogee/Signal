@@ -21,6 +21,7 @@ import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Screenshots
@@ -43,12 +44,12 @@ class SettingsTest : Screenshots() {
     private fun Main(
         serverIsOn: Boolean? = true,
         update: UpdateState = UpdateState.Idle,
-        blockedBy: Set<MarketChange> = emptySet(),
+        stopped: Map<MarketChange, Stopped> = emptyMap(),
     ) = WithBar {
         SettingsScreen(
             settings,
             serverIsOn,
-            blockedBy,
+            stopped,
             "0.1.0",
             update,
             { settings = it(settings) },
@@ -150,10 +151,15 @@ class SettingsTest : Screenshots() {
     }
 
     @Test
-    fun `the limit of a filter lights up while it stops a side`() {
+    fun `the limit of a filter gets a color while it stops a side`() {
         // The altcoin filter was just switched off, and the server has not checked since.
         settings = Settings(altFilter = false)
-        show { Main(blockedBy = setOf(MarketChange.Alts14, MarketChange.Btc30)) }
+        val stopped = mapOf(
+            MarketChange.Alts14 to Stopped.Shorts,
+            MarketChange.Btc7 to Stopped.Both,
+            MarketChange.Btc30 to Stopped.Longs,
+        )
+        show { Main(stopped = stopped) }
         compose.onNodeWithText("BTC rise").performScrollTo()
         compare("settings-filters")
     }

@@ -51,6 +51,9 @@ class Mini(
 /** The changes that the market filters look at. [key] is the name that the server uses. */
 enum class MarketChange(val key: String) { Alts14("alt14"), Btc7("btc7"), Btc30("btc30") }
 
+/** What a market filter stops. */
+enum class Stopped { Longs, Shorts, Both }
+
 data class Live(
     val checkedAt: Long,
     val current: String,
@@ -64,7 +67,17 @@ data class Live(
     val longsBlocked: Boolean,
     val shortsBlocked: Boolean,
     val coins: List<Coin>,
-)
+) {
+    /** What each change in [blockedBy] stops. */
+    val stopped: Map<MarketChange, Stopped>
+        get() = blockedBy.associateWith {
+            when (it) {
+                MarketChange.Alts14 -> if (alt14 < 0) Stopped.Longs else Stopped.Shorts
+                MarketChange.Btc7 -> Stopped.Both
+                MarketChange.Btc30 -> Stopped.Longs
+            }
+        }
+}
 
 /** The indicator lines of one time frame. Candle i opened at [from] + i * [step]. */
 class Lines(
