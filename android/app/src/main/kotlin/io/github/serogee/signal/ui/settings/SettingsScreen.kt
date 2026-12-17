@@ -195,10 +195,6 @@ private fun SpikeCount(count: Int, on: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** What each time frame made in the backtest of docs/PLAN.md. */
-private val BACKTEST = mapOf("15m" to "+$80", "30m" to "+$60", "1h" to "+$32")
-private val GreenOnWhite = Color(0xFF14664A)
-
 /** Picks the bigger time frame, at the bottom of the screen. */
 @Composable
 fun TimeFrameSheet(bigger: String, onPick: (String) -> Unit, onClose: () -> Unit) {
@@ -223,10 +219,7 @@ fun TimeFrameSheet(bigger: String, onPick: (String) -> Unit, onClose: () -> Unit
                 .padding(horizontal = 16.dp, vertical = 20.dp),
             Arrangement.spacedBy(22.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                Txt("Bigger time frame", size = 17, weight = FontWeight.SemiBold)
-                Txt("Backtest", size = 12, color = Colors.Muted)
-            }
+            Txt("Bigger time frame", size = 17, weight = FontWeight.SemiBold)
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                 for (interval in Settings.BIGGER) {
                     TimeFrameChoice(interval, interval == bigger, Modifier.weight(1f)) { onPick(interval) }
@@ -239,28 +232,12 @@ fun TimeFrameSheet(bigger: String, onPick: (String) -> Unit, onClose: () -> Unit
 
 @Composable
 private fun TimeFrameChoice(interval: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(
+    Box(
         modifier
             .height(64.dp)
             .semantics { selected = on }
             .background(if (on) Colors.Text else Colors.Selected, RoundedCornerShape(8.dp))
             .press(onClick = onClick),
-        Arrangement.Center,
-        Alignment.CenterHorizontally,
-    ) {
-        Txt(
-            interval,
-            size = 16,
-            color = if (on) Colors.Black else Colors.Text,
-            weight = FontWeight.SemiBold,
-            lineHeight = 1.3,
-        )
-        Txt(
-            BACKTEST.getValue(interval),
-            size = 12,
-            color = if (on) GreenOnWhite else Colors.Green,
-            weight = FontWeight.SemiBold,
-            lineHeight = 1.3,
-        )
-    }
+        Alignment.Center,
+    ) { Txt(interval, size = 16, color = if (on) Colors.Black else Colors.Text, weight = FontWeight.SemiBold) }
 }

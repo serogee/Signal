@@ -409,6 +409,8 @@ Decided on 2026-12-16.
    | 30m    | +$60  | 1,211  | 40% | 9 of 11            |
    | 1h     | +$32  | 643    | 40% | 8 of 11            |
 
+   The rules of the server did not reproduce these numbers, so the app does not show them. A replay of January 2021 to December 2026 with 2 + 1 coins, before the BTC rise filter, gave +115R for 15m, +8R for 30m, and −263R for 1h.
+
 4. **Almost ready alerts:** on by default, and only when the price is within 2% of the entry. In the same check that meant about 29 a day, and 75% of fills had at least 2 minutes of warning, against 40% with Place order alone.
 5. **Coins a day:** a setting for 1 or 2 volume spike coins next to the 2 most volatile, with 2 as the default.
    - Over 33 months, one spike coin made the same profit as two (+$76 and +$77) with 18% fewer trades, 8 losing months instead of 10, and a worst drop of −$7.70 instead of −$10.
