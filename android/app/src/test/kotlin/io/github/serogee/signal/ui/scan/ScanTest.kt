@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -15,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import io.github.serogee.signal.data.Candle
+import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.PickedCoin
 import io.github.serogee.signal.data.Read
@@ -26,6 +30,11 @@ import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.Tab
+import io.github.serogee.signal.ui.coins.ChartData
+import io.github.serogee.signal.ui.coins.CoinActions
+import io.github.serogee.signal.ui.coins.CoinPanel
+import io.github.serogee.signal.ui.coins.PanelState
+import io.github.serogee.signal.ui.coins.Place
 import io.github.serogee.signal.ui.shortName
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,24 +66,98 @@ class ScanTest : Screenshots() {
         PickedCoin("MYXUSDT", Kind.SPIKE),
     )
     private val scan = Scan(Samples.now, 548, picked, coins, coins.map { it.symbol } + "ZORAUSDT")
+    /** The picture shows 4 of the 9 coins that were left out. */
+    private val few = (picked.map { it.symbol } + listOf("HMSTRUSDT", "TACUSDT", "JTOUSDT", "WIFUSDT"))
+        .let { shown -> scan.copy(coins = coins.filter { it.symbol in shown }) }
     private val tickers = coins.map { Ticker(it.symbol, it.change, it.volume) } + Ticker("BTCUSDC", 0.9, 1e9)
     private val pressed = mutableListOf<String>()
 
     @Composable
     private fun Screen(scan: Read<Scan>?, rescan: RescanState = RescanState.Idle) = Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) { ScanScreen(scan, rescan, { pressed += "add" }, { pressed += "scan" }) }
+        Box(Modifier.weight(1f)) { ScanScreen(scan, rescan, { pressed += "add" }, { pressed += "scan" }) { pressed += it.coin.symbol } }
         BottomBar(Tab.Scan) {}
     }
 
     @Test
     fun `the approved scan`() {
-        // The picture shows 4 of the 9 coins that were left out, and 96 coins above the line that counts them.
-        val shown = picked.map { it.symbol } + listOf("HMSTRUSDT", "TACUSDT", "JTOUSDT", "WIFUSDT")
-        show { Screen(Read(scan.copy(coins = coins.filter { it.symbol in shown }))) }
+        show { Screen(Read(few)) }
         compare("scan")
         compose.onNodeWithContentDescription("Add coin").performClick()
         compose.onNodeWithContentDescription("Scan again").performClick()
-        assertEquals(listOf("add", "scan"), pressed)
+        compose.onNodeWithText("HMSTRUSDT.P").performClick()
+        compose.onNodeWithText("KAIAUSDT.P").performClick()
+        assertEquals(listOf("add", "scan", "HMSTRUSDT", "KAIAUSDT"), pressed)
+    }
+
+    /** HMSTR, which was not picked, with the candles of another coin at its price. */
+    private val notPicked = Samples.view("PIPPIN").let { other ->
+        fun ChartData.scaled(): ChartData {
+            val scale = 0.002431 / candles.last().close
+            return ChartData(
+                candles.map { Candle(it.openTime, it.open * scale, it.high * scale, it.low * scale, it.close * scale) },
+                null,
+            )
+        }
+        val coin = other.coin.copy(
+            symbol = "HMSTRUSDT", status = CoinStatus.LOADING, side = null, decimals = 6, checks = emptyList(), mini = null,
+        )
+        other.copy(
+            coin = coin,
+            price = 0.002431,
+            chart = other.chart?.scaled(),
+            biggerChart = other.biggerChart?.scaled(),
+            followed = false,
+            yesterday = few.yesterday(few.coins.first { it.symbol == "HMSTRUSDT" }),
+        )
+    }
+
+    @Test
+    fun `the panel of a coin that was not picked`() {
+        lateinit var panel: PanelState
+        var view by mutableStateOf(notPicked)
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            Screen(Read(few))
+            val actions = CoinActions({ pressed += "bell" }, { pressed += "star" }, {}, { pressed += "binance" }, {})
+            CoinPanel(panel, view, muted = false, watched = view.followed, actions)
+        }
+        fun go(place: Place) {
+            compose.runOnIdle {
+                panel.resize(844f, view.previewHeight)
+                panel.go(place)
+            }
+            compose.waitForIdle()
+        }
+        go(Place.PREVIEW)
+        compare("scan-panel")
+        compose.onNodeWithContentDescription("Mute this coin").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Watch this coin").performClick()
+        compose.onNodeWithText("Binance").performClick()
+        assertEquals(listOf("star", "binance"), pressed)
+        compose.runOnIdle { view = view.copy(followed = true) }
+        compare("scan-panel-watched")
+        compose.onNodeWithContentDescription("Mute this coin").assertIsDisplayed()
+        compose.runOnIdle { view = notPicked }
+        go(Place.FULL)
+        compare("scan-panel-full")
+        compose.onNodeWithText("Win rate").assertDoesNotExist()
+        // The server has checked the coin, so the usual panel takes its place.
+        compose.runOnIdle { view = Samples.view("KAIA") }
+        compose.onNodeWithText("Yesterday").assertDoesNotExist()
+        compose.onNodeWithText("Ready").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the place of a swing`() {
+        assertEquals(Yesterday(coins.first { it.symbol == "HMSTRUSDT" }, 3, picked = false), notPicked.yesterday)
+        assertEquals(1, scan.yesterday(coins.first { it.symbol == "BULLAUSDT" }).place)
+        val places = listOf(1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111)
+        assertEquals(
+            listOf("Highest") + listOf("2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "101st", "111th")
+                .map { "$it highest" },
+            places.map(::placeText),
+        )
     }
 
     @Test

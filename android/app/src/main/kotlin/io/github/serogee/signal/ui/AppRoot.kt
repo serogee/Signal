@@ -127,7 +127,7 @@ private fun MainScreens(app: SignalApp) {
         Box(Modifier.weight(1f)) {
             when (tab) {
                 Tab.Coins -> CoinsTab(coins, now, onAdd = { page = Page.AddCoin })
-                Tab.Scan -> ScanTab(app, onAdd = { page = Page.AddCoin })
+                Tab.Scan -> ScanTab(app, coins, onAdd = { page = Page.AddCoin })
                 Tab.Results -> ResultsScreen(app.database.results.collectAsStateWithLifecycle(null).value, now)
                 Tab.Alerts -> AlertsScreen(app.database.alerts.collectAsStateWithLifecycle(null).value, now)
                 Tab.Settings -> {

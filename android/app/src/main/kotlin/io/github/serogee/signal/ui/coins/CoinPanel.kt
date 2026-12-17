@@ -65,13 +65,15 @@ import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
+import io.github.serogee.signal.ui.scan.Yesterday
+import io.github.serogee.signal.ui.scan.YesterdayNumbers
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
-import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 /** Everything that the panel shows of one coin. The charts are null until they were loaded. */
 data class CoinView(
@@ -84,7 +86,18 @@ data class CoinView(
     /** Null until it was read. Its value is null while the server still counts. */
     val history: Read<History>?,
     val now: Long,
-)
+    /** Whether the server checks this coin. Only a coin of Scan can be one that it does not check. */
+    val followed: Boolean = true,
+    /** Yesterday's numbers, in place of the checks. */
+    val yesterday: Yesterday? = null,
+) {
+    val previewHeight
+        get() = when {
+            yesterday != null -> PanelState.SCANNED
+            coin.hasOrder -> PanelState.PREVIEW + PanelState.ORDER
+            else -> PanelState.PREVIEW
+        }
+}
 
 class CoinActions(
     val onBell: () -> Unit,
@@ -146,7 +159,7 @@ fun CoinPanel(panel: PanelState, view: CoinView, muted: Boolean, watched: Boolea
         Box(Modifier.fillMaxWidth().part({ mix(20f, 0f, panel.progress) }) { panel.early }.height(20.dp), Alignment.Center) {
             Box(Modifier.size(36.dp, 4.dp).background(Handle, RoundedCornerShape(2.dp)))
         }
-        Head(panel, shown.coin, muted, watched, actions)
+        Head(panel, shown.coin, muted.takeIf { shown.followed }, watched, actions)
         LazyColumn(
             Modifier
                 .fillMaxWidth()
@@ -157,7 +170,7 @@ fun CoinPanel(panel: PanelState, view: CoinView, muted: Boolean, watched: Boolea
             userScrollEnabled = full,
         ) {
             item { Column { Body(panel, shown, actions) } }
-            coinHistory(shown.history, shown.coin.decimals, shown.now, Modifier.fade { panel.late })
+            if (shown.yesterday == null) coinHistory(shown.history, shown.coin.decimals, shown.now, Modifier.fade { panel.late })
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), Arrangement.spacedBy(8.dp)) {
             LinkButton("Binance", Modifier.weight(1f), actions.onBinance)
@@ -205,8 +218,9 @@ private fun Modifier.wide(width: () -> Float, alpha: () -> Float) = clipToBounds
     }
 }
 
+/** There is no bell when [muted] is null. */
 @Composable
-private fun Head(panel: PanelState, coin: Coin, muted: Boolean, watched: Boolean, actions: CoinActions) {
+private fun Head(panel: PanelState, coin: Coin, muted: Boolean?, watched: Boolean, actions: CoinActions) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -227,12 +241,14 @@ private fun Head(panel: PanelState, coin: Coin, muted: Boolean, watched: Boolean
             Txt(symbolText(coin.symbol, 12), Modifier.weight(1f, fill = false), 17, weight = FontWeight.SemiBold)
             if (coin.side != null) SideTag(coin.side)
         }
-        IconButton(
-            if (muted) Icon.BellOff else Icon.Bell,
-            if (muted) "Turn alerts on" else "Mute this coin",
-            actions.onBell,
-            color = if (muted) Colors.Text else Colors.Muted,
-        )
+        if (muted != null) {
+            IconButton(
+                if (muted) Icon.BellOff else Icon.Bell,
+                if (muted) "Turn alerts on" else "Mute this coin",
+                actions.onBell,
+                color = if (muted) Colors.Text else Colors.Muted,
+            )
+        }
         IconButton(
             Icon.Star,
             if (watched) "Stop watching" else "Watch this coin",
@@ -266,7 +282,12 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
         if (chart != null && !panel.isMoving) shown.animateTo(1f)
     }
 
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp), Arrangement.SpaceBetween) {
+    val checked = view.yesterday == null
+    Row(
+        Modifier.fillMaxWidth().height(if (checked) 48.dp else 34.dp).padding(horizontal = 16.dp),
+        Arrangement.SpaceBetween,
+        if (checked) Alignment.Top else Alignment.CenterVertically,
+    ) {
         PriceBlock(view)
         Row(
             Modifier.fade { panel.late },
@@ -277,13 +298,15 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
         }
     }
     Spacer(Modifier.height(10.dp))
-    Row(
-        Modifier.padding(horizontal = 16.dp).part({ mix(0f, 20f, panel.progress) }) { panel.late }.height(20.dp),
-        Arrangement.spacedBy(5.dp),
-        Alignment.CenterVertically,
-    ) {
-        IconView(Icon.Trend, 14, Colors.Trend, 2.2)
-        Txt("Trend Magic", size = 12, color = Colors.Muted)
+    if (checked) {
+        Row(
+            Modifier.padding(horizontal = 16.dp).part({ mix(0f, 20f, panel.progress) }) { panel.late }.height(20.dp),
+            Arrangement.spacedBy(5.dp),
+            Alignment.CenterVertically,
+        ) {
+            IconView(Icon.Trend, 14, Colors.Trend, 2.2)
+            Txt("Trend Magic", size = 12, color = Colors.Muted)
+        }
     }
     val drags = if (full && chart != null) {
         Modifier.pointerInput(window, chart.candles.size) { dragAndZoom(window, chart.candles.size) }
@@ -311,6 +334,11 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
                 Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.semantics { contentDescription = label },
             )
         }
+    }
+    if (view.yesterday != null) {
+        Spacer(Modifier.height(12.dp))
+        YesterdayNumbers(view.yesterday) { lerp(Colors.SheetRaised, Colors.Surface, panel.progress) }
+        return
     }
     Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().part({ mix(0f, 102f, panel.progress) }) { panel.late }) {
         Row(Modifier.padding(top = 6.dp).height(20.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
@@ -345,7 +373,7 @@ private fun PriceBlock(view: CoinView) {
                 Alignment.Center,
             ) {
                 val color = if (coin.hasOrder) Colors.Black else Colors.Text
-                Txt(coin.status.label, size = 12, color = color, weight = FontWeight.SemiBold)
+                Txt(if (view.followed) coin.status.label else "Not picked", size = 12, color = color, weight = FontWeight.SemiBold)
             }
         }
         if (coin.side != null && view.price > 0) {

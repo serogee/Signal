@@ -55,7 +55,7 @@ class CoinPanelTest : Screenshots() {
             CoinPanel(panel, view, muted = false, watched = view.coin.kind == Kind.WATCHED, actions)
         }
         compose.runOnIdle {
-            panel.resize(844f, view.coin.hasOrder)
+            panel.resize(844f, view.previewHeight)
             panel.go(place)
         }
         compose.waitForIdle()

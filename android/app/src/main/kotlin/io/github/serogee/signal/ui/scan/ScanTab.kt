@@ -9,9 +9,9 @@ import io.github.serogee.signal.data.loadTickers
 import io.github.serogee.signal.ui.coins.CoinsState
 
 @Composable
-fun ScanTab(app: SignalApp, onAdd: () -> Unit) {
+fun ScanTab(app: SignalApp, coins: CoinsState, onAdd: () -> Unit) {
     val scan by app.database.scan.collectAsStateWithLifecycle(null)
-    ScanScreen(scan, app.rescan.state, onAdd, app.rescan::start)
+    ScanScreen(scan, app.rescan.state, onAdd, app.rescan::start) { coins.open(it.coin.symbol, it) }
 }
 
 @Composable

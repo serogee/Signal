@@ -41,6 +41,7 @@ import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.followPrices
 import io.github.serogee.signal.data.with
 import io.github.serogee.signal.ui.isOffline
+import io.github.serogee.signal.ui.scan.Yesterday
 import io.github.serogee.signal.ui.settings.SettingsState
 import java.math.BigDecimal
 import kotlinx.coroutines.flow.first
@@ -52,10 +53,15 @@ class CoinsState(
     val app: SignalApp,
     private val settings: SettingsState,
     symbol: MutableState<String?>,
+    yesterday: MutableState<Yesterday?>,
     newPanel: (onClosed: () -> Unit) -> PanelState,
 ) {
     /** The open coin, until its panel has closed. */
     var opened by symbol
+        private set
+
+    /** What the scan knows of the open coin, when it was opened there. */
+    var yesterday by yesterday
         private set
 
     /** The coin under a finger. Its chart starts to load before the panel opens. */
@@ -75,8 +81,9 @@ class CoinsState(
         app.screen.edit { putString("rows", view.name) }
     }
 
-    fun open(symbol: String) {
+    fun open(symbol: String, yesterday: Yesterday? = null) {
         opened = symbol
+        this.yesterday = yesterday
         panel.go(Place.PREVIEW)
     }
 
@@ -112,7 +119,8 @@ class CoinsState(
 fun rememberCoins(app: SignalApp, settings: SettingsState): CoinsState {
     val scope = rememberCoroutineScope()
     val symbol = rememberSaveable { mutableStateOf<String?>(null) }
-    val state = remember { CoinsState(app, settings, symbol) { PanelState(scope, it) } }
+    val yesterday = rememberSaveable { mutableStateOf<Yesterday?>(null) }
+    val state = remember { CoinsState(app, settings, symbol, yesterday) { PanelState(scope, it) } }
     state.live = app.database.live.collectAsStateWithLifecycle(null).value
     state.watched = app.database.watched.collectAsStateWithLifecycle(null).value
     return state
@@ -158,7 +166,7 @@ fun CoinPanelHost(state: CoinsState, now: Long) {
     var height by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height / density })
     // After Android closed the app in the background, the coin that was open comes back.
-    LaunchedEffect(Unit) { state.opened?.let(state::open) }
+    LaunchedEffect(Unit) { if (state.opened != null) state.panel.go(Place.PREVIEW) }
     val symbol = state.opened ?: state.touched ?: return
     val live = state.live?.value ?: return
     key(symbol) { OpenCoin(state, symbol, live, now, height) }
@@ -168,13 +176,16 @@ fun CoinPanelHost(state: CoinsState, now: Long) {
 private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, height: Float) {
     val context = LocalContext.current
     val panel = state.panel
-    // A coin that leaves the list stays as it was until its panel closes.
+    val yesterday = state.yesterday.takeIf { state.opened != null }
+    // A coin that leaves the list stays as it was until its panel closes. One of Scan goes back to the scan's numbers.
     val last = remember { mutableStateOf(newCoin(symbol)) }
-    val coin = live.coins.find { it.symbol == symbol } ?: last.value
+    val found = (if (yesterday == null) live.coins else state.listed.orEmpty()).find { it.symbol == symbol }
+    val coin = found ?: if (yesterday == null) last.value else newCoin(symbol)
     SideEffect { last.value = coin }
-    val view = rememberCoinView(state.app, coin, live, now)
+    val view = rememberCoinView(state.app, coin, live, now, yesterday.takeIf { coin.mini == null })
+        .copy(followed = yesterday == null || found != null || yesterday.picked)
     if (state.opened == null || height == 0f) return
-    SideEffect { panel.resize(height, coin.hasOrder) }
+    SideEffect { panel.resize(height, view.previewHeight) }
     BackHandler { panel.go(if (panel.place == Place.FULL) Place.PREVIEW else Place.CLOSED) }
     val actions = CoinActions(
         onBell = { state.toggleMuted(symbol) },
@@ -188,11 +199,14 @@ private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, h
 
 /** Follows the candles, lines, and history of one coin for as long as it is on screen. */
 @Composable
-private fun rememberCoinView(app: SignalApp, coin: Coin, live: Live, now: Long): CoinView {
+private fun rememberCoinView(app: SignalApp, coin: Coin, live: Live, now: Long, yesterday: Yesterday?): CoinView {
     val lines = if (coin.chart == 0) null else key(coin.chart) {
         remember { app.database.charts(coin.chart) }.collectAsStateWithLifecycle(null).value?.value?.get(coin.symbol)
     }
-    val history = remember { app.database.history(coin.symbol) }.collectAsStateWithLifecycle(null).value
+    // The server counts only the signals of the coins that it checks.
+    val history = if (yesterday != null) null else {
+        remember { app.database.history(coin.symbol) }.collectAsStateWithLifecycle(null).value
+    }
     val candles = rememberCandles(app, coin.symbol, live.current)
     val biggerCandles = rememberCandles(app, coin.symbol, live.bigger)
     val chart = remember(candles, lines) { candles?.let { ChartData(it, lines?.current) } }
@@ -203,7 +217,7 @@ private fun rememberCoinView(app: SignalApp, coin: Coin, live: Live, now: Long):
     val isNew = coin.status == CoinStatus.LOADING && coin.decimals == 0
     val digits = remember(candles, isNew) { if (isNew) decimalsOf(candles.orEmpty()) else 0 }
     val shown = if (isNew) coin.copy(decimals = digits) else coin
-    return CoinView(shown, price, live.current, live.bigger, chart, biggerChart, history, now)
+    return CoinView(shown, price, live.current, live.bigger, chart, biggerChart, history, now, yesterday = yesterday)
 }
 
 @Composable

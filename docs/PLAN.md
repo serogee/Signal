@@ -449,6 +449,12 @@ How the approved screens in [docs/design](design/README.md) behave.
 - Everything except the chart is already in `live/coins`, so it is there from the first frame. The chart shows the last saved copy if the coin was opened before. Otherwise its space stays empty and the chart fades in once the panel rests, never during the slide. New prices wait for that moment too.
 - The full view scrolls, and only a pull from the very top returns to the preview. The Binance and TradingView buttons stay at the bottom.
 
+**Coins of Scan**
+
+- Every coin in Scan can be pressed. A picked or watched coin opens the panel above.
+- A coin that was not picked has no checks, because the server does not follow it. Its panel has the candles straight from Binance, **Not picked** next to the price, and yesterday's swing, volume, volume against usual, and move. Next to each number is what the rule needs, and a passed volume spike rule is green.
+- The star adds it to Watched coins. It then shows **Loading** and gets its bell, and the usual panel takes over once the server has checked it. Removing the star goes back.
+
 **Coin history**, below the checks in the full view
 
 - **Win rate** since the last daily list (8 AM in the Philippines), and for the past 7, 30, 90, and 365 days, with the number of signals below each. A signal counts in the period in which it was triggered, once it has ended.

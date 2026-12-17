@@ -54,9 +54,8 @@ class PanelState(private val scope: CoroutineScope, private val onClosed: () -> 
     val shade get() = 0.68f * ((height - y) / (height - middle)).coerceIn(0f, 1f)
     val isVisible by derivedStateOf { y < height - 0.5f }
 
-    /** The height of the screen, and whether there is an order to copy, decide where the preview rests. */
-    fun resize(height: Float, hasOrder: Boolean) {
-        val preview = if (hasOrder) PREVIEW + ORDER else PREVIEW
+    /** The height of the screen and that of the preview decide where the preview rests. */
+    fun resize(height: Float, preview: Float) {
         if (height == this.height && preview == this.preview) return
         val wasHidden = !isVisible
         this.height = height
@@ -118,6 +117,9 @@ class PanelState(private val scope: CoroutineScope, private val onClosed: () -> 
     companion object {
         const val PREVIEW = 482f
         const val ORDER = 60f
+
+        /** A coin that the server does not check has no second line below its price, and lower numbers. */
+        const val SCANNED = 451f
         private const val MIN_MIDDLE = 40f
     }
 }
