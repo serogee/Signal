@@ -481,7 +481,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 **Settings**
 
 - **Risk per trade (1R)** is the first row under Order, changed with − and + in steps of $0.10 or typed in. **Position size** below it follows at once.
-- **Filters** has a switch for Altcoins, BTC drop, and BTC rise, with the limit next to the name. The limit gets the same color as in Coins while that filter stops longs or shorts.
+- **Filters** has a switch for Altcoins, BTC drop, and BTC rise, with the limit next to the name. The percent gets the same color as in Coins while that filter stops longs or shorts.
 
 **What this changes**
 

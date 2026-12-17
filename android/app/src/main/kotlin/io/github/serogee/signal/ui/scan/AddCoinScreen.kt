@@ -44,10 +44,10 @@ import io.github.serogee.signal.data.Scan
 import io.github.serogee.signal.data.Ticker
 import io.github.serogee.signal.ui.BackBar
 import io.github.serogee.signal.ui.Message
+import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.millions
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
-import io.github.serogee.signal.ui.settings.lineBelow
 import io.github.serogee.signal.ui.shortName
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
@@ -55,8 +55,8 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.theme.textStyle
-import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 /** The first two use yesterday's numbers from the server, and the others the last 24 hours from Binance. */
 enum class Sort(val title: String, val isNext: Boolean) {
@@ -138,7 +138,7 @@ fun AddCoinScreen(
             if (failed) delay(10_000)
         }
     }
-    Column(Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp)) {
+    Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
         SearchBox(search) { search = it }
         Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(16.dp)) {
             fun pick(next: Sort) {

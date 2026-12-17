@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
+import android.provider.Settings as Phone
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,11 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.ui.BackBar
 import io.github.serogee.signal.ui.WideButton
+import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
-import android.provider.Settings as Phone
 
 /** The pages of the phone that decide whether an alert arrives. */
 enum class PhonePage { Notifications, LockScreen, Autostart, Battery }
@@ -41,7 +42,7 @@ fun PhoneSetupScreen(
     onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize()) {
     BackBar("Phone setup", onBack)
-    Column(Modifier.fillMaxSize().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp)) {
+    Column(Modifier.fillMaxSize().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp)) {
         val allowed = if (notificationsOn) "Allowed" else "Not allowed"
         Step("Notifications", allowed, notificationsOn) { onOpen(PhonePage.Notifications) }
         Step("Lock screen", "Show alerts when locked", false) { onOpen(PhonePage.LockScreen) }

@@ -41,7 +41,7 @@ fun AlertsScreen(alerts: List<Alert>?, now: Long) = Column(Modifier.fillMaxSize(
     if (alerts == null) return@Column
     if (alerts.isEmpty()) return@Column Message("No alerts yet")
     val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {
             item(day) {
                 Txt(day, Modifier.padding(vertical = 4.dp).semantics { heading() }, 12, Colors.Muted)
