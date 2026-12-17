@@ -1,5 +1,7 @@
 package io.github.serogee.signal.data
 
+import java.io.Serializable
+
 enum class Side { LONG, SHORT }
 
 enum class CoinStatus { LOADING, NOT_READY, READY, BLOCKED, IN_TRADE }
@@ -111,7 +113,7 @@ data class ScannedCoin(
     val volumeRatio: Double,
     val change: Double,
     val swing: Double,
-)
+) : Serializable
 
 data class Scan(
     val time: Long,

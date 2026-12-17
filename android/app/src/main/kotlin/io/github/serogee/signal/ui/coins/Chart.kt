@@ -105,6 +105,10 @@ fun PriceChart(data: ChartData, coin: Coin, window: ChartWindow, isCurrent: Bool
             )
 
             isCurrent && coin.side != null -> listOf(PriceTag(coin.entry, Colors.Faint, Colors.Tag, Colors.Text))
+            coin.side == null -> listOf(
+                PriceTag(data.candles.lastOrNull()?.close ?: coin.price, Colors.Faint, Colors.Tag, Colors.Text),
+            )
+
             else -> listOf(
                 PriceTag(data.candles.lastOrNull()?.close ?: coin.price, Colors.Text, Colors.Text, Colors.Black),
             )

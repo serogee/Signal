@@ -52,6 +52,7 @@ import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.TitleBar
 import io.github.serogee.signal.ui.millions
 import io.github.serogee.signal.ui.percent
+import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
@@ -61,16 +62,22 @@ import io.github.serogee.signal.ui.theme.Txt
 import kotlin.math.abs
 
 // What the server looks for in a volume spike.
-private const val SPIKE = 3.0
+const val SPIKE = 3.0
 const val CALM = 0.08
 
 fun ratio(value: Double) = signed(value, 1, plus = false) + "×"
 
 /** 3.1%, but 21% from 10% up. */
-private fun move(change: Double) = abs(change).let { percent(it, if (it < 0.0995) 1 else 0, plus = false) }
+fun move(change: Double) = abs(change).let { percent(it, if (it < 0.0995) 1 else 0, plus = false) }
 
 @Composable
-fun ScanScreen(scan: Read<Scan>?, rescan: RescanState, onAdd: () -> Unit, onScan: () -> Unit) =
+fun ScanScreen(
+    scan: Read<Scan>?,
+    rescan: RescanState,
+    onAdd: () -> Unit,
+    onScan: () -> Unit,
+    onOpen: (Yesterday) -> Unit,
+) =
     Column(Modifier.fillMaxSize()) {
         TitleBar("Scan") {
             Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +86,7 @@ fun ScanScreen(scan: Read<Scan>?, rescan: RescanState, onAdd: () -> Unit, onScan
             }
         }
         val value = scan?.value
-        if (value != null) ScanList(value) else if (scan != null) Message("No scan yet", "Start the server")
+        if (value != null) ScanList(value, onOpen) else if (scan != null) Message("No scan yet", "Start the server")
     }
 
 /** The button shows how far the scan is, with a few words to its left. */
@@ -134,18 +141,19 @@ private fun turning() = rememberInfiniteTransition("asking")
     .animateFloat(0f, 360f, infiniteRepeatable(tween(1_000, easing = LinearEasing)), "turn")
 
 @Composable
-private fun ScanList(scan: Scan) {
+private fun ScanList(scan: Scan, onOpen: (Yesterday) -> Unit) {
     val bySymbol = remember(scan) { scan.coins.associateBy { it.symbol } }
     fun picked(kind: Kind) = scan.picked.filter { it.kind == kind }.mapNotNull { bySymbol[it.symbol] }
     val rest = remember(scan) {
         val names = scan.picked.map { it.symbol }.toSet()
         scan.coins.filter { it.symbol !in names }.sortedByDescending { it.swing }
     }
+    val open = { coin: ScannedCoin -> onOpen(scan.yesterday(coin)) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp)) {
         item { Funnel(scan) }
-        section("Top volatility", picked(Kind.VOLATILE), head = true) { Row(it, swingOn = true) }
-        section("Top volume spike", picked(Kind.SPIKE)) { Row(it) }
-        section("Not picked", rest) { Row(it, picked = false) }
+        section("Top volatility", picked(Kind.VOLATILE), head = true) { Row(it, open, swingOn = true) }
+        section("Top volume spike", picked(Kind.SPIKE)) { Row(it, open) }
+        section("Not picked", rest) { Row(it, open, picked = false) }
     }
 }
 
@@ -203,8 +211,8 @@ private fun Head() = Row(Modifier.fillMaxWidth().padding(bottom = 5.dp)) {
 
 /** The numbers that count for the strategy are green. */
 @Composable
-private fun Row(coin: ScannedCoin, picked: Boolean = true, swingOn: Boolean = false) =
-    Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Row(coin: ScannedCoin, onOpen: (ScannedCoin) -> Unit, picked: Boolean = true, swingOn: Boolean = false) =
+    Row(Modifier.fillMaxWidth().height(44.dp).press { onOpen(coin) }, verticalAlignment = Alignment.CenterVertically) {
         Txt(
             symbolText(coin.symbol),
             Modifier.weight(1f),
