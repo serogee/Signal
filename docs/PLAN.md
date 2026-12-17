@@ -456,11 +456,18 @@ How the approved screens in [docs/design](design/README.md) behave.
 - A coin that was not picked has no checks, because the server does not follow it. Its panel has the candles straight from Binance, **Not picked** next to the price, and yesterday's swing, volume, volume against usual, and move. Next to each number is what the rule needs, and a passed volume spike rule is green.
 - The star adds it to Watched coins. It then shows **Loading** and gets its bell, and the usual panel takes over once the server has checked it. Removing the star goes back.
 
+**Late entry**, for a coin that is in a trade
+
+- The panel says how long ago the trade opened, and switches between **Signal** and **Enter now**. Signal has the prices of the alert. Enter now has the live price with the stop loss and take profit of Settings from there, and follows the price until you copy it.
+- Enter now has a lock when the bigger Trend Magic line turned against the trade, when the bigger MACD turned and the trade is 30 minutes old, after 8 hours, at the signal's stop or target, and while the server is offline. A lock brings back the prices of the signal.
+- The rules come from a test on the trades of January 2021 to November 2026. Entries up to 8 hours late still earned, and the distance from the old entry did not matter.
+- The app keeps following the signal: the status, history, and results end at its stop or target, not at those of a late entry.
+
 **Coin history**, below the checks in the full view
 
 - **Win rate** since the last daily list (8 AM in the Philippines), and for the past 7, 30, 90, and 365 days, with the number of signals below each. A signal counts in the period in which it was triggered, once it has ended.
 - Green is above break-even and red is below. Gray means no signals, or the same whole percent as break-even.
-- **Signals** lists every signal of the past year, newest first: won or lost, side, entry, and when. The time is relative up to yesterday ("10 h ago", "Yesterday, 6:47 PM"), then the date and time, with the year only when it is not this year. A signal that is still open has a clock in place of the result.
+- **Signals** lists every signal of the past year, newest first: won or lost, side, entry, how long the trade lasted, and when. The time is relative up to yesterday ("10 h ago", "Yesterday, 6:47 PM"), then the date and time, with the year only when it is not this year. A signal that is still open has a clock in place of the result, and says Open.
 - It counts every signal of the coin, also from days when the coin was not in the list. Results counts only signals of coins that were followed, so the two differ.
 - Most coins have a few signals a week, so the short periods are often empty and say little.
 

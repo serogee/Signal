@@ -23,6 +23,7 @@ These pictures are the spec for the app. The app must match them: layout, sizes,
 | Alerts outside | `13-lock-screen`, `14-pop-up`, `15-order-moved`                                                                                                       | `N-Lock`, `N-Pop`, `N-Move`                                         |
 | Check drawings | `16-check-drawings`                                                                                                                                   | `G-Icons`                                                           |
 | Coin history   | `17-coin-history`, approved on 2026-12-17                                                                                                             | The picture itself                                                  |
+| Late entry     | `19-late-entry`, approved on 2026-12-18. It also replaces the rows of signals in `17-coin-history`, and shows the trade in `02-panel-in-trade`        | The picture itself                                                  |
 | App icon       | `18-app-icon`, the cut V of 2026-12-17                                                                                                                | `res/drawable/ic_launcher_v.xml`                                    |
 
 The panel pictures still show the old list behind the panel. Since 2026-12-17, every page has a thin line below its title, which the sources do not have.

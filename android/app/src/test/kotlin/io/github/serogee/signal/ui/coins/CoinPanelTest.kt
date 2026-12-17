@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -18,8 +19,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import io.github.serogee.signal.data.Check
+import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
+import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Screenshots
@@ -93,6 +98,52 @@ class CoinPanelTest : Screenshots() {
     fun `preview of an open trade`() {
         open("ENA")
         compare("panel-in-trade")
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compare("panel-enter-now")
+        for (text in listOf("Copy entry now, 0.2790", "Copy stop loss, 0.2901", "Copy take profit, 0.2567")) {
+            compose.onNodeWithContentDescription(text).performClick()
+        }
+        compose.onNodeWithContentDescription("Signal").performClick()
+        compose.onNodeWithContentDescription("Copy entry, 0.2841").performClick()
+        assertEquals(listOf("0.2790", "0.2901", "0.2567", "0.2841"), done)
+    }
+
+    @Test
+    fun `a late entry locks when the trend turns`() {
+        open("ENA")
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        val turned = view.coin.checks.map { if (it.name == Check.Name.BIGGER_TREND) it.copy(passed = false, up = true) else it }
+        compose.runOnIdle { view = view.copy(coin = view.coin.copy(checks = turned, mini = Samples.biggerTrendUp(view.coin.mini!!))) }
+        compare("panel-locked")
+        compose.onNodeWithContentDescription("Enter now, locked").assertIsNotEnabled().performClick()
+        compose.onNodeWithContentDescription("Copy entry, 0.2841").assertIsDisplayed()
+        // The prices do not change by themselves when it opens again.
+        compose.runOnIdle { view = Samples.view("ENA") }
+        compose.onNodeWithContentDescription("Copy entry, 0.2841").assertIsDisplayed()
+    }
+
+    @Test
+    fun `an older server has no late entry`() {
+        open("ENA")
+        compose.runOnIdle { view = view.copy(coin = view.coin.copy(openedAt = null)) }
+        compose.onNodeWithContentDescription("Enter now").assertDoesNotExist()
+        compose.onNodeWithText("1.80% from entry").assertIsDisplayed()
+    }
+
+    @Test
+    fun `full view of an open trade`() {
+        open("ENA")
+        val open = PastSignal(Side.SHORT, 0.2841, view.coin.openedAt!!, null)
+        compose.runOnIdle {
+            view = view.copy(history = view.history!!.let { Read(it.value!!.copy(signals = listOf(open) + it.value!!.signals)) })
+            panel.go(Place.FULL)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compare("full-enter-now")
+        swipe(Offset(195f, 700f), Offset(195f, 100f), 400)
+        compose.waitForIdle()
+        compare("full-in-trade-history")
     }
 
     @Test
@@ -175,6 +226,13 @@ class CoinPanelTest : Screenshots() {
         compose.runOnIdle { panel.release(0f) }
         compose.waitForIdle()
         compose.onNodeWithText("0.02600").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a young coin without enough candles has no checks yet`() {
+        open("MYX")
+        compose.runOnIdle { view = view.copy(coin = view.coin.copy(status = CoinStatus.LOADING, side = null, checks = emptyList())) }
+        compose.onNodeWithText("Loading").assertIsDisplayed()
     }
 
     @Test

@@ -61,8 +61,10 @@ import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.History
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.scan.Yesterday
@@ -90,10 +92,19 @@ data class CoinView(
     val followed: Boolean = true,
     /** Yesterday's numbers, in place of the checks. */
     val yesterday: Yesterday? = null,
+    /** Null until they were read. */
+    val settings: Settings? = null,
+    /** False when the server is offline or the coin has left the list, because its checks are old then. */
+    val isFresh: Boolean = true,
 ) {
+    /** The coin with the prices of an order now, or null when it is too late for one. */
+    val lateEntry
+        get() = settings?.takeIf { isFresh && coin.canEnterNow(price, now) }?.let { coin.enteredAt(price, it) }
+
     val previewHeight
         get() = when {
             yesterday != null -> PanelState.SCANNED
+            coin.hasLateEntry -> PanelState.PREVIEW + PanelState.ORDER + PanelState.LATE_ENTRY
             coin.hasOrder -> PanelState.PREVIEW + PanelState.ORDER
             else -> PanelState.PREVIEW
         }
@@ -275,6 +286,11 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
             window.reset()
         }
     }
+    var entersNow by remember(coin.symbol) { mutableStateOf(false) }
+    val late = view.lateEntry
+    // Once it locks, the prices of the signal come back, and stay when it opens again.
+    LaunchedEffect(late == null) { if (late == null) entersNow = false }
+    val order = late?.takeIf { entersNow } ?: coin
     val chart = if (isBigger) view.biggerChart else view.chart
     // A chart that was loaded on the way fades in once the panel rests.
     val shown = remember(coin.symbol) { Animatable(if (chart == null) 0f else 1f) }
@@ -327,7 +343,7 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
             val label = "${coin.symbol} candles, ${if (isBigger) view.bigger else view.current}"
             PriceChart(
                 chart,
-                coin,
+                order,
                 window,
                 !isBigger,
                 { panel.late },
@@ -348,13 +364,13 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
         }
         Box(Modifier.fillMaxWidth().height(76.dp).then(drags)) {
             if (chart != null) {
-                val order = coin.hasOrder && !isBigger
-                MacdChart(chart, window, order, Modifier.fillMaxSize().graphicsLayer { alpha = shown.value })
+                val hasOrder = coin.hasOrder && !isBigger
+                MacdChart(chart, window, hasOrder, Modifier.fillMaxSize().graphicsLayer { alpha = shown.value })
             }
         }
     }
-    Spacer(Modifier.height(12.dp))
-    if (coin.hasOrder) Order(coin, actions.onCopy)
+    if (coin.hasLateEntry) LateEntrySwitch(order !== coin, late != null) { entersNow = it } else Spacer(Modifier.height(12.dp))
+    if (coin.hasOrder) Order(order, if (order === coin) "Entry" else "Entry now", actions.onCopy)
     Checks(view)
 }
 
@@ -377,7 +393,8 @@ private fun PriceBlock(view: CoinView) {
             }
         }
         if (coin.side != null && view.price > 0) {
-            Txt("${distance(view.price, coin)} from entry", size = 12, color = Colors.Muted)
+            val age = coin.openedAt?.takeIf { coin.hasLateEntry }?.let { " · ${duration(view.now - it)} ago" }.orEmpty()
+            Txt("${distance(view.price, coin)} from entry$age", size = 12, color = Colors.Muted)
         }
     }
 }
@@ -414,7 +431,7 @@ private fun Legend(text: String, color: Color, dashed: Boolean) {
 
 /** The three prices of the order. A press copies one. */
 @Composable
-private fun Order(coin: Coin, onCopy: (String) -> Unit) {
+private fun Order(coin: Coin, entry: String, onCopy: (String) -> Unit) {
     var copied by remember(coin.symbol) { mutableStateOf<String?>(null) }
     LaunchedEffect(copied) {
         delay(2_000)
@@ -422,7 +439,7 @@ private fun Order(coin: Coin, onCopy: (String) -> Unit) {
     }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
         val prices = listOf(
-            Triple("Entry", coin.entry, Colors.Text),
+            Triple(entry, coin.entry, Colors.Text),
             Triple("Stop loss", coin.stopLoss, Colors.Red),
             Triple("Take profit", coin.takeProfit, Colors.Green),
         )
@@ -455,7 +472,8 @@ private fun Order(coin: Coin, onCopy: (String) -> Unit) {
 @Composable
 private fun Checks(view: CoinView) {
     val coin = view.coin
-    val mini = coin.mini ?: return Spacer(Modifier.height(154.dp))
+    // A young coin has candles, but too few for the checks.
+    val mini = coin.mini.takeIf { coin.checks.isNotEmpty() } ?: return Spacer(Modifier.height(154.dp))
     Column(
         Modifier.fillMaxWidth().height(154.dp).padding(start = 16.dp, top = 6.dp, end = 16.dp),
         Arrangement.spacedBy(12.5.dp),

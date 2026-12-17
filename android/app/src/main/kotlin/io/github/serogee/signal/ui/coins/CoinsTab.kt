@@ -51,7 +51,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Stable
 class CoinsState(
     val app: SignalApp,
-    private val settings: SettingsState,
+    val settings: SettingsState,
     symbol: MutableState<String?>,
     yesterday: MutableState<Yesterday?>,
     newPanel: (onClosed: () -> Unit) -> PanelState,
@@ -183,7 +183,11 @@ private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, h
     val coin = found ?: if (yesterday == null) last.value else newCoin(symbol)
     SideEffect { last.value = coin }
     val view = rememberCoinView(state.app, coin, live, now, yesterday.takeIf { coin.mini == null })
-        .copy(followed = yesterday == null || found != null || yesterday.picked)
+        .copy(
+            followed = yesterday == null || found != null || yesterday.picked,
+            settings = state.settings.value,
+            isFresh = found != null && !isOffline(live.checkedAt, now),
+        )
     if (state.opened == null || height == 0f) return
     SideEffect { panel.resize(height, view.previewHeight) }
     BackHandler { panel.go(if (panel.place == Place.FULL) Place.PREVIEW else Place.CLOSED) }
