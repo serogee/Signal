@@ -174,7 +174,7 @@ private class Held(var view: CoinView)
 private fun viewport(panel: PanelState): Float {
     val p = panel.progress
     val buttons = 8 + 44 + 16
-    return panel.height - panel.y.coerceAtMost(panel.middle) - mix(20f, 0f, p) - mix(44f, 52f, p) - buttons
+    return panel.height - mix(panel.middle, 0f, p) - mix(20f, 0f, p) - mix(44f, 52f, p) - buttons
 }
 
 /** Content that grows and shrinks with the panel. */

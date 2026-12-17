@@ -19,7 +19,7 @@ export function gradle(...tasks: string[]): void {
   else run('./gradlew', args, options);
 }
 
-/** npm run app:dev: builds the debug app, and opens it on the connected phone. */
+/** npm run app:dev: builds the app as fast as a release, and opens it on the connected phone. */
 function dev(): void {
   const adb = adbPath(sdk());
   const phones = (output(adb, ['devices']) ?? '').split('\n').filter((line) => /\tdevice\s*$/.test(line));
@@ -29,7 +29,9 @@ function dev(): void {
   if (!existsSync(GOOGLE_SERVICES))
     throw new Stopped('Save google-services.json in android/app first. See docs/SETUP.md');
   step('Build and install');
-  gradle(':app:installDebug');
+  gradle(':app:installPhone');
+  // Android does this itself only later, while the phone is charging. Without it, the app still works.
+  output(adb, ['shell', 'cmd', 'package', 'compile', '-m', 'speed', '-f', APP]);
   step('Open');
   run(adb, ['shell', 'am', 'start', '-n', `${APP}/.MainActivity`]);
 }

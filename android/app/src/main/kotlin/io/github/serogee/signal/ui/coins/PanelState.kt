@@ -44,8 +44,11 @@ class PanelState(private val scope: CoroutineScope, private val onClosed: () -> 
     /** Where the top edge rests in the preview. */
     val middle get() = (height - preview).coerceAtLeast(MIN_MIDDLE)
 
-    /** 0 in the preview, and 1 in the full view. */
-    val progress get() = (1 - y / middle).coerceIn(0f, 1f)
+    /**
+     * 0 in the preview, and 1 in the full view. Sizes and fades must read this and not [y]. It stays 0 below the
+     * preview, so there only the position is new in each frame.
+     */
+    val progress by derivedStateOf { (1 - y / middle).coerceIn(0f, 1f) }
 
     /** How dark the list behind it is. */
     val shade get() = 0.68f * ((height - y) / (height - middle)).coerceIn(0f, 1f)
