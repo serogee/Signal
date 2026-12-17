@@ -2,7 +2,6 @@ package io.github.serogee.signal.data
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.Signature
@@ -12,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
+import io.github.serogee.signal.R
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -193,7 +193,7 @@ private val PackageInfo.signers: Set<Signature>
 private val PackageInfo.code get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) longVersionCode else versionCode.toLong()
 
 /** A version from npm run app:dev has another signing key, so Android cannot update it with a release. */
-val Context.isTestVersion get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+val Context.isTestVersion get() = resources.getBoolean(R.bool.is_test_version)
 
 /** Opens Android's installer, which asks the owner first. */
 fun Context.installIntent(file: File): Intent = Intent(Intent.ACTION_VIEW)

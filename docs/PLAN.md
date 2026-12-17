@@ -85,7 +85,7 @@ The same flow as Hive, with `npm run` in place of `.\run`. Options go after `--`
 | `npm run firebase:owner -- <email>`                | Gives one Google account access, after its first sign-in       | 2     |
 | `npm run server:alert -- <type>`                   | Sends a sample alert to the phone                              | 3     |
 | `npm run server:install` (`-- --remove`)           | Starts the server when you sign in to Windows                  | 3     |
-| `npm run app:dev`                                  | Builds, installs, and opens the debug app on a connected phone | 4     |
+| `npm run app:dev`                                  | Builds a fast app, and opens it on the connected phone         | 4     |
 | `npm run app:build`                                | Runs the app tests and builds the debug APK                    | 4     |
 | `npm run app:pictures`                             | Takes the screenshots again after an approved change           | 4     |
 | `npm run app:tones`                                | Writes the alert tones again after a change                    | 5     |

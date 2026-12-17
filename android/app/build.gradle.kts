@@ -55,6 +55,7 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
         firebaseValues().forEach { (name, value) -> resValue("string", name, value) }
+        resValue("bool", "is_test_version", "true")
     }
 
     signing("storeFile")?.let { store ->
@@ -65,6 +66,15 @@ android {
             keyPassword = signing("keyPassword")
         }
         buildTypes.getByName("release") { signingConfig = signingConfigs.getByName("release") }
+    }
+
+    buildTypes {
+        getByName("release") { resValue("bool", "is_test_version", "false") }
+        // npm run app:dev installs this one. Android runs a debug app without its optimizations, so it moves slowly.
+        create("phone") {
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
     }
 
     buildFeatures {
