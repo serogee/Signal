@@ -340,6 +340,7 @@ Until this phase, an alert opens its coin in the preview.
 - [x] Signing key, `app:release`, and updates from GitHub in Settings
 - [x] `app:release` publishes the notes of `releases/<version>.md`, and stops without them. The title is the tag, such as `v0.1.0`
 - [x] Release SHA-1 in Firebase, then `app:release -- 0.1.0` from `main`
+- [x] 0.1.1: late entries, and the duration of each signal
 
 **Updates:** the version row in Settings asks GitHub for the latest release only when it is pressed. It downloads the app, checks its name, version, and signing key, and opens Android's installer. A version from `npm run app:dev` has another key, so it has to be uninstalled once before the first release.
 
