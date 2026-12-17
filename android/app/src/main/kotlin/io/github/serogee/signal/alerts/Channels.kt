@@ -1,0 +1,96 @@
+package io.github.serogee.signal.alerts
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.annotation.RawRes
+import io.github.serogee.signal.R
+import io.github.serogee.signal.data.AlertType
+
+/**
+ * Each kind of alert has its own Android channel, so that each has its own tone. Android does not let the app change a
+ * channel later, so only the owner can, on Android's own page. A new tone of the app needs a channel with a new id.
+ */
+enum class AlertChannel(
+    val id: String,
+    val title: String,
+    /** The name of the tone. */
+    val sound: String,
+    @RawRes val tone: Int?,
+    private val importance: Int,
+) {
+    Place("place-rise", "Place order", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
+    Move("move", "Move order", "Silent", null, NotificationManager.IMPORTANCE_LOW),
+    Remove("remove", "Remove order", "Drop", R.raw.tone_drop, NotificationManager.IMPORTANCE_DEFAULT),
+    Triggered("triggered", "Triggered", "Chime", R.raw.tone_chime, NotificationManager.IMPORTANCE_HIGH),
+    Almost("almost", "Almost ready", "Tap", R.raw.tone_tap, NotificationManager.IMPORTANCE_DEFAULT),
+    Offline("offline", "Server offline", "Low", R.raw.tone_low, NotificationManager.IMPORTANCE_DEFAULT);
+
+    private fun create(context: Context) = NotificationChannel(id, title, importance).apply {
+        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        if (tone == null) {
+            setSound(null, null)
+            return@apply
+        }
+        val use = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        setSound(toneUri(context, tone), use)
+        enableVibration(true)
+    }
+
+    /** The tone that Android plays now, when the owner picked another one. Null is the app's own. */
+    fun pickedSound(context: Context): Uri? {
+        val sound = context.notifications.getNotificationChannel(id)?.sound
+        return sound.takeIf { tone != null && it != toneUri(context, tone) }
+    }
+
+    /** What the list shows below the name. */
+    fun soundName(context: Context): String {
+        val channel = context.notifications.getNotificationChannel(id) ?: return sound
+        if (channel.importance < NotificationManager.IMPORTANCE_DEFAULT || channel.sound == null) return "Silent"
+        val picked = if (tone == null) channel.sound else pickedSound(context)
+        return if (picked == null) sound else RingtoneManager.getRingtone(context, picked)?.getTitle(context) ?: "Other"
+    }
+
+    fun settingsIntent(context: Context): Intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        .putExtra(Settings.EXTRA_CHANNEL_ID, id)
+
+    companion object {
+        /** Channels of earlier versions, with a tone that the app no longer has. */
+        private val OLD = listOf("place")
+
+        fun createAll(context: Context) {
+            OLD.forEach(context.notifications::deleteNotificationChannel)
+            context.notifications.createNotificationChannels(entries.map { it.create(context) })
+        }
+
+        /** A test uses the alert that matters most. */
+        fun of(type: AlertType) = when (type) {
+            AlertType.PLACE, AlertType.TEST -> Place
+            AlertType.MOVE -> Move
+            AlertType.REMOVE -> Remove
+            AlertType.TRIGGERED -> Triggered
+            AlertType.ALMOST -> Almost
+            AlertType.NEW_LIST -> null
+        }
+    }
+}
+
+val Context.notifications: NotificationManager get() = getSystemService(NotificationManager::class.java)
+
+/** By name and not by number, because the numbers change with each build and a channel keeps its address. */
+fun toneUri(context: Context, @RawRes tone: Int): Uri = Uri.Builder()
+    .scheme(ContentResolver.SCHEME_ANDROID_RESOURCE)
+    .authority(context.packageName)
+    .appendPath("raw")
+    .appendPath(context.resources.getResourceEntryName(tone))
+    .build()

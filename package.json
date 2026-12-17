@@ -1,0 +1,45 @@
+{
+  "name": "signal",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "server"
+  ],
+  "scripts": {
+    "doctor": "node scripts/doctor.ts",
+    "server:scan": "node server/src/main.ts scan",
+    "server:check": "node server/src/main.ts check",
+    "server:compare": "node server/test/compare-live.ts",
+    "server:dev": "node scripts/server.ts dev",
+    "server:run": "node server/src/main.ts run",
+    "server:stop": "node server/src/main.ts stop",
+    "server:alert": "node server/src/main.ts alert",
+    "server:install": "node scripts/server.ts install",
+    "firebase:emulators": "node scripts/firebase.ts emulators",
+    "firebase:deploy": "node scripts/firebase.ts deploy",
+    "firebase:owner": "node scripts/firebase.ts owner",
+    "app:dev": "node scripts/app.ts dev",
+    "app:build": "node scripts/app.ts build",
+    "app:pictures": "node scripts/app.ts pictures",
+    "app:tones": "node scripts/tones.ts",
+    "app:release": "node scripts/release.ts",
+    "test": "npm test --workspaces",
+    "test:firebase": "node scripts/firebase.ts test",
+    "typecheck": "tsc --project scripts && tsc --project firebase && npm run typecheck --workspaces",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "check": "npm run format:check && npm run typecheck && npm test && npm run test:firebase"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@types/node": "^24.19.5",
+    "firebase": "^13.5.1",
+    "firebase-admin": "^14.7.0",
+    "firebase-tools": "^15.40.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,132 @@
+import type { Bigger, Settings } from '../settings.ts';
+import type { Side } from '../strategy/setup.ts';
+import { breakEven, resultOf, type PlacedOrder, type TradeRecord } from './trades.ts';
+
+const DAY = 86_400_000;
+const RECENT = 50;
+
+/**
+ * Win rates for each number of volume spike coins, from a replay of January 2021 to November 2026 with these rules.
+ * They count only for the settings that it used.
+ */
+const BACKTEST: Record<Settings['spikeCoins'], number> = { 1: 0.38, 2: 0.36 };
+
+export interface Count {
+  won: number;
+  trades: number;
+}
+
+export interface Period {
+  from: number;
+  won: number;
+  trades: number;
+  /** Sum of all results in R, after costs. */
+  r: number;
+  dollars: number;
+  /** Dollars in 1R, or null when the trades had different risks. */
+  risk: number | null;
+  orders: number;
+  triggered: number;
+  losingStreak: number;
+  /** The largest fall of the sum from a high, as a number of 0 or less. */
+  deepestDrop: number;
+  /** The sum after each trade, oldest first. */
+  curve: { time: number; r: number }[];
+  shorts: Count;
+  longs: Count;
+  volatile: Count;
+  spike: Count;
+  watched: Count;
+  recent: { symbol: string; side: Side; won: boolean; r: number; time: number }[];
+}
+
+export interface Summary {
+  bigger: Bigger;
+  breakEven: number;
+  /** Null when the settings differ from the backtest. */
+  backtest: number | null;
+  day: Period;
+  week: Period;
+  month: Period;
+}
+
+const isBacktest = (s: Settings): boolean =>
+  s.bigger === '15m' &&
+  s.stopLoss === 0.04 &&
+  s.takeProfit === 0.08 &&
+  s.altFilter &&
+  s.btcFilter &&
+  s.btcRiseFilter;
+
+/** The numbers of the Results screen. Only trades of the time frames in use count. */
+export function summarize(
+  trades: TradeRecord[],
+  orders: PlacedOrder[],
+  settings: Settings,
+  now: number,
+): Summary {
+  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const own = trades.filter((t) => t.bigger === settings.bigger);
+  const ownOrders = orders.filter((o) => o.bigger === settings.bigger && !o.watched);
+  const period = (from: number) => periodOf(own, ownOrders, from);
+  return {
+    bigger: settings.bigger,
+    breakEven: breakEven(settings),
+    backtest: isBacktest(settings) ? BACKTEST[settings.spikeCoins] : null,
+    day: period(midnight),
+    week: period(now - 7 * DAY),
+    month: period(now - 30 * DAY),
+  };
+}
+
+function periodOf(trades: TradeRecord[], orders: PlacedOrder[], from: number): Period {
+  const closed = trades
+    .filter((t) => t.closedAt !== null && t.closedAt >= from)
+    .sort((a, b) => a.closedAt! - b.closedAt!);
+  const listed = closed.filter((t) => t.pick.kind !== 'watched');
+  const count = (filter: (t: TradeRecord) => boolean, all = listed): Count => {
+    const found = all.filter(filter);
+    return { won: found.filter((t) => t.won).length, trades: found.length };
+  };
+
+  let sum = 0;
+  let high = 0;
+  let dollars = 0;
+  let deepestDrop = 0;
+  let streak = 0;
+  let losingStreak = 0;
+  const curve = listed.map((t) => {
+    const r = resultOf(t.won!, t.terms);
+    sum += r;
+    dollars += r * t.terms.risk;
+    high = Math.max(high, sum);
+    deepestDrop = Math.min(deepestDrop, sum - high);
+    streak = t.won ? 0 : streak + 1;
+    losingStreak = Math.max(losingStreak, streak);
+    return { time: t.closedAt!, r: sum };
+  });
+  const risks = new Set(listed.map((t) => t.terms.risk));
+  return {
+    from,
+    ...count(() => true),
+    r: sum,
+    dollars,
+    risk: risks.size === 1 ? [...risks][0] : null,
+    orders: orders.filter((o) => o.time >= from).length,
+    triggered: trades.filter((t) => t.openedAt >= from && t.pick.kind !== 'watched').length,
+    losingStreak,
+    deepestDrop,
+    curve,
+    shorts: count((t) => t.side === 'SHORT'),
+    longs: count((t) => t.side === 'LONG'),
+    volatile: count((t) => t.pick.kind === 'volatile'),
+    spike: count((t) => t.pick.kind === 'spike'),
+    watched: count((t) => t.pick.kind === 'watched', closed),
+    recent: listed
+      .slice(-RECENT)
+      .reverse()
+      .map((t) => ({
+        ...{ symbol: t.symbol, side: t.side, won: t.won!, r: resultOf(t.won!, t.terms), time: t.closedAt! },
+      })),
+  };
+}

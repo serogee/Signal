@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Add coin</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#e7e9ee;text-decoration:none}a:hover{color:#ffffff}
+button,input{font:inherit}button{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #aab2c2;outline-offset:1px}
+.sw{appearance:none;flex:none;margin:0;width:38px;height:22px;border-radius:11px;background:#343a45;position:relative;cursor:pointer}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#e7e9ee}
+.sw:checked{background:#3fbf8f}.sw:checked::after{left:19px;background:#04130d}
+.t{border-collapse:separate;border-spacing:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #000000; color: #e7e9ee; font-family: 'IBM Plex Sans', 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.35; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; overflow: hidden">
+<header style="height: 52px; padding: 0 16px 0 4px; display: flex; align-items: center; flex-shrink: 0"><a href="N-Home.dc.html" aria-label="Back" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M15 5l-7 7 7 7"></path></svg></a><h1 style="margin: 0; font-size: 16px; font-weight: 600">Add coin</h1><span style="margin-left: auto; font-size: 12px; color: #8b92a0">{{ count }} of 20</span></header>
+<main style="flex: 1; min-height: 0; overflow-y: auto; padding: 4px 16px 16px"><label style="height: 44px; padding: 0 12px; border-radius: 8px; background: #1a1d23; color: #8b92a0; display: flex; align-items: center; gap: 10px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><circle cx="11" cy="11" r="6"></circle><path d="M16 16l4 4"></path></svg><input aria-label="Search coins" placeholder="Search" value="{{ q }}" onChange="{{ qF }}" style="flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: transparent; color: #e7e9ee"></label>
+<div style="margin-top: 12px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; font-size: 12px; color: #8b92a0"><div role="group" aria-label="Next in line">Next in line<div style="margin-top: 1px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px"><button onClick="{{ s_swing }}" aria-pressed="{{ p_swing }}" style="height: 44px; padding: 5px 0; border: 0; background: transparent; color: {{ c_swing }}"><span style="height: 34px; border-radius: 8px; background: {{ b_swing }}; font-size: 13px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 4px">Volatility</span></button><button onClick="{{ s_spike }}" aria-pressed="{{ p_spike }}" style="height: 44px; padding: 5px 0; border: 0; background: transparent; color: {{ c_spike }}"><span style="height: 34px; border-radius: 8px; background: {{ b_spike }}; font-size: 13px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 4px">Spike</span></button></div></div><div role="group" aria-label="Last 24 hours">Last 24h<div style="margin-top: 1px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px"><button onClick="{{ s_move }}" aria-pressed="{{ p_move }}" style="height: 44px; padding: 5px 0; border: 0; background: transparent; color: {{ c_move }}"><span style="height: 34px; border-radius: 8px; background: {{ b_move }}; font-size: 13px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 4px">Change {{ arrow }}</span></button><button onClick="{{ s_vol }}" aria-pressed="{{ p_vol }}" style="height: 44px; padding: 5px 0; border: 0; background: transparent; color: {{ c_vol }}"><span style="height: 34px; border-radius: 8px; background: {{ b_vol }}; font-size: 13px; font-weight: 600; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 4px">Volume</span></button></div></div></div>
+<div style="margin-top: 6px"><sc-for list="{{ rows }}" as="r" hint-placeholder-count="9"><div style="height: 58px; border-bottom: 1px solid #1b1e25; display: grid; grid-template-columns: 18px minmax(0, 1fr) 62px 74px; gap: 10px; align-items: center"><span style="font-size: 12px; color: #8b92a0">{{ r.rank }}</span><span style="min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600; white-space: nowrap">{{ r.n }}<span style="font-size: 11px; font-weight: 500; color: #8b92a0">USDT.P</span></span><span style="font-size: 12px; color: #8b92a0">{{ r.sub }} <span style="color: {{ r.subC }}">{{ r.sub2 }}</span></span></span><span style="text-align: right; font-size: 15px; font-weight: 600; color: {{ r.mainC }}">{{ r.main }}</span><button onClick="{{ r.tap }}" disabled="{{ r.today }}" aria-label="{{ r.aria }}" aria-pressed="{{ r.on }}" style="height: 44px; padding: 0; border: 0; background: transparent; display: flex; align-items: center"><span style="width: 100%; height: 32px; border-radius: 6px; background: {{ r.bg }}; color: {{ r.fg }}; font-size: 13px; font-weight: 600; line-height: 32px; text-align: center">{{ r.label }}</span></button></div></sc-for></div></main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+state = { q: '', sort: 'swing', up: false, on: { ENA: true, WIF: true } };
+renderVals() {
+const st = this.state, q = st.q.trim().toUpperCase(), out = {}, today = ['KAIA', 'MYX', 'BULLA', 'PIPPIN'];
+const coins = [["ENA",164,-2.2,3.2,14],["WIF",182,4,2.8,19],["JTO",74,3.7,2.2,22],["TAC",52,-6.3,1.9,27],["ONDO",96,1.4,1.7,12],["PENGU",121,5.8,1.6,23],["TIA",58,-3.1,1.3,16],["HMSTR",39,14.2,5.1,28],["ARKM",27,7.9,2.4,25],["KAIA",214,3.1,4.2,12],["MYX",88,-5.2,3.4,14],["BULLA",61,21.4,1.4,38],["PIPPIN",47,-11.3,1.1,31]].map(([n, vol, move, spike, swing]) => ({ n, vol, move, spike, swing }));
+const pct = (v) => (v < 0 ? '−' : '+') + Math.abs(v).toFixed(1) + '%', col = (v) => (v < 0 ? '#e8677a' : '#3fbf8f');
+const next = st.sort === 'spike' || st.sort === 'swing';
+const list = coins.filter((c) => c.n.includes(q.replace(/USDT(\.P)?$/, '')) && (q || !next || (!today.includes(c.n) && (st.sort !== 'spike' || Math.abs(c.move) < 8)))).sort((a, b) => (b[st.sort] - a[st.sort]) * (st.sort === 'move' && st.up ? -1 : 1));
+const rows = list.map((c, i) => { const on = !!st.on[c.n], t = today.includes(c.n), mv = st.sort === 'move', vl = st.sort === 'vol';
+return { n: c.n, rank: i + 1, main: mv ? pct(c.move) : vl ? '$' + c.vol + 'M' : st.sort === 'spike' ? c.spike.toFixed(1) + '×' : c.swing + '%', mainC: mv ? col(c.move) : '#e7e9ee',
+sub: vl ? '' : '$' + c.vol + 'M', sub2: mv ? '' : pct(c.move), subC: col(c.move), on, today: t, label: t ? 'Today' : on ? 'Added' : 'Add', aria: (t ? 'In today\u2019s list: ' : on ? 'Remove ' : 'Add ') + c.n, bg: t ? 'transparent' : on ? '#0e2a21' : '#1a1d23', fg: t ? '#8b92a0' : on ? '#3fbf8f' : '#e7e9ee', tap: () => this.setState({ on: { ...st.on, [c.n]: !on } }) }; });
+['spike', 'swing', 'move', 'vol'].forEach((k) => { const on = st.sort === k; out['p_' + k] = on; out['c_' + k] = on ? '#000000' : '#e7e9ee'; out['b_' + k] = on ? '#e7e9ee' : '#1a1d23'; out['s_' + k] = () => this.setState({ sort: k, up: k === 'move' && on ? !st.up : false }); });
+return { ...out, rows, arrow: st.sort === 'move' ? (st.up ? '↑' : '↓') : '', count: Object.values(st.on).filter(Boolean).length, q: st.q, qF: (e) => this.setState({ q: e.target.value }) };
+}
+}
+</script>
+</body>
+</html>

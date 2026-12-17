@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import type { ScanProgress } from '../src/run/scan-progress.ts';
+import { SAMPLE_TIME, sampleChanges } from './support/sample-changes.ts';
+
+const FOLDER = join(import.meta.dirname, '..', '..', 'contract');
+
+/** Bytes are written as {"bytes": "<base64>"}, because JSON has no bytes. */
+const toJson = (document: object): string =>
+  `${JSON.stringify(
+    document,
+    (_, value) => (value instanceof Uint8Array ? { bytes: Buffer.from(value).toString('base64') } : value),
+    2,
+  )}\n`;
+
+// The app tests read these files. After a wanted change: UPDATE_CONTRACT=1 npm test, then update the app.
+test('the documents for the app match contract/', async (t) => {
+  // The periods of the results start at local midnight, so the files need one time zone.
+  process.env.TZ = 'UTC';
+  const { live, charts, scan, results, history, alerts } = await sampleChanges(t);
+  const [symbol, lines] = Object.entries(charts.get(1)!.coins)[0];
+  const types = new Map(alerts.map((alert) => [alert.type, alert]));
+  const progress: ScanProgress = { request: SAMPLE_TIME, state: 'SCANNING', done: 12, total: 21 };
+  const documents = {
+    'live-coins': live,
+    'charts-1': { ...charts.get(1), coins: { [symbol]: lines } },
+    'scan-latest': scan!.document,
+    'scan-progress': progress,
+    'results-summary': results!,
+    history: history.get('COIN0USDT')!,
+    alerts: [...types.values()],
+  };
+  for (const [name, document] of Object.entries(documents)) {
+    const file = join(FOLDER, `${name}.json`);
+    if (process.env.UPDATE_CONTRACT) {
+      mkdirSync(FOLDER, { recursive: true });
+      writeFileSync(file, toJson(document));
+    }
+    assert.equal(toJson(document), readFileSync(file, 'utf8'), `contract/${name}.json is different`);
+  }
+});

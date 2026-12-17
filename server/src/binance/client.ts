@@ -1,0 +1,108 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { parseCandle, type Candle, type RawCandle } from '../strategy/candles.ts';
+import type { SymbolInfo } from '../scan/pick-coins.ts';
+
+const API = 'https://fapi.binance.com';
+const TRIES = 3;
+
+/** No request is sent before this time, because asking again makes a ban longer. */
+let pausedUntil = 0;
+
+// Binance allows 2400 a minute for each address. A VPN shares its address, so others can use most of it.
+const SCAN_LIMIT = 1900;
+let used = { weight: 0, until: 0 };
+
+/** When Binance starts to count from 0 again. Its own clock counts, because the one here can be ahead. */
+function nextMinute(response: Response): number {
+  const clock = Date.parse(response.headers.get('date') ?? '') || Date.now();
+  // The header has no parts of a second, so there is one more.
+  return Date.now() + 60_000 - (clock % 60_000) + 1000;
+}
+
+const MEANING: Record<number, string> = {
+  418: 'too many requests, so this address is banned for a while',
+  429: 'too many requests',
+  451: 'it does not serve this country or host',
+};
+
+async function get<T>(path: string): Promise<T> {
+  const name = path.split('?')[0];
+  for (let attempt = 1; ; attempt++) {
+    if (Date.now() < pausedUntil) {
+      throw new Error(
+        `Waiting until ${new Date(pausedUntil).toLocaleTimeString()} before asking Binance again`,
+      );
+    }
+    let failure: string;
+    try {
+      const response = await fetch(API + path, { signal: AbortSignal.timeout(10_000) });
+      used = {
+        weight: Number(response.headers.get('x-mbx-used-weight-1m')),
+        until: nextMinute(response),
+      };
+      if (response.ok) return (await response.json()) as T;
+      const { status } = response;
+      failure = `Binance answered ${status}${MEANING[status] ? `: ${MEANING[status]}` : ''}`;
+      if (status === 429 || status === 418) {
+        pausedUntil = Date.now() + (Number(response.headers.get('retry-after')) || 60) * 1000;
+      }
+      // Other 4xx answers never change, so only a problem at Binance is tried again.
+      if (status < 500) attempt = TRIES;
+    } catch (error) {
+      failure = `Binance could not be reached: ${error instanceof Error ? error.message : error}`;
+    }
+    if (attempt >= TRIES) throw new Error(`${failure} (${name})`);
+    await wait(attempt * 500);
+  }
+}
+
+/** Waits for the next minute when this address has used a lot, so that a scan never blocks the checks. */
+export async function waitForRoom(): Promise<void> {
+  while (used.weight > SCAN_LIMIT && Date.now() < used.until) await wait(1000);
+}
+
+/** For tests. */
+export function resetLimits(): void {
+  pausedUntil = 0;
+  used = { weight: 0, until: 0 };
+}
+
+export interface CandleRequest {
+  symbol: string;
+  interval: string;
+  limit: number;
+  startTime?: number;
+  endTime?: number;
+}
+
+export async function fetchCandles(request: CandleRequest): Promise<Candle[]> {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(request))
+    if (value !== undefined) query.set(name, String(value));
+  return (await get<RawCandle[]>(`/fapi/v1/klines?${query}`)).map(parseCandle);
+}
+
+export const fetchSymbols = async (): Promise<SymbolInfo[]> =>
+  (await get<{ symbols: SymbolInfo[] }>('/fapi/v1/exchangeInfo')).symbols;
+
+export const fetchTime = async (): Promise<number> =>
+  (await get<{ serverTime: number }>('/fapi/v1/time')).serverTime;
+
+/** Runs [work] on every item, at most [size] at a time, and keeps the order of the results. A failure stops it. */
+export async function pool<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await work(items[i]);
+      } catch (error) {
+        next = items.length;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+  return results;
+}

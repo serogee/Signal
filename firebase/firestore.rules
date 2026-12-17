@@ -1,0 +1,75 @@
+rules_version = '2';
+
+// One person uses this app. "npm run firebase:owner" marks their account, so no email address is written here.
+// Everything that is not allowed below is refused. The server uses a key that skips these rules.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner() {
+      return request.auth != null && request.auth.token.get('owner', false) == true;
+    }
+
+    match /live/{id} { allow read: if isOwner(); }
+    match /charts/{id} { allow read: if isOwner(); }
+    match /scan/{id} { allow read: if isOwner(); }
+    match /results/{id} { allow read: if isOwner(); }
+    match /history/{symbol} { allow read: if isOwner(); }
+    match /alerts/{id} { allow read: if isOwner(); }
+
+    match /config/settings {
+      allow read: if isOwner();
+      allow create, update: if isOwner() && areSettings(request.resource.data);
+    }
+    match /config/watchlist {
+      allow read: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['symbols'])
+        && request.resource.data.symbols is list
+        && request.resource.data.symbols.size() <= 20;
+    }
+    match /requests/{name} {
+      allow create, update: if isOwner()
+        && name in ['rescan', 'test']
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time;
+    }
+    match /devices/{id} {
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['token', 'updatedAt'])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0
+        && request.resource.data.token.size() < 4096
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // The same limits as readSettings in the server.
+    function areSettings(s) {
+      return s.keys().hasOnly(['bigger', 'stopLoss', 'takeProfit', 'risk', 'altFilter', 'btcFilter',
+          'btcRiseFilter', 'spikeCoins', 'alerts', 'expiryMinutes', 'muted'])
+        && s.get('bigger', '15m') in ['15m', '30m', '1h']
+        && isAmount(s.get('stopLoss', 4), 50)
+        && isAmount(s.get('takeProfit', 8), 100)
+        && isAmount(s.get('risk', 0.4), 100000)
+        && s.get('altFilter', true) is bool
+        && s.get('btcFilter', true) is bool
+        && s.get('btcRiseFilter', true) is bool
+        && s.get('spikeCoins', 2) in [1, 2]
+        && s.get('expiryMinutes', 2) in [1, 2, 5, 10]
+        && s.get('muted', []) is list
+        && s.get('muted', []).size() <= 100
+        && areAlerts(s.get('alerts', {}));
+    }
+    function isAmount(value, max) {
+      return value is number && value > 0 && value <= max;
+    }
+    function areAlerts(a) {
+      return a is map
+        && a.keys().hasOnly(['place', 'move', 'remove', 'triggered', 'almost'])
+        && a.get('place', true) is bool
+        && a.get('move', true) is bool
+        && a.get('remove', true) is bool
+        && a.get('triggered', true) is bool
+        && a.get('almost', true) is bool;
+    }
+  }
+}

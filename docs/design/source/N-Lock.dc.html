@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lock screen alerts</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#e7e9ee;text-decoration:none}a:hover{color:#ffffff}
+button,input{font:inherit}button{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #aab2c2;outline-offset:1px}
+.sw{appearance:none;flex:none;margin:0;width:38px;height:22px;border-radius:11px;background:#343a45;position:relative;cursor:pointer}
+.sw::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#e7e9ee}
+.sw:checked{background:#3fbf8f}.sw:checked::after{left:19px;background:#04130d}
+.t{border-collapse:separate;border-spacing:0}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #000000; color: #e7e9ee; font-family: 'IBM Plex Sans', 'Segoe UI', Roboto, sans-serif; font-size: 14px; line-height: 1.35; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; overflow: hidden">
+<main style="flex: 1; padding: 64px 12px 0; display: flex; flex-direction: column"><h1 style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0">Lock screen alerts</h1><div style="text-align: center; margin-bottom: 34px"><div style="font-size: 64px; line-height: 1; font-weight: 400">2:41</div><div style="margin-top: 8px; color: #b4bac6">Wednesday, December 16</div></div>
+<ul style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px">
+<li style="padding: 12px 14px; border-radius: 18px; background: #1c2027"><div style="display: flex; align-items: center; gap: 12px"><span style="width: 36px; height: 36px; border-radius: 10px; background: #000000; box-shadow: inset 0 0 0 1px #343a45; display: flex; align-items: center; justify-content: center; flex: none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3fbf8f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M3 19h5v-5h5V9h5V4h3"></path></svg></span><span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600; white-space: nowrap">KAIAUSDT.P short: place order</span><span style="display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; font-size: 13px; color: #b4bac6"><span>Entry 0.02517 · SL 0.02617<br>TP 0.02316</span><span style="font-size: 12px; line-height: 18px; color: #8b92a0; white-space: nowrap">now</span></span></span><span style="width: 30px; height: 30px; border-radius: 50%; background: #343a45; display: flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#e7e9ee" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M12 5v14M5 12h14"></path></svg></span></div><div style="display: flex; gap: 4px; margin: 4px 0 -8px 38px"><button style="height: 44px; padding: 0 10px; border: 0; background: transparent; color: #e7e9ee; font-size: 13px; font-weight: 600">Copy entry</button><button style="height: 44px; padding: 0 10px; border: 0; background: transparent; color: #e7e9ee; font-size: 13px; font-weight: 600">Copy SL</button><button style="height: 44px; padding: 0 10px; border: 0; background: transparent; color: #e7e9ee; font-size: 13px; font-weight: 600">Copy TP</button></div></li>
+<li style="padding: 12px 14px; border-radius: 18px; background: #1c2027"><div style="display: flex; align-items: center; gap: 12px"><span style="width: 36px; height: 36px; border-radius: 10px; background: #000000; box-shadow: inset 0 0 0 1px #343a45; display: flex; align-items: center; justify-content: center; flex: none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3fbf8f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M3 19h5v-5h5V9h5V4h3"></path></svg></span><span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600; white-space: nowrap">MYXUSDT.P short: remove order</span><span style="display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; font-size: 13px; color: #b4bac6"><span>15m MACD is above 0</span><span style="font-size: 12px; line-height: 18px; color: #8b92a0; white-space: nowrap">1:58 PM</span></span></span><span style="width: 30px; height: 30px; border-radius: 50%; background: #32151b; display: flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#e8677a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M7 7l10 10M17 7L7 17"></path></svg></span></div></li>
+<li style="padding: 12px 14px; border-radius: 18px; background: #1c2027"><div style="display: flex; align-items: center; gap: 12px"><span style="width: 36px; height: 36px; border-radius: 10px; background: #000000; box-shadow: inset 0 0 0 1px #343a45; display: flex; align-items: center; justify-content: center; flex: none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3fbf8f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M3 19h5v-5h5V9h5V4h3"></path></svg></span><span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600; white-space: nowrap">PIPPINUSDT.P long: triggered</span><span style="display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; font-size: 13px; color: #b4bac6"><span>Entry 0.03342 · SL 0.03209<br>TP 0.03609</span><span style="font-size: 12px; line-height: 18px; color: #8b92a0; white-space: nowrap">9:26 AM</span></span></span><span style="width: 30px; height: 30px; border-radius: 50%; background: #0e2a21; display: flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#3fbf8f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M6 12.5l4 4 8-9"></path></svg></span></div><div style="display: flex; gap: 4px; margin: 4px 0 -8px 38px"><button style="height: 44px; padding: 0 10px; border: 0; background: transparent; color: #e7e9ee; font-size: 13px; font-weight: 600">Copy SL</button><button style="height: 44px; padding: 0 10px; border: 0; background: transparent; color: #e7e9ee; font-size: 13px; font-weight: 600">Copy TP</button></div></li>
+<li style="padding: 12px 14px; border-radius: 18px; background: #1c2027"><div style="display: flex; align-items: center; gap: 12px"><span style="width: 36px; height: 36px; border-radius: 10px; background: #000000; box-shadow: inset 0 0 0 1px #343a45; display: flex; align-items: center; justify-content: center; flex: none"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3fbf8f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M3 19h5v-5h5V9h5V4h3"></path></svg></span><span style="flex: 1; min-width: 0"><span style="display: block; font-size: 15px; font-weight: 600; white-space: nowrap">Server offline</span><span style="display: flex; justify-content: space-between; gap: 8px; margin-top: 2px; font-size: 13px; color: #b4bac6"><span>No alerts until it is back</span><span style="font-size: 12px; line-height: 18px; color: #8b92a0; white-space: nowrap">7:31 AM</span></span></span><span style="width: 30px; height: 30px; border-radius: 50%; background: #32151b; display: flex; align-items: center; justify-content: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#e8677a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex: none"><path d="M7 7l10 10M17 7L7 17"></path></svg></span></div></li>
+</ul></main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+state = { copied: '' };
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

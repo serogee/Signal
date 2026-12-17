@@ -1,0 +1,121 @@
+package io.github.serogee.signal.data
+
+import android.util.Log
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreException.Code
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.tasks.await
+
+/** A document that was read. [value] is null when the server has not written it yet. */
+data class Read<T>(val value: T?)
+
+/**
+ * Follows the documents of the server. Firestore keeps a copy on the phone, so the last data shows without internet.
+ * Each flow listens only while a screen collects it.
+ */
+class Database(private val firestore: FirebaseFirestore, private val onRefused: () -> Unit) {
+    val live = document("live/coins") { Fields(it).toLive() }
+    val scan = document("scan/latest") { Fields(it).toScan() }
+    val scanProgress = document(SCAN_PROGRESS) { Fields(it).toScanProgress() }.mapNotNull { it.value }
+    val results = document("results/summary") { Fields(it).toResults() }
+    val settings = document("config/settings") { settingsOf(it) }
+    val watched = document("config/watchlist") { Fields(it).strings("symbols") }
+
+    /** The last check of the server, asked from Firebase itself. Null when that did not work. */
+    suspend fun lastCheck(): Live? = fromFirebase { ask("live/coins") { Fields(it).toLive() } }
+
+    /** Null when Firebase did not answer. */
+    suspend fun beforeScan(): BeforeScan? = fromFirebase {
+        val live = ask("live/coins") { Fields(it).toLive() }
+        val progress = ask(SCAN_PROGRESS) { Fields(it).toScanProgress() }
+        BeforeScan(live?.checkedAt ?: 0, progress?.request ?: 0)
+    }
+
+    private suspend fun <T> ask(path: String, convert: (Map<String, Any>) -> T): T? =
+        read(path, firestore.document(path).get(Source.SERVER).await().data, convert)
+
+    private suspend fun <T> fromFirebase(ask: suspend () -> T?): T? = try {
+        ask()
+    } catch (error: FirebaseFirestoreException) {
+        Log.w("Database", "Firebase did not answer", error)
+        null
+    }
+
+    /** The lines of up to four coins, about 80 KB. Follow it only while a coin is open. */
+    fun charts(number: Int) = document("charts/$number") { Fields(it).toCharts() }
+
+    /** The last year of a coin. Follow it only while the coin is open. */
+    fun history(symbol: String) = document("history/$symbol") { Fields(it).toHistory() }
+
+    /** The newest alerts first. */
+    val alerts: Flow<List<Alert>> = callbackFlow {
+        val query = firestore.collection("alerts").orderBy("number", Query.Direction.DESCENDING).limit(ALERTS)
+        val listener = query.addSnapshotListener { result, error ->
+            if (error != null) {
+                refused(error)
+            } else if (result != null) {
+                trySend(result.documents.mapNotNull { read(it.reference.path, it.data) { data -> Fields(data).toAlert() } })
+            }
+        }
+        awaitClose { listener.remove() }
+    }
+
+    fun save(settings: Settings) {
+        firestore.document("config/settings").set(settings.toMap())
+    }
+
+    fun saveWatched(symbols: List<String>) {
+        firestore.document("config/watchlist").set(mapOf("symbols" to symbols))
+    }
+
+    fun requestScan() = request("rescan")
+    fun requestTest() = request("test")
+
+    private fun request(name: String) {
+        firestore.document("requests/$name").set(mapOf("at" to FieldValue.serverTimestamp()))
+    }
+
+    /** Tells the server where to send alerts. */
+    fun saveDevice(id: String, token: String) {
+        firestore.document("devices/$id").set(mapOf("token" to token, "updatedAt" to FieldValue.serverTimestamp()))
+    }
+
+    private fun <T> document(path: String, convert: (Map<String, Any>) -> T): Flow<Read<T>> = callbackFlow {
+        val listener = firestore.document(path).addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                refused(error)
+            } else if (snapshot != null) {
+                val data = snapshot.data
+                // A missing document in the phone's copy only means that it was never downloaded.
+                if (data != null) read(path, data, convert)?.let { trySend(Read(it)) }
+                else if (!snapshot.metadata.isFromCache) trySend(Read(null))
+            }
+        }
+        awaitClose { listener.remove() }
+    }
+
+    /** A document from another version of the server must not stop the app. */
+    private fun <T> read(path: String, data: Map<String, Any>?, convert: (Map<String, Any>) -> T): T? = try {
+        data?.let(convert)
+    } catch (error: RuntimeException) {
+        Log.e("Database", "Could not read $path", error)
+        null
+    }
+
+    private fun refused(error: FirebaseFirestoreException) {
+        if (error.code == Code.PERMISSION_DENIED || error.code == Code.UNAUTHENTICATED) onRefused()
+        else Log.w("Database", "Firestore stopped listening", error)
+    }
+
+    private companion object {
+        const val ALERTS = 100L
+        const val SCAN_PROGRESS = "scan/progress"
+    }
+}

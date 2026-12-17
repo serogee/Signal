@@ -1,0 +1,294 @@
+package io.github.serogee.signal.ui.results
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.ClosedTrade
+import io.github.serogee.signal.data.Count
+import io.github.serogee.signal.data.Period
+import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Results
+import io.github.serogee.signal.ui.Message
+import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.TitleBar
+import io.github.serogee.signal.ui.dayOf
+import io.github.serogee.signal.ui.lineBelow
+import io.github.serogee.signal.ui.percent
+import io.github.serogee.signal.ui.press
+import io.github.serogee.signal.ui.shortTime
+import io.github.serogee.signal.ui.signed
+import io.github.serogee.signal.ui.symbolText
+import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.IconView
+import io.github.serogee.signal.ui.theme.Txt
+import io.github.serogee.signal.ui.theme.textStyle
+import io.github.serogee.signal.ui.timeOf
+import kotlin.math.abs
+
+enum class Span(val of: (Results) -> Period) {
+    Day({ it.day }),
+    Week({ it.week }),
+    Month({ it.month }),
+}
+
+/** Under this many trades, luck decides the win rate. */
+private const val FEW = 20
+
+private val Count.rate get() = if (trades == 0) 0.0 else won.toDouble() / trades
+private val Period.total get() = Count(won, trades)
+
+private fun inR(value: Double, digits: Int = 1) = signed(value, digits) + "R"
+private fun sign(value: Double) = if (value < 0) Colors.Red else Colors.Green
+private fun whole(share: Double) = percent(share, 0, plus = false)
+
+/** −$1.20 */
+private fun money(value: Double, plus: Boolean = true): String =
+    signed(value, 2, plus).let { if (it[0].isDigit()) "$$it" else "${it[0]}$${it.drop(1)}" }
+
+@Composable
+fun ResultsScreen(results: Read<Results>?, now: Long, start: Span = Span.Month) = Column(Modifier.fillMaxSize()) {
+    var span by rememberSaveable { mutableStateOf(start) }
+    val value = results?.value
+    TitleBar("Results") { if (value != null) Txt("1m / ${value.bigger}", size = 12, color = Colors.Muted) }
+    if (value == null) {
+        if (results != null) Message("No results yet", "Start the server")
+        return@Column
+    }
+    val period = span.of(value)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
+        item { SpanPicker(span) { span = it } }
+        if (period.trades == 0) {
+            item { Box(Modifier.fillParentMaxHeight(0.7f)) { Message("No trades yet", orders(period)) } }
+            return@LazyColumn
+        }
+        item {
+            Column(Modifier.padding(top = 12.dp, bottom = 14.dp), Arrangement.spacedBy(14.dp)) {
+                Totals(period)
+                BreakEven(value, period)
+                Curve(period, span, now)
+                Row(Modifier, Arrangement.spacedBy(8.dp)) {
+                    Tile("Triggered", "${period.triggered} of ${period.orders}", Modifier.weight(1f))
+                    Tile("Losing streak", "${period.losingStreak}", Modifier.weight(1f))
+                    Tile("Deepest drop", inR(period.deepestDrop), Modifier.weight(1f))
+                }
+                Column {
+                    Split("Shorts", period.shorts, value.breakEven)
+                    Split("Longs", period.longs, value.breakEven)
+                    Split("Top volatility", period.volatile, value.breakEven)
+                    Split("Top volume spike", period.spike, value.breakEven)
+                    Split("Watched coins", period.watched, value.breakEven)
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).lineBelow())
+        }
+        items(period.recent) { TradeRow(it, now) }
+    }
+}
+
+private fun orders(period: Period) = when (period.orders) {
+    0 -> null
+    1 -> "1 order placed"
+    else -> "${period.orders} orders placed"
+}
+
+@Composable
+private fun SpanPicker(current: Span, onPick: (Span) -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Colors.Surface, RoundedCornerShape(8.dp))) {
+        for (span in Span.entries) {
+            val on = span == current
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .semantics { selected = on }
+                    .press(role = Role.Tab) { onPick(span) }
+                    .padding(4.dp)
+                    .background(if (on) Colors.Selected else Color.Transparent, RoundedCornerShape(6.dp)),
+                Alignment.Center,
+            ) { Txt(span.name, size = 13, color = if (on) Colors.Text else Colors.Muted, weight = FontWeight.SemiBold) }
+        }
+    }
+}
+
+@Composable
+private fun Totals(period: Period) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+    Column {
+        Txt("Win rate", size = 12, color = Colors.Muted)
+        Big(whole(period.total.rate), Colors.Text)
+        val hint = if (period.trades < FEW) " · too few to judge" else ""
+        Txt("${period.won} of ${period.trades} won$hint", size = 12, color = Colors.Muted)
+    }
+    Column(horizontalAlignment = Alignment.End) {
+        Txt("After fees", size = 12, color = Colors.Muted)
+        Big(inR(period.r), sign(period.r))
+        val risk = period.risk?.let { " · 1R = ${money(it, plus = false)}" }.orEmpty()
+        Txt(money(period.dollars) + risk, size = 12, color = Colors.Muted)
+    }
+}
+
+/** In a row that is a little lower than the letters of the font allow. */
+@Composable
+private fun Big(text: String, color: Color) =
+    Txt(text, Modifier.height(31.dp).wrapContentHeight(unbounded = true), 26, color, FontWeight.SemiBold)
+
+/** The win rate as a bar, with a mark where the strategy neither wins nor loses money. */
+@Composable
+private fun BreakEven(results: Results, period: Period) = Column {
+    Rate(period.total, results.breakEven, Modifier.fillMaxWidth().height(8.dp), mark = true)
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
+        Txt(named("Break-even", whole(results.breakEven)), size = 12, color = Colors.Muted)
+        if (results.backtest != null) Txt(named("Backtest", whole(results.backtest)), size = 12, color = Colors.Muted)
+    }
+}
+
+private fun named(name: String, value: String): AnnotatedString = buildAnnotatedString {
+    append("$name ")
+    withStyle(SpanStyle(Colors.Text)) { append(value) }
+}
+
+@Composable
+private fun Rate(count: Count, breakEven: Double, modifier: Modifier, mark: Boolean = false) {
+    Box(
+        modifier.drawBehind {
+            val round = CornerRadius(size.height / 2)
+            drawRoundRect(Colors.Raised, cornerRadius = round)
+            val color = if (count.rate >= breakEven) Colors.Green else Colors.Red
+            val width = size.width * count.rate.toFloat()
+            if (width > 0) drawRoundRect(color, size = Size(width, size.height), cornerRadius = round)
+            if (mark) {
+                val x = size.width * breakEven.toFloat()
+                drawRect(Colors.Text, Offset(x, -4.dp.toPx()), Size(2.dp.toPx(), size.height + 8.dp.toPx()))
+            }
+        },
+    )
+}
+
+/** The sum of all results after each trade, in R. */
+@Composable
+private fun Curve(period: Period, span: Span, now: Long) = Column {
+    val measurer = rememberTextMeasurer()
+    val total = inR(period.r)
+    val color = sign(period.r)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(112.dp)
+            .semantics { contentDescription = "Running total, ending at $total" }
+            .drawBehind {
+                val values = listOf(0f) + period.curve
+                val high = values.max() + ROOM
+                val low = values.min() - ROOM
+                val right = size.width - 46.dp.toPx()
+                fun y(value: Float) = (high - value) / (high - low) * size.height
+                val line = Path()
+                values.forEachIndexed { i, value ->
+                    val x = right * i / (values.size - 1)
+                    if (i == 0) line.moveTo(x, y(value)) else line.lineTo(x, y(value))
+                }
+                val area = Path().apply {
+                    addPath(line)
+                    lineTo(right, y(0f))
+                    lineTo(0f, y(0f))
+                    close()
+                }
+                drawPath(area, color, alpha = 0.12f)
+                val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                drawLine(Color(0xFF3A404C), Offset(0f, y(0f)), Offset(right, y(0f)), 1.dp.toPx(), pathEffect = dashes)
+                drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+                val end = y(values.last())
+                drawCircle(color, 3.5.dp.toPx(), Offset(right, end))
+                fun label(text: String, y: Float, color: Color, weight: FontWeight) {
+                    val layout = measurer.measure(text, textStyle(11, color, weight))
+                    drawText(layout, topLeft = Offset(size.width - layout.size.width, y - layout.size.height / 2f))
+                }
+                label("0R", y(0f), Colors.Muted, FontWeight.Normal)
+                if (abs(end - y(0f)) > 14.dp.toPx()) label(total, end, color, FontWeight.SemiBold)
+            },
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 46.dp), Arrangement.SpaceBetween) {
+        Txt(if (span == Span.Day) shortTime(period.from) else dayOf(period.from, now), size = 11, color = Colors.Muted)
+        Txt(if (span == Span.Day) "Now" else "Today", size = 11, color = Colors.Muted)
+    }
+}
+
+/** Space above and below the line, in R. */
+private const val ROOM = 0.375f
+
+@Composable
+private fun Tile(name: String, value: String, modifier: Modifier) {
+    Column(
+        modifier.background(Colors.Surface, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Txt(name, size = 12, color = Colors.Muted)
+        Txt(value, weight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Split(name: String, count: Count, breakEven: Double) {
+    Row(Modifier.fillMaxWidth().height(30.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Txt(name, Modifier.width(112.dp), 13)
+        Rate(count, breakEven, Modifier.weight(1f).height(6.dp))
+        Txt("${count.won}/${count.trades}", Modifier.width(44.dp), 13, Colors.Muted, align = TextAlign.End)
+        val rate = if (count.trades == 0) "–" else whole(count.rate)
+        Txt(rate, Modifier.width(40.dp), 13, weight = FontWeight.SemiBold, align = TextAlign.End)
+    }
+}
+
+@Composable
+private fun TradeRow(trade: ClosedTrade, now: Long) {
+    Row(Modifier.fillMaxWidth().height(50.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        if (trade.won) IconView(Icon.Check, 18, Colors.Green, 2.6, label = "Won")
+        else IconView(Icon.Cross, 18, Colors.Red, 3, label = "Lost")
+        Row(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Txt(symbolText(trade.symbol), weight = FontWeight.SemiBold)
+            SideTag(trade.side)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Txt(inR(trade.r, 2), color = if (trade.won) Colors.Green else Colors.Red, weight = FontWeight.SemiBold)
+            Txt("${dayOf(trade.time, now)}, ${timeOf(trade.time)}", size = 12, color = Colors.Muted)
+        }
+    }
+}

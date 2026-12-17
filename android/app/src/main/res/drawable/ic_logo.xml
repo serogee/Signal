@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The V of the app icon without the empty space around it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="26dp"
+    android:height="18dp"
+    android:viewportWidth="90"
+    android:viewportHeight="62">
+    <group
+        android:translateX="-3"
+        android:translateY="-17">
+        <path
+            android:pathData="M4 30H21L44 78 55.9 46.9"
+            android:strokeWidth="12"
+            android:strokeColor="#E7E9EE"
+            android:strokeMiterLimit="10" />
+        <path
+            android:pathData="M58.1 41.2 67 18 75 32H92"
+            android:strokeWidth="12"
+            android:strokeColor="#3FBF8F"
+            android:strokeMiterLimit="10" />
+    </group>
+</vector>
