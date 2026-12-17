@@ -18,7 +18,12 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 16, 6, 30, 3);
 const COIN = 'COIN0USDT';
-const SETTINGS: ReplaySettings = { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false };
+const SETTINGS: ReplaySettings = {
+  ...DEFAULT_SETTINGS,
+  altFilter: false,
+  btcFilter: false,
+  btcRiseFilter: false,
+};
 
 beforeEach(resetLimits);
 

@@ -20,7 +20,10 @@ async function scanNow(): Promise<{ scan: Scan; picked: PickedCoin[]; rules: Map
 export async function printScan(): Promise<void> {
   const { scan, picked } = await scanNow();
   console.log(`${scan.symbols.length} coins, ${scan.coins.length} above $20M, ${picked.length} picked`);
-  console.log(`Altcoins 14 days ${percent(scan.market.alt14)}, BTC 7 days ${percent(scan.market.btc7)}\n`);
+  const { alt14, btc7, btc30 } = scan.market;
+  console.log(
+    `Altcoins 14 days ${percent(alt14)}, BTC 7 days ${percent(btc7)}, BTC 30 days ${percent(btc30)}\n`,
+  );
   for (const { symbol, kind, rank } of picked) {
     const coin = scan.coins.find((c) => c.symbol === symbol)!;
     console.log(

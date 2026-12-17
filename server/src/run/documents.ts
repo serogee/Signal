@@ -1,5 +1,5 @@
 import { roundOrder, roundPrice, type PriceRules } from '../price.ts';
-import { blockReason } from '../scan/market.ts';
+import { blocks, type Market } from '../scan/market.ts';
 import type { PickedCoin } from '../scan/pick-coins.ts';
 import type { Scan } from '../scan/scan.ts';
 import { CURRENT, type Settings } from '../settings.ts';
@@ -39,6 +39,9 @@ export interface LiveDocument {
   bigger: string;
   alt14: number;
   btc7: number;
+  btc30: number;
+  /** The changes above that stop a side now. */
+  blockedBy: (keyof Market)[];
   longsBlocked: boolean;
   shortsBlocked: boolean;
   coins: CoinView[];
@@ -118,14 +121,17 @@ export function coinView(
 }
 
 export function liveDocument(scan: Scan, settings: Settings, coins: CoinView[], now: number): LiveDocument {
+  const found = blocks(scan.market, settings);
   return {
     checkedAt: now,
     current: CURRENT,
     bigger: settings.bigger,
     alt14: scan.market.alt14,
     btc7: scan.market.btc7,
-    longsBlocked: blockReason(scan.market, settings, 'LONG') !== null,
-    shortsBlocked: blockReason(scan.market, settings, 'SHORT') !== null,
+    btc30: scan.market.btc30,
+    blockedBy: found.map(({ by }) => by),
+    longsBlocked: found.some(({ sides }) => sides.includes('LONG')),
+    shortsBlocked: found.some(({ sides }) => sides.includes('SHORT')),
     coins,
   };
 }

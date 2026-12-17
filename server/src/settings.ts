@@ -21,7 +21,10 @@ export interface Settings {
   /** Dollars lost when a stop is hit, without costs. This is 1R. */
   risk: number;
   altFilter: boolean;
+  /** Stops both sides after a BTC drop. */
   btcFilter: boolean;
+  /** Stops longs after a BTC rise. */
+  btcRiseFilter: boolean;
   /** Volume spike coins in the daily list, next to the 2 most volatile. */
   spikeCoins: 1 | 2;
   alerts: AlertSwitches;
@@ -37,6 +40,7 @@ export const DEFAULT_SETTINGS: Settings = {
   risk: 0.4,
   altFilter: true,
   btcFilter: true,
+  btcRiseFilter: true,
   spikeCoins: 2,
   alerts: { place: true, move: true, remove: true, triggered: true, almost: true },
   expiryMinutes: 2,
@@ -73,6 +77,7 @@ export function readSettings(raw: Raw | undefined): Settings {
     risk: amount('risk', d.risk, 100_000),
     altFilter: flag('altFilter', d.altFilter),
     btcFilter: flag('btcFilter', d.btcFilter),
+    btcRiseFilter: flag('btcRiseFilter', d.btcRiseFilter),
     spikeCoins: oneOf('spikeCoins', d.spikeCoins, [1, 2]),
     alerts: {
       place: flag('place', true, alerts),

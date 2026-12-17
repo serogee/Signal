@@ -227,7 +227,9 @@ export class Watcher {
   ) {
     const day = startOfDay(now);
     const old = this.scan;
-    if (old && !rescan && (old.scan.day === day || now - day < SCAN_DELAY)) return null;
+    // A list that an older server saved has no 30-day change, so it cannot be used.
+    const isComplete = old?.scan.market.btc30 !== undefined;
+    if (old && isComplete && !rescan && (old.scan.day === day || now - day < SCAN_DELAY)) return null;
     try {
       if (rescan && old?.scan.day === day) this.dayCache.clear();
       const rules = await fetchRules();
@@ -237,7 +239,7 @@ export class Watcher {
       this.scan = { scan, rules: Object.fromEntries(rules) };
       return { isNewDay: old?.scan.day !== day };
     } catch (error) {
-      if (!old) throw error;
+      if (!isComplete) throw error;
       problems.push(`Scan: ${error instanceof Error ? error.message : error}`);
       return null;
     }
@@ -338,13 +340,14 @@ export class Watcher {
 
   /** The results change with a trade, an order, a setting, or the hour, because old trades leave a period. */
   private results(settings: Settings, now: number, changed: boolean): Summary | null {
-    const { bigger, stopLoss, takeProfit, altFilter, btcFilter } = settings;
+    const { bigger, stopLoss, takeProfit, altFilter, btcFilter, btcRiseFilter } = settings;
     const key = JSON.stringify([
       bigger,
       stopLoss,
       takeProfit,
       altFilter,
       btcFilter,
+      btcRiseFilter,
       Math.floor(now / 3_600_000),
     ]);
     if (!changed && key === this.resultsFor) return null;

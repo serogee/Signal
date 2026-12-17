@@ -35,7 +35,7 @@ class FakeStore implements Store {
 }
 
 const INPUTS: LiveInputs = {
-  settings: { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false },
+  settings: { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false, btcRiseFilter: false },
   watchlist: COINS,
   rescanAt: 0,
 };

@@ -23,7 +23,7 @@ export async function sampleChanges(t: TestContext): Promise<Changes> {
   t.mock.method(globalThis, 'fetch', binance.fetch);
   const history = new CoinHistory(sampleReplay);
   const watcher = new Watcher({ memory: null, scan: null, orders: [], trades: [] }, null, undefined, history);
-  const settings = { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false };
+  const settings = { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false, btcRiseFilter: false };
   const inputs = { settings, watchlist: coins.slice(0, 6) };
   const all: Changes[] = [];
   for (let minute = 0; minute <= 120; minute++) {

@@ -12,7 +12,7 @@ const NOW = Date.UTC(2026, 11, 16, 6, 30, 3);
 const COINS = Array.from({ length: 12 }, (_, i) => `COIN${i}USDT`);
 const EMPTY: Saved = { memory: null, scan: null, orders: [], trades: [] };
 /** Filters are off, so that a made-up fall of BTC does not stop everything. */
-const SETTINGS: Settings = { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false };
+const SETTINGS: Settings = { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false, btcRiseFilter: false };
 const INPUTS: Inputs = { settings: SETTINGS, watchlist: ['COIN0USDT', 'COIN1USDT', 'UNKNOWNUSDT'] };
 
 beforeEach(resetLimits);
@@ -172,6 +172,20 @@ test('a new day makes a new list, and a failed scan keeps the old one', async (t
   assert.match(failed.problems[0], /^Scan: Binance answered 400/);
   assert.equal(failed.live.coins.length, first.live.coins.length);
   failing.mock.restore();
+});
+
+test('a list that an older server saved is read again', async (t) => {
+  const binance = start(t);
+  const saved = savedFrom([await new Watcher(EMPTY).check(INPUTS, NOW)]);
+  delete (saved.scan!.scan.market as { btc30?: number }).btc30;
+  const { scan, alerts } = await new Watcher(structuredClone(saved)).check(INPUTS, NOW + MINUTE);
+  assert.equal(typeof scan?.scan.market.btc30, 'number');
+  assert.ok(!alerts.some((a) => a.type === 'NEW_LIST'), 'the coins are the same');
+
+  t.mock.method(globalThis, 'fetch', async (url: string) =>
+    url.includes('exchangeInfo') ? new Response('', { status: 400 }) : binance.fetch(url),
+  );
+  await assert.rejects(new Watcher(saved).check(INPUTS, NOW + MINUTE), /Binance answered 400/);
 });
 
 test('one coin that cannot be read does not stop the others', async (t) => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ALTCOINS, blockReason } from '../src/scan/market.ts';
+import { ALTCOINS, blockReason, blocks, readMarket } from '../src/scan/market.ts';
 import { pickCoins, scanCoin, startOfDay, type ScannedCoin } from '../src/scan/pick-coins.ts';
 import { scanMarket } from '../src/scan/scan.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
@@ -82,15 +82,39 @@ test('a coin needs 8 whole days in a row and $20M yesterday', () => {
 });
 
 test('market filters stop the sides that lost in the backtest', () => {
-  const reason = (alt14: number, btc7: number, change = {}) =>
+  const reason = (alt14: number, btc7: number, btc30 = 0, change = {}) =>
     (['LONG', 'SHORT'] as const).map((s) =>
-      blockReason({ alt14, btc7 }, { ...DEFAULT_SETTINGS, ...change }, s),
+      blockReason({ alt14, btc7, btc30 }, { ...DEFAULT_SETTINGS, ...change }, s),
     );
   assert.deepEqual(reason(0.05, -0.05), [null, null]);
   assert.deepEqual(reason(0.1, 0), [null, 'Altcoins rose 10% in 14 days']);
   assert.deepEqual(reason(-0.124, 0), ['Altcoins fell 12% in 14 days', null]);
   assert.deepEqual(reason(0, -0.06), ['BTC fell 6% in 7 days', 'BTC fell 6% in 7 days']);
-  assert.deepEqual(reason(-0.2, -0.2, { altFilter: false, btcFilter: false }), [null, null]);
+  assert.deepEqual(reason(0, 0, 0.15), [null, null]);
+  assert.deepEqual(reason(0, 0, 0.183), ['BTC rose 18% in 30 days', null]);
+  assert.deepEqual(reason(0.12, 0, 0.21), ['BTC rose 21% in 30 days', 'Altcoins rose 12% in 14 days']);
+  assert.deepEqual(reason(0, 0, 0.183, { btcRiseFilter: false }), [null, null]);
+  const off = { altFilter: false, btcFilter: false, btcRiseFilter: false };
+  assert.deepEqual(reason(-0.2, -0.2, 0.2, off), [null, null]);
+});
+
+test('every filter that stops a side is named, also when another one stops it first', () => {
+  const by = (alt14: number, btc7: number, btc30: number) =>
+    blocks({ alt14, btc7, btc30 }, DEFAULT_SETTINGS).map((block) => block.by);
+  assert.deepEqual(by(0.09, -0.04, 0.1), []);
+  assert.deepEqual(by(0.12, 0, 0.21), ['alt14', 'btc30']);
+  assert.deepEqual(by(-0.12, -0.06, 0), ['btc7', 'alt14']);
+});
+
+test('the market is read from finished daily candles', () => {
+  const closes = (values: number[]) => values.map((close) => ({ close }) as Candle);
+  const btc = closes([100, ...Array(22).fill(110), 125, ...Array(6).fill(130), 120]);
+  const alts = [closes([50, ...Array(13).fill(60), 55]), closes([10, ...Array(13).fill(9), 13])];
+  const market = readMarket(btc, alts);
+  assert.equal(market.alt14.toFixed(6), '0.200000');
+  assert.equal(market.btc7.toFixed(6), '-0.040000');
+  assert.equal(market.btc30.toFixed(6), '0.200000');
+  assert.throws(() => readMarket(btc.slice(1), alts), /30-day/);
 });
 
 test('a scan that was stopped goes on where it was', async (t) => {

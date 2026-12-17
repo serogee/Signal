@@ -130,7 +130,10 @@ One owner, so the paths are flat.
 
 1. Read new candles for each coin. The first read loads 3,000 candles of the current time frame and 500 of the bigger one. Later reads only ask for what is new.
 2. Find the side and entry from Trend Magic, and run the four checks on closed candles.
-3. Apply the market filters.
+3. Apply the market filters:
+   - **Altcoins:** an average rise of 10% or more in 14 days stops shorts, and a fall of 10% or more stops longs.
+   - **BTC drop:** a fall of more than 5% in 7 days stops both sides.
+   - **BTC rise:** a rise of more than 15% in 30 days stops longs. Shorts go on, because nothing showed that they do worse then.
 4. Follow open trades to a win or loss.
 5. Compare with the last known state and list the alerts. A coin with an open trade gets none.
 6. Save to Firestore, then send the alerts.
@@ -204,7 +207,7 @@ An order can wait much longer than 2 minutes. So a Place order alert that comes 
   - Break-even win rate = loss ÷ (loss + win). It is 35% at 4% / 8%, and the mark in Results moves with the stop and target in use.
 - Results are shown in **R**. 1R is the risk of one trade, so trades stay comparable if the risk changes. The total also shows dollars underneath.
 - **On chart** in the helper has no costs and counts everything loaded on the chart. Compare wins and losses over the same hours, not profit.
-- The backtest mark shows the tested win rate of the time frames in use: 41% for 15m, 40% for 30m and 1h. With another stop or target, or a filter off, it is hidden, because that was not the test.
+- The backtest mark shows the tested win rate of the time frames in use: 41% for 15m, 40% for 30m and 1h. With another stop or target, or with the altcoin or BTC drop filter off, it is hidden, because that was not the test. The BTC rise filter is newer than that test and does not change the mark.
 - Numbers cover only trades made with the time frames in use now. Under 20 trades shows "too few to judge".
 
 **Where candles come from**
