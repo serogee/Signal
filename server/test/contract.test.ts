@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { sampleChanges } from './support/sample-changes.ts';
+import type { ScanProgress } from '../src/run/scan-progress.ts';
+import { SAMPLE_TIME, sampleChanges } from './support/sample-changes.ts';
 
 const FOLDER = join(import.meta.dirname, '..', '..', 'contract');
 
@@ -21,10 +22,12 @@ test('the documents for the app match contract/', async (t) => {
   const { live, charts, scan, results, history, alerts } = await sampleChanges(t);
   const [symbol, lines] = Object.entries(charts.get(1)!.coins)[0];
   const types = new Map(alerts.map((alert) => [alert.type, alert]));
+  const progress: ScanProgress = { request: SAMPLE_TIME, state: 'SCANNING', done: 12, total: 21 };
   const documents = {
     'live-coins': live,
     'charts-1': { ...charts.get(1), coins: { [symbol]: lines } },
     'scan-latest': scan!.document,
+    'scan-progress': progress,
     'results-summary': results!,
     history: history.get('COIN0USDT')!,
     alerts: [...types.values()],

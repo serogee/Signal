@@ -1,6 +1,7 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import type { TradeRecord } from '../results/trades.ts';
 import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
+import type { ScanProgress } from '../run/scan-progress.ts';
 import type { LiveInputs, Log, Store } from '../run/server.ts';
 import type { Changes, Saved } from '../run/watcher.ts';
 
@@ -55,6 +56,10 @@ export class FirestoreStore implements Store {
     if (changes.orders) remember('orders', changes.orders);
     remember('server', changes.memory);
     await inTime(batch.commit());
+  }
+
+  async saveProgress(progress: ScanProgress): Promise<void> {
+    await inTime(this.db.doc('scan/progress').set({ ...progress }));
   }
 
   async deleteOld(now: number): Promise<void> {

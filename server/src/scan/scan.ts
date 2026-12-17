@@ -31,7 +31,12 @@ export type DayCache = Map<string, Candle[]>;
  * Reads yesterday's finished candle of every coin. One failed request stops the scan, so no coin is missed. The
  * next try goes on where it stopped when it gets the same [read].
  */
-export async function scanMarket(symbols: string[], now: number, read: DayCache = new Map()): Promise<Scan> {
+export async function scanMarket(
+  symbols: string[],
+  now: number,
+  read: DayCache = new Map(),
+  report: (done: number, total: number) => void = () => {},
+): Promise<Scan> {
   const day = startOfDay(now);
   if (read.values().next().value?.at(-1)?.openTime !== day) read.clear();
   const daily = async (symbol: string, limit: number) => {
@@ -44,6 +49,11 @@ export async function scanMarket(symbols: string[], now: number, read: DayCache 
   };
   const closed = async (symbol: string) => (await daily(symbol, 20)).filter((c) => c.closeTime < now);
   const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 8, closed);
-  const coins = await pool(symbols, 8, async (symbol) => scanCoin(symbol, await daily(symbol, 10), now));
+  let done = 0;
+  const coins = await pool(symbols, 8, async (symbol) => {
+    const candles = await daily(symbol, 10);
+    report(++done, symbols.length);
+    return scanCoin(symbol, candles, now);
+  });
   return { time: now, day, market: readMarket(btc, alts), symbols, coins: coins.filter((c) => c !== null) };
 }

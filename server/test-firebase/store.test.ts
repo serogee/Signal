@@ -100,6 +100,13 @@ test('only presses after the start ask for a test alert', async () => {
   assert.equal(asked, 1);
 });
 
+test('the progress of a scan is one document', async () => {
+  const progress = { request: SAMPLE_TIME, state: 'SCANNING', done: 12, total: 21 } as const;
+  await open().saveProgress(progress);
+  await open().saveProgress({ ...progress, state: 'DONE' });
+  assert.deepEqual((await db.doc('scan/progress').get()).data(), { ...progress, state: 'DONE' });
+});
+
 test('alerts older than 30 days are deleted', async () => {
   const alert = (id: string, daysAgo: number) =>
     db.doc(`alerts/${id}`).set({ time: SAMPLE_TIME - daysAgo * 86_400_000 });
