@@ -450,6 +450,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 
 **Alert sounds**
 
+- The copy buttons of an alert open a screen that nobody sees and that closes at once, because HyperOS lets an app copy only while it is in front.
 - Each alert type has its own Android channel and its own tone: Place order, Move order (silent), Remove order, Triggered, Almost ready, and Server offline. Each can be switched off.
 - Android does not let an app change the sound of an existing channel. Pressing a row opens Android's own page for that alert, where any sound on the phone can be picked.
 - To test in phase 4: whether HyperOS plays the right tone when a new alert replaces an older one for the same coin.
