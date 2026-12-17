@@ -192,8 +192,8 @@ private fun CoinRow(
             }
         }
         Crossfade(coin.showsOrder(view), Modifier.padding(start = 8.dp).width(MIDDLE), tween(FADE), "middle") { order ->
-            // As high as the row, because a fade cuts off what sticks out.
-            Box(Modifier.width(MIDDLE - 4.dp).fillMaxHeight(), Alignment.CenterStart) {
+            // As large as the column, because a fade cuts off what sticks out.
+            Box(Modifier.fillMaxHeight().width(MIDDLE).padding(end = 4.dp), Alignment.CenterStart) {
                 if (order) OrderBar(coin) else Checks(coin, live)
             }
         }

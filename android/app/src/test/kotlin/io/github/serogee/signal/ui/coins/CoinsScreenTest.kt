@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -71,6 +72,17 @@ class CoinsScreenTest : Screenshots() {
             assertEquals(next, view)
             compare(if (next == RowView.Mixed) "coins" else "coins-${next.name.lowercase()}")
         }
+    }
+
+    @Test
+    fun `the rows fade to the next view`() {
+        var view by mutableStateOf(RowView.Checks)
+        show { Coins(Read(Samples.live), view = view, onView = { view = view.next }) }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithContentDescription("Show Open").performClick()
+        compose.runOnUiThread(Snapshot::sendApplyNotifications)
+        compose.mainClock.advanceTimeBy(FADE / 2L)
+        compare("coins-fade")
     }
 
     private val long = Samples.coin("BULLA").copy(
