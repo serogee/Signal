@@ -207,7 +207,7 @@ An order can wait much longer than 2 minutes. So a Place order alert that comes 
   - Break-even win rate = loss ÷ (loss + win). It is 35% at 4% / 8%, and the mark in Results moves with the stop and target in use.
 - Results are shown in **R**. 1R is the risk of one trade, so trades stay comparable if the risk changes. The total also shows dollars underneath.
 - **On chart** in the helper has no costs and counts everything loaded on the chart. Compare wins and losses over the same hours, not profit.
-- The backtest mark shows the tested win rate of the time frames in use: 41% for 15m, 40% for 30m and 1h. With another stop or target, or with the altcoin or BTC drop filter off, it is hidden, because that was not the test. The BTC rise filter is newer than that test and does not change the mark.
+- The backtest mark shows the tested win rate at 15m: 38% with 1 volume spike coin and 36% with 2. It comes from a replay of January 2021 to November 2026 with the rules of the server and all three market filters. With any other time frame, stop, target, or filter it is hidden, because that was not the test. The older 41% and 40% could not be reproduced with these rules.
 - Numbers cover only trades made with the time frames in use now. Under 20 trades shows "too few to judge".
 
 **Where candles come from**
