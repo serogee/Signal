@@ -1,4 +1,4 @@
-import { blockReason, readMarket, type Market } from '../scan/market.ts';
+import { blockReason, readMarket, type Market, type MarketFilters } from '../scan/market.ts';
 import type { Settings } from '../settings.ts';
 import type { Candle } from '../strategy/candles.ts';
 import { follow, type CoinMemory, type Trade } from '../strategy/follow.ts';
@@ -10,10 +10,7 @@ const MINUTES: Record<Settings['bigger'], number> = { '15m': 15, '30m': 30, '1h'
 const BEFORE = 50;
 
 /** The settings that change which signals there are, or how they end. */
-export type ReplaySettings = Pick<
-  Settings,
-  'bigger' | 'stopLoss' | 'takeProfit' | 'risk' | 'altFilter' | 'btcFilter'
->;
+export type ReplaySettings = Pick<Settings, 'bigger' | 'stopLoss' | 'takeProfit' | 'risk'> & MarketFilters;
 
 export interface ReplayInput {
   /** Closed one-minute candles, oldest first. */
@@ -65,7 +62,8 @@ function blockReasonOn(day: number, { btc, alts, settings }: ReplayInput): Block
   try {
     market = readMarket(before(btc), alts.map(before));
   } catch {
-    const blocked = settings.altFilter || settings.btcFilter ? 'The market is unknown' : null;
+    const { altFilter, btcFilter, btcRiseFilter } = settings;
+    const blocked = altFilter || btcFilter || btcRiseFilter ? 'The market is unknown' : null;
     return () => blocked;
   }
   return (side) => blockReason(market, settings, side);

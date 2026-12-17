@@ -16,6 +16,8 @@ class ContractTest {
         val live = Contract.fields("live-coins").toLive()
         assertEquals("1m", live.current)
         assertEquals("15m", live.bigger)
+        assertEquals(-0.289, assertNotNull(live.btc30), 0.001)
+        assertEquals(emptySet(), live.blockedBy)
         assertEquals(setOf(Kind.VOLATILE, Kind.SPIKE, Kind.WATCHED), live.coins.map { it.kind }.toSet())
         val coin = live.coins.first()
         assertEquals("COIN7USDT", coin.symbol)
@@ -32,6 +34,21 @@ class ContractTest {
             assertEquals(each.checks[1].up, each.mini.macd.last() > each.mini.signal.last(), each.symbol)
             assertEquals(each.checks[3].up, each.mini.biggerMacd.last() > 0, each.symbol)
         }
+    }
+
+    @Test
+    fun `reads which filters stop a side, and a document of an older server`() {
+        fun fields(vararg more: Pair<String, Any>) = Fields(
+            mapOf(
+                "checkedAt" to 1L, "current" to "1m", "bigger" to "15m", "alt14" to 0.12, "btc7" to 0.05,
+                "longsBlocked" to true, "shortsBlocked" to true, "coins" to emptyList<Any>(), *more,
+            ),
+        ).toLive()
+        val live = fields("btc30" to 0.21, "blockedBy" to listOf("alt14", "btc30"))
+        assertEquals(setOf(MarketChange.Alts14, MarketChange.Btc30), live.blockedBy)
+        val old = fields()
+        assertEquals(null, old.btc30)
+        assertEquals(emptySet(), old.blockedBy)
     }
 
     @Test
@@ -105,6 +122,7 @@ class ContractTest {
             risk = 1.0,
             altFilter = false,
             btcFilter = false,
+            btcRiseFilter = false,
             spikeCoins = 1,
             alertsOff = setOf(AlertType.ALMOST),
             expiryMinutes = 5,

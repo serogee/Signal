@@ -66,7 +66,9 @@ test('agrees with the original scanner on the coin list and the market filters',
     assert.ok(Math.abs(scan.market.alt14 - alt14) < 1e-12);
     assert.equal(scan.market.btc7, btc7);
     for (const side of ['LONG', 'SHORT'] as const) {
-      const blocked = blockReason(scan.market, DEFAULT_SETTINGS, side) !== null;
+      // The original scanner has no filter for a BTC rise.
+      const settings = { ...DEFAULT_SETTINGS, btcRiseFilter: false };
+      const blocked = blockReason(scan.market, settings, side) !== null;
       assert.equal(blocked, reference.sideBlocked(side === 'LONG' ? 1 : -1) !== '');
     }
     t.mock.restoreAll();

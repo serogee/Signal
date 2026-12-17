@@ -45,13 +45,14 @@ service cloud.firestore {
     // The same limits as readSettings in the server.
     function areSettings(s) {
       return s.keys().hasOnly(['bigger', 'stopLoss', 'takeProfit', 'risk', 'altFilter', 'btcFilter',
-          'spikeCoins', 'alerts', 'expiryMinutes', 'muted'])
+          'btcRiseFilter', 'spikeCoins', 'alerts', 'expiryMinutes', 'muted'])
         && s.get('bigger', '15m') in ['15m', '30m', '1h']
         && isAmount(s.get('stopLoss', 4), 50)
         && isAmount(s.get('takeProfit', 8), 100)
         && isAmount(s.get('risk', 0.4), 100000)
         && s.get('altFilter', true) is bool
         && s.get('btcFilter', true) is bool
+        && s.get('btcRiseFilter', true) is bool
         && s.get('spikeCoins', 2) in [1, 2]
         && s.get('expiryMinutes', 2) in [1, 2, 5, 10]
         && s.get('muted', []) is list

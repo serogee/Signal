@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -28,6 +30,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
@@ -35,12 +38,14 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Live
+import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.LiveDot
 import io.github.serogee.signal.ui.Message
@@ -113,33 +118,40 @@ private fun Heading(text: String, count: Int, space: Dp, modifier: Modifier) {
     }
 }
 
-/** The numbers of the market filters, and which side they leave. */
+/** The changes that the market filters look at, and which side they leave. A change is muted until it stops a side. */
 @Composable
 private fun MarketBar(live: Live) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
-        Change("Alts 14d", live.alt14, Modifier.padding(end = 16.dp))
-        Change("BTC 7d", live.btc7, Modifier.weight(1f))
-        val sides = when {
-            live.longsBlocked && live.shortsBlocked -> "No orders"
-            live.longsBlocked -> "Shorts only"
-            live.shortsBlocked -> "Longs only"
-            else -> ""
-        }
-        Txt(sides, size = 12)
-    }
+    // Bigger text would cut off the side, which matters most here.
+    val density = LocalDensity.current
+    val limited = Density(density.density, density.fontScale.coerceAtMost(1.08f))
+    CompositionLocalProvider(LocalDensity provides limited) { MarketLine(live) }
     Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
 }
 
 @Composable
-private fun Change(name: String, share: Double, modifier: Modifier) = Txt(
-    buildAnnotatedString {
-        append("$name ")
-        withStyle(SpanStyle(if (share < 0) Colors.Red else Colors.Green)) { append(percent(share, plus = true)) }
-    },
-    modifier,
-    12,
-    Colors.Muted,
-)
+private fun MarketLine(live: Live) =
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+        @Composable
+        fun Change(name: String, days: String, share: Double, change: MarketChange, space: Dp) = Txt(
+            buildAnnotatedString {
+                append(name)
+                val color = if (change in live.blockedBy) Colors.Text else Colors.Muted
+                withStyle(SpanStyle(color)) { append("$days ${percent(share, plus = true)}") }
+            },
+            Modifier.padding(end = space),
+            12,
+            Colors.Muted,
+        )
+        Change("Alts ", "14d", live.alt14, MarketChange.Alts14, 16.dp)
+        Change("BTC ", "7d", live.btc7, MarketChange.Btc7, 8.dp)
+        if (live.btc30 != null) Change("", "30d", live.btc30, MarketChange.Btc30, 0.dp)
+        Spacer(Modifier.weight(1f))
+        when {
+            live.longsBlocked && live.shortsBlocked -> Txt("No orders", size = 12, color = Colors.Yellow)
+            live.longsBlocked -> Txt("Shorts only", size = 12, color = Colors.Red)
+            live.shortsBlocked -> Txt("Longs only", size = 12, color = Colors.Green)
+        }
+    }
 
 @Composable
 private fun ColumnNames() {

@@ -72,7 +72,13 @@ test('only valid settings are accepted', async () => {
   await assertSucceeds(
     save({
       ...{ bigger: '1h', stopLoss: 2.5, takeProfit: 8, risk: 0.5, altFilter: false, btcFilter: true },
-      ...{ spikeCoins: 1, expiryMinutes: 10, muted: ['KAIAUSDT'], alerts: { place: true, almost: false } },
+      ...{
+        btcRiseFilter: false,
+        spikeCoins: 1,
+        expiryMinutes: 10,
+        muted: ['KAIAUSDT'],
+        alerts: { place: true, almost: false },
+      },
     }),
   );
   for (const wrong of [
@@ -82,6 +88,7 @@ test('only valid settings are accepted', async () => {
     { takeProfit: '8' },
     { risk: -1 },
     { altFilter: 1 },
+    { btcRiseFilter: 'no' },
     { spikeCoins: 3 },
     { expiryMinutes: 3 },
     { muted: 'KAIAUSDT' },

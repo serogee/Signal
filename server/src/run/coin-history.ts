@@ -50,7 +50,7 @@ export interface HistoryCheck {
 }
 
 const keyOf = (s: ReplaySettings): string =>
-  JSON.stringify([s.bigger, s.stopLoss, s.takeProfit, s.altFilter, s.btcFilter]);
+  JSON.stringify([s.bigger, s.stopLoss, s.takeProfit, s.altFilter, s.btcFilter, s.btcRiseFilter]);
 
 /** Keeps the last year of each followed coin: one replay of old candles, and then every new candle. */
 export class CoinHistory {

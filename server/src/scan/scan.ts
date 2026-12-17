@@ -1,7 +1,7 @@
 import { fetchCandles, fetchSymbols, pool, waitForRoom } from '../binance/client.ts';
 import type { Candle } from '../strategy/candles.ts';
 import { priceRules, type PriceRules } from '../price.ts';
-import { ALTCOINS, readMarket, type Market } from './market.ts';
+import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from './market.ts';
 import { isTradable, scanCoin, startOfDay, type ScannedCoin } from './pick-coins.ts';
 
 export interface Scan {
@@ -47,7 +47,9 @@ export async function scanMarket(
     if (candles.at(-1)?.openTime === day) read.set(symbol, candles);
     return candles;
   };
-  const closed = async (symbol: string) => (await daily(symbol, 20)).filter((c) => c.closeTime < now);
+  // One more, because the last one is not finished.
+  const closed = async (symbol: string) =>
+    (await daily(symbol, MARKET_DAYS + 1)).filter((c) => c.closeTime < now);
   const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 8, closed);
   let done = 0;
   const coins = await pool(symbols, 8, async (symbol) => {

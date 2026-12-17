@@ -7,6 +7,7 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
@@ -14,8 +15,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Live
+import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
@@ -48,6 +51,33 @@ class CoinsScreenTest : Screenshots() {
         compose.onNodeWithText("KAIAUSDT.P").performClick()
         compose.onNodeWithText("Add coin").performClick()
         assertEquals(listOf("KAIAUSDT", "add"), opened)
+    }
+
+    @Test
+    fun `the market line in each state`() {
+        fun market(alt14: Double, btc7: Double, btc30: Double?, longs: Boolean, shorts: Boolean, vararg by: MarketChange) =
+            Samples.live.copy(
+                alt14 = alt14, btc7 = btc7, btc30 = btc30, longsBlocked = longs, shortsBlocked = shorts,
+                blockedBy = by.toSet(), coins = emptyList(),
+            )
+        val states = listOf(
+            market(0.031, -0.014, 0.062, longs = false, shorts = false),
+            market(-0.124, -0.021, -0.075, longs = true, shorts = false, MarketChange.Alts14),
+            market(0.12, 0.044, 0.097, longs = false, shorts = true, MarketChange.Alts14),
+            market(-0.043, -0.062, -0.038, longs = true, shorts = true, MarketChange.Btc7),
+            market(0.146, 0.053, 0.21, longs = true, shorts = true, MarketChange.Alts14, MarketChange.Btc30),
+            // An older server does not send the 30 days.
+            market(0.031, -0.014, null, longs = false, shorts = false),
+        )
+        show { Column { for (live in states) Box(Modifier.height(82.dp)) { CoinsScreen(Read(live), Samples.now, emptyList(), emptySet(), {}, {}, {}) } } }
+        compare("coins-market")
+    }
+
+    @Test
+    fun `large text does not cut off the side`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        show { Coins(Read(Samples.live.copy(alt14 = -0.124, btc7 = -0.162, btc30 = -0.285))) }
+        compare("coins-large-text")
     }
 
     @Test

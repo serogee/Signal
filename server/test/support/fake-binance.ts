@@ -49,7 +49,9 @@ export class FakeBinance {
   private makeDays(next: () => number): RawCandle[] {
     const today = Math.floor(this.now / 86_400_000) * 86_400_000;
     let price = 0.5 + next() * 50;
-    return Array.from({ length: 25 }, (_, i) => {
+    const still = { open: price, high: price, low: price, close: price, volume: 5e6 };
+    const before = Array.from({ length: 15 }, (_, i) => this.raw(today - (39 - i) * 86_400_000, 1440, still));
+    const days = Array.from({ length: 25 }, (_, i) => {
       const open = price;
       price *= 1 + (next() - 0.5) * 0.2;
       const high = Math.max(open, price) * (1 + next() * 0.1);
@@ -58,6 +60,7 @@ export class FakeBinance {
       const volume = 5e6 + next() * 4e7 * (next() > 0.8 ? 6 : 1);
       return this.raw(time, 1440, { open, high, low, close: price, volume });
     });
+    return [...before, ...days];
   }
 
   private raw(time: number, length: number, b: Bar): RawCandle {

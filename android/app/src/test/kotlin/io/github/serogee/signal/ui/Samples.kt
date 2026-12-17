@@ -8,6 +8,7 @@ import io.github.serogee.signal.data.History
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Lines
 import io.github.serogee.signal.data.Live
+import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Mini
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
@@ -58,7 +59,7 @@ object Samples {
         )
     }
 
-    val live = Live(now, "1m", "15m", -0.124, -0.021, longsBlocked = true, shortsBlocked = false, coins)
+    val live = Live(now, "1m", "15m", 0.082, 0.061, 0.183, setOf(MarketChange.Btc30), longsBlocked = true, shortsBlocked = false, coins)
 
     fun coin(name: String) = coins.first { it.symbol == "${name}USDT" }
 

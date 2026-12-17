@@ -48,12 +48,19 @@ class Mini(
     val biggerMacd: FloatArray,
 )
 
+/** The changes that the market filters look at. [key] is the name that the server uses. */
+enum class MarketChange(val key: String) { Alts14("alt14"), Btc7("btc7"), Btc30("btc30") }
+
 data class Live(
     val checkedAt: Long,
     val current: String,
     val bigger: String,
     val alt14: Double,
     val btc7: Double,
+    /** Null until the server is updated. */
+    val btc30: Double?,
+    /** The changes that stop longs or shorts now. */
+    val blockedBy: Set<MarketChange>,
     val longsBlocked: Boolean,
     val shortsBlocked: Boolean,
     val coins: List<Coin>,
@@ -167,6 +174,7 @@ data class Settings(
     val risk: Double = 0.4,
     val altFilter: Boolean = true,
     val btcFilter: Boolean = true,
+    val btcRiseFilter: Boolean = true,
     val spikeCoins: Int = 2,
     /** Alert types that are switched off. */
     val alertsOff: Set<AlertType> = emptySet(),

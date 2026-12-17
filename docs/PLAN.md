@@ -130,7 +130,10 @@ One owner, so the paths are flat.
 
 1. Read new candles for each coin. The first read loads 3,000 candles of the current time frame and 500 of the bigger one. Later reads only ask for what is new.
 2. Find the side and entry from Trend Magic, and run the four checks on closed candles.
-3. Apply the market filters.
+3. Apply the market filters:
+   - **Altcoins:** an average rise of 10% or more in 14 days stops shorts, and a fall of 10% or more stops longs.
+   - **BTC drop:** a fall of more than 5% in 7 days stops both sides.
+   - **BTC rise:** a rise of more than 15% in 30 days stops longs. Shorts go on, because nothing showed that they do worse then.
 4. Follow open trades to a win or loss.
 5. Compare with the last known state and list the alerts. A coin with an open trade gets none.
 6. Save to Firestore, then send the alerts.
@@ -204,7 +207,7 @@ An order can wait much longer than 2 minutes. So a Place order alert that comes 
   - Break-even win rate = loss ÷ (loss + win). It is 35% at 4% / 8%, and the mark in Results moves with the stop and target in use.
 - Results are shown in **R**. 1R is the risk of one trade, so trades stay comparable if the risk changes. The total also shows dollars underneath.
 - **On chart** in the helper has no costs and counts everything loaded on the chart. Compare wins and losses over the same hours, not profit.
-- The backtest mark shows the tested win rate of the time frames in use: 41% for 15m, 40% for 30m and 1h. With another stop or target, or a filter off, it is hidden, because that was not the test.
+- The backtest mark shows the tested win rate of the time frames in use: 41% for 15m, 40% for 30m and 1h. With another stop or target, or with the altcoin or BTC drop filter off, it is hidden, because that was not the test. The BTC rise filter is newer than that test and does not change the mark.
 - Numbers cover only trades made with the time frames in use now. Under 20 trades shows "too few to judge".
 
 **Where candles come from**
@@ -422,6 +425,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 
 - Today's list has two groups: **Top volatility** first, then **Top volume spike**, normally 2 coins each. A line and a muted name with the number of coins separate the groups. On a day with fewer than 2 spikes, volatility fills the list to 4, as the rules say.
 - **Watched coins** holds up to 20 coins that you add. They get the same checks, filters, and alerts, and stay until you remove them. A coin that is also in today's list shows in both places, and gets its alerts once.
+- **The line below the title** has the change of the altcoins in 14 days, and of BTC in 7 and 30 days. Each is muted until it stops longs or shorts, and white while it does. At the right, **Shorts only** is red, **Longs only** is green, and **No orders** is yellow.
 - Symbols are written in full everywhere, such as `KAIAUSDT.P`.
 - **Short** is red and **Long** is green. In the list, a passed check has no background. Only a check that has not passed gets a dark red box with an outline.
 
@@ -469,6 +473,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 **Settings**
 
 - **Risk per trade (1R)** is the first row under Order, changed with − and + in steps of $0.10 or typed in. **Position size** below it follows at once.
+- **Filters** has a switch for Altcoins, BTC drop, and BTC rise, with the limit next to the name. The limit turns white while that filter stops longs or shorts.
 
 **What this changes**
 
