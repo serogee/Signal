@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalFocusManager
@@ -62,14 +63,14 @@ fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-/** One line of a group, with a thin line below it unless it is the [last]. [detail] is small, after the name, and muted without [active]. */
+/** One line of a group, with a thin line below it unless it is the [last]. [detail] is small, after the name. */
 @Composable
 fun Line(
     name: String,
     last: Boolean = false,
     onClick: (() -> Unit)? = null,
     detail: String? = null,
-    active: Boolean = false,
+    detailColor: Color = Colors.Muted,
     end: @Composable () -> Unit,
 ) {
     Row(
@@ -83,7 +84,7 @@ fun Line(
     ) {
         Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
             Txt(name)
-            if (detail != null) Txt(detail, size = 12, color = if (active) Colors.Text else Colors.Muted)
+            if (detail != null) Txt(detail, size = 12, color = detailColor)
         }
         end()
     }

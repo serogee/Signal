@@ -29,10 +29,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.StatusDot
 import io.github.serogee.signal.ui.TitleBar
 import io.github.serogee.signal.ui.WideButton
+import io.github.serogee.signal.ui.coins.color
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
@@ -57,12 +59,12 @@ private fun cents(value: Double): String = BigDecimal.valueOf(value).setScale(2,
 /** $10, or $13.33. */
 fun dollars(value: Double) = "$" + cents(value).removeSuffix(".00")
 
-/** [serverIsOn] is null until the app knows. [blockedBy] has the changes that stop longs or shorts now. */
+/** [serverIsOn] is null until the app knows. [stopped] has what the market filters stop now. */
 @Composable
 fun SettingsScreen(
     settings: Settings?,
     serverIsOn: Boolean?,
-    blockedBy: Set<MarketChange>,
+    stopped: Map<MarketChange, Stopped>,
     version: String,
     update: UpdateState,
     onChange: ((Settings) -> Settings) -> Unit,
@@ -112,7 +114,7 @@ fun SettingsScreen(
                 on: Boolean,
                 last: Boolean = false,
                 with: Settings.(Boolean) -> Settings,
-            ) = Line(name, last, detail = limit, active = on && change in blockedBy) {
+            ) = Line(name, last, detail = limit, detailColor = stopped[change].takeIf { on }.color) {
                 Toggle(on, name) { onChange { old -> old.with(it) } }
             }
             Filter("Altcoins", "10% in 14d", MarketChange.Alts14, settings.altFilter) { copy(altFilter = it) }
