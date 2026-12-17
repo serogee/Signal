@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,15 +69,20 @@ fun HomeBar(live: Live?, now: Long, view: RowView, onView: () -> Unit) = Row(
 private fun ViewButton(view: RowView, onView: () -> Unit) {
     // Wide enough for the longest name, so that nothing moves when the name changes.
     val name = with(LocalDensity.current) { 40.sp.toDp() }
-    Row(
+    Box(
         Modifier.height(52.dp).press("Show ${view.next.name}", onClick = onView).padding(start = 12.dp, end = 16.dp),
-        Arrangement.spacedBy(5.dp),
-        Alignment.CenterVertically,
+        Alignment.Center,
     ) {
-        Crossfade(view, Modifier.width(name), tween(FADE), "view") {
-            Txt(it.name, Modifier.fillMaxWidth(), 12, Colors.Muted, align = TextAlign.End)
+        Row(
+            Modifier.height(28.dp).background(Colors.Raised, RoundedCornerShape(8.dp)).padding(horizontal = 9.dp),
+            Arrangement.spacedBy(5.dp),
+            Alignment.CenterVertically,
+        ) {
+            Crossfade(view, Modifier.width(name), tween(FADE), "view") {
+                Txt(it.name, Modifier.fillMaxWidth(), 12, Colors.Muted, align = TextAlign.Center)
+            }
+            IconView(Icon.Swap, 13, Colors.Muted, 2.2)
         }
-        IconView(Icon.Swap, 13, Colors.Muted, 2.2)
     }
 }
 
@@ -94,12 +100,12 @@ fun MarketBar(live: Live) {
             Change("BTC 7d", live.btc7, MarketChange.Btc7)
             // Unknown until the server is updated.
             Change("BTC 30d", live.btc30, MarketChange.Btc30)
-            Column(Modifier.width(84.dp), horizontalAlignment = Alignment.End) {
+            Column(Modifier.width(108.dp), horizontalAlignment = Alignment.End) {
                 val (orders, color) = when {
-                    live.longsBlocked && live.shortsBlocked -> "None" to Stopped.Both.color
+                    live.longsBlocked && live.shortsBlocked -> "Avoid" to Stopped.Both.color
                     live.longsBlocked -> "Shorts only" to Stopped.Longs.color
                     live.shortsBlocked -> "Longs only" to Stopped.Shorts.color
-                    else -> "Both" to Colors.Text
+                    else -> "Longs / Shorts" to Colors.Text
                 }
                 Number("Orders", orders, color, Colors.Text)
             }
