@@ -5,8 +5,11 @@ import { breakEven, resultOf, type PlacedOrder, type TradeRecord } from './trade
 const DAY = 86_400_000;
 const RECENT = 50;
 
-/** Win rates of the backtest. They count only for the settings that it used. */
-const BACKTEST: Record<Bigger, number> = { '15m': 0.41, '30m': 0.4, '1h': 0.4 };
+/**
+ * Win rates for each number of volume spike coins, from a replay of January 2021 to November 2026 with these rules.
+ * They count only for the settings that it used.
+ */
+const BACKTEST: Record<Settings['spikeCoins'], number> = { 1: 0.38, 2: 0.36 };
 
 export interface Count {
   won: number;
@@ -48,7 +51,12 @@ export interface Summary {
 }
 
 const isBacktest = (s: Settings): boolean =>
-  s.stopLoss === 0.04 && s.takeProfit === 0.08 && s.altFilter && s.btcFilter;
+  s.bigger === '15m' &&
+  s.stopLoss === 0.04 &&
+  s.takeProfit === 0.08 &&
+  s.altFilter &&
+  s.btcFilter &&
+  s.btcRiseFilter;
 
 /** The numbers of the Results screen. Only trades of the time frames in use count. */
 export function summarize(
@@ -64,7 +72,7 @@ export function summarize(
   return {
     bigger: settings.bigger,
     breakEven: breakEven(settings),
-    backtest: isBacktest(settings) ? BACKTEST[settings.bigger] : null,
+    backtest: isBacktest(settings) ? BACKTEST[settings.spikeCoins] : null,
     day: period(midnight),
     week: period(now - 7 * DAY),
     month: period(now - 30 * DAY),

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { summarize } from '../src/results/summary.ts';
 import { breakEven, resultOf, type Picked, type TradeRecord } from '../src/results/trades.ts';
-import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import { DEFAULT_SETTINGS, type Settings } from '../src/settings.ts';
 
 const HOUR = 3_600_000;
 const NOW = new Date(2026, 11, 16, 14, 0).getTime();
@@ -79,7 +79,23 @@ test('counts the same trades by day, week, and month', () => {
     [false, true],
     'newest first',
   );
-  assert.deepEqual([backtest, round(breakEven)], [0.41, 0.35]);
+  assert.deepEqual([backtest, round(breakEven)], [0.36, 0.35]);
+});
+
+test('the backtest mark belongs to the settings that were tested', () => {
+  const mark = (change: Partial<Settings>) =>
+    summarize([], [], { ...DEFAULT_SETTINGS, ...change }, NOW).backtest;
+  assert.equal(mark({ spikeCoins: 1 }), 0.38);
+  assert.equal(mark({ spikeCoins: 2 }), 0.36);
+  const others: Partial<Settings>[] = [
+    { bigger: '30m' },
+    { bigger: '1h' },
+    { takeProfit: 0.06 },
+    { altFilter: false },
+    { btcFilter: false },
+    { btcRiseFilter: false },
+  ];
+  for (const other of others) assert.equal(mark(other), null, JSON.stringify(other));
 });
 
 test('hides what would be wrong: mixed risks, and a backtest of other settings', () => {

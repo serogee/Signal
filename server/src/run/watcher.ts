@@ -340,7 +340,7 @@ export class Watcher {
 
   /** The results change with a trade, an order, a setting, or the hour, because old trades leave a period. */
   private results(settings: Settings, now: number, changed: boolean): Summary | null {
-    const { bigger, stopLoss, takeProfit, altFilter, btcFilter, btcRiseFilter } = settings;
+    const { bigger, stopLoss, takeProfit, altFilter, btcFilter, btcRiseFilter, spikeCoins } = settings;
     const key = JSON.stringify([
       bigger,
       stopLoss,
@@ -348,6 +348,7 @@ export class Watcher {
       altFilter,
       btcFilter,
       btcRiseFilter,
+      spikeCoins,
       Math.floor(now / 3_600_000),
     ]);
     if (!changed && key === this.resultsFor) return null;
