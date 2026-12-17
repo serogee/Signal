@@ -48,6 +48,9 @@ class SignalApp : Application() {
     /** The coin of an alert that was pressed, until the screen has opened it. */
     val pressedSymbol = MutableStateFlow<String?>(null)
 
+    /** What the owner chose on the screens of this phone. */
+    val screen by lazy { getSharedPreferences("screen", MODE_PRIVATE) }
+
     private val phone by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
 
     override fun onCreate() {

@@ -63,12 +63,16 @@ private val Check.color get() = if (passed) Colors.Green else Colors.Red
 private fun Check.describe(timeFrame: String) =
     "$timeFrame ${name.fullName}: ${if (passed) "passed" else "not passed"}, ${state.lowercase()}"
 
-/** A check in the list: 40 by 46 dp, with a red box when it has not passed. */
+/** A check in the list: 40 by 46 dp, with a red box when it has not passed. [ready] gives a green box to each passed check. */
 @Composable
-fun CheckTile(check: Check, mini: Mini, timeFrame: String) {
+fun CheckTile(check: Check, mini: Mini, timeFrame: String, ready: Boolean) {
     val shape = RoundedCornerShape(7.dp)
     Box(Modifier.size(40.dp, 46.dp).clearAndSetSemantics { contentDescription = check.describe(timeFrame) }) {
-        if (!check.passed) Box(Modifier.fillMaxSize().background(Colors.RedBack, shape).border(1.dp, Colors.Red, shape))
+        val boxed = ready || !check.passed
+        if (boxed) {
+            val back = if (check.passed) Colors.GreenBack else Colors.RedBack
+            Box(Modifier.fillMaxSize().background(back, shape).border(1.dp, check.color, shape))
+        }
         Column(
             Modifier.fillMaxWidth().padding(top = 7.dp),
             Arrangement.spacedBy(3.dp),
@@ -78,8 +82,8 @@ fun CheckTile(check: Check, mini: Mini, timeFrame: String) {
             Txt(
                 check.name.label,
                 size = 11,
-                color = if (check.passed) Colors.Muted else Colors.Red,
-                weight = if (check.passed) FontWeight.Medium else FontWeight.SemiBold,
+                color = if (boxed) check.color else Colors.Muted,
+                weight = if (boxed) FontWeight.SemiBold else FontWeight.Medium,
                 lineHeight = 14.0 / 11,
             )
         }

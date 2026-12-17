@@ -15,15 +15,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.ui.theme.Colors
@@ -83,17 +86,27 @@ fun StatusDot(text: String, color: Color, textColor: Color = color, size: Number
     }
 }
 
+val Side.color get() = if (this == Side.LONG) Colors.Green else Colors.Red
+
+/** Long or Short. It is gray when it is not [active]. */
 @Composable
-fun SideTag(side: Side) {
+fun SideTag(side: Side, active: Boolean = true) {
     val long = side == Side.LONG
-    val color = if (long) Colors.Green else Colors.Red
     Box(
         Modifier
             .height(16.dp)
-            .background(if (long) Colors.GreenBack else Colors.RedBack, RoundedCornerShape(4.dp))
+            .background(if (!active) Colors.SheetRaised else if (long) Colors.GreenBack else Colors.RedBack, RoundedCornerShape(4.dp))
             .padding(horizontal = 5.dp),
         Alignment.Center,
-    ) { Txt(if (long) "Long" else "Short", size = 11, color = color, weight = FontWeight.Medium) }
+    ) { Txt(if (long) "Long" else "Short", size = 11, color = if (active) side.color else Colors.Muted, weight = FontWeight.Medium) }
+}
+
+/** Keeps the phone's text size at or below [max] where bigger text would not fit. */
+@Composable
+fun LimitText(max: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val limited = Density(density.density, density.fontScale.coerceAtMost(max))
+    CompositionLocalProvider(LocalDensity provides limited, content)
 }
 
 /** A button as wide as the screen. The main one is white. */

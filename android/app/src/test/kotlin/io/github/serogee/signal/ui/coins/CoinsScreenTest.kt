@@ -9,17 +9,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Candle
+import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Screenshots
@@ -37,9 +43,11 @@ class CoinsScreenTest : Screenshots() {
         live: Read<Live>?,
         now: Long = Samples.now,
         watched: List<String> = emptyList(),
+        view: RowView = RowView.Mixed,
+        onView: () -> Unit = {},
     ) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().weight(1f)) {
-            CoinsScreen(live, now, watched, setOf("WIFUSDT"), {}, { opened += it.symbol }, { opened += "add" })
+            CoinsScreen(live, now, watched, setOf("WIFUSDT"), view, onView, {}, { opened += it.symbol }, { opened += "add" })
         }
         BottomBar(Tab.Coins) {}
     }
@@ -51,6 +59,66 @@ class CoinsScreenTest : Screenshots() {
         compose.onNodeWithText("KAIAUSDT.P").performClick()
         compose.onNodeWithText("Add coin").performClick()
         assertEquals(listOf("KAIAUSDT", "add"), opened)
+    }
+
+    @Test
+    fun `the button goes through the three views`() {
+        var view by mutableStateOf(RowView.Mixed)
+        show { Coins(Read(Samples.live), view = view, onView = { view = view.next }) }
+        for (next in listOf(RowView.Checks, RowView.Open, RowView.Mixed)) {
+            compose.onNodeWithContentDescription("Show ${next.name}").performClick()
+            compose.waitForIdle()
+            assertEquals(next, view)
+            compare(if (next == RowView.Mixed) "coins" else "coins-${next.name.lowercase()}")
+        }
+    }
+
+    private val long = Samples.coin("BULLA").copy(
+        status = CoinStatus.READY, entry = 100.0, stopLoss = 96.0, takeProfit = 108.0, price = 98.0,
+    )
+    private val short = long.copy(side = Side.SHORT, stopLoss = 104.0, takeProfit = 92.0, price = 102.0)
+
+    @Test
+    fun `the dot moves from the stop to the target for both sides`() {
+        assertEquals(1 / 3f, long.entryPlace, 0.001f)
+        assertEquals(1 / 3f, short.entryPlace, 0.001f)
+        assertEquals(1 / 6f, long.pricePlace, 0.001f)
+        assertEquals(1 / 6f, short.pricePlace, 0.001f)
+        val open = short.copy(status = CoinStatus.IN_TRADE)
+        assertEquals(2 / 3f, open.copy(price = 96.0).pricePlace, 0.001f)
+        assertEquals(1f, open.copy(price = 90.0).pricePlace)
+        assertEquals(0f, open.copy(price = 110.0).pricePlace)
+    }
+
+    @Test
+    fun `an order that the price has reached waits at the entry`() {
+        for (coin in listOf(long.copy(price = 101.0), short.copy(price = 99.0))) {
+            assertEquals(coin.entryPlace, coin.pricePlace)
+            assertEquals(0.0, coin.toEntry)
+        }
+        assertEquals(0.0204, long.toEntry, 0.0001)
+    }
+
+    @Test
+    fun `the profit counts in the direction of the trade`() {
+        assertEquals(-0.02, long.profit)
+        assertEquals(0.03, short.copy(price = 97.0).profit)
+        assertEquals(0.0, long.copy(price = 100.001).profit)
+    }
+
+    @Test
+    fun `an open trade that loses, and one at its entry`() {
+        val trade = Samples.coin("ENA")
+        val coins = listOf(
+            trade.copy(price = 0.2898),
+            trade.copy(symbol = "SOLUSDT", price = trade.entry),
+            long.copy(symbol = "LONGUSDT", status = CoinStatus.READY, decimals = 2),
+            // The longest prices on Binance.
+            trade.copy(symbol = "1000SATSUSDT", price = 0.00001274, entry = 0.00001236, stopLoss = 0.00001285, takeProfit = 0.00001137, decimals = 8),
+            long.copy(symbol = "BTCUSDT", price = 118_243.5, entry = 119_016.4, stopLoss = 114_255.7, takeProfit = 128_537.7, decimals = 1),
+        )
+        show { Coins(Read(Samples.live.copy(coins = coins))) }
+        compare("coins-trades")
     }
 
     @Test
@@ -69,7 +137,7 @@ class CoinsScreenTest : Screenshots() {
             // An older server does not send the 30 days.
             market(0.031, -0.014, null, longs = false, shorts = false),
         )
-        show { Column { for (live in states) Box(Modifier.height(82.dp)) { CoinsScreen(Read(live), Samples.now, emptyList(), emptySet(), {}, {}, {}) } } }
+        show { Column { for (live in states) Box(Modifier.height(104.dp)) { CoinsScreen(Read(live), Samples.now, emptyList(), emptySet(), RowView.Mixed, {}, {}, {}, {}) } } }
         compare("coins-market")
     }
 
@@ -78,6 +146,13 @@ class CoinsScreenTest : Screenshots() {
         RuntimeEnvironment.setFontScale(1.3f)
         show { Coins(Read(Samples.live.copy(alt14 = -0.124, btc7 = -0.162, btc30 = -0.285))) }
         compare("coins-large-text")
+    }
+
+    @Test
+    fun `large text keeps the prices of the bar whole`() {
+        RuntimeEnvironment.setFontScale(1.3f)
+        show { Coins(Read(Samples.live), view = RowView.Open) }
+        compare("coins-open-large-text")
     }
 
     @Test

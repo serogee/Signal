@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,12 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
@@ -102,9 +99,7 @@ private const val MAX_FONT_SCALE = 1.15f
 /** Black behind everything, and a limit on the text size, because the rows have fixed heights. */
 @Composable
 fun AppFrame(content: @Composable () -> Unit) {
-    val density = LocalDensity.current
-    val limited = Density(density.density, density.fontScale.coerceAtMost(MAX_FONT_SCALE))
-    CompositionLocalProvider(LocalDensity provides limited) {
+    LimitText(MAX_FONT_SCALE) {
         Box(Modifier.fillMaxSize().background(Colors.Black).safeDrawingPadding()) { content() }
     }
 }
