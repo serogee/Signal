@@ -2,6 +2,7 @@ package io.github.serogee.signal.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,15 +134,16 @@ fun WideButton(text: String, onClick: () -> Unit, main: Boolean = true, enabled:
     }
 }
 
-/** A press without the gray ripple. Each screen answers a press by what it changes. */
+/** A press without the gray ripple. Each screen answers a press by what it changes, or follows the [touches]. */
 fun Modifier.press(
     label: String? = null,
     enabled: Boolean = true,
     role: Role = Role.Button,
+    touches: MutableInteractionSource? = null,
     onClick: () -> Unit,
 ): Modifier {
     val named = if (label == null) this else semantics { contentDescription = label }
-    return named.clickable(interactionSource = null, indication = null, enabled = enabled, role = role, onClick = onClick)
+    return named.clickable(interactionSource = touches, indication = null, enabled = enabled, role = role, onClick = onClick)
 }
 
 /** What an empty screen says, and what to do about it. */

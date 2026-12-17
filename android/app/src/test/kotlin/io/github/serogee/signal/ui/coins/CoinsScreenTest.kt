@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.CoinStatus
@@ -72,6 +73,18 @@ class CoinsScreenTest : Screenshots() {
             assertEquals(next, view)
             compare(if (next == RowView.Mixed) "coins" else "coins-${next.name.lowercase()}")
         }
+    }
+
+    @Test
+    fun `the view button lights up under a finger`() {
+        show { Coins(Read(Samples.live)) }
+        val button = compose.onNodeWithContentDescription("Show Checks")
+        button.performTouchInput { down(center) }
+        compose.waitForIdle()
+        compare("coins-pressed")
+        button.performTouchInput { up() }
+        compose.waitForIdle()
+        compare("coins")
     }
 
     @Test

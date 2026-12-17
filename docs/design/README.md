@@ -9,7 +9,7 @@ These pictures are the spec for the app. The app must match them: layout, sizes,
 
 | Screen         | Pictures                                                                                                                                              | Source                                                              |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| Coins          | `01-coins`, `01-coins-checks`, `01-coins-open`, redesigned on 2026-12-17                                                                              | The pictures themselves                                             |
+| Coins          | `01-coins`, `01-coins-checks`, `01-coins-open`, `01-coins-pressed`, redesigned on 2026-12-17                                                          | The pictures themselves                                             |
 | Coin panel     | `02-panel-ready`, `-not-ready`, `-blocked`, `-in-trade`                                                                                               | `N-Home`                                                            |
 | Full view      | `03-full-ready`, `03-full-ready-bigger`, `03-full-not-ready`                                                                                          | `N-Home`                                                            |
 | Add coin       | `04-add-coin`, `04-add-coin-spike`, `04-add-coin-change`                                                                                              | `N-Add`                                                             |

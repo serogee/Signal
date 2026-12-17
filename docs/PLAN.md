@@ -430,7 +430,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 - Today's list has two groups: **Top volatility** first, then **Top volume spike**, normally 2 coins each. Each group starts with its muted name on a line, the number of its coins, and the names of the columns. On a day with fewer than 2 spikes, volatility fills the list to 4, as the rules say.
 - **Watched coins** holds up to 20 coins that you add. They get the same checks, filters, and alerts, and stay until you remove them. A coin that is also in today's list shows in both places, and gets its alerts once.
 - **The numbers below the title** are the change of the altcoins in 14 days, and of BTC in 7 and 30 days. Only the percent has a color, and only while it stops something: red while it stops longs, green while it stops shorts, and yellow while it stops both. **Orders** at the right says what is left: **Longs / Shorts**, **Shorts only** in red, **Longs only** in green, or **Avoid** in yellow.
-- **The button at the top right** goes from **Checks** to **Open** to **Mixed**, and the rows fade to the new view. The phone remembers the view. It starts on Mixed.
+- **The button at the top right** goes from **Checks** to **Open** to **Mixed**, and the rows fade to the new view. It lights up and gets a little smaller under a finger. The phone remembers the view. It starts on Mixed.
   - **Checks:** the four checks of every coin.
   - **Open:** a bar from the stop loss to the take profit, with a mark at the entry and a dot at the price. The way to the target is always to the right, also for a short.
   - **Mixed:** the checks, and the bar once a coin has an order or a trade.
