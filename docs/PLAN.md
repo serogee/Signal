@@ -433,7 +433,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 - **The button at the top right** goes from **Checks** to **Open** to **Mixed**, and the rows fade to the new view. It lights up and gets a little smaller under a finger. The phone remembers the view. It starts on Mixed.
   - **Checks:** the four checks of every coin.
   - **Open:** a bar from the stop loss to the take profit, with a mark at the entry and a dot at the price. The way to the target is always to the right, also for a short.
-  - **Mixed:** the checks, and the bar once a coin has an order or a trade.
+  - **Mixed:** the checks, and the bar once a coin has an order or a trade. The column says **Checks / Open**.
 - **The color of a row** says what to do. With an order to place, the name, the side, and the entry are green for a long or red for a short. In a trade, only the side keeps its color, and the price and its profit are green or red. The profit is the move from the entry, without costs and leverage. Otherwise the side is gray.
 - **Below the price** is the way to the entry, with an arrow up or down, or **Blocked**. An order that the price has reached waits at 0% until the next check of the server.
 - Symbols are written in full everywhere, such as `KAIAUSDT.P`.
