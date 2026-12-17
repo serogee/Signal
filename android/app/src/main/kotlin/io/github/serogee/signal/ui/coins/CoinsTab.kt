@@ -38,10 +38,13 @@ import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MAX_WATCHED
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.followPrices
+import io.github.serogee.signal.data.with
+import io.github.serogee.signal.ui.isOffline
 import io.github.serogee.signal.ui.settings.SettingsState
+import java.math.BigDecimal
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
-import java.math.BigDecimal
 
 /** The coins, what the owner chose for them, and which one is open. */
 @Stable
@@ -138,8 +141,11 @@ fun watchedCoins(coins: List<Coin>, watched: List<String>): List<Coin> =
 
 @Composable
 fun CoinsTab(state: CoinsState, now: Long, onAdd: () -> Unit) {
+    // The rows of an offline server keep the prices of its last check, so that the whole row is from the same time.
+    val follows = state.live?.value?.let { !isOffline(it.checkedAt, now) } == true
+    val prices = if (follows) remember { followPrices() }.collectAsStateWithLifecycle(null).value else null
     val live = state.live?.let { read ->
-        Read(read.value?.copy(coins = state.listed.orEmpty()))
+        Read(read.value?.copy(coins = state.listed.orEmpty())?.with(prices))
     }
     val watched = state.watched?.value.orEmpty()
     CoinsScreen(live, now, watched, state.muted, state.view, state::nextView, { state.touched = it?.symbol }, { state.open(it.symbol) }, onAdd)

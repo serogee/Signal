@@ -117,6 +117,8 @@ One owner, so the paths are flat.
 - **Free limits:** 20,000 writes and 50,000 reads a day, and 10 GiB of downloads a month.
   - **Writes:** `live/coins`, `memory/server`, and each `charts` document are written every minute. That is about 4,300 a day with Today's list alone and 11,500 with all 24 coins. Trades, alerts, scans, and results add fewer than 500.
   - **Reads:** one document a minute while the app is open, two while a coin panel is open.
+- **The prices in Coins come straight from Binance**, every 3 seconds while that screen is open. They change the price, the percent, and the bar. The status, checks, and entry still come from the server once a minute. Without an answer from Binance, the rows show the price of the last check.
+  - One request has every coin. It is about 11 KB, or 13 MB an hour, and uses 40 of the 2,400 that Binance allows a minute.
 - **Chart data is loaded only for the coin you open.** One document for all 24 coins would be 480 KB, or about 29 MB an hour if the app followed it all the time. Instead:
   - The app listens to `live/coins` while it is on screen, and to nothing in the background.
   - Pressing a coin starts listening to its `charts` document, about 80 KB. Closing the panel stops it. An hour with a panel open is about 5 MB.
