@@ -23,7 +23,7 @@ These pictures are the spec for the app. The app must match them: layout, sizes,
 | Alerts outside | `13-lock-screen`, `14-pop-up`, `15-order-moved`                                       | `N-Lock`, `N-Pop`, `N-Move`                         |
 | Check drawings | `16-check-drawings`                                                                   | `G-Icons`                                           |
 | Coin history   | `17-coin-history`, approved on 2026-12-17                                             | The picture itself                                  |
-| App icon       | `18-app-icon`, approved on 2026-12-17                                                 | `res/drawable/ic_launcher_v.xml`                    |
+| App icon       | `18-app-icon`, the cut V of 2026-12-17                                                | `res/drawable/ic_launcher_v.xml`                    |
 
 The panel pictures still show the old separators in the list behind the panel.
 
