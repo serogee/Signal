@@ -16,7 +16,8 @@ import { gradle } from './app.ts';
 import { GOOGLE_SERVICES, main, output, ROOT, run, step, Stopped } from './common.ts';
 
 // npm run app:release -- --setup-key   once, makes the signing key
-// npm run app:release -- 0.1.0         builds a signed app from main and publishes it on GitHub
+// npm run app:release -- 0.1.0         builds a signed app from main and publishes it on GitHub, with the
+//                                      notes of releases/0.1.0.md
 
 const ALIAS = 'signal';
 const STORE = join(homedir(), '.android', 'signal-release.jks');
@@ -167,25 +168,24 @@ async function release(version: Version): Promise<void> {
   const last = versions.sort((a, b) => b.code - a.code)[0];
   if (last && version.code <= last.code) throw new Stopped(`${version.name} is not above ${last.name}.`);
 
+  const notesFile = `releases/${version.name}.md`;
+  const notesPath = join(ROOT, notesFile);
+  const notes = existsSync(notesPath) ? readFileSync(notesPath, 'utf8').trim() : '';
+  if (!notes) throw new Stopped(`Write the release notes in ${notesFile} first.`);
+
   step('Test and build');
   const apk = build(version);
-  const merges = git('log', '--first-parent', '--format=%s', last ? `v${last.name}..HEAD` : 'HEAD');
-  const notes = merges
-    .split('\n')
-    .map((line) => `- ${line.replace('[merge] ', '')}`)
-    .join('\n');
 
-  step(`Ready to publish ${version.name}`);
+  step(`Ready to publish ${tag}`);
   console.log(`${notes}\n\n${apk}, ${(statSync(apk).size / 1e6).toFixed(1)} MB`);
   const questions = createInterface({ input: process.stdin, output: process.stdout });
   const answer = await questions.question(`Publish ${tag} on GitHub? (y/n) `);
   questions.close();
   if (!/^y(es)?$/i.test(answer.trim())) return console.log('Nothing was published.');
 
-  const title = `V-Signal ${version.name}`;
-  run('git', ['tag', '-a', tag, '-m', title]);
+  run('git', ['tag', '-a', tag, '-m', tag]);
   run('git', ['push', 'origin', `refs/tags/${tag}`]);
-  run('gh', ['release', 'create', tag, apk, '--verify-tag', '--title', title, '--notes', notes]);
+  run('gh', ['release', 'create', tag, apk, '--verify-tag', '--title', tag, '--notes-file', notesPath]);
 }
 
 if (import.meta.main) {
