@@ -102,7 +102,7 @@ fun CoinsScreen(
         groups.forEachIndexed { i, (title, coins) ->
             item(title) {
                 Heading(title, coins.size, if (i == 0) 16.dp else 18.dp, old)
-                if (coins.isNotEmpty()) ColumnNames(coins.all { it.showsOrder(view) })
+                if (coins.isNotEmpty()) ColumnNames(view)
             }
             // A coin can be in two groups.
             items(coins, { "$title ${it.symbol}" }) { row(it) }
@@ -133,10 +133,11 @@ private fun Heading(text: String, count: Int, space: Dp, modifier: Modifier) = R
 private fun Coin.showsOrder(view: RowView) = side != null && (view == RowView.Open || view == RowView.Mixed && hasOrder)
 
 @Composable
-private fun ColumnNames(order: Boolean) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+private fun ColumnNames(view: RowView) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
     Txt("Entry", Modifier.weight(1f), 11, Colors.Muted)
-    Crossfade(order, Modifier.padding(start = 8.dp).width(MIDDLE), tween(FADE), "name") {
-        Txt(if (it) "Open" else "Checks", size = 11, color = Colors.Muted)
+    // Mixed names both, so that the press shows here even when no coin has an order.
+    Crossfade(view, Modifier.padding(start = 8.dp).width(MIDDLE), tween(FADE), "name") {
+        Txt(if (it == RowView.Mixed) "Checks / Open" else it.name, size = 11, color = Colors.Muted)
     }
     Txt("Current", Modifier.padding(start = 4.dp).width(CURRENT), 11, Colors.Muted, align = TextAlign.End)
 }
