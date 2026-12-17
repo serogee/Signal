@@ -1,9 +1,13 @@
 package io.github.serogee.signal.ui.coins
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,9 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
@@ -69,19 +77,28 @@ fun HomeBar(live: Live?, now: Long, view: RowView, onView: () -> Unit) = Row(
 private fun ViewButton(view: RowView, onView: () -> Unit) {
     // Wide enough for the longest name, so that nothing moves when the name changes.
     val name = with(LocalDensity.current) { 40.sp.toDp() }
+    val touches = remember { MutableInteractionSource() }
+    val pressed by touches.collectIsPressedAsState()
+    // At once on the way in, so that a quick press shows too, and softly on the way out.
+    val press by animateFloatAsState(if (pressed) 1f else 0f, if (pressed) snap() else tween(FADE), label = "press")
+    val color = lerp(Colors.Muted, Colors.Text, press)
     Box(
-        Modifier.height(52.dp).press("Show ${view.next.name}", onClick = onView).padding(start = 12.dp, end = 16.dp),
+        Modifier.height(52.dp).press("Show ${view.next.name}", touches = touches, onClick = onView).padding(start = 12.dp, end = 16.dp),
         Alignment.Center,
     ) {
         Row(
-            Modifier.height(28.dp).background(Colors.Raised, RoundedCornerShape(8.dp)).padding(horizontal = 9.dp),
+            Modifier
+                .scale(1 - 0.05f * press)
+                .height(28.dp)
+                .background(lerp(Colors.Raised, Colors.Tag, press), RoundedCornerShape(8.dp))
+                .padding(horizontal = 9.dp),
             Arrangement.spacedBy(5.dp),
             Alignment.CenterVertically,
         ) {
             Crossfade(view, Modifier.width(name), tween(FADE), "view") {
-                Txt(it.name, Modifier.fillMaxWidth(), 12, Colors.Muted, align = TextAlign.Center)
+                Txt(it.name, Modifier.fillMaxWidth(), 12, color, align = TextAlign.Center)
             }
-            IconView(Icon.Swap, 13, Colors.Muted, 2.2)
+            IconView(Icon.Swap, 13, color, 2.2)
         }
     }
 }
