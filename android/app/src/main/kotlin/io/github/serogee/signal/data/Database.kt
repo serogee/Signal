@@ -10,6 +10,7 @@ import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.tasks.await
 
 /** A document that was read. [value] is null when the server has not written it yet. */
@@ -22,16 +23,28 @@ data class Read<T>(val value: T?)
 class Database(private val firestore: FirebaseFirestore, private val onRefused: () -> Unit) {
     val live = document("live/coins") { Fields(it).toLive() }
     val scan = document("scan/latest") { Fields(it).toScan() }
+    val scanProgress = document(SCAN_PROGRESS) { Fields(it).toScanProgress() }.mapNotNull { it.value }
     val results = document("results/summary") { Fields(it).toResults() }
     val settings = document("config/settings") { settingsOf(it) }
     val watched = document("config/watchlist") { Fields(it).strings("symbols") }
 
     /** The last check of the server, asked from Firebase itself. Null when that did not work. */
-    suspend fun lastCheck(): Live? = try {
-        val path = "live/coins"
-        read(path, firestore.document(path).get(Source.SERVER).await().data) { Fields(it).toLive() }
+    suspend fun lastCheck(): Live? = fromFirebase { ask("live/coins") { Fields(it).toLive() } }
+
+    /** Null when Firebase did not answer. */
+    suspend fun beforeScan(): BeforeScan? = fromFirebase {
+        val live = ask("live/coins") { Fields(it).toLive() }
+        val progress = ask(SCAN_PROGRESS) { Fields(it).toScanProgress() }
+        BeforeScan(live?.checkedAt ?: 0, progress?.request ?: 0)
+    }
+
+    private suspend fun <T> ask(path: String, convert: (Map<String, Any>) -> T): T? =
+        read(path, firestore.document(path).get(Source.SERVER).await().data, convert)
+
+    private suspend fun <T> fromFirebase(ask: suspend () -> T?): T? = try {
+        ask()
     } catch (error: FirebaseFirestoreException) {
-        Log.w("Database", "Could not ask for the last check", error)
+        Log.w("Database", "Firebase did not answer", error)
         null
     }
 
@@ -103,5 +116,6 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
 
     private companion object {
         const val ALERTS = 100L
+        const val SCAN_PROGRESS = "scan/progress"
     }
 }

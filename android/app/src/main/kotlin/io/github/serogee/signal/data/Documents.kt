@@ -94,6 +94,8 @@ fun Fields.toScan() = Scan(
     symbols = strings("symbols"),
 )
 
+fun Fields.toScanProgress() = ScanProgress(long("request"), enum("state"), int("done"), int("total"))
+
 fun Fields.toHistory() = History(
     since = long("since"),
     breakEven = double("breakEven"),

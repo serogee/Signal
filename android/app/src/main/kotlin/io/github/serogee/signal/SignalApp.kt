@@ -15,7 +15,9 @@ import io.github.serogee.signal.data.Account
 import io.github.serogee.signal.data.AccountState
 import io.github.serogee.signal.data.Candles
 import io.github.serogee.signal.data.Database
+import io.github.serogee.signal.data.FirebaseScans
 import io.github.serogee.signal.data.GitHubUpdates
+import io.github.serogee.signal.data.Rescan
 import io.github.serogee.signal.data.Updates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +42,8 @@ class SignalApp : Application() {
         val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
         Updates(version, scope, GitHubUpdates(this))
     }
+
+    val rescan by lazy { Rescan(scope, FirebaseScans(this, database)) }
 
     /** The coin of an alert that was pressed, until the screen has opened it. */
     val pressedSymbol = MutableStateFlow<String?>(null)
