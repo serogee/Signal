@@ -25,7 +25,11 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Settings
@@ -80,7 +84,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 10.dp),
         Arrangement.spacedBy(10.dp),
     ) {
         Group("Time frames") {
@@ -110,16 +114,21 @@ fun SettingsScreen(
             fun Filter(
                 name: String,
                 limit: String,
+                days: String,
                 change: MarketChange,
                 on: Boolean,
                 last: Boolean = false,
                 with: Settings.(Boolean) -> Settings,
-            ) = Line(name, last, detail = limit, detailColor = stopped[change].takeIf { on }.color) {
-                Toggle(on, name) { onChange { old -> old.with(it) } }
+            ) {
+                val detail = buildAnnotatedString {
+                    withStyle(SpanStyle(stopped[change].takeIf { on }.color)) { append(limit) }
+                    append(" in $days")
+                }
+                Line(name, last, detail = detail) { Toggle(on, name) { onChange { old -> old.with(it) } } }
             }
-            Filter("Altcoins", "10% in 14d", MarketChange.Alts14, settings.altFilter) { copy(altFilter = it) }
-            Filter("BTC drop", "5% in 7d", MarketChange.Btc7, settings.btcFilter) { copy(btcFilter = it) }
-            Filter("BTC rise", "15% in 30d", MarketChange.Btc30, settings.btcRiseFilter, last = true) {
+            Filter("Altcoins", "10%", "14d", MarketChange.Alts14, settings.altFilter) { copy(altFilter = it) }
+            Filter("BTC drop", "5%", "7d", MarketChange.Btc7, settings.btcFilter) { copy(btcFilter = it) }
+            Filter("BTC rise", "15%", "30d", MarketChange.Btc30, settings.btcRiseFilter, last = true) {
                 copy(btcRiseFilter = it)
             }
         }
@@ -143,7 +152,7 @@ fun SettingsScreen(
 private fun VersionLine(version: String, update: UpdateState, onUpdate: () -> Unit) {
     @Composable
     fun Step(text: String) = SmallButton(text, 30, 14, onClick = onUpdate)
-    Line("Version", last = true, detail = version) {
+    Line("Version", last = true, detail = AnnotatedString(version)) {
         when (update) {
             UpdateState.Idle -> Step("Check")
             UpdateState.Checking -> Txt("Checking", size = 13, color = Colors.Muted)

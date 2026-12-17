@@ -19,6 +19,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -34,11 +36,11 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 
-/** The title bar of a tab, with something small at its right end. */
+/** The title bar of a tab, with something small at its right end and a line below it. */
 @Composable
 fun TitleBar(title: String, end: @Composable RowScope.() -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().height(52.dp).lineBelow().padding(horizontal = 16.dp),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
@@ -51,13 +53,19 @@ fun TitleBar(title: String, end: @Composable RowScope.() -> Unit = {}) {
 @Composable
 fun BackBar(title: String, onBack: () -> Unit, end: @Composable () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().height(52.dp).padding(start = 4.dp, end = 16.dp),
+        Modifier.fillMaxWidth().height(52.dp).lineBelow().padding(start = 4.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(Icon.Back, "Back", onBack, stroke = 2)
         Txt(title, Modifier.weight(1f).semantics { heading() }, 16, weight = FontWeight.SemiBold)
         end()
     }
+}
+
+/** A thin line along the bottom edge. */
+fun Modifier.lineBelow() = drawBehind {
+    val y = size.height - 0.5.dp.toPx()
+    drawLine(Colors.Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
 }
 
 @Composable

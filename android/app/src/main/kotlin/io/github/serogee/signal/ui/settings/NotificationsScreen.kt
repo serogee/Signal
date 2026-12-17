@@ -32,6 +32,7 @@ import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.ui.BackBar
 import io.github.serogee.signal.ui.color
 import io.github.serogee.signal.ui.icon
+import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.shortName
 import io.github.serogee.signal.ui.symbolText
@@ -70,7 +71,7 @@ fun NotificationsScreen(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 16.dp),
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
         Arrangement.spacedBy(16.dp),
     ) {
         Column(

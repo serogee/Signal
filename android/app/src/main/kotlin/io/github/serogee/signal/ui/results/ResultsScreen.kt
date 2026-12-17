@@ -53,9 +53,9 @@ import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.TitleBar
 import io.github.serogee.signal.ui.dayOf
+import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
-import io.github.serogee.signal.ui.settings.lineBelow
 import io.github.serogee.signal.ui.shortTime
 import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
@@ -97,7 +97,7 @@ fun ResultsScreen(results: Read<Results>?, now: Long, start: Span = Span.Month) 
         return@Column
     }
     val period = span.of(value)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         item { SpanPicker(span) { span = it } }
         if (period.trades == 0) {
             item { Box(Modifier.fillParentMaxHeight(0.7f)) { Message("No trades yet", orders(period)) } }

@@ -27,10 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalFocusManager
@@ -38,12 +35,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Txt
@@ -69,8 +68,7 @@ fun Line(
     name: String,
     last: Boolean = false,
     onClick: (() -> Unit)? = null,
-    detail: String? = null,
-    detailColor: Color = Colors.Muted,
+    detail: AnnotatedString? = null,
     end: @Composable () -> Unit,
 ) {
     Row(
@@ -84,15 +82,10 @@ fun Line(
     ) {
         Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
             Txt(name)
-            if (detail != null) Txt(detail, size = 12, color = detailColor)
+            if (detail != null) Txt(detail, size = 12, color = Colors.Muted)
         }
         end()
     }
-}
-
-fun Modifier.lineBelow() = drawBehind {
-    val y = size.height - 0.5.dp.toPx()
-    drawLine(Colors.Line, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
 }
 
 @Composable

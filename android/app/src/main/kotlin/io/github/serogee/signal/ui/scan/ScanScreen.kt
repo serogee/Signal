@@ -141,7 +141,7 @@ private fun ScanList(scan: Scan) {
         val names = scan.picked.map { it.symbol }.toSet()
         scan.coins.filter { it.symbol !in names }.sortedByDescending { it.swing }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp)) {
         item { Funnel(scan) }
         section("Top volatility", picked(Kind.VOLATILE), head = true) { Row(it, swingOn = true) }
         section("Top volume spike", picked(Kind.SPIKE)) { Row(it) }
