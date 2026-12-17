@@ -159,7 +159,8 @@ export class Server {
     try {
       const before = Date.now();
       const time = await fetchTime();
-      this.offset = time - (before + Date.now()) / 2;
+      // Rounded, because Binance refuses a time with a part of a millisecond.
+      this.offset = Math.round(time - (before + Date.now()) / 2);
       if (Math.abs(this.offset) > 2000) {
         this.log(
           `The clock of this computer is ${Math.round(-this.offset / 1000)} seconds off. Using Binance's`,
