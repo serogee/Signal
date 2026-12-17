@@ -1,14 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Trend Magic line for the status bar. Android gives it its color. -->
+<!-- The V of the app icon for the status bar, with a wider cut. Android gives it its color. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
+    android:viewportWidth="96"
+    android:viewportHeight="96">
     <path
-        android:pathData="M3 19h5v-5h5V9h5V4h3"
-        android:strokeWidth="2.6"
+        android:pathData="M4 30H21L44 78 55.9 46.9M59.8 36.7 67 18 75 32H92"
+        android:strokeWidth="12"
         android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:strokeMiterLimit="10" />
 </vector>
