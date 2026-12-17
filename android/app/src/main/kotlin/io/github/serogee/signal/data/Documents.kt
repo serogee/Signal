@@ -25,6 +25,7 @@ class Fields(private val values: Map<*, *>) {
     fun mapOrNull(name: String) = (values[name] as? Map<*, *>)?.let(::Fields)
     fun list(name: String) = need(name, values[name] as? List<*>)
     fun strings(name: String) = list(name).filterIsInstance<String>()
+    fun stringsOrEmpty(name: String) = (values[name] as? List<*>).orEmpty().filterIsInstance<String>()
     fun maps(name: String) = list(name).map { Fields(it as Map<*, *>) }
     fun entries() = values.entries.associate { (key, value) -> key as String to Fields(value as Map<*, *>) }
     fun bytes(name: String): ByteArray = need(name, values[name] as? Blob).toBytes()
@@ -47,6 +48,8 @@ fun Fields.toLive() = Live(
     bigger = string("bigger"),
     alt14 = double("alt14"),
     btc7 = double("btc7"),
+    btc30 = doubleOrNull("btc30"),
+    blockedBy = stringsOrEmpty("blockedBy").let { keys -> MarketChange.entries.filter { it.key in keys }.toSet() },
     longsBlocked = boolean("longsBlocked"),
     shortsBlocked = boolean("shortsBlocked"),
     coins = maps("coins").map { it.toCoin() },
@@ -176,6 +179,7 @@ fun settingsOf(values: Map<*, *>?): Settings {
         risk = fields.doubleOrNull("risk") ?: default.risk,
         altFilter = values["altFilter"] as? Boolean ?: default.altFilter,
         btcFilter = values["btcFilter"] as? Boolean ?: default.btcFilter,
+        btcRiseFilter = values["btcRiseFilter"] as? Boolean ?: default.btcRiseFilter,
         spikeCoins = fields.doubleOrNull("spikeCoins")?.toInt() ?: default.spikeCoins,
         alertsOff = SWITCHES.filterValues { alerts?.get(it) == false }.keys,
         expiryMinutes = fields.doubleOrNull("expiryMinutes")?.toInt() ?: default.expiryMinutes,
@@ -190,6 +194,7 @@ fun Settings.toMap(): Map<String, Any> = mapOf(
     "risk" to risk,
     "altFilter" to altFilter,
     "btcFilter" to btcFilter,
+    "btcRiseFilter" to btcRiseFilter,
     "spikeCoins" to spikeCoins,
     "alerts" to SWITCHES.entries.associate { (type, name) -> name to (type !in alertsOff) },
     "expiryMinutes" to expiryMinutes,

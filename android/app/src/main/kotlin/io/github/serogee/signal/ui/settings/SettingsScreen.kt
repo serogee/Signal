@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.StatusDot
@@ -56,11 +57,12 @@ private fun cents(value: Double): String = BigDecimal.valueOf(value).setScale(2,
 /** $10, or $13.33. */
 fun dollars(value: Double) = "$" + cents(value).removeSuffix(".00")
 
-/** [serverIsOn] is null until the app knows. */
+/** [serverIsOn] is null until the app knows. [blockedBy] has the changes that stop longs or shorts now. */
 @Composable
 fun SettingsScreen(
     settings: Settings?,
     serverIsOn: Boolean?,
+    blockedBy: Set<MarketChange>,
     version: String,
     update: UpdateState,
     onChange: ((Settings) -> Settings) -> Unit,
@@ -102,11 +104,21 @@ fun SettingsScreen(
             }
         }
         Group("Filters") {
-            Line("Altcoins") {
-                Toggle(settings.altFilter, "Altcoins") { on -> onChange { it.copy(altFilter = on) } }
+            @Composable
+            fun Filter(
+                name: String,
+                limit: String,
+                change: MarketChange,
+                on: Boolean,
+                last: Boolean = false,
+                with: Settings.(Boolean) -> Settings,
+            ) = Line(name, last, detail = limit, active = on && change in blockedBy) {
+                Toggle(on, name) { onChange { old -> old.with(it) } }
             }
-            Line("BTC", last = true) {
-                Toggle(settings.btcFilter, "BTC") { on -> onChange { it.copy(btcFilter = on) } }
+            Filter("Altcoins", "10% in 14d", MarketChange.Alts14, settings.altFilter) { copy(altFilter = it) }
+            Filter("BTC drop", "5% in 7d", MarketChange.Btc7, settings.btcFilter) { copy(btcFilter = it) }
+            Filter("BTC rise", "15% in 30d", MarketChange.Btc30, settings.btcRiseFilter, last = true) {
+                copy(btcRiseFilter = it)
             }
         }
         Group("App") {

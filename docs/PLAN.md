@@ -425,6 +425,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 
 - Today's list has two groups: **Top volatility** first, then **Top volume spike**, normally 2 coins each. A line and a muted name with the number of coins separate the groups. On a day with fewer than 2 spikes, volatility fills the list to 4, as the rules say.
 - **Watched coins** holds up to 20 coins that you add. They get the same checks, filters, and alerts, and stay until you remove them. A coin that is also in today's list shows in both places, and gets its alerts once.
+- **The line below the title** has the change of the altcoins in 14 days, and of BTC in 7 and 30 days. Each is muted until it stops longs or shorts, and white while it does. At the right, **Shorts only** is red, **Longs only** is green, and **No orders** is yellow.
 - Symbols are written in full everywhere, such as `KAIAUSDT.P`.
 - **Short** is red and **Long** is green. In the list, a passed check has no background. Only a check that has not passed gets a dark red box with an outline.
 
@@ -472,6 +473,7 @@ How the approved screens in [docs/design](design/README.md) behave.
 **Settings**
 
 - **Risk per trade (1R)** is the first row under Order, changed with − and + in steps of $0.10 or typed in. **Position size** below it follows at once.
+- **Filters** has a switch for Altcoins, BTC drop, and BTC rise, with the limit next to the name. The limit turns white while that filter stops longs or shorts.
 
 **What this changes**
 

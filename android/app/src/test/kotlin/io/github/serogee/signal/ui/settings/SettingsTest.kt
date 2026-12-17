@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.UpdateState
@@ -39,10 +40,15 @@ class SettingsTest : Screenshots() {
     }
 
     @Composable
-    private fun Main(serverIsOn: Boolean? = true, update: UpdateState = UpdateState.Idle) = WithBar {
+    private fun Main(
+        serverIsOn: Boolean? = true,
+        update: UpdateState = UpdateState.Idle,
+        blockedBy: Set<MarketChange> = emptySet(),
+    ) = WithBar {
         SettingsScreen(
             settings,
             serverIsOn,
+            blockedBy,
             "0.1.0",
             update,
             { settings = it(settings) },
@@ -134,9 +140,22 @@ class SettingsTest : Screenshots() {
     @Test
     fun `the filters and the number of spike coins`() {
         show { Main() }
-        compose.onNodeWithContentDescription("Altcoins").performClick()
+        compose.onNodeWithContentDescription("Altcoins").performScrollTo().performClick()
         compose.onNodeWithContentDescription("1 volume spike coin").performClick()
         assertEquals(Settings(altFilter = false, spikeCoins = 1), settings)
+        compose.onNodeWithContentDescription("BTC rise").performScrollTo().performClick()
+        assertEquals(Settings(altFilter = false, btcRiseFilter = false, spikeCoins = 1), settings)
+        compose.onNodeWithContentDescription("BTC drop").performScrollTo().performClick()
+        assertEquals(false, settings.btcFilter)
+    }
+
+    @Test
+    fun `the limit of a filter lights up while it stops a side`() {
+        // The altcoin filter was just switched off, and the server has not checked since.
+        settings = Settings(altFilter = false)
+        show { Main(blockedBy = setOf(MarketChange.Alts14, MarketChange.Btc30)) }
+        compose.onNodeWithText("BTC rise").performScrollTo()
+        compare("settings-filters")
     }
 
     @Test

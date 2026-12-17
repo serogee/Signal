@@ -62,13 +62,14 @@ fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-/** One line of a group, with a thin line below it unless it is the [last]. [detail] is small, after the name. */
+/** One line of a group, with a thin line below it unless it is the [last]. [detail] is small, after the name, and muted without [active]. */
 @Composable
 fun Line(
     name: String,
     last: Boolean = false,
     onClick: (() -> Unit)? = null,
     detail: String? = null,
+    active: Boolean = false,
     end: @Composable () -> Unit,
 ) {
     Row(
@@ -82,7 +83,7 @@ fun Line(
     ) {
         Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
             Txt(name)
-            if (detail != null) Txt(detail, size = 12, color = Colors.Muted)
+            if (detail != null) Txt(detail, size = 12, color = if (active) Colors.Text else Colors.Muted)
         }
         end()
     }

@@ -141,6 +141,7 @@ private fun MainScreens(app: SignalApp) {
                     SettingsScreen(
                         settings.value,
                         serverIsOn,
+                        coins.live?.value?.blockedBy.takeIf { serverIsOn == true }.orEmpty(),
                         app.updates.version,
                         app.updates.state,
                         settings::change,
