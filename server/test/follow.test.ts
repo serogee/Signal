@@ -118,7 +118,8 @@ test('a target in the entry candle does not count, but a close past the stop doe
 test('a trade ends at the target or the stop, and both in one candle count as a loss', () => {
   const trade: Trade = {
     ...{ side: 'SHORT', entry: 100, stopLoss: 104, takeProfit: 92, candle: at(0), openedAt: at(0) },
-    ...{ terms: TERMS, bigger: '15m' },
+    ...{ terms: TERMS, bigger: '15m', crossTimeFrame: '15m' },
+    ...{ hoursSinceCross: 1, hoursSinceNear1pct: 0.5 },
   };
   const result = (step: Step, side: Partial<Trade> = {}) =>
     outcome({ ...trade, ...side }, analysisOf([WAITING, step]).candles.at(-1)!);

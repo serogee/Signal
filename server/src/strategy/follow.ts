@@ -2,6 +2,7 @@ import type { Bigger } from '../settings.ts';
 import type { Candle } from './candles.ts';
 import { directionOf, setupAt, touches } from './setup.ts';
 import type { Analysis, BlockReason, Check, Setup, Side } from './setup.ts';
+import { sinceCrossAt, type SinceCross } from './since-cross.ts';
 
 /** The settings that an order was made with. A later change does not touch it, because Binance has the old ones. */
 export interface Terms {
@@ -18,9 +19,11 @@ export interface WaitingOrder {
   /** Open time of the first candle that can fill it. */
   from: number;
   terms: Terms;
+  /** From the last closed candle. Missing in an order that an older server saved. */
+  since?: SinceCross;
 }
 
-export interface Trade {
+export interface Trade extends SinceCross {
   side: Side;
   entry: number;
   stopLoss: number;
@@ -30,6 +33,8 @@ export interface Trade {
   openedAt: number;
   terms: Terms;
   bigger: Bigger;
+  /** The time frame of the line that the hours are about. */
+  crossTimeFrame: Bigger;
 }
 
 /** What the server remembers about a coin between two checks. */
@@ -107,6 +112,8 @@ function openTrade(order: WaitingOrder, candle: Candle, time: number, bigger: Bi
     openedAt: time,
     terms,
     bigger,
+    ...(order.since ?? { hoursSinceCross: null, hoursSinceNear1pct: null }),
+    crossTimeFrame: bigger,
   };
 }
 
@@ -165,6 +172,7 @@ export function follow(
       }
       const { order } = memory;
       order.level = setup.level;
+      order.since = sinceCrossAt(a, index);
       const { side, level: entry, announced, terms } = order;
       if (fresh && announced === null) {
         events.push({ type: 'PLACE', time: closeTime, side, entry, terms });
