@@ -82,7 +82,7 @@ data class Choice(
  */
 fun choices(scan: Scan, tickers: List<Ticker>, sort: Sort, rising: Boolean, search: String): List<Choice> {
     val today = scan.picked.map { it.symbol }.toSet()
-    val words = search.trim().uppercase().removeSuffix(".P").removeSuffix("USDT")
+    val words = search.uppercase().filter { it.isLetterOrDigit() || it == '.' }
     val known = if (sort.isNext) {
         scan.coins.map { Choice(it.symbol, it.symbol in today, it.volume, it.change, it.swing, it.volumeRatio) }
     } else {
@@ -98,13 +98,22 @@ fun choices(scan: Scan, tickers: List<Ticker>, sort: Sort, rising: Boolean, sear
         } ?: 0.0
     }
     val sorted = if (rising) known.sortedBy(value) else known.sortedByDescending(value)
-    if (words.isEmpty()) {
+    if (words.isEmpty() || words.startsWith(AFTER_NAME.take(4))) {
         return if (!sort.isNext) sorted
         else sorted.filter { !it.isToday && (sort != Sort.Spike || abs(it.change ?: 0.0) < CALM) }
     }
     val names = known.map { it.symbol }.toSet()
     val others = scan.symbols.filter { it !in names }.sorted().map { Choice(it, it in today) }
-    return (sorted + others).filter { words in shortName(it.symbol) }
+    return (sorted + others).filter { isFound(it.symbol, words) }
+}
+
+/** What follows the name of every coin. */
+private const val AFTER_NAME = "USDT.P"
+
+/** The text can go on after the name, so that a coin stays in the list while its whole symbol is typed. */
+private fun isFound(symbol: String, words: String): Boolean {
+    val name = shortName(symbol)
+    return (name + AFTER_NAME).indexOf(words) in name.indices
 }
 
 /** [load] reads the last 24 hours, and gives null when Binance did not answer. */

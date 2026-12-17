@@ -140,7 +140,11 @@ class ScanTest : Screenshots() {
 
     @Test
     fun `a search also finds today's coins`() {
-        assertEquals(listOf("KAIA"), names(Sort.Spike, search = " kaiausdt.p "))
+        val whole = "kaiausdt.p"
+        for (length in 3..whole.length) assertEquals(listOf("KAIA"), names(Sort.Spike, search = whole.take(length)))
+        for (text in listOf(" kaiausdt.p ", "KAIA/USDT", "kaia usdt")) assertEquals(listOf("KAIA"), names(Sort.Spike, search = text))
+        assertEquals(emptyList(), names(Sort.Spike, search = "kaiausdc"))
+        assertEquals(names(Sort.Spike), names(Sort.Spike, search = "usdt.p"))
         assertEquals(listOf("PIPPIN", "PENGU"), names(Sort.Volatility, search = "P").filter { it.startsWith("P") })
     }
 }
