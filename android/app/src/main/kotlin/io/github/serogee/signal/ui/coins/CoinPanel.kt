@@ -472,7 +472,8 @@ private fun Order(coin: Coin, entry: String, onCopy: (String) -> Unit) {
 @Composable
 private fun Checks(view: CoinView) {
     val coin = view.coin
-    val mini = coin.mini ?: return Spacer(Modifier.height(154.dp))
+    // A young coin has candles, but too few for the checks.
+    val mini = coin.mini.takeIf { coin.checks.isNotEmpty() } ?: return Spacer(Modifier.height(154.dp))
     Column(
         Modifier.fillMaxWidth().height(154.dp).padding(start = 16.dp, top = 6.dp, end = 16.dp),
         Arrangement.spacedBy(12.5.dp),

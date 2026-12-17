@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import io.github.serogee.signal.data.Check
+import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
@@ -225,6 +226,13 @@ class CoinPanelTest : Screenshots() {
         compose.runOnIdle { panel.release(0f) }
         compose.waitForIdle()
         compose.onNodeWithText("0.02600").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a young coin without enough candles has no checks yet`() {
+        open("MYX")
+        compose.runOnIdle { view = view.copy(coin = view.coin.copy(status = CoinStatus.LOADING, side = null, checks = emptyList())) }
+        compose.onNodeWithText("Loading").assertIsDisplayed()
     }
 
     @Test
