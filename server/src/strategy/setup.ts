@@ -54,7 +54,7 @@ export function analyze(candles: Candle[], live: Candle | null, biggerCandles: C
 }
 
 /** Index of the last bigger candle that closed no later than [closeTime], or -1. */
-function biggerIndexAt(a: Analysis, closeTime: number): number {
+export function biggerIndexAt(a: Analysis, closeTime: number): number {
   let i = a.biggerCandles.length - 1;
   while (i >= 0 && a.biggerCandles[i].closeTime > closeTime) i--;
   return i;

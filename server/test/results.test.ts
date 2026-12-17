@@ -16,6 +16,7 @@ const trade = (hoursAgo: number, won: boolean | null, change: Partial<TradeRecor
     bigger: '15m',
     pick: { kind: 'volatile', rank: 1 },
   },
+  ...{ hoursSinceCross: 1, hoursSinceNear1pct: 0.5, crossTimeFrame: '15m' },
   terms: { stopLoss: 0.04, takeProfit: 0.08, risk: 0.4 },
   ...{ won, closedAt: won === null ? null : NOW - hoursAgo * HOUR },
   ...change,

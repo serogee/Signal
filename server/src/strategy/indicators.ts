@@ -42,6 +42,13 @@ export interface TrendMagic {
   trend: Trend[];
 }
 
+/** Whether candle [i] left the line on the other side than the candle before it. This is what sets the color. */
+export function crossAt(candles: Candle[], line: number[], i: number): Trend {
+  if (i < 1) return 0;
+  if (candles[i].low > line[i] && candles[i - 1].low <= line[i - 1]) return 1;
+  return candles[i].high < line[i] && candles[i - 1].high >= line[i - 1] ? -1 : 0;
+}
+
 const ATR_MULTIPLIER = 10;
 const CCI_PERIOD = 20;
 const ATR_PERIOD = 5;
@@ -74,10 +81,7 @@ export function trendMagic(candles: Candle[]): TrendMagic {
           : Math.min(previous, high + atr[i] * ATR_MULTIPLIER);
     }
     line[i] = previous;
-    if (i > 0) {
-      if (low > line[i] && candles[i - 1].low <= line[i - 1]) direction = 1;
-      else if (high < line[i] && candles[i - 1].high >= line[i - 1]) direction = -1;
-    }
+    direction = crossAt(candles, line, i) || direction;
     trend[i] = direction;
   }
   return { line, trend };
