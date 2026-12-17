@@ -119,6 +119,9 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithContentDescription("Lower stop loss").performClick()
         compose.onNodeWithContentDescription("Lower risk per trade (1r)").performClick()
         assertEquals(Settings(stopLoss = 0.5, risk = 0.1), settings)
+        compose.onNodeWithContentDescription("Risk per trade (1R)").performTextReplacement("0.05")
+        compose.onNodeWithContentDescription("Lower risk per trade (1r)").performClick()
+        assertEquals(0.05, settings.risk)
     }
 
     @Test

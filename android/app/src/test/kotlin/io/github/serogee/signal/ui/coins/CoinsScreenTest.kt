@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.BottomBar
@@ -68,6 +69,15 @@ class CoinsScreenTest : Screenshots() {
         compare("coins-loading")
         compose.onNodeWithText("SOLUSDT.P").assertIsDisplayed()
         compose.onNodeWithText("WIFUSDT.P").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a new coin has the digits of its candles`() {
+        fun candles(vararg prices: Double) = prices.map { Candle(0, it, it, it, it) }
+        assertEquals(6, decimalsOf(candles(0.0026, 0.002601, 0.00261)))
+        assertEquals(1, decimalsOf(candles(86_300.0, 86_300.5)))
+        assertEquals(0, decimalsOf(candles(120.0)))
+        assertEquals(0, decimalsOf(emptyList()))
     }
 
     @Test

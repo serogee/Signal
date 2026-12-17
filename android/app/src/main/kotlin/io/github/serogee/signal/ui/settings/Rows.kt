@@ -168,7 +168,8 @@ fun NumberLine(
         typed = null
         // Whole cents, so that 0.1 + 0.2 is 0.3.
         val next = Math.round((value + by) * 100) / 100.0
-        onChange(next.coerceIn(maxOf(step, range.start), range.endInclusive))
+        // A typed number can be smaller than one step. Minus must not make it larger.
+        onChange(next.coerceIn(minOf(value, maxOf(step, range.start)), range.endInclusive))
     }
     Line(name) {
         Stepper("Lower ${name.lowercase()}", "Raise ${name.lowercase()}", { move(-step) }, { move(step) }) {
