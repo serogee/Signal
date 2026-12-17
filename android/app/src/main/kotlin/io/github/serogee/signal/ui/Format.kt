@@ -71,6 +71,13 @@ fun pastTime(ms: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): String
     }
 }
 
+/** How long something took: 48m, 3h 10m, or 2d 6h. */
+fun duration(ms: Long): String {
+    val minutes = ms / 60_000
+    val (big, small) = if (minutes < 1440) "${minutes / 60}h" to "${minutes % 60}m" else "${minutes / 1440}d" to "${minutes / 60 % 24}h"
+    return if (minutes < 1) "<1m" else if (minutes < 60) small else if (small[0] == '0') big else "$big $small"
+}
+
 /** KAIA of KAIAUSDT. */
 fun shortName(symbol: String) = symbol.removeSuffix("USDT")
 

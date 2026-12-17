@@ -25,7 +25,8 @@ export interface ReplayInput {
 
 export interface PastTrade {
   trade: Trade;
-  /** Null while the trade is open. */
+  /** Null while the trade is open, like [won]. */
+  closedAt: number | null;
   won: boolean | null;
 }
 
@@ -94,7 +95,8 @@ export function replay(input: ReplayInput): Replay | null {
       blockReason: blockReasonOn(day, input),
     });
     memory = next;
-    for (const e of events) if (e.type === 'CLOSED') closed.push({ trade: e.trade, won: e.won });
+    for (const e of events)
+      if (e.type === 'CLOSED') closed.push({ trade: e.trade, closedAt: e.time, won: e.won });
   }
   return { memory, closed, since };
 }

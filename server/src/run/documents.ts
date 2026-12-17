@@ -5,7 +5,7 @@ import type { Scan } from '../scan/scan.ts';
 import { CURRENT, type Settings } from '../settings.ts';
 import type { Picked } from '../results/trades.ts';
 import type { CoinMemory } from '../strategy/follow.ts';
-import type { Analysis, Check, Setup, Side } from '../strategy/setup.ts';
+import { checksAt, type Analysis, type Check, type Setup, type Side } from '../strategy/setup.ts';
 import type { Candle } from '../strategy/candles.ts';
 import type { Macd, TrendMagic } from '../strategy/indicators.ts';
 
@@ -25,7 +25,12 @@ export interface CoinView {
   entry: number;
   stopLoss: number;
   takeProfit: number;
+  /** When the open trade was entered, or null without one. */
+  openedAt: number | null;
   decimals: number;
+  /** The smallest price step. The app needs it for the prices of a late entry. */
+  tick: number;
+  /** For the side of the open trade, also after the line turned. */
   checks: Check[];
   /** The last candles of each check, for the small drawings. */
   mini: { macd: Packed; signal: Packed; biggerLine: Packed; biggerClose: Packed; biggerMacd: Packed } | null;
@@ -85,7 +90,8 @@ export function coinView(
   settings: Settings,
   checked: { analysis: Analysis; setup: Setup; memory: CoinMemory } | null,
 ): CoinView {
-  const empty = { symbol, kind, chart, decimals: rules.decimals };
+  const openedAt = checked?.memory.trade?.openedAt ?? null;
+  const empty = { symbol, kind, chart, openedAt, decimals: rules.decimals, tick: rules.tick };
   if (!checked) {
     const prices = { price: 0, entry: 0, stopLoss: 0, takeProfit: 0 };
     return { ...empty, ...prices, status: 'LOADING', side: null, checks: [], mini: null };
@@ -106,7 +112,8 @@ export function coinView(
     side: status === 'LOADING' ? null : side,
     price: roundPrice((a.live ?? a.candles.at(-1))?.close ?? 0, rules),
     ...roundOrder(side, memory.trade?.entry ?? setup.level, order?.terms ?? settings, rules),
-    checks: setup.checks,
+    checks:
+      memory.trade && setup.phase !== 'LOADING' ? checksAt(a, a.candles.length - 1, side) : setup.checks,
     mini: {
       macd: pack(a.macd.macd, MINI_CANDLES),
       signal: pack(a.macd.signal, MINI_CANDLES),

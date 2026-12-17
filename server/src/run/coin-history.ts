@@ -27,8 +27,8 @@ export interface HistoryDocument {
   /** The first moment that was checked. Less than a year ago for a young coin. */
   since: number;
   breakEven: number;
-  /** [won] is null while a trade is open. */
-  trades: { side: Side; entry: number; time: number; won: boolean | null }[];
+  /** [closedAt] and [won] are null while a trade is open. */
+  trades: { side: Side; entry: number; time: number; closedAt: number | null; won: boolean | null }[];
 }
 
 export type ReplayCoin = (symbol: string, settings: ReplaySettings, now: number) => Promise<Replay | null>;
@@ -87,7 +87,7 @@ export class CoinHistory {
     });
     state.memory = memory;
     const closed = events.filter((e) => e.type === 'CLOSED');
-    state.closed.push(...closed.map(({ trade, won }) => ({ trade, won })));
+    state.closed.push(...closed.map(({ trade, time, won }) => ({ trade, closedAt: time, won })));
     if (!isNew && closed.length === 0 && before?.candle === memory.trade?.candle) return null;
     this.shown.add(state);
     return documentOf(symbol, state, rules, settings, now);
@@ -145,14 +145,16 @@ function documentOf(
   settings: ReplaySettings,
   now: number,
 ): HistoryDocument {
-  const all: PastTrade[] = memory.trade ? [...closed, { trade: memory.trade, won: null }] : closed;
+  const all: PastTrade[] = memory.trade
+    ? [...closed, { trade: memory.trade, closedAt: null, won: null }]
+    : closed;
   return {
     ...{ symbol, updatedAt: now, since: Math.max(since, now - YEAR), breakEven: breakEven(settings) },
     trades: all
       .filter(({ trade }) => trade.openedAt >= now - YEAR)
-      .map(({ trade, won }) => {
+      .map(({ trade, closedAt, won }) => {
         const { side, openedAt: time } = trade;
-        return { side, entry: roundPrice(trade.entry, rules), time, won };
+        return { side, entry: roundPrice(trade.entry, rules), time, closedAt, won };
       })
       .reverse(),
   };

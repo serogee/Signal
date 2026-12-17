@@ -17,7 +17,8 @@ class Fields(private val values: Map<*, *>) {
     fun stringOrNull(name: String) = values[name] as? String
     fun double(name: String) = need(name, doubleOrNull(name))
     fun doubleOrNull(name: String) = (values[name] as? Number)?.toDouble()
-    fun long(name: String) = need(name, values[name] as? Number).toLong()
+    fun long(name: String) = need(name, longOrNull(name))
+    fun longOrNull(name: String) = (values[name] as? Number)?.toLong()
     fun int(name: String) = long(name).toInt()
     fun boolean(name: String) = need(name, values[name] as? Boolean)
     fun booleanOrNull(name: String) = values[name] as? Boolean
@@ -73,6 +74,8 @@ private fun Fields.toCoin() = Coin(
         Mini(floats("macd"), floats("signal"), floats("biggerLine"), floats("biggerClose"), floats("biggerMacd"))
     },
     chart = int("chart"),
+    openedAt = longOrNull("openedAt"),
+    tick = doubleOrNull("tick"),
 )
 
 fun Fields.toCharts(): Map<String, CoinLines> =
@@ -103,7 +106,7 @@ fun Fields.toHistory() = History(
     since = long("since"),
     breakEven = double("breakEven"),
     signals = maps("trades").map {
-        PastSignal(it.enum("side"), it.double("entry"), it.long("time"), it.booleanOrNull("won"))
+        PastSignal(it.enum("side"), it.double("entry"), it.long("time"), it.booleanOrNull("won"), it.longOrNull("closedAt"))
     },
 )
 

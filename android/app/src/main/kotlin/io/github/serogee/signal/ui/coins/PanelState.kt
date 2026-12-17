@@ -117,6 +117,7 @@ class PanelState(private val scope: CoroutineScope, private val onClosed: () -> 
     companion object {
         const val PREVIEW = 482f
         const val ORDER = 60f
+        const val LATE_ENTRY = 38f
 
         /** A coin that the server does not check has no second line below its price, and lower numbers. */
         const val SCANNED = 451f

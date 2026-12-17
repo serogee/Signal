@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -26,6 +27,7 @@ import io.github.serogee.signal.data.History
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.pastTime
 import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.shortTime
@@ -112,7 +114,7 @@ private fun WinRates(history: History?, now: Long, modifier: Modifier) {
 @Composable
 private fun SignalRow(signal: PastSignal, decimals: Int, now: Long, modifier: Modifier) {
     Column(modifier.padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
-        Row(Modifier.fillMaxWidth().height(43.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 43.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             when (signal.won) {
                 true -> IconView(Icon.Check, 18, Colors.Green, 2.7, label = "Won")
                 false -> IconView(Icon.Cross, 18, Colors.Red, 2.7, label = "Lost")
@@ -120,7 +122,14 @@ private fun SignalRow(signal: PastSignal, decimals: Int, now: Long, modifier: Mo
             }
             SideTag(signal.side)
             Txt(price(signal.entry, decimals), Modifier.weight(1f), weight = FontWeight.SemiBold)
-            Txt(pastTime(signal.time, now), size = 13, color = Colors.Muted)
+            Column(horizontalAlignment = Alignment.End) {
+                if (signal.won == null) {
+                    Txt("Open", size = 13, color = Colors.Muted, weight = FontWeight.Medium, lineHeight = 16.0 / 13)
+                } else if (signal.closedAt != null) {
+                    Txt(duration(signal.closedAt - signal.time), size = 13, weight = FontWeight.Medium, lineHeight = 16.0 / 13)
+                }
+                Txt(pastTime(signal.time, now), size = 11.5, color = Colors.Muted, lineHeight = 16.0 / 11.5)
+            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
     }

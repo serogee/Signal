@@ -37,6 +37,10 @@ data class Coin(
     val mini: Mini?,
     /** Number of the charts document that has the lines of this coin. */
     val chart: Int,
+    /** When the open trade was entered. Null without one, and until the server is updated. */
+    val openedAt: Long? = null,
+    /** The smallest price step that Binance accepts. Null until the server is updated. */
+    val tick: Double? = null,
 ) {
     /** A waiting order or an open trade, with prices to copy. */
     val hasOrder get() = status == CoinStatus.READY || status == CoinStatus.IN_TRADE
@@ -101,8 +105,8 @@ data class History(
     val signals: List<PastSignal>,
 )
 
-/** [won] is null while the trade is open. */
-data class PastSignal(val side: Side, val entry: Double, val time: Long, val won: Boolean?)
+/** [won] is null while the trade is open. [closedAt] is also null until the server is updated. */
+data class PastSignal(val side: Side, val entry: Double, val time: Long, val won: Boolean?, val closedAt: Long? = null)
 
 data class PickedCoin(val symbol: String, val kind: Kind)
 
