@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { getMessaging, type MulticastMessage } from 'firebase-admin/messaging';
-import type { Log, Send } from '../run/server.ts';
+import type { BrktAlert } from '../brkt/alerts.ts';
+import type { Log, Send, SendBrkt } from '../run/server.ts';
 
 interface Answer {
   success: boolean;
@@ -10,15 +11,12 @@ type Multicast = (message: MulticastMessage) => Promise<{ responses: Answer[] }>
 
 const GONE = ['messaging/registration-token-not-registered', 'messaging/invalid-registration-token'];
 
-/**
- * Sends alerts to the phones. The app draws the notification itself, so that the copy buttons and the sounds
- * work, and drops an alert that comes too late.
- */
-export function phoneSender(
+function makeSender<T extends { keepUntil: number }>(
   db: Firestore,
   log: Log,
+  field: 'alert' | 'brktAlert',
   multicast: Multicast = (message) => getMessaging().sendEachForMulticast(message),
-): Send {
+): (alerts: T[]) => Promise<void> {
   return async (alerts) => {
     const phones = (await db.collection('devices').get()).docs;
     if (phones.length === 0) {
@@ -31,7 +29,7 @@ export function phoneSender(
       if (left.length === 0) break;
       const { responses } = await multicast({
         tokens: left.map((phone) => phone.data().token as string),
-        data: { alert: JSON.stringify(alert) },
+        data: { [field]: JSON.stringify(alert) },
         android: { priority: 'high', ttl: Math.max(0, alert.keepUntil - Date.now()) },
       });
       const failed = responses.filter((r) => !r.success);
@@ -51,3 +49,14 @@ export function phoneSender(
     }
   };
 }
+
+/**
+ * Sends V5 alerts to the phones. The app draws the notification itself, so that the copy buttons and the sounds
+ * work, and drops an alert that comes too late.
+ */
+export const phoneSender = (db: Firestore, log: Log, multicast?: Multicast): Send =>
+  makeSender(db, log, 'alert', multicast);
+
+/** Sends isolated Brkt alerts under the separate brktAlert FCM payload key. */
+export const brktPhoneSender = (db: Firestore, log: Log, multicast?: Multicast): SendBrkt =>
+  makeSender<BrktAlert>(db, log, 'brktAlert', multicast);

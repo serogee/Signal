@@ -130,6 +130,11 @@ export class Watcher {
     }
   }
 
+  /** Latest shared daily scan for isolated companion strategies. */
+  get currentScan(): SavedScan | null {
+    return this.scan;
+  }
+
   /** Alerts that an earlier run saved but did not send, without the ones that are too old. */
   takeUnsent(now: number): Alert[] {
     const alerts = this.unsent.filter((a) => a.keepUntil > now);
