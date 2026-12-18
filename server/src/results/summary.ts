@@ -9,7 +9,7 @@ const RECENT = 50;
  * Win rates for each number of volume spike coins, from a replay of January 2021 to November 2026 with these rules.
  * They count only for the settings that it used.
  */
-const BACKTEST: Record<Settings['spikeCoins'], number> = { 1: 0.38, 2: 0.36 };
+const BACKTEST: Partial<Record<Settings['spikeCoins'], number>> = { 1: 0.38, 2: 0.36 };
 
 export interface Count {
   won: number;
@@ -54,6 +54,7 @@ const isBacktest = (s: Settings): boolean =>
   s.bigger === '15m' &&
   s.stopLoss === 0.04 &&
   s.takeProfit === 0.08 &&
+  s.volCoins === 2 &&
   s.altFilter &&
   s.btcFilter &&
   s.btcRiseFilter;
@@ -72,7 +73,7 @@ export function summarize(
   return {
     bigger: settings.bigger,
     breakEven: breakEven(settings),
-    backtest: isBacktest(settings) ? BACKTEST[settings.spikeCoins] : null,
+    backtest: isBacktest(settings) ? (BACKTEST[settings.spikeCoins] ?? null) : null,
     day: period(midnight),
     week: period(now - 7 * DAY),
     month: period(now - 30 * DAY),

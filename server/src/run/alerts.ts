@@ -73,7 +73,12 @@ export function alertOf(
   const draft: Draft = {
     ...{ ...EMPTY, type, time, symbol, side, entry, decimals: rules.decimals },
     ...{ expiresAt: time + lasts, keepUntil },
-    notify: settings.alerts[SWITCH[type]] && !settings.muted.includes(symbol) && keepUntil > now,
+    notify:
+      settings.enabled &&
+      settings.alerts.enabled &&
+      settings.alerts[SWITCH[type]] &&
+      !settings.muted.includes(symbol) &&
+      keepUntil > now,
   };
   if (event.type === 'REMOVE') return { ...draft, text: describeReason(event.reason, settings.bigger) };
   if (event.type === 'ALMOST') return { ...draft, text: describeCheck(event.missing, settings.bigger) };

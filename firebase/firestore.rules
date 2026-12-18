@@ -14,6 +14,10 @@ service cloud.firestore {
     match /results/{id} { allow read: if isOwner(); }
     match /history/{symbol} { allow read: if isOwner(); }
     match /alerts/{id} { allow read: if isOwner(); }
+    match /brktCharts/{id} { allow read: if isOwner(); }
+    match /brktResults/{id} { allow read: if isOwner(); }
+    match /brktHistory/{symbol} { allow read: if isOwner(); }
+    match /brktAlerts/{id} { allow read: if isOwner(); }
 
     match /config/settings {
       allow read: if isOwner();
@@ -26,9 +30,20 @@ service cloud.firestore {
         && request.resource.data.symbols is list
         && request.resource.data.symbols.size() <= 20;
     }
+    match /config/brktSettings {
+      allow read: if isOwner();
+      allow create, update: if isOwner() && areBrktSettings(request.resource.data);
+    }
+    match /config/brktWatchlist {
+      allow read: if isOwner();
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['symbols'])
+        && request.resource.data.symbols is list
+        && request.resource.data.symbols.size() <= 20;
+    }
     match /requests/{name} {
       allow create, update: if isOwner()
-        && name in ['rescan', 'test']
+        && name in ['rescan', 'test', 'testBrkt']
         && request.resource.data.keys().hasOnly(['at'])
         && request.resource.data.at == request.time;
     }
@@ -44,8 +59,9 @@ service cloud.firestore {
 
     // The same limits as readSettings in the server.
     function areSettings(s) {
-      return s.keys().hasOnly(['bigger', 'stopLoss', 'takeProfit', 'risk', 'altFilter', 'btcFilter',
-          'btcRiseFilter', 'spikeCoins', 'alerts', 'expiryMinutes', 'muted'])
+      return s.keys().hasOnly(['enabled', 'bigger', 'stopLoss', 'takeProfit', 'risk', 'altFilter', 'btcFilter',
+          'btcRiseFilter', 'volCoins', 'spikeCoins', 'alerts', 'expiryMinutes', 'muted'])
+        && s.get('enabled', true) is bool
         && s.get('bigger', '15m') in ['15m', '30m', '1h']
         && isAmount(s.get('stopLoss', 4), 50)
         && isAmount(s.get('takeProfit', 8), 100)
@@ -53,7 +69,8 @@ service cloud.firestore {
         && s.get('altFilter', true) is bool
         && s.get('btcFilter', true) is bool
         && s.get('btcRiseFilter', true) is bool
-        && s.get('spikeCoins', 2) in [1, 2]
+        && s.get('volCoins', 2) in [1, 2, 3]
+        && s.get('spikeCoins', 2) in [0, 1, 2]
         && s.get('expiryMinutes', 2) in [1, 2, 5, 10]
         && s.get('muted', []) is list
         && s.get('muted', []).size() <= 100
@@ -64,12 +81,43 @@ service cloud.firestore {
     }
     function areAlerts(a) {
       return a is map
-        && a.keys().hasOnly(['place', 'move', 'remove', 'triggered', 'almost'])
+        && a.keys().hasOnly(['enabled', 'place', 'move', 'remove', 'triggered', 'almost'])
+        && a.get('enabled', true) is bool
         && a.get('place', true) is bool
         && a.get('move', true) is bool
         && a.get('remove', true) is bool
         && a.get('triggered', true) is bool
         && a.get('almost', true) is bool;
+    }
+    // The same limits as readBrktSettings in the server.
+    function areBrktSettings(s) {
+      return s.keys().hasOnly(['enabled', 'atrLen', 'atrMult', 'rr', 'minSl', 'maxSl', 'risk', 'maxOpen',
+          'volCoins', 'spikeCoins', 'altFilter', 'btcFilter', 'btcRiseFilter', 'alerts', 'muted'])
+        && s.get('enabled', true) is bool
+        && s.get('atrLen', 14) in [14]
+        && isAmount(s.get('atrMult', 3), 10)
+        && isAmount(s.get('rr', 2), 10)
+        && isAmount(s.get('minSl', 2), 20)
+        && isAmount(s.get('maxSl', 12), 25)
+        && s.get('minSl', 2) <= s.get('maxSl', 12)
+        && isAmount(s.get('risk', 0.6), 100000)
+        && s.get('maxOpen', 0) in [0, 3, 5]
+        && s.get('volCoins', 3) in [1, 2, 3]
+        && s.get('spikeCoins', 0) in [0, 1, 2]
+        && s.get('altFilter', true) is bool
+        && s.get('btcFilter', true) is bool
+        && s.get('btcRiseFilter', false) is bool
+        && s.get('muted', []) is list
+        && s.get('muted', []).size() <= 100
+        && areBrktAlerts(s.get('alerts', {}));
+    }
+    function areBrktAlerts(a) {
+      return a is map
+        && a.keys().hasOnly(['enabled', 'entry', 'closed', 'forming'])
+        && a.get('enabled', true) is bool
+        && a.get('entry', true) is bool
+        && a.get('closed', true) is bool
+        && a.get('forming', false) is bool;
     }
   }
 }

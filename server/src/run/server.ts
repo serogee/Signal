@@ -1,5 +1,14 @@
 import type { CandleStream } from '../binance/candle-stream.ts';
 import { fetchTime } from '../binance/client.ts';
+import type { BrktAlert } from '../brkt/alerts.ts';
+import type { BrktCoinHistory } from '../brkt/history.ts';
+import {
+  BrktWatcher,
+  joinBrktChanges,
+  type BrktChanges,
+  type BrktInputs,
+  type BrktSaved,
+} from '../brkt/watcher.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
 import type { Alert } from './alerts.ts';
 import type { CoinHistory } from './coin-history.ts';
@@ -18,6 +27,15 @@ export interface LiveInputs extends Inputs {
   rescanAt: number;
 }
 
+/** Isolated storage contract for Brkt. Never touches V5 collections or documents. */
+export interface BrktStore {
+  load(now: number): Promise<BrktSaved>;
+  watch(changed: (inputs: BrktInputs) => void): void;
+  save(changes: BrktChanges): Promise<void>;
+  deleteOld(now: number): Promise<void>;
+  watchTests?(asked: () => void): void;
+}
+
 /** Where everything is saved. Firestore in real use, and memory in tests. */
 export interface Store {
   load(now: number): Promise<Saved>;
@@ -26,9 +44,11 @@ export interface Store {
   save(changes: Changes): Promise<void>;
   saveProgress(progress: ScanProgress): Promise<void>;
   deleteOld(now: number): Promise<void>;
+  brkt?: BrktStore;
 }
 
 export type Send = (alerts: Alert[]) => Promise<void>;
+export type SendBrkt = (alerts: BrktAlert[]) => Promise<void>;
 export type Log = (text: string) => void;
 
 /** When the next check is due: 3 seconds into each minute, and 30 seconds into each UTC day for the scan. */
@@ -42,11 +62,15 @@ export function nextCheck(now: number): number {
 export class Server {
   private readonly store: Store;
   private readonly send: Send;
+  private readonly sendBrkt: SendBrkt | null;
   private readonly log: Log;
   private readonly stream: CandleStream | null;
   private readonly history: CoinHistory | null;
+  private readonly brktHistory: BrktCoinHistory | null;
   private watcher: Watcher | null = null;
+  private brktWatcher: BrktWatcher | null = null;
   private inputs: LiveInputs | null = null;
+  private brktInputs: BrktInputs | null = null;
   private scannedFor = 0;
   /** The request whose list is made but not saved yet. */
   private unanswered: number | null = null;
@@ -56,7 +80,10 @@ export class Server {
   private again = false;
   private stopped = false;
   private unsaved: Changes | null = null;
+  private brktUnsaved: BrktChanges | null = null;
   private waiting: Alert[] = [];
+  private brktWaiting: BrktAlert[] = [];
+  private brktCleanedDay = 0;
   /** How far Binance's clock is ahead of ours. */
   private offset = 0;
   private clockReadAt = 0;
@@ -67,12 +94,16 @@ export class Server {
     log: Log,
     stream: CandleStream | null = null,
     history: CoinHistory | null = null,
+    sendBrkt: SendBrkt | null = null,
+    brktHistory: BrktCoinHistory | null = null,
   ) {
     this.store = store;
     this.send = send;
+    this.sendBrkt = sendBrkt;
     this.log = log;
     this.stream = stream;
     this.history = history;
+    this.brktHistory = brktHistory;
     this.progress = new ProgressWriter(
       (progress) => store.saveProgress(progress),
       (error) => log(`The progress of the scan could not be saved: ${messageOf(error)}`),
@@ -86,6 +117,21 @@ export class Server {
     this.watcher = new Watcher(saved, this.stream, this.log, this.history);
     this.waiting = this.watcher.takeUnsent(this.now());
     this.scannedFor = saved.scan?.scan.time ?? 0;
+
+    if (this.store.brkt) {
+      try {
+        const brktSaved = await this.store.brkt.load(this.now());
+        this.brktWatcher = new BrktWatcher(brktSaved, this.stream, this.log, this.brktHistory);
+        this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
+        this.store.brkt.watch((inputs) => {
+          this.brktInputs = inputs;
+          this.checkNow();
+        });
+      } catch (error) {
+        this.log(`Brkt could not start: ${messageOf(error)}. V5 keeps running`);
+      }
+    }
+
     this.store.watch((inputs) => {
       const asked = inputs.rescanAt > Math.max(this.scannedFor, this.inputs?.rescanAt ?? 0);
       this.inputs = inputs;
@@ -100,6 +146,7 @@ export class Server {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     await this.running;
+    this.brktWatcher?.stop();
     this.stream?.close();
   }
 
@@ -155,6 +202,40 @@ export class Server {
       this.log(`The check failed: ${messageOf(error)}`);
     }
     await this.saveAndSend();
+    await this.runBrkt();
+  }
+
+  /** Runs Brkt in complete isolation so any Brkt error can never interrupt V5 checks, saves, or alerts. */
+  private async runBrkt(): Promise<void> {
+    const brktStore = this.store.brkt;
+    const scan = this.watcher?.currentScan;
+    if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return;
+    try {
+      const changes = await this.brktWatcher.check(scan, this.brktInputs, this.now());
+      for (const problem of changes.problems) this.log(`Problem: ${problem}`);
+      for (const alert of changes.alerts) this.log(describeBrkt(alert));
+      this.brktUnsaved = joinBrktChanges(this.brktUnsaved, changes);
+    } catch (error) {
+      this.log(`Brkt check failed: ${messageOf(error)}`);
+    }
+    try {
+      const changes = this.brktUnsaved;
+      if (changes) {
+        await brktStore.save(changes);
+        this.brktUnsaved = null;
+        this.brktWaiting.push(...changes.alerts.filter((a) => a.notify));
+        if (scan.scan.day !== this.brktCleanedDay) {
+          this.brktCleanedDay = scan.scan.day;
+          await brktStore.deleteOld(this.now());
+        }
+      }
+      this.brktWaiting = this.brktWaiting.filter((a) => a.keepUntil > this.now());
+      if (this.brktWaiting.length === 0 || !this.sendBrkt) return;
+      await this.sendBrkt(this.brktWaiting);
+      this.brktWaiting = [];
+    } catch (error) {
+      this.log(`Brkt Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
+    }
   }
 
   /** An alert is sent only after it is saved, so that a crash cannot send it twice with two numbers. */
@@ -201,5 +282,10 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 const describe = (a: Alert): string =>
   [a.type, a.symbol, a.side, a.entry, a.text, a.notify || a.type === 'NEW_LIST' ? null : '(not sent)']
+    .filter((part) => part !== null)
+    .join(' ');
+
+const describeBrkt = (a: BrktAlert): string =>
+  ['Brkt', a.type, a.symbol, a.side, a.entry, a.text, a.notify || a.type === 'NEW_LIST' ? null : '(not sent)']
     .filter((part) => part !== null)
     .join(' ');

@@ -130,6 +130,11 @@ export class Watcher {
     }
   }
 
+  /** Latest shared daily scan for isolated companion strategies. */
+  get currentScan(): SavedScan | null {
+    return this.scan;
+  }
+
   /** Alerts that an earlier run saved but did not send, without the ones that are too old. */
   takeUnsent(now: number): Alert[] {
     const alerts = this.unsent.filter((a) => a.keepUntil > now);
@@ -151,7 +156,7 @@ export class Watcher {
     const problems: string[] = [];
     const newScan = await this.updateScan(now, rescan, problems, report);
     const scan = this.scan!;
-    const picked = pickCoins(scan.scan.coins, settings.spikeCoins);
+    const picked = pickCoins(scan.scan.coins, settings.spikeCoins, settings.volCoins);
     const listed = this.updateList(picked, inputs.watchlist, settings);
 
     let failed = 0;
@@ -349,7 +354,8 @@ export class Watcher {
 
   /** The results change with a trade, an order, a setting, or the hour, because old trades leave a period. */
   private results(settings: Settings, now: number, changed: boolean): Summary | null {
-    const { bigger, stopLoss, takeProfit, altFilter, btcFilter, btcRiseFilter, spikeCoins } = settings;
+    const { bigger, stopLoss, takeProfit, altFilter, btcFilter, btcRiseFilter, volCoins, spikeCoins } =
+      settings;
     const key = JSON.stringify([
       bigger,
       stopLoss,
@@ -357,6 +363,7 @@ export class Watcher {
       altFilter,
       btcFilter,
       btcRiseFilter,
+      volCoins,
       spikeCoins,
       Math.floor(now / 3_600_000),
     ]);

@@ -91,6 +91,8 @@ test('the backtest mark belongs to the settings that were tested', () => {
     { bigger: '30m' },
     { bigger: '1h' },
     { takeProfit: 0.06 },
+    { volCoins: 3 },
+    { spikeCoins: 0 },
     { altFilter: false },
     { btcFilter: false },
     { btcRiseFilter: false },

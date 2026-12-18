@@ -43,6 +43,13 @@ test('without spikes, volatile coins fill the list', () => {
   assert.equal(picks([...CALM, ...REST], 1).join(), 'volatile 1 V1,volatile 2 V2,volatile 3 V3');
 });
 
+test('3 + 0 picks only the three most volatile coins', () => {
+  assert.deepEqual(
+    pickCoins([...SPIKES, ...CALM], 0, 3).map((p) => `${p.kind} ${p.rank} ${p.symbol}`),
+    ['volatile 1 V1', 'volatile 2 V2', 'volatile 3 V3'],
+  );
+});
+
 test('a coin that moved 8% or more is not a spike', () => {
   const [moved] = pickCoins([coin('A', { volumeRatio: 9, change: -0.08 })], 2);
   assert.equal(moved.kind, 'volatile');
@@ -86,6 +93,8 @@ test('a coin records its 7-day range and the volume of 20 days, which need 21 wh
   const coin = scanCoin('A', daily(busy, 22), NOW)!;
   assert.equal(coin.range7?.toFixed(6), '0.300000');
   assert.equal(coin.volumeRatio20, 2);
+  assert.equal(coin.prevHigh, 1.2);
+  assert.equal(coin.prevLow, 0.9);
   assert.equal(scanCoin('A', daily(busy, 21), NOW)!.volumeRatio20, null, 'only 20 finished days');
 });
 

@@ -22,6 +22,9 @@ export interface ScannedCoin {
   range7?: number;
   /** Yesterday's volume compared with the average of the 20 days before. Null for a younger coin. */
   volumeRatio20?: number | null;
+  /** Yesterday's finished UTC daily high and low, used by the 1h 24h breakout strategy. */
+  prevHigh?: number;
+  prevLow?: number;
 }
 
 export type PickKind = 'volatile' | 'spike';
@@ -68,6 +71,8 @@ export function scanCoin(symbol: string, daily: Candle[], now: number): ScannedC
     swing: (yesterday.high - yesterday.low) / yesterday.close,
     range7: days.slice(1).reduce((sum, c) => sum + (c.high - c.low) / c.close, 0) / 7,
     volumeRatio20: isFull ? yesterday.quoteVolume / average20 : null,
+    prevHigh: yesterday.high,
+    prevLow: yesterday.low,
   };
 }
 
@@ -78,15 +83,15 @@ export const spikesOf = (coins: ScannedCoin[]): ScannedCoin[] =>
     .sort((a, b) => b.volumeRatio - a.volumeRatio);
 
 /**
- * Today's list: up to [spikeCoins] volume spikes, and then the most volatile coins until there are 2 more than
- * that. On a day with fewer spikes, volatile coins take their place.
+ * Today's list: up to [spikeCoins] volume spikes, and then the most volatile coins until there are [volCoins]
+ * more than that. On a day with fewer spikes, volatile coins take their place.
  */
-export function pickCoins(coins: ScannedCoin[], spikeCoins: number): PickedCoin[] {
+export function pickCoins(coins: ScannedCoin[], spikeCoins: number, volCoins = 2): PickedCoin[] {
   const spikes = spikesOf(coins).slice(0, spikeCoins);
   const volatile = coins
     .filter((c) => !spikes.includes(c))
     .sort((a, b) => b.swing - a.swing)
-    .slice(0, spikeCoins + 2 - spikes.length);
+    .slice(0, volCoins + spikeCoins - spikes.length);
   const label = (kind: PickKind) => (c: ScannedCoin, i: number) => ({ symbol: c.symbol, kind, rank: i + 1 });
   return [...volatile.map(label('volatile')), ...spikes.map(label('spike'))];
 }
