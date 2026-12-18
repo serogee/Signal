@@ -68,7 +68,7 @@ The inputs are now recorded on live trades, so the test can run again later on t
 | last20WinRate 30% to 35%            | +0.102 |
 | macdHtfStrength 26.4 to 66.2        | +0.082 |
 | last50WinRate 36% to 42%            | +0.062 |
-| coinTrades90d 1 or more             | +0.047 |
+| coinTrades90d 2 or more             | +0.047 |
 | tradesTodayBefore 0                 | +0.022 |
 | last5R above 0.79R                  | +0.021 |
 | last5Wins 3 or more                 | +0.021 |
