@@ -213,6 +213,7 @@ private fun MainScreens(app: SignalApp) {
                     Strategy.BRKT -> BrktAlertsScreen(
                         alerts = app.database.brktAlerts.collectAsStateWithLifecycle(null).value,
                         now = now,
+                        minConfidence = brktValue.minConfidence,
                         otherActivity = otherActivity,
                         onSwitchStrategy = openSwitcher,
                     )
@@ -297,7 +298,7 @@ private fun MainScreens(app: SignalApp) {
 private fun otherStrategyActivity(current: Strategy, v5: Live?, brkt: BrktLive?, now: Long): Color? = when (current) {
     Strategy.V5 -> brkt?.takeIf { !isOffline(it.checkedAt, now) }
         ?.coins
-        ?.firstOrNull { it.status == BrktStatus.TRIGGERED }
+        ?.firstOrNull { it.status == BrktStatus.TRIGGERED && !it.filtered }
         ?.side
         ?.color
     Strategy.BRKT -> v5?.takeIf { !isOffline(it.checkedAt, now) }
@@ -321,7 +322,7 @@ private fun v5PickerSummary(live: Live?): String {
 
 private fun brktPickerSummary(live: BrktLive?): String {
     if (live == null) return "Waiting for server"
-    val triggered = live.coins.count { it.status == BrktStatus.TRIGGERED }
+    val triggered = live.coins.count { it.status == BrktStatus.TRIGGERED && !it.filtered }
     val open = live.openCount
     return when {
         triggered > 0 && open > 0 -> "$triggered triggered, $open open"

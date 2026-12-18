@@ -120,8 +120,8 @@ data class BrktCoinView(
     val previewHeight: Float
         get() = when {
             yesterday != null -> PanelState.SCANNED
-            coin.hasTrade -> 584f
-            else -> 514f
+            coin.isActiveTrade -> 624f
+            else -> 546f
         }
 }
 
@@ -257,9 +257,12 @@ private fun BrktHead(panel: PanelState, coin: BrktCoin, muted: Boolean?, watched
         Box(Modifier.wide({ mix(0f, 44f, panel.progress) }) { panel.late }) {
             IconButton(Icon.Back, "Back to preview", { panel.go(Place.PREVIEW) }, stroke = 2)
         }
-        Row(Modifier.weight(1f), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.weight(1f), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
             Txt(symbolText(coin.symbol, 12), Modifier.weight(1f, fill = false), 17, weight = FontWeight.SemiBold)
-            if (coin.hasTrade && coin.side != null) SideTag(coin.side)
+            if (coin.hasTrade && coin.side != null) SideTag(coin.side, active = !coin.filtered)
+            val tier = coin.confidence?.tier
+            val score = coin.confidence?.score
+            if (tier != null && score != null) BrktTierBadge(tier, score)
         }
         if (muted != null) {
             IconButton(
@@ -369,7 +372,7 @@ private fun BrktBody(
                 candles = candles,
                 coin = shownOrder,
                 window = window,
-                showOrder = !isDaily,
+                showOrder = !isDaily && coin.isActiveTrade,
                 crowded = { panel.late },
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = label },
             )
@@ -382,7 +385,7 @@ private fun BrktBody(
         return
     }
 
-    if (coin.hasTrade) {
+    if (coin.isActiveTrade) {
         LateEntrySwitch(shownOrder !== coin, late != null) { entersNow = it }
     } else {
         Spacer(Modifier.height(10.dp))
@@ -391,7 +394,7 @@ private fun BrktBody(
     BrktOrderAndCalculator(
         coin = shownOrder,
         isEnterNow = shownOrder !== coin,
-        risk = view.settings.risk,
+        settings = view.settings,
         leverage = leverage,
         onLeverage = onLeverage,
         cardBack = lerp(Colors.Tile, Colors.Surface, panel.progress),
@@ -409,20 +412,30 @@ private fun BrktPriceBlock(view: BrktCoinView) {
             Box(
                 Modifier
                     .height(22.dp)
-                    .background(if (coin.hasTrade) Colors.Text else StatusBack, RoundedCornerShape(6.dp))
+                    .background(if (coin.isActiveTrade) Colors.Text else StatusBack, RoundedCornerShape(6.dp))
                     .padding(horizontal = 8.dp),
                 Alignment.Center,
             ) {
-                val color = if (coin.hasTrade) Colors.Black else Colors.Text
-                Txt(if (view.followed) coin.status.label else "Not picked", size = 12, color = color, weight = FontWeight.SemiBold)
+                val color = if (coin.isActiveTrade) Colors.Black else Colors.Text
+                val label = when {
+                    !view.followed -> "Not picked"
+                    coin.filtered -> "Filtered"
+                    else -> coin.status.label
+                }
+                Txt(label, size = 12, color = color, weight = FontWeight.SemiBold)
             }
         }
-        val subtitle = if (coin.hasTrade && coin.entry > 0 && view.price > 0) {
-            val dist = percent(abs(view.price / coin.entry - 1), 2, plus = false)
-            val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
-            "$dist from entry$age"
-        } else {
-            "Next 1h close ${timeOf(nextHourCloseTime(view.now))}"
+        val subtitle = when {
+            coin.filtered -> {
+                val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
+                "Shadow logged$age"
+            }
+            coin.hasTrade && coin.entry > 0 && view.price > 0 -> {
+                val dist = percent(abs(view.price / coin.entry - 1), 2, plus = false)
+                val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
+                "$dist from entry$age"
+            }
+            else -> "Next 1h close ${timeOf(nextHourCloseTime(view.now))}"
         }
         Txt(subtitle, size = 12, color = Colors.Muted)
     }
@@ -446,14 +459,14 @@ private fun TimeFrameChoice(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * 3 copyable order boxes (Entry, Stop %, Target %), Leverage margin/size calculator,
- * and a single clean footer row below with ONLY Risk and Liquidation % (turning red when unsafe).
+ * 3 copyable order boxes (Entry, Stop %, Target %) for active trades, Option B compact 4-pill check strip directly below,
+ * Leverage margin/size calculator, and a single clean footer row below with ONLY Risk and Liquidation %.
  */
 @Composable
 private fun BrktOrderAndCalculator(
     coin: BrktCoin,
     isEnterNow: Boolean,
-    risk: Double,
+    settings: BrktSettings,
     leverage: Int,
     onLeverage: (Int) -> Unit,
     cardBack: Color,
@@ -470,9 +483,9 @@ private fun BrktOrderAndCalculator(
         copied = key
     }
 
-    if (coin.hasTrade) {
+    if (coin.isActiveTrade) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             Arrangement.spacedBy(8.dp),
         ) {
             val entryLabel = if (isEnterNow) "Entry now" else "Entry"
@@ -490,6 +503,12 @@ private fun BrktOrderAndCalculator(
         }
     }
 
+    // Option B: compact 4-pill check strip directly below Entry/Stop/Target (or below chart while waiting/filtered).
+    BrktCheckStrip(coin.confidence, settings.maxSl)
+
+    val risk = coin.effectiveRisk(settings)
+    val mult = coin.effectiveMult(settings)
+    val showMult = abs(mult - 1.0) > 1e-6 || (!coin.isActiveTrade && settings.confidenceSizing && coin.confidence?.tier != null)
     val posUsd = if (coin.slPct > 0) risk / coin.slPct else 0.0
     val marginUsd = posUsd / leverage
     val approxLiqPct = (100.0 / leverage) * 0.92
@@ -562,6 +581,7 @@ private fun BrktOrderAndCalculator(
                 withStyle(SpanStyle(if (minWarn) Colors.Red else Colors.Text, fontWeight = FontWeight.SemiBold)) {
                     append(formatUsd(risk))
                 }
+                if (showMult) append(" (${io.github.serogee.signal.ui.settings.short(mult)}x)")
                 if (minWarn) append(" (under $5 min)")
             },
             size = 12,
@@ -696,6 +716,9 @@ private fun BrktSignalRow(signal: BrktPastSignal, decimals: Int, now: Long, modi
                 null -> IconView(Icon.Clock, 18, Colors.Muted, 2, label = "Open")
             }
             SideTag(signal.side)
+            if (signal.confidenceTier != null && signal.confidenceScore != null) {
+                BrktTierBadge(signal.confidenceTier, signal.confidenceScore, compact = true)
+            }
             Txt(price(signal.entry, decimals), weight = FontWeight.SemiBold)
             Txt("${formatPctShare(signal.slPct)} SL", Modifier.weight(1f), 11, Colors.Muted)
             Column(horizontalAlignment = Alignment.End) {

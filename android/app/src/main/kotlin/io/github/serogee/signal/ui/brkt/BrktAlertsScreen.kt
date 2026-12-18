@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.alerts.label
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
@@ -38,15 +40,18 @@ import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.timeOf
 
-/** Isolated Brkt alerts feed, newest first, with zero middle dots or em dashes. */
+/** Isolated Brkt alerts feed, newest first, with n/4 tier badges, shadow-logged rows, and zero forbidden punctuation. */
 @Composable
 fun BrktAlertsScreen(
     alerts: List<BrktAlert>?,
     now: Long,
+    minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
     otherActivity: Color? = null,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
-    StrategyTitleBar("Alerts", Strategy.BRKT, otherActivity = otherActivity, onSwitch = onSwitchStrategy)
+    StrategyTitleBar("Alerts", Strategy.BRKT, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
+        Txt("Min: ${minConfidence.filterLabel}", size = 12, color = Colors.Muted)
+    }
     if (alerts == null) return@Column
     if (alerts.isEmpty()) return@Column Message("No Brkt alerts yet")
     val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }
@@ -62,15 +67,23 @@ fun BrktAlertsScreen(
 
 @Composable
 private fun BrktAlertRow(alert: BrktAlert) {
-    val (icon, tint) = when (alert.type) {
-        BrktAlertType.ENTRY -> Icon.Plus to Colors.Text
-        BrktAlertType.CLOSED -> if (alert.won == true) Icon.Check to Colors.Green else Icon.Cross to Colors.Red
-        BrktAlertType.FORMING -> Icon.Clock to Colors.Text
-        BrktAlertType.NEW_LIST -> Icon.List to Colors.Muted
-        BrktAlertType.TEST -> Icon.Bell to Colors.Text
+    val (icon, tint) = when {
+        alert.filtered -> Icon.Lock to Colors.Muted
+        alert.type == BrktAlertType.ENTRY -> Icon.Plus to Colors.Text
+        alert.type == BrktAlertType.CLOSED -> if (alert.won == true) Icon.Check to Colors.Green else Icon.Cross to Colors.Red
+        alert.type == BrktAlertType.FORMING -> Icon.Clock to Colors.Text
+        alert.type == BrktAlertType.NEW_LIST -> Icon.List to Colors.Muted
+        else -> Icon.Bell to Colors.Text
     }
-    Row(Modifier.fillMaxWidth().height(56.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Box(Modifier.width(24.dp), Alignment.Center) { IconView(icon, 20, tint, 2) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .graphicsLayer { alpha = if (alert.filtered) 0.55f else 1f },
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(24.dp), Alignment.Center) { IconView(icon, if (alert.filtered) 16 else 20, tint, 2) }
         val symbol = alert.symbol
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             if (symbol == null) {
@@ -78,7 +91,10 @@ private fun BrktAlertRow(alert: BrktAlert) {
             } else {
                 Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                     Txt(symbolText(symbol), weight = FontWeight.SemiBold)
-                    if (alert.side != null) SideTag(alert.side)
+                    if (alert.side != null) SideTag(alert.side, active = !alert.filtered)
+                    if (alert.confidenceTier != null && alert.confidenceScore != null) {
+                        BrktTierBadge(alert.confidenceTier, alert.confidenceScore, compact = true)
+                    }
                 }
             }
             val below = subtitleOf(alert)
@@ -97,18 +113,19 @@ private fun BrktAlertRow(alert: BrktAlert) {
     }
 }
 
-private fun subtitleOf(alert: BrktAlert): String? = when (alert.type) {
-    BrktAlertType.ENTRY -> {
+private fun subtitleOf(alert: BrktAlert): String? = when {
+    alert.filtered -> "Shadow logged (filtered)"
+    alert.type == BrktAlertType.ENTRY -> {
         val details = buildList {
             if (alert.slPct != null) add("SL ${formatPctShare(alert.slPct)}")
             if (alert.sizeUsd != null) add(formatUsd(alert.sizeUsd))
         }
         if (details.isEmpty()) alert.type.label else "${alert.type.label}, ${details.joinToString(", ")}"
     }
-    BrktAlertType.CLOSED -> alert.text ?: if (alert.won == true) "Target hit" else "Stop hit"
-    BrktAlertType.FORMING -> {
+    alert.type == BrktAlertType.CLOSED -> alert.text ?: if (alert.won == true) "Target hit" else "Stop hit"
+    alert.type == BrktAlertType.FORMING -> {
         val sl = alert.slPct?.let { ", SL ${formatPctShare(it)}" }.orEmpty()
         "${alert.type.label}$sl"
     }
-    BrktAlertType.NEW_LIST, BrktAlertType.TEST -> alert.text
+    else -> alert.text
 }

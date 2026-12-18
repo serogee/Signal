@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
@@ -217,7 +218,7 @@ private fun BrktHeading(text: String, count: Int, space: Dp, modifier: Modifier)
 
 @Composable
 private fun BrktColumnNames() = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-    Txt("Stop / Size", Modifier.weight(1f), 11, Colors.Muted)
+    Txt("Stop / Tier", Modifier.weight(1f), 11, Colors.Muted)
     Txt("24h Low to High / Open", Modifier.padding(start = 8.dp).width(MIDDLE), 11, Colors.Muted)
     Txt("Current", Modifier.padding(start = 4.dp).width(CURRENT), 11, Colors.Muted, align = TextAlign.End)
 }
@@ -233,11 +234,17 @@ private fun BrktCoinRow(
     val current by rememberUpdatedState(coin)
     val isTriggered = coin.status == BrktStatus.TRIGGERED
     val isInTrade = coin.status == BrktStatus.IN_TRADE
-    val triggeredColor = coin.side?.color.takeIf { isTriggered }
+    val triggeredColor = coin.side?.color.takeIf { isTriggered && !coin.filtered }
+    val symColor = when {
+        triggeredColor != null -> triggeredColor
+        coin.filtered -> Colors.Muted
+        else -> Colors.Text
+    }
     Row(
         modifier
             .fillMaxWidth()
             .height(66.dp)
+            .graphicsLayer { alpha = if (coin.filtered) 0.62f else 1f }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -254,18 +261,24 @@ private fun BrktCoinRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
-            Txt(symbolText(coin.symbol, 10), size = 15, color = triggeredColor ?: Colors.Text, weight = FontWeight.SemiBold)
+            Txt(symbolText(coin.symbol, 10), size = 15, color = symColor, weight = FontWeight.SemiBold)
             Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
                 if (coin.status == BrktStatus.LOADING) {
                     Txt("Loading", size = 12, color = Colors.Muted)
                 } else if (coin.hasTrade && coin.side != null) {
-                    SideTag(coin.side, active = true)
-                    Txt(
-                        formatUsd(coin.posUsd),
-                        size = 12,
-                        color = triggeredColor ?: Colors.Text,
-                        weight = FontWeight.Medium,
-                    )
+                    SideTag(coin.side, active = !coin.filtered)
+                    val tier = coin.confidence?.tier
+                    val score = coin.confidence?.score
+                    if (tier != null && score != null) {
+                        BrktTierBadge(tier, score, compact = true)
+                    } else {
+                        Txt(
+                            formatUsd(coin.posUsd),
+                            size = 12,
+                            color = triggeredColor ?: Colors.Text,
+                            weight = FontWeight.Medium,
+                        )
+                    }
                 } else {
                     Box(
                         Modifier
@@ -283,7 +296,7 @@ private fun BrktCoinRow(
             Modifier.padding(start = 8.dp).fillMaxHeight().width(MIDDLE).padding(end = 4.dp),
             Alignment.CenterStart,
         ) {
-            if (isInTrade && coin.hasTrade) {
+            if (isInTrade && coin.isActiveTrade) {
                 BrktOrderBar(coin)
             } else if (coin.status != BrktStatus.LOADING && coin.prevHigh > 0 && coin.prevLow > 0) {
                 BrktRangeBar(coin)
@@ -297,15 +310,16 @@ private fun BrktCoinRow(
 
 /**
  * Horizontal 24h Low to High range bar.
- * Neutral uncolored gray L and H ticks when no trade is armed; L sits on the right of the low price.
+ * Neutral uncolored gray L and H ticks when no trade is armed or when filtered; L sits on the right of the low price.
  */
 @Composable
 fun BrktRangeBar(coin: BrktCoin) = Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
-    val breakUp = coin.status == BrktStatus.TRIGGERED && coin.side == Side.LONG
-    val breakDown = coin.status == BrktStatus.TRIGGERED && coin.side == Side.SHORT
+    val breakUp = coin.status == BrktStatus.TRIGGERED && coin.side == Side.LONG && !coin.filtered
+    val breakDown = coin.status == BrktStatus.TRIGGERED && coin.side == Side.SHORT && !coin.filtered
     val loTickColor = if (breakDown) Colors.Red else Colors.Muted
     val hiTickColor = if (breakUp) Colors.Green else Colors.Muted
     val dotColor = when {
+        coin.filtered -> Colors.Muted
         breakUp -> Colors.Green
         breakDown -> Colors.Red
         else -> Colors.Text
@@ -421,8 +435,15 @@ private fun BrktCurrent(coin: BrktCoin) {
         Txt(percent(coin.profit, 2), size = 12, color = topColor)
         return
     }
+    if (triggered && coin.filtered) {
+        Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
+            IconView(Icon.Lock, 12, Colors.Muted, 2)
+            LimitText(1f) { Txt("Filtered", size = 11.5, color = Colors.Muted) }
+        }
+        return
+    }
     if (triggered && coin.side != null) {
-        LimitText(1f) { Txt("Triggered", size = 12, color = coin.side.color, weight = FontWeight.SemiBold) }
+        LimitText(1f) { Txt(formatUsd(coin.posUsd), size = 12, color = coin.side.color, weight = FontWeight.SemiBold) }
         return
     }
     if (coin.status == BrktStatus.BLOCKED) {

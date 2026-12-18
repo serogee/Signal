@@ -27,6 +27,7 @@ object Colors {
     val Red = Color(0xFFE8677A)
     val RedBack = Color(0xFF32151B)
     val Yellow = Color(0xFFE0C85A)
+    val YellowBack = Color(0xFF2D2612)
     val Surface = Color(0xFF0F1115)
     val Raised = Color(0xFF1A1D23)
     val Selected = Color(0xFF2A2F39)

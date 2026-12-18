@@ -45,8 +45,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktClosedTrade
+import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktResults
+import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Strategy
@@ -100,7 +102,13 @@ fun BrktResultsScreen(
     var span by rememberSaveable { mutableStateOf(start) }
     val value = results?.value
     StrategyTitleBar("Results", Strategy.BRKT, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
-        if (value != null) Txt("1h, ${short(value.atrMult)}x ATR", size = 12, color = Colors.Muted)
+        if (value != null) {
+            Txt(
+                "1h, ${short(value.atrMult)}x ATR (${value.minConfidence.filterLabel})",
+                size = 12,
+                color = Colors.Muted,
+            )
+        }
     }
     if (value == null) {
         if (results != null) Message("No Brkt results yet", "Start the server")
@@ -110,7 +118,19 @@ fun BrktResultsScreen(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         item { BrktSpanPicker(span) { span = it } }
         if (period.trades == 0) {
-            item { Box(Modifier.fillParentMaxHeight(0.7f)) { Message("No trades yet", "Waiting for 1h breakout closes") } }
+            if (value.allByTier.totalTrades == 0) {
+                item { Box(Modifier.fillParentMaxHeight(0.7f)) { Message("No trades yet", "Waiting for 1h breakout closes") } }
+            } else {
+                item {
+                    Column(Modifier.padding(top = 18.dp, bottom = 14.dp), Arrangement.spacedBy(16.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Txt("No active trades yet", size = 15, weight = FontWeight.SemiBold)
+                            Txt("Shadow logged trades appear in the 365d tier audit below", size = 12, color = Colors.Muted)
+                        }
+                        BrktConfidenceAudit(value.allByTier, value.minConfidence, value.breakEven)
+                    }
+                }
+            }
             return@LazyColumn
         }
         item {
@@ -123,6 +143,10 @@ fun BrktResultsScreen(
                     BrktTile("Avg stop", avgStop, Modifier.weight(1f))
                     BrktTile("Losing streak", "${period.losingStreak}", Modifier.weight(1f))
                     BrktTile("Deepest drop", inR(period.deepestDrop), Modifier.weight(1f))
+                }
+                if (value.allByTier.totalTrades > 0) {
+                    BrktConfidenceAudit(value.allByTier, value.minConfidence, value.breakEven)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
                 }
                 Column {
                     BrktSplit("Shorts", period.shorts, value.breakEven)
@@ -268,9 +292,25 @@ private fun BrktTile(name: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun BrktSplit(name: String, count: Count, breakEven: Double) {
+private fun BrktConfidenceAudit(tiers: BrktTierBreakdown, minConfidence: BrktConfidenceTier, breakEven: Double) = Column {
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Txt("By confidence", size = 12, color = Colors.Text, weight = FontWeight.SemiBold)
+        Txt("365d all tiers", size = 12, color = Colors.Muted)
+    }
+    val rows = listOf(
+        Triple("High (3-4/4)", Count(tiers.high.won, tiers.high.trades), BrktConfidenceTier.HIGH),
+        Triple("Med (2/4)", Count(tiers.med.won, tiers.med.trades), BrktConfidenceTier.MED),
+        Triple("Low (0-1/4)", Count(tiers.low.won, tiers.low.trades), BrktConfidenceTier.LOW),
+    )
+    for ((name, count, tier) in rows) {
+        BrktSplit(name, count, breakEven, nameColor = if (tier.meets(minConfidence)) Colors.Text else Colors.Muted)
+    }
+}
+
+@Composable
+private fun BrktSplit(name: String, count: Count, breakEven: Double, nameColor: Color = Colors.Text) {
     Row(Modifier.fillMaxWidth().height(30.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Txt(name, Modifier.width(112.dp), 13)
+        Txt(name, Modifier.width(112.dp), 13, color = nameColor)
         RateBar(count, breakEven, Modifier.weight(1f).height(6.dp))
         Txt("${count.won}/${count.trades}", Modifier.width(44.dp), 13, Colors.Muted, align = TextAlign.End)
         val rate = if (count.trades == 0) "-" else wholePct(count.rate)
@@ -287,6 +327,9 @@ private fun BrktTradeRow(trade: BrktClosedTrade, now: Long) {
             Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 Txt(symbolText(trade.symbol), weight = FontWeight.SemiBold)
                 SideTag(trade.side)
+                if (trade.confidenceTier != null && trade.confidenceScore != null) {
+                    BrktTierBadge(trade.confidenceTier, trade.confidenceScore, compact = true)
+                }
             }
             Txt("${formatPctShare(trade.slPct)} SL", size = 12, color = Colors.Muted)
         }

@@ -86,8 +86,8 @@ fun SettingsScreen(
                 onClick = onV5,
             )
             val capText = if (brkt.maxOpen > 0) ", max ${brkt.maxOpen}" else ", unlimited"
-            val filterCount = listOf(brkt.altFilter, brkt.btcFilter, brkt.btcRiseFilter).count { it }
-            val brktSummary = "\$${cents(brkt.risk)}, ${brkt.volCoins}+${brkt.spikeCoins} list$capText, $filterCount filters"
+            val confText = "${brkt.minConfidence.filterLabel} ${if (brkt.confidenceSizing) "scaled" else "flat"}"
+            val brktSummary = "\$${cents(brkt.risk)}, $confText, ${brkt.volCoins}+${brkt.spikeCoins} list$capText"
             StrategyRow(
                 name = "Brkt",
                 subtitle = "1h",

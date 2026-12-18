@@ -25,6 +25,9 @@ import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktClosedTrade
 import io.github.serogee.signal.data.BrktCoin
+import io.github.serogee.signal.data.BrktConfidence
+import io.github.serogee.signal.data.BrktConfidenceChecks
+import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktHistory
 import io.github.serogee.signal.data.BrktLive
 import io.github.serogee.signal.data.BrktPastSignal
@@ -32,6 +35,8 @@ import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktStatus
+import io.github.serogee.signal.data.BrktTierBreakdown
+import io.github.serogee.signal.data.BrktTierStat
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Kind
@@ -44,7 +49,6 @@ import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.BottomBar
-import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Samples.at
 import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.StrategyPickerSheet
@@ -60,6 +64,34 @@ import kotlin.test.assertFalse
 
 class BrktScreensTest : Screenshots() {
     private val now = at(2026, 12, 18, 9, 14)
+
+    private val highConf = BrktConfidence(
+        score = 3,
+        tier = BrktConfidenceTier.HIGH,
+        pct = 75,
+        checks = BrktConfidenceChecks(isShort = true, decisiveBreak = true, slUncapped = true, highLiquidity = false),
+    )
+
+    private val medConf = BrktConfidence(
+        score = 2,
+        tier = BrktConfidenceTier.MED,
+        pct = 50,
+        checks = BrktConfidenceChecks(isShort = true, decisiveBreak = false, slUncapped = true, highLiquidity = false),
+    )
+
+    private val lowConf = BrktConfidence(
+        score = 1,
+        tier = BrktConfidenceTier.LOW,
+        pct = 25,
+        checks = BrktConfidenceChecks(isShort = false, decisiveBreak = false, slUncapped = true, highLiquidity = false),
+    )
+
+    private val waitingConf = BrktConfidence(
+        score = null,
+        tier = null,
+        pct = null,
+        checks = BrktConfidenceChecks(isShort = null, decisiveBreak = null, slUncapped = false, highLiquidity = false),
+    )
 
     private val siren = BrktCoin(
         symbol = "SIRENUSDT",
@@ -80,6 +112,8 @@ class BrktScreensTest : Screenshots() {
         decimals = 5,
         tick = 0.00001,
         chart = 1,
+        riskUsd = 0.6,
+        confidence = waitingConf,
     )
 
     private val bulla = BrktCoin(
@@ -101,32 +135,39 @@ class BrktScreensTest : Screenshots() {
         decimals = 5,
         tick = 0.00001,
         chart = 1,
+        riskUsd = 0.6,
+        riskMult = 1.0,
+        confidence = highConf,
     )
 
-    private val pippin = BrktCoin(
-        symbol = "PIPPINUSDT",
-        kind = Kind.VOLATILE,
-        status = BrktStatus.WAITING,
-        side = null,
-        price = 0.0418,
-        prevHigh = 0.0456,
-        prevLow = 0.0362,
-        atrSlPct = 0.072,
-        slPct = 0.072,
-        tpPct = 0.144,
-        posUsd = 8.33,
-        entry = 0.0,
-        stopLoss = 0.0,
-        takeProfit = 0.0,
-        openedAt = null,
-        decimals = 4,
-        tick = 0.0001,
-        chart = 1,
+    private val capFiltered = BrktCoin(
+        symbol = "CAPUSDT",
+        kind = Kind.WATCHED,
+        status = BrktStatus.TRIGGERED,
+        side = Side.LONG,
+        price = 0.13620,
+        prevHigh = 0.13500,
+        prevLow = 0.07575,
+        atrSlPct = 0.089,
+        slPct = 0.089,
+        tpPct = 0.178,
+        posUsd = 6.74,
+        entry = 0.13590,
+        stopLoss = 0.12380,
+        takeProfit = 0.16010,
+        openedAt = at(2026, 12, 18, 9, 0),
+        decimals = 5,
+        tick = 0.00001,
+        chart = 2,
+        riskUsd = 0.6,
+        riskMult = 1.0,
+        confidence = lowConf,
+        filtered = true,
     )
 
     private val ena = BrktCoin(
         symbol = "ENAUSDT",
-        kind = Kind.WATCHED,
+        kind = Kind.VOLATILE,
         status = BrktStatus.IN_TRADE,
         side = Side.SHORT,
         price = 0.2730,
@@ -143,6 +184,9 @@ class BrktScreensTest : Screenshots() {
         decimals = 4,
         tick = 0.0001,
         chart = 1,
+        riskUsd = 0.6,
+        riskMult = 1.0,
+        confidence = medConf,
     )
 
     private val live = BrktLive(
@@ -157,7 +201,9 @@ class BrktScreensTest : Screenshots() {
         shortsBlocked = false,
         openCount = 1,
         maxOpen = 0,
-        coins = listOf(bulla, siren, pippin, ena),
+        coins = listOf(bulla, ena, siren, capFiltered),
+        minConfidence = BrktConfidenceTier.MED,
+        confidenceSizing = false,
     )
 
     private fun sampleCandles(base: Double, stepMs: Long = 3_600_000L): List<Candle> {
@@ -178,11 +224,11 @@ class BrktScreensTest : Screenshots() {
         since = now - 365 * 86_400_000L,
         breakEven = 0.342,
         signals = listOf(
-            BrktPastSignal(Side.SHORT, 0.02420, 0.084, at(2026, 12, 18, 9, 0), null, null, null),
-            BrktPastSignal(Side.SHORT, 0.02815, 0.091, at(2026, 12, 15, 9, 0), true, at(2026, 12, 16, 18, 0), 1.98),
-            BrktPastSignal(Side.LONG, 0.02190, 0.075, at(2026, 12, 12, 10, 0), false, at(2026, 12, 12, 23, 0), -1.03),
-            BrktPastSignal(Side.SHORT, 0.03140, 0.102, at(2026, 11, 28, 9, 0), true, at(2026, 11, 30, 6, 0), 1.97),
-            BrktPastSignal(Side.LONG, 0.02650, 0.068, at(2026, 11, 14, 11, 0), false, at(2026, 11, 15, 3, 0), -1.02),
+            BrktPastSignal(Side.SHORT, 0.02420, 0.084, at(2026, 12, 18, 9, 0), null, null, null, 3, BrktConfidenceTier.HIGH),
+            BrktPastSignal(Side.SHORT, 0.02815, 0.091, at(2026, 12, 15, 9, 0), true, at(2026, 12, 16, 18, 0), 1.98, 3, BrktConfidenceTier.HIGH),
+            BrktPastSignal(Side.LONG, 0.02190, 0.075, at(2026, 12, 12, 10, 0), false, at(2026, 12, 12, 23, 0), -1.03, 1, BrktConfidenceTier.LOW),
+            BrktPastSignal(Side.SHORT, 0.03140, 0.102, at(2026, 11, 28, 9, 0), true, at(2026, 11, 30, 6, 0), 1.97, 2, BrktConfidenceTier.MED),
+            BrktPastSignal(Side.LONG, 0.02650, 0.068, at(2026, 11, 14, 11, 0), false, at(2026, 11, 15, 3, 0), -1.02, 2, BrktConfidenceTier.MED),
         ),
     )
 
@@ -203,7 +249,7 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt coins screen shows neutral range bars, L right of low price, and in-trade bar`() {
+    fun `brkt coins screen shows n over 4 tier badges, filtered row, and neutral range bars`() {
         val events = mutableListOf<String>()
         show {
             Column(Modifier.fillMaxSize()) {
@@ -211,7 +257,7 @@ class BrktScreensTest : Screenshots() {
                     BrktCoinsScreen(
                         live = Read(live),
                         now = now,
-                        watched = listOf("ENAUSDT"),
+                        watched = listOf("CAPUSDT"),
                         muted = emptySet(),
                         onTouch = {},
                         onOpen = { events += it.symbol },
@@ -225,10 +271,13 @@ class BrktScreensTest : Screenshots() {
         }
         compare("brkt-coins")
         assertNoForbiddenPunctuation()
+        compose.onNodeWithText("High 3/4").assertIsDisplayed()
+        compose.onNodeWithText("Med 2/4").assertIsDisplayed()
+        compose.onNodeWithText("Low 1/4").assertIsDisplayed()
+        compose.onNodeWithText("Filtered").assertIsDisplayed()
         compose.onNodeWithText("0.00925 L").assertIsDisplayed()
         compose.onNodeWithText("H 0.02022").assertIsDisplayed()
         compose.onNodeWithText("1 open").assertIsDisplayed()
-        compose.onNodeWithText("1h close").assertIsDisplayed()
         compose.onNodeWithContentDescription("Switch strategy, Brkt").performClick()
         compose.onNodeWithText("BULLAUSDT.P").performClick()
         compose.onNodeWithText("Add coin").performClick()
@@ -242,7 +291,7 @@ class BrktScreensTest : Screenshots() {
             BrktCoinsScreen(
                 live = Read(capped),
                 now = now,
-                watched = listOf("ENAUSDT"),
+                watched = listOf("CAPUSDT"),
                 muted = emptySet(),
                 onTouch = {},
                 onOpen = {},
@@ -256,7 +305,7 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt coin panel preview, enter now toggle, leverage calculator, and expanded history`() {
+    fun `brkt coin panel shows option B 4-pill check strip in preview and expanded, locked risk, and guards filtered triggers`() {
         lateinit var panel: PanelState
         var leverage by mutableIntStateOf(5)
         var view by mutableStateOf(
@@ -267,7 +316,7 @@ class BrktScreensTest : Screenshots() {
                 d1Candles = sampleCandles(0.02410, 86_400_000L),
                 history = Read(sampleHistory),
                 now = now,
-                settings = BrktSettings(),
+                settings = BrktSettings(confidenceSizing = true),
             ),
         )
         val copied = mutableListOf<String>()
@@ -276,7 +325,7 @@ class BrktScreensTest : Screenshots() {
             panel = remember { PanelState(scope) }
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
-                    BrktCoinsScreen(Read(live), now, listOf("ENAUSDT"), emptySet(), {}, {}, {}, onSwitchStrategy = {})
+                    BrktCoinsScreen(Read(live), now, listOf("CAPUSDT"), emptySet(), {}, {}, {}, onSwitchStrategy = {})
                 }
                 BottomBar(Tab.Coins) {}
             }
@@ -290,12 +339,15 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compare("brkt-panel")
         assertNoForbiddenPunctuation()
+        // Locked riskUsd ($0.60 at entry, 1x) does NOT jump to $0.90 when confidenceSizing is toggled later.
         compose.onNodeWithText("Stop 8.4%").assertIsDisplayed()
         compose.onNodeWithText("Target 16.8%").assertIsDisplayed()
+        compose.onAllNodesWithText("Short").fetchSemanticsNodes().let { kotlin.test.assertTrue(it.size >= 2) }
+        compose.onNodeWithText("> 0.5 ATR").assertIsDisplayed()
+        compose.onNodeWithText("SL < 12%").assertIsDisplayed()
+        compose.onNodeWithText("Vol >= $100M").assertIsDisplayed()
         compose.onNodeWithText("Risk $0.60").assertIsDisplayed()
         compose.onNodeWithText("Liquidation 18%").assertIsDisplayed()
-        compose.onAllNodesWithText("24h Breakout").fetchSemanticsNodes().let { assertEquals(0, it.size) }
-        compose.onAllNodesWithText("3x ATR").fetchSemanticsNodes().let { assertEquals(0, it.size) }
 
         compose.onNodeWithContentDescription("Copy entry, 0.02420").performClick()
         compose.onNodeWithContentDescription("Copy put in (margin), $1.43").performClick()
@@ -335,42 +387,61 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Win rate").assertIsDisplayed()
         compose.onNodeWithText("Break-even 34%").assertIsDisplayed()
         compose.onNodeWithText("8.4% SL").assertIsDisplayed()
+
+        // Filtered LOW trigger hides Enter now and live order boxes while displaying the 4-pill check strip.
+        compose.runOnIdle {
+            panel.go(Place.PREVIEW)
+            view = view.copy(coin = capFiltered, price = capFiltered.price)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Shadow logged, 14m ago").assertIsDisplayed()
+        compose.onAllNodesWithText("Enter now").fetchSemanticsNodes().let { assertEquals(0, it.size) }
+        compose.onAllNodesWithText("Stop 8.9%").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 
     @Test
-    fun `brkt results screen shows avg stop, 34 percent break-even, and trade stop percent`() {
+    fun `brkt results screen shows 365d confidence audit even when active period is empty`() {
         val trades = listOf(
-            BrktClosedTrade("BULLAUSDT", Side.SHORT, true, 1.98, 0.084, at(2026, 12, 18, 8, 0)),
-            BrktClosedTrade("SIRENUSDT", Side.LONG, false, -1.03, 0.120, at(2026, 12, 17, 15, 0)),
-            BrktClosedTrade("PIPPINUSDT", Side.SHORT, true, 1.96, 0.072, at(2026, 12, 16, 21, 0)),
-            BrktClosedTrade("ENAUSDT", Side.SHORT, false, -1.02, 0.065, at(2026, 12, 15, 11, 0)),
+            BrktClosedTrade("BULLAUSDT", Side.SHORT, true, 1.98, 0.084, at(2026, 12, 18, 8, 0), 3, BrktConfidenceTier.HIGH),
+            BrktClosedTrade("SIRENUSDT", Side.LONG, false, -1.03, 0.120, at(2026, 12, 17, 15, 0), 2, BrktConfidenceTier.MED),
+            BrktClosedTrade("PIPPINUSDT", Side.SHORT, true, 1.96, 0.072, at(2026, 12, 16, 21, 0), 3, BrktConfidenceTier.HIGH),
+            BrktClosedTrade("ENAUSDT", Side.SHORT, false, -1.02, 0.065, at(2026, 12, 15, 11, 0), 2, BrktConfidenceTier.MED),
+        )
+        val tiers = BrktTierBreakdown(
+            high = BrktTierStat(won = 4, trades = 9, r = 4.9, rPerTrade = 0.54),
+            med = BrktTierStat(won = 5, trades = 13, r = 3.6, rPerTrade = 0.28),
+            low = BrktTierStat(won = 2, trades = 7, r = -1.1, rPerTrade = -0.16),
         )
         val period = BrktPeriod(
             from = at(2026, 11, 18, 9, 0),
-            won = 11,
-            trades = 26,
-            r = 6.4,
-            dollars = 3.84,
+            won = 9,
+            trades = 22,
+            r = 8.5,
+            dollars = 5.10,
             risk = 0.60,
             avgStopPct = 0.084,
-            losingStreak = 4,
-            deepestDrop = -4.2,
-            curve = listOf(-1.0f, -2.0f, 0.0f, -1.0f, 1.0f, 3.0f, 2.0f, 4.0f, 3.0f, 5.0f, 6.4f),
-            shorts = Count(8, 16),
-            longs = Count(3, 10),
-            volatile = Count(9, 21),
+            losingStreak = 3,
+            deepestDrop = -3.1,
+            curve = listOf(-1.0f, -2.0f, 0.0f, -1.0f, 1.0f, 3.0f, 2.0f, 4.0f, 3.0f, 6.5f, 8.5f),
+            shorts = Count(7, 15),
+            longs = Count(2, 7),
+            volatile = Count(9, 22),
             spike = Count(0, 0),
             watched = Count(2, 5),
             recent = trades,
+            byTier = tiers,
         )
+        val emptyDay = period.copy(won = 0, trades = 0, r = 0.0, dollars = 0.0, curve = emptyList(), recent = emptyList())
         val results = BrktResults(
             atrMult = 3.0,
             rr = 2.0,
             breakEven = 0.342,
-            backtest = 0.374,
-            day = period.copy(won = 1, trades = 2, r = 0.95, dollars = 0.57, recent = trades.take(2)),
+            backtest = 0.391,
+            day = emptyDay,
             week = period.copy(won = 4, trades = 9, r = 2.8, dollars = 1.68, recent = trades),
             month = period,
+            minConfidence = BrktConfidenceTier.MED,
+            allByTier = tiers,
         )
         show {
             Column(Modifier.fillMaxSize()) {
@@ -382,21 +453,26 @@ class BrktScreensTest : Screenshots() {
         }
         compare("brkt-results")
         assertNoForbiddenPunctuation()
-        compose.onNodeWithText("1h, 3x ATR").assertIsDisplayed()
-        compose.onNodeWithText("Avg stop").assertIsDisplayed()
-        compose.onNodeWithText("8.4%").assertIsDisplayed()
-        compose.onNodeWithText("Break-even 34%").assertIsDisplayed()
-        compose.onNodeWithText("Backtest 37%").assertIsDisplayed()
-        compose.onNodeWithText("+$3.84 (1R = $0.60)").assertIsDisplayed()
-        compose.onNodeWithText("8.4% SL").assertIsDisplayed()
+        compose.onNodeWithText("1h, 3x ATR (Med+)").assertIsDisplayed()
+        compose.onNodeWithText("By confidence").assertIsDisplayed()
+        compose.onNodeWithText("365d all tiers").assertIsDisplayed()
+        compose.onNodeWithText("High (3-4/4)").assertIsDisplayed()
+        compose.onNodeWithText("Med (2/4)").assertIsDisplayed()
+        compose.onNodeWithText("Low (0-1/4)").assertIsDisplayed()
+        compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
+
+        // Switching to Day (0 active trades) still keeps the 365d By confidence audit visible!
+        compose.onNodeWithText("Day").performClick()
+        compose.onNodeWithText("No active trades yet").assertIsDisplayed()
+        compose.onNodeWithText("By confidence").assertIsDisplayed()
     }
 
     @Test
-    fun `brkt alerts screen groups breakout alerts cleanly`() {
+    fun `brkt alerts screen shows tier badges, min label, and shadow-logged filtered rows`() {
         val alerts = listOf(
             BrktAlert(
                 id = "1",
-                number = 3,
+                number = 4,
                 type = BrktAlertType.ENTRY,
                 time = at(2026, 12, 18, 9, 0),
                 expiresAt = now + 3_600_000L,
@@ -414,9 +490,38 @@ class BrktScreensTest : Screenshots() {
                 won = null,
                 text = null,
                 decimals = 5,
+                riskUsd = 0.6,
+                confidenceScore = 3,
+                confidenceTier = BrktConfidenceTier.HIGH,
+                filtered = false,
             ),
             BrktAlert(
                 id = "2",
+                number = 3,
+                type = BrktAlertType.ENTRY,
+                time = at(2026, 12, 18, 9, 0),
+                expiresAt = now + 3_600_000L,
+                keepUntil = now + 86_400_000L,
+                symbol = "CAPUSDT",
+                side = Side.LONG,
+                entry = 0.13590,
+                stopLoss = 0.12380,
+                takeProfit = 0.16010,
+                slPct = 0.089,
+                tpPct = 0.178,
+                sizeUsd = 6.74,
+                r = null,
+                dollars = null,
+                won = null,
+                text = null,
+                decimals = 5,
+                riskUsd = 0.6,
+                confidenceScore = 1,
+                confidenceTier = BrktConfidenceTier.LOW,
+                filtered = true,
+            ),
+            BrktAlert(
+                id = "3",
                 number = 2,
                 type = BrktAlertType.CLOSED,
                 time = at(2026, 12, 18, 8, 12),
@@ -435,9 +540,11 @@ class BrktScreensTest : Screenshots() {
                 won = true,
                 text = "Target hit",
                 decimals = 4,
+                confidenceScore = 2,
+                confidenceTier = BrktConfidenceTier.MED,
             ),
             BrktAlert(
-                id = "3",
+                id = "4",
                 number = 1,
                 type = BrktAlertType.NEW_LIST,
                 time = at(2026, 12, 17, 8, 0),
@@ -454,22 +561,25 @@ class BrktScreensTest : Screenshots() {
                 r = null,
                 dollars = null,
                 won = null,
-                text = "BULLA, SIREN, PIPPIN",
+                text = "3 coins",
                 decimals = 0,
             ),
         )
         show {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
-                    BrktAlertsScreen(alerts, now, onSwitchStrategy = {})
+                    BrktAlertsScreen(alerts, now, minConfidence = BrktConfidenceTier.MED, onSwitchStrategy = {})
                 }
                 BottomBar(Tab.Alerts) {}
             }
         }
         compare("brkt-alerts")
         assertNoForbiddenPunctuation()
+        compose.onNodeWithText("Min: Med+").assertIsDisplayed()
+        compose.onNodeWithText("High 3/4").assertIsDisplayed()
+        compose.onNodeWithText("Low 1/4").assertIsDisplayed()
+        compose.onNodeWithText("Shadow logged (filtered)").assertIsDisplayed()
         compose.onNodeWithText("Breakout entry, SL 8.4%, $7.14").assertIsDisplayed()
-        compose.onNodeWithText("Target hit").assertIsDisplayed()
         compose.onNodeWithText("+1.98R").assertIsDisplayed()
     }
 
@@ -477,7 +587,7 @@ class BrktScreensTest : Screenshots() {
     fun `strategy picker switches between V5 and Brkt`() {
         var picked by mutableStateOf<Strategy?>(null)
         show {
-            BrktCoinsScreen(Read(live), now, listOf("ENAUSDT"), emptySet(), {}, {}, {}, onSwitchStrategy = {})
+            BrktCoinsScreen(Read(live), now, listOf("CAPUSDT"), emptySet(), {}, {}, {}, onSwitchStrategy = {})
             StrategyPickerSheet(
                 current = Strategy.BRKT,
                 v5Summary = "1 ready, 1 open",
