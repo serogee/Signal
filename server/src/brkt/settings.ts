@@ -1,3 +1,5 @@
+import { DEFAULT_TIER_MULT, type BrktMinConfidence, type BrktTierMult } from './confidence.ts';
+
 export interface BrktAlertSwitches {
   enabled: boolean;
   entry: boolean;
@@ -18,6 +20,12 @@ export interface BrktSettings {
   risk: number;
   /** Open trade limit (0 means unlimited). */
   maxOpen: 0 | 3 | 5;
+  /** Minimum confidence tier required to alert and open active trades. */
+  minConfidence: BrktMinConfidence;
+  /** When true, scale 1R risk by tierMult; when false, use flat 1x risk on all tiers. */
+  confidenceSizing: boolean;
+  /** Per-tier 1R multipliers used when confidenceSizing is enabled. */
+  tierMult: BrktTierMult;
   /** Top volatility coins selected each UTC day. */
   volCoins: 1 | 2 | 3;
   /** Top volume spike coins selected each UTC day. */
@@ -40,6 +48,9 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   maxSl: 0.12,
   risk: 0.6,
   maxOpen: 0,
+  minConfidence: 'MED',
+  confidenceSizing: false,
+  tierMult: { ...DEFAULT_TIER_MULT },
   volCoins: 3,
   spikeCoins: 0,
   altFilter: true,
@@ -60,7 +71,15 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
   };
   const amount = (name: string, fallback: number, max: number): number => {
     const value = raw[name] ?? fallback;
-    return typeof value === 'number' && value > 0 && value <= max ? value : fail(name);
+    return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= max
+      ? value
+      : fail(name);
+  };
+  const mult = (name: keyof BrktTierMult, from: Raw): number => {
+    const value = from[name] ?? d.tierMult[name];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0.25 && value <= 3
+      ? value
+      : fail('tierMult');
   };
   const flag = (name: string, fallback: boolean, from: Raw = raw): boolean => {
     const value = from[name] ?? fallback;
@@ -73,6 +92,14 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
   const minSl = amount('minSl', 2, 20) / 100;
   const maxSl = amount('maxSl', 12, 25) / 100;
   if (minSl > maxSl) fail('minSl');
+  const rawMult = raw.tierMult;
+  if (rawMult !== undefined && (typeof rawMult !== 'object' || rawMult === null || Array.isArray(rawMult))) {
+    fail('tierMult');
+  }
+  const tierMultRaw = (rawMult ?? {}) as Raw;
+  for (const key of Object.keys(tierMultRaw)) {
+    if (key !== 'low' && key !== 'med' && key !== 'high') fail('tierMult');
+  }
   const alerts = (raw.alerts ?? {}) as Raw;
   const muted = raw.muted ?? [];
   return {
@@ -84,6 +111,13 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
     maxSl,
     risk: amount('risk', d.risk, 100_000),
     maxOpen: oneOf('maxOpen', d.maxOpen, [0, 3, 5]),
+    minConfidence: oneOf('minConfidence', d.minConfidence, ['LOW', 'MED', 'HIGH'] as const),
+    confidenceSizing: flag('confidenceSizing', d.confidenceSizing),
+    tierMult: {
+      low: mult('low', tierMultRaw),
+      med: mult('med', tierMultRaw),
+      high: mult('high', tierMultRaw),
+    },
     volCoins: oneOf('volCoins', d.volCoins, [1, 2, 3]),
     spikeCoins: oneOf('spikeCoins', d.spikeCoins, [0, 1, 2]),
     altFilter: flag('altFilter', d.altFilter),
