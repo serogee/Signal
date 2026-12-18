@@ -13,6 +13,7 @@ import io.github.serogee.signal.data.Period
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Results
 import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Samples.at
@@ -89,7 +90,9 @@ class ResultsScreenTest : Screenshots() {
 
     private fun showResults(results: Results?) = show {
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) { ResultsScreen(Read(results), Samples.now) }
+            Box(Modifier.weight(1f)) {
+                ResultsScreen(Read(results), Samples.now, strategy = Strategy.V5, onSwitchStrategy = {})
+            }
             BottomBar(Tab.Results) {}
         }
     }

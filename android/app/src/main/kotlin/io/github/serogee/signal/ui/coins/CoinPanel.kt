@@ -393,7 +393,7 @@ private fun PriceBlock(view: CoinView) {
             }
         }
         if (coin.side != null && view.price > 0) {
-            val age = coin.openedAt?.takeIf { coin.hasLateEntry }?.let { " · ${duration(view.now - it)} ago" }.orEmpty()
+            val age = coin.openedAt?.takeIf { coin.hasLateEntry }?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
             Txt("${distance(view.price, coin)} from entry$age", size = 12, color = Colors.Muted)
         }
     }

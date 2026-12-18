@@ -4,7 +4,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -27,19 +25,17 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.serogee.signal.R
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Stopped
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.LimitText
 import io.github.serogee.signal.ui.LiveDot
+import io.github.serogee.signal.ui.StrategyBrand
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
@@ -59,14 +55,22 @@ enum class RowView {
 /** How long it takes to fade from the checks to the bar. */
 const val FADE = 220
 
-/** The logo, the time of the last check, and the button that goes to the next view. */
+/** The logo + strategy switcher, the time of the last check, and the button that goes to the next view. */
 @Composable
-fun HomeBar(live: Live?, now: Long, view: RowView, onView: () -> Unit) = Row(
+fun HomeBar(
+    live: Live?,
+    now: Long,
+    view: RowView,
+    onView: () -> Unit,
+    otherActivity: Color? = null,
+    onSwitchStrategy: (() -> Unit)? = null,
+) = Row(
     Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Image(painterResource(R.drawable.ic_logo), null, Modifier.size(26.dp, 18.dp))
-    Txt("Signal", Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, 18, weight = FontWeight.SemiBold)
+    Box(Modifier.weight(1f), Alignment.CenterStart) {
+        StrategyBrand(Strategy.V5, otherActivity = otherActivity, onSwitch = onSwitchStrategy)
+    }
     if (live != null) {
         LiveDot(live.checkedAt, now)
         ViewButton(view, onView)
