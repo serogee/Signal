@@ -16,10 +16,12 @@ test('percentages are stored as the app shows them', () => {
 
 test('a wrong value is refused and named', () => {
   for (const raw of [
+    { enabled: 'yes' },
     { bigger: '4h' },
     { stopLoss: 0 },
     { takeProfit: '8' },
     { risk: -1 },
+    { volCoins: 4 },
     { spikeCoins: 3 },
     { altFilter: 'yes' },
     { expiryMinutes: 3 },
