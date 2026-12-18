@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.alerts.notifications
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.data.Updates
@@ -31,6 +32,14 @@ fun rememberSettings(app: SignalApp): SettingsState {
     return state
 }
 
+@Composable
+fun rememberBrktSettings(app: SignalApp): BrktSettingsState {
+    val state = remember { BrktSettingsState(app.scope, app.database::saveBrkt) }
+    val read = app.database.brktSettings.collectAsStateWithLifecycle(null).value
+    LaunchedEffect(read) { state.onRead(read) }
+    return state
+}
+
 /** Renews [read] each time the owner comes back, because they may have been on a page of the phone. */
 @Composable
 private fun <T> onEachVisit(read: () -> T): T {
@@ -43,7 +52,7 @@ private fun <T> onEachVisit(read: () -> T): T {
 }
 
 @Composable
-fun NotificationsPage(app: SignalApp, state: SettingsState, onBack: () -> Unit) {
+fun NotificationsPage(app: SignalApp, state: SettingsState, brktState: BrktSettingsState, onBack: () -> Unit) {
     val context = LocalContext.current
     val sounds = onEachVisit { AlertChannel.entries.associateWith { it.soundName(context) } }
     var offlineOn by remember { mutableStateOf(app.offlineAlert.isOn) }
@@ -52,10 +61,12 @@ fun NotificationsPage(app: SignalApp, state: SettingsState, onBack: () -> Unit) 
     DisposableEffect(player) { onDispose(player::stop) }
     NotificationsScreen(
         settings = state.value ?: Settings(),
+        brktSettings = brktState.value ?: BrktSettings(),
         offlineOn = offlineOn,
         sounds = sounds,
         playing = playing,
         onChange = state::change,
+        onBrktChange = brktState::change,
         onOffline = {
             offlineOn = it
             app.offlineAlert.isOn = it

@@ -49,6 +49,7 @@ import io.github.serogee.signal.ui.settings.PhoneSetupPage
 import io.github.serogee.signal.ui.settings.SettingsScreen
 import io.github.serogee.signal.ui.settings.TimeFrameSheet
 import io.github.serogee.signal.ui.settings.nextUpdateStep
+import io.github.serogee.signal.ui.settings.rememberBrktSettings
 import io.github.serogee.signal.ui.settings.rememberSettings
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
@@ -110,6 +111,7 @@ private fun MainScreens(app: SignalApp) {
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
     val now by rememberNow()
     val settings = rememberSettings(app)
+    val brktSettings = rememberBrktSettings(app)
     val coins = rememberCoins(app, settings)
     AlertsEffect(app)
     LaunchedEffect(coins) {
@@ -155,7 +157,7 @@ private fun MainScreens(app: SignalApp) {
     if (page != null) BackHandler(onBack = close)
     when (page) {
         Page.AddCoin -> FullPage { AddCoinPage(app, coins, close) }
-        Page.Notifications -> FullPage { NotificationsPage(app, settings, close) }
+        Page.Notifications -> FullPage { NotificationsPage(app, settings, brktSettings, close) }
         Page.PhoneSetup -> FullPage { PhoneSetupPage(app, close) }
         Page.TimeFrames -> settings.value?.let { value ->
             TimeFrameSheet(value.bigger, { bigger -> settings.change { it.copy(bigger = bigger) } }, close)

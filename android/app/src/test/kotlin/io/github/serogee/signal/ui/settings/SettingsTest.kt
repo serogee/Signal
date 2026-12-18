@@ -18,6 +18,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
@@ -32,6 +34,7 @@ import kotlin.test.assertEquals
 
 class SettingsTest : Screenshots() {
     private var settings by mutableStateOf(Settings())
+    private var brktSettings by mutableStateOf(BrktSettings())
     private val pressed = mutableListOf<String>()
 
     @Composable
@@ -181,13 +184,15 @@ class SettingsTest : Screenshots() {
     @Composable
     private fun Notifications(playing: AlertChannel? = null) = NotificationsScreen(
         settings,
+        brktSettings = brktSettings,
         offlineOn = true,
         sounds = emptyMap(),
         playing = playing,
         onChange = { settings = it(settings) },
+        onBrktChange = { brktSettings = it(brktSettings) },
         onOffline = { pressed += "offline $it" },
-        onPlay = { pressed += "play ${it.sound}" },
-        onSound = { pressed += "sound ${it.sound}" },
+        onPlay = { pressed += "play ${it.title} ${it.sound}" },
+        onSound = { pressed += "sound ${it.title} ${it.sound}" },
         onBack = {},
     )
 
@@ -196,14 +201,18 @@ class SettingsTest : Screenshots() {
         settings = Settings(muted = setOf("WIFUSDT"))
         show { Notifications() }
         compare("notifications")
-        compose.onNodeWithContentDescription("Triggered").performClick()
-        compose.onNodeWithContentDescription("Server offline").performClick()
-        compose.onNodeWithContentDescription("Play Rise").performClick()
-        compose.onNodeWithContentDescription("Change the remove order sound, Drop").performClick()
-        compose.onNodeWithContentDescription("Longer").performClick()
-        compose.onNodeWithContentDescription("Unmute WIF").performClick()
+        compose.onNodeWithContentDescription("Forming at :50").performClick()
+        assertEquals(emptySet(), brktSettings.alertsOff)
+        compose.onNodeWithContentDescription("Reset Brkt (1h breakout) to default").performClick()
+        assertEquals(setOf(BrktAlertType.FORMING), brktSettings.alertsOff)
+        compose.onNodeWithContentDescription("Triggered").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Server offline").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Play move order Pulse").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Change the remove order sound, Drop").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Longer").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Unmute WIF").performScrollTo().performClick()
         assertEquals(Settings(alertsOff = setOf(AlertType.TRIGGERED), expiryMinutes = 5), settings)
-        assertEquals(listOf("offline false", "play Rise", "sound Drop"), pressed)
+        assertEquals(listOf("offline false", "play Move order Pulse", "sound Remove order Drop"), pressed)
         compose.onAllNodesWithText("Muted coins").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 

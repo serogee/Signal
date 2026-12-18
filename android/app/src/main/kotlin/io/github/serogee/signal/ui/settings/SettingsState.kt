@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,40 @@ class SettingsState(private val scope: CoroutineScope, private val save: (Settin
 
     private companion object {
         /** Long enough to press plus a few times with one write. */
+        const val WAIT = 600L
+    }
+}
+
+/** Isolated debounced state holder for Brkt settings (config/brktSettings). */
+@Stable
+class BrktSettingsState(private val scope: CoroutineScope, private val save: (BrktSettings) -> Unit) {
+    private var read by mutableStateOf<Read<BrktSettings>?>(null)
+    private var draft by mutableStateOf<BrktSettings?>(null)
+    private var saving: Job? = null
+
+    val value get() = draft ?: read?.let { it.value ?: BrktSettings() }
+
+    fun onRead(settings: Read<BrktSettings>?) {
+        read = settings
+    }
+
+    fun change(with: (BrktSettings) -> BrktSettings) {
+        draft = with(value ?: return)
+        saving?.cancel()
+        saving = scope.launch {
+            delay(WAIT)
+            saveNow()
+        }
+    }
+
+    private fun saveNow() {
+        val changed = draft ?: return
+        save(changed)
+        read = Read(changed)
+        draft = null
+    }
+
+    private companion object {
         const val WAIT = 600L
     }
 }
