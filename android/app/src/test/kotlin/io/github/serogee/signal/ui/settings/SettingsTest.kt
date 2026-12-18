@@ -19,7 +19,9 @@ import androidx.compose.ui.test.performTextReplacement
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktSettings
+import io.github.serogee.signal.data.BrktTierMult
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
@@ -204,15 +206,28 @@ class SettingsTest : Screenshots() {
     }
 
     @Test
-    fun `brkt settings page defaults, choices, and group resets`() {
+    fun `brkt settings page defaults, confidence controls, choices, and group resets`() {
         show { BrktPage() }
         compare("settings-brkt")
-        compose.onNodeWithContentDescription("Max stop loss 8%").performClick()
-        compose.onNodeWithContentDescription("Max open cap 3").performClick()
+        compose.onNodeWithContentDescription("Variable risk").performClick()
+        assertEquals(true, brktSettings.confidenceSizing)
+        compare("settings-brkt-scaled")
+        compose.onNodeWithContentDescription("Raise high multiplier").performClick()
+        assertEquals(1.75, brktSettings.tierMult.high)
+        compose.onNodeWithContentDescription("Min confidence Low+").performClick()
+        assertEquals(BrktConfidenceTier.LOW, brktSettings.minConfidence)
+        compose.onNodeWithText("$2.50, min is $5").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reset Confidence to default").performScrollTo().performClick()
+        assertEquals(BrktConfidenceTier.MED, brktSettings.minConfidence)
+        assertEquals(false, brktSettings.confidenceSizing)
+        assertEquals(BrktTierMult(), brktSettings.tierMult)
+
+        compose.onNodeWithContentDescription("Max stop loss 8%").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Max open cap 3").performScrollTo().performClick()
         assertEquals(8.0, brktSettings.maxSl)
         assertEquals(3, brktSettings.maxOpen)
-        compose.onNodeWithText("$7.50").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Reset Order to default").performClick()
+        compose.onNodeWithText("$7.50").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reset Order to default").performScrollTo().performClick()
         assertEquals(12.0, brktSettings.maxSl)
         assertEquals(0, brktSettings.maxOpen)
         compose.onNodeWithContentDescription("2 volatility coins").performScrollTo().performClick()

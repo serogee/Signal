@@ -1,25 +1,37 @@
 package io.github.serogee.signal.ui.settings
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.ui.BackBar
 import io.github.serogee.signal.ui.coins.color
+import io.github.serogee.signal.ui.lineBelow
+import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Txt
 import java.math.BigDecimal
@@ -27,14 +39,21 @@ import java.math.RoundingMode
 
 private val BRKT_RISK = 0.01..100_000.0
 private const val BRKT_SMALLEST = 5.0
+private const val MULT_STEP = 0.25
 
 private fun brktCents(value: Double): String =
     BigDecimal.valueOf(value).setScale(2, RoundingMode.HALF_UP).toPlainString()
 
+private fun stepMultiplier(current: Double, delta: Double): Double =
+    (Math.round((current + delta) * 100) / 100.0).coerceIn(
+        BrktSettings.TIER_MULT_RANGE.start,
+        BrktSettings.TIER_MULT_RANGE.endInclusive,
+    )
+
 /**
  * Isolated Brkt strategy settings sub-page inside the Settings Hub.
- * Matches approved preview: Strategy, Order (Risk, Max stop loss 8%/12%, Max open cap Off/3/5, Smallest size),
- * Coins a day (Top volatility 1..3 default 3, Top volume spike 0..2 default 0), Filters (btc30 off default),
+ * Matches approved preview: Strategy, Confidence (Min confidence Low+/Med+/High, Variable risk toggle + Low/Med/High
+ * multiplier tiles), Order (Risk, Max stop loss 8%/12%, Max open cap Off/3/5, Smallest size), Coins a day, Filters,
  * and circle-arrow reset-to-default buttons on every option group header.
  */
 @Composable
@@ -65,6 +84,94 @@ fun BrktSettingsPage(
             Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
             Line("Stop / Target", last = true) {
                 Txt("${short(settings.atrMult)}x ATR / ${short(settings.rr)}R", weight = FontWeight.SemiBold)
+            }
+        }
+
+        val confDirty = settings.minConfidence != defaults.minConfidence ||
+            settings.confidenceSizing != defaults.confidenceSizing ||
+            settings.tierMult != defaults.tierMult
+        Group(
+            "Confidence",
+            onReset = {
+                onChange {
+                    it.copy(
+                        minConfidence = defaults.minConfidence,
+                        confidenceSizing = defaults.confidenceSizing,
+                        tierMult = defaults.tierMult,
+                    )
+                }
+            },
+            resetActive = confDirty,
+        ) {
+            Line("Min confidence") {
+                Row {
+                    for (tier in BrktConfidenceTier.entries) {
+                        val width = if (tier == BrktConfidenceTier.MED) 50 else 46
+                        ChoicePill(
+                            tier.filterLabel,
+                            settings.minConfidence == tier,
+                            "Min confidence ${tier.filterLabel}",
+                            width = width,
+                        ) { onChange { it.copy(minConfidence = tier) } }
+                    }
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .then(if (settings.confidenceSizing) Modifier.lineBelow() else Modifier),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Variable risk")
+                    Txt(
+                        if (settings.confidenceSizing) "Scale 1R by tier" else "Flat 1x on all tiers",
+                        size = 11,
+                        color = Colors.Muted,
+                    )
+                }
+                Toggle(settings.confidenceSizing, "Variable risk") { on ->
+                    onChange { it.copy(confidenceSizing = on) }
+                }
+            }
+            if (settings.confidenceSizing) {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    Arrangement.spacedBy(8.dp),
+                ) {
+                    TierMultTile(
+                        tier = BrktConfidenceTier.LOW,
+                        value = settings.tierMult.low,
+                        baseRisk = settings.risk,
+                        skipped = !BrktConfidenceTier.LOW.meets(settings.minConfidence),
+                        modifier = Modifier.weight(1f),
+                        onStep = { d ->
+                            onChange { it.copy(tierMult = it.tierMult.copy(low = stepMultiplier(it.tierMult.low, d))) }
+                        },
+                    )
+                    TierMultTile(
+                        tier = BrktConfidenceTier.MED,
+                        value = settings.tierMult.med,
+                        baseRisk = settings.risk,
+                        skipped = !BrktConfidenceTier.MED.meets(settings.minConfidence),
+                        modifier = Modifier.weight(1f),
+                        onStep = { d ->
+                            onChange { it.copy(tierMult = it.tierMult.copy(med = stepMultiplier(it.tierMult.med, d))) }
+                        },
+                    )
+                    TierMultTile(
+                        tier = BrktConfidenceTier.HIGH,
+                        value = settings.tierMult.high,
+                        baseRisk = settings.risk,
+                        skipped = false,
+                        modifier = Modifier.weight(1f),
+                        onStep = { d ->
+                            onChange { it.copy(tierMult = it.tierMult.copy(high = stepMultiplier(it.tierMult.high, d))) }
+                        },
+                    )
+                }
             }
         }
 
@@ -176,4 +283,49 @@ fun BrktSettingsPage(
             }
         }
     }
+}
+
+@Composable
+private fun TierMultTile(
+    tier: BrktConfidenceTier,
+    value: Double,
+    baseRisk: Double,
+    skipped: Boolean,
+    modifier: Modifier,
+    onStep: (Double) -> Unit,
+) {
+    val labelColor: Color = when (tier) {
+        BrktConfidenceTier.HIGH -> Colors.Green
+        BrktConfidenceTier.MED -> Colors.Yellow
+        BrktConfidenceTier.LOW -> Colors.Muted
+    }
+    Column(
+        modifier
+            .graphicsLayer { alpha = if (skipped) 0.45f else 1f }
+            .background(Colors.Raised, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        Arrangement.spacedBy(5.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt(tier.label, size = 11, color = labelColor, weight = FontWeight.SemiBold)
+            Txt(
+                if (skipped) "Skip" else "$${brktCents(baseRisk * value)}",
+                size = 11,
+                color = Colors.Muted,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            MultButton("−", "Lower ${tier.label.lowercase()} multiplier") { onStep(-MULT_STEP) }
+            Txt("${short(value)}x", size = 12.5, weight = FontWeight.SemiBold)
+            MultButton("+", "Raise ${tier.label.lowercase()} multiplier") { onStep(MULT_STEP) }
+        }
+    }
+}
+
+@Composable
+private fun MultButton(symbol: String, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(22.dp).background(Colors.Selected, RoundedCornerShape(5.dp)).press(label, onClick = onClick),
+        Alignment.Center,
+    ) { Txt(symbol, size = 14, color = Colors.Muted) }
 }
