@@ -10,6 +10,8 @@
   "shortsBlocked": false,
   "openCount": 2,
   "maxOpen": 0,
+  "minConfidence": "MED",
+  "confidenceSizing": false,
   "coins": [
     {
       "symbol": "ARCUSDT",
@@ -25,7 +27,22 @@
       "price": 0.04905,
       "slPct": 0.084,
       "tpPct": 0.168,
+      "riskUsd": 0.6,
+      "riskMult": 1,
       "posUsd": 7.14,
+      "belowMinNotional": false,
+      "confidence": {
+        "score": 3,
+        "tier": "HIGH",
+        "pct": 75,
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": true,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
+      },
+      "filtered": false,
       "entry": 0.0494,
       "stopLoss": 0.05355,
       "takeProfit": 0.0411,
@@ -45,7 +62,22 @@
       "price": 0.02364,
       "slPct": 0.12,
       "tpPct": 0.24,
+      "riskUsd": 0.6,
+      "riskMult": 1,
       "posUsd": 5,
+      "belowMinNotional": false,
+      "confidence": {
+        "score": 2,
+        "tier": "MED",
+        "pct": 50,
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": false,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
+      },
+      "filtered": false,
       "entry": 0.02517,
       "stopLoss": 0.02819,
       "takeProfit": 0.01913,
@@ -65,7 +97,22 @@
       "price": 0.01494,
       "slPct": 0.12,
       "tpPct": 0.24,
+      "riskUsd": 0.6,
+      "riskMult": 1,
       "posUsd": 5,
+      "belowMinNotional": false,
+      "confidence": {
+        "score": null,
+        "tier": null,
+        "pct": null,
+        "checks": {
+          "isShort": null,
+          "decisiveBreak": null,
+          "slUncapped": false,
+          "highLiquidity": false
+        }
+      },
+      "filtered": false,
       "entry": 0,
       "stopLoss": 0,
       "takeProfit": 0,
@@ -80,16 +127,31 @@
       "atrSlPct": 0.095,
       "decimals": 4,
       "tick": 0.0001,
-      "status": "WAITING",
-      "side": null,
-      "price": 1.425,
+      "status": "TRIGGERED",
+      "side": "LONG",
+      "price": 1.554,
       "slPct": 0.095,
       "tpPct": 0.19,
+      "riskUsd": 0.6,
+      "riskMult": 1,
       "posUsd": 6.32,
-      "entry": 0,
-      "stopLoss": 0,
-      "takeProfit": 0,
-      "openedAt": null
+      "belowMinNotional": false,
+      "confidence": {
+        "score": 1,
+        "tier": "LOW",
+        "pct": 25,
+        "checks": {
+          "isShort": false,
+          "decisiveBreak": false,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
+      },
+      "filtered": true,
+      "entry": 1.551,
+      "stopLoss": 1.4037,
+      "takeProfit": 1.8456,
+      "openedAt": 1797401703000
     }
   ]
 }

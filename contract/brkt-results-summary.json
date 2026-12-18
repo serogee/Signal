@@ -2,7 +2,28 @@
   "atrMult": 3,
   "rr": 2,
   "breakEven": 0.3390957446808511,
-  "backtest": 0.37,
+  "minConfidence": "MED",
+  "backtest": 0.391,
+  "allByTier": {
+    "high": {
+      "won": 2,
+      "trades": 2,
+      "r": 3.9987142857142857,
+      "rPerTrade": 1.9993571428571428
+    },
+    "med": {
+      "won": 0,
+      "trades": 1,
+      "r": -1.0216666666666665,
+      "rPerTrade": -1.0216666666666665
+    },
+    "low": {
+      "won": 0,
+      "trades": 1,
+      "r": -1.02,
+      "rPerTrade": -1.02
+    }
+  },
   "day": {
     "from": 1797379200000,
     "won": 1,
@@ -39,6 +60,26 @@
       "won": 0,
       "trades": 0
     },
+    "byTier": {
+      "high": {
+        "won": 1,
+        "trades": 1,
+        "r": 2.0007142857142854,
+        "rPerTrade": 2.0007142857142854
+      },
+      "med": {
+        "won": 0,
+        "trades": 0,
+        "r": 0,
+        "rPerTrade": 0
+      },
+      "low": {
+        "won": 0,
+        "trades": 0,
+        "r": 0,
+        "rPerTrade": 0
+      }
+    },
     "recent": [
       {
         "symbol": "ARCUSDT",
@@ -46,7 +87,9 @@
         "won": true,
         "r": 2.0007142857142854,
         "slPct": 0.084,
-        "time": 1797395403000
+        "time": 1797395403000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
       }
     ]
   },
@@ -90,6 +133,26 @@
       "won": 0,
       "trades": 0
     },
+    "byTier": {
+      "high": {
+        "won": 1,
+        "trades": 1,
+        "r": 2.0007142857142854,
+        "rPerTrade": 2.0007142857142854
+      },
+      "med": {
+        "won": 0,
+        "trades": 1,
+        "r": -1.0216666666666665,
+        "rPerTrade": -1.0216666666666665
+      },
+      "low": {
+        "won": 0,
+        "trades": 0,
+        "r": 0,
+        "rPerTrade": 0
+      }
+    },
     "recent": [
       {
         "symbol": "ARCUSDT",
@@ -97,7 +160,9 @@
         "won": true,
         "r": 2.0007142857142854,
         "slPct": 0.084,
-        "time": 1797395403000
+        "time": 1797395403000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
       },
       {
         "symbol": "SIRENUSDT",
@@ -105,7 +170,9 @@
         "won": false,
         "r": -1.0216666666666665,
         "slPct": 0.12,
-        "time": 1797273003000
+        "time": 1797273003000,
+        "confidenceScore": 2,
+        "confidenceTier": "MED"
       }
     ]
   },
@@ -153,6 +220,26 @@
       "won": 0,
       "trades": 0
     },
+    "byTier": {
+      "high": {
+        "won": 2,
+        "trades": 2,
+        "r": 3.9987142857142857,
+        "rPerTrade": 1.9993571428571428
+      },
+      "med": {
+        "won": 0,
+        "trades": 1,
+        "r": -1.0216666666666665,
+        "rPerTrade": -1.0216666666666665
+      },
+      "low": {
+        "won": 0,
+        "trades": 1,
+        "r": -1.02,
+        "rPerTrade": -1.02
+      }
+    },
     "recent": [
       {
         "symbol": "ARCUSDT",
@@ -160,7 +247,9 @@
         "won": true,
         "r": 2.0007142857142854,
         "slPct": 0.084,
-        "time": 1797395403000
+        "time": 1797395403000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
       },
       {
         "symbol": "SIRENUSDT",
@@ -168,7 +257,9 @@
         "won": false,
         "r": -1.0216666666666665,
         "slPct": 0.12,
-        "time": 1797273003000
+        "time": 1797273003000,
+        "confidenceScore": 2,
+        "confidenceTier": "MED"
       },
       {
         "symbol": "PIPPINUSDT",
@@ -176,7 +267,9 @@
         "won": true,
         "r": 1.998,
         "slPct": 0.1,
-        "time": 1796625003000
+        "time": 1796625003000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
       }
     ]
   }

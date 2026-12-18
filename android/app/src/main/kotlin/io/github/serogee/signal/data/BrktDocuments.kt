@@ -13,6 +13,8 @@ fun Fields.toBrktLive() = BrktLive(
     openCount = int("openCount"),
     maxOpen = int("maxOpen"),
     coins = maps("coins").map { it.toBrktCoin() },
+    minConfidence = enumOrNull<BrktConfidenceTier>("minConfidence") ?: BrktConfidenceTier.MED,
+    confidenceSizing = booleanOrNull("confidenceSizing") ?: false,
 )
 
 private fun Fields.toBrktCoin() = BrktCoin(
@@ -34,7 +36,27 @@ private fun Fields.toBrktCoin() = BrktCoin(
     decimals = int("decimals"),
     tick = double("tick"),
     chart = int("chart"),
+    riskUsd = doubleOrNull("riskUsd") ?: 0.0,
+    riskMult = doubleOrNull("riskMult") ?: 1.0,
+    belowMinNotional = booleanOrNull("belowMinNotional") ?: false,
+    confidence = mapOrNull("confidence")?.toBrktConfidence(),
+    filtered = booleanOrNull("filtered") ?: false,
 )
+
+private fun Fields.toBrktConfidence(): BrktConfidence {
+    val checks = map("checks")
+    return BrktConfidence(
+        score = doubleOrNull("score")?.toInt(),
+        tier = enumOrNull<BrktConfidenceTier>("tier"),
+        pct = doubleOrNull("pct")?.toInt(),
+        checks = BrktConfidenceChecks(
+            isShort = checks.booleanOrNull("isShort"),
+            decisiveBreak = checks.booleanOrNull("decisiveBreak"),
+            slUncapped = checks.boolean("slUncapped"),
+            highLiquidity = checks.boolean("highLiquidity"),
+        ),
+    )
+}
 
 fun Fields.toBrktCharts(): Map<String, BrktCoinCharts> =
     map("coins").entries().mapValues { (_, coin) ->
@@ -62,6 +84,8 @@ fun Fields.toBrktHistory() = BrktHistory(
             won = it.booleanOrNull("won"),
             closedAt = it.longOrNull("closedAt"),
             r = it.doubleOrNull("r"),
+            confidenceScore = it.doubleOrNull("confidenceScore")?.toInt(),
+            confidenceTier = it.enumOrNull<BrktConfidenceTier>("confidenceTier"),
         )
     },
 )
@@ -74,6 +98,8 @@ fun Fields.toBrktResults() = BrktResults(
     day = map("day").toBrktPeriod(),
     week = map("week").toBrktPeriod(),
     month = map("month").toBrktPeriod(),
+    minConfidence = enumOrNull<BrktConfidenceTier>("minConfidence") ?: BrktConfidenceTier.MED,
+    allByTier = mapOrNull("allByTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
 )
 
 private fun Fields.toBrktPeriod() = BrktPeriod(
@@ -100,8 +126,24 @@ private fun Fields.toBrktPeriod() = BrktPeriod(
             r = it.double("r"),
             slPct = it.double("slPct"),
             time = it.long("time"),
+            confidenceScore = it.doubleOrNull("confidenceScore")?.toInt(),
+            confidenceTier = it.enumOrNull<BrktConfidenceTier>("confidenceTier"),
         )
     },
+    byTier = mapOrNull("byTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
+)
+
+private fun Fields.toBrktTierBreakdown() = BrktTierBreakdown(
+    high = mapOrNull("high")?.toBrktTierStat() ?: BrktTierStat(),
+    med = mapOrNull("med")?.toBrktTierStat() ?: BrktTierStat(),
+    low = mapOrNull("low")?.toBrktTierStat() ?: BrktTierStat(),
+)
+
+private fun Fields.toBrktTierStat() = BrktTierStat(
+    won = int("won"),
+    trades = int("trades"),
+    r = doubleOrNull("r") ?: 0.0,
+    rPerTrade = doubleOrNull("rPerTrade") ?: 0.0,
 )
 
 private fun Fields.toBrktCount() = Count(int("won"), int("trades"))
@@ -126,6 +168,10 @@ fun Fields.toBrktAlert() = BrktAlert(
     won = booleanOrNull("won"),
     text = stringOrNull("text"),
     decimals = int("decimals"),
+    riskUsd = doubleOrNull("riskUsd"),
+    confidenceScore = doubleOrNull("confidenceScore")?.toInt(),
+    confidenceTier = enumOrNull<BrktConfidenceTier>("confidenceTier"),
+    filtered = booleanOrNull("filtered") ?: false,
 )
 
 private val BRKT_SWITCHES = mapOf(
@@ -143,6 +189,12 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
         val raw = alerts?.get(key) as? Boolean
         if (raw != null) !raw else type in default.alertsOff
     }.keys
+    val rawMult = fields.mapOrNull("tierMult")
+    val tierMult = BrktTierMult(
+        low = rawMult?.doubleOrNull("low") ?: default.tierMult.low,
+        med = rawMult?.doubleOrNull("med") ?: default.tierMult.med,
+        high = rawMult?.doubleOrNull("high") ?: default.tierMult.high,
+    )
     return BrktSettings(
         enabled = values["enabled"] as? Boolean ?: default.enabled,
         atrLen = fields.doubleOrNull("atrLen")?.toInt() ?: default.atrLen,
@@ -152,6 +204,9 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
         maxSl = fields.doubleOrNull("maxSl") ?: default.maxSl,
         risk = fields.doubleOrNull("risk") ?: default.risk,
         maxOpen = fields.doubleOrNull("maxOpen")?.toInt() ?: default.maxOpen,
+        minConfidence = fields.enumOrNull<BrktConfidenceTier>("minConfidence") ?: default.minConfidence,
+        confidenceSizing = values["confidenceSizing"] as? Boolean ?: default.confidenceSizing,
+        tierMult = tierMult,
         volCoins = fields.doubleOrNull("volCoins")?.toInt() ?: default.volCoins,
         spikeCoins = fields.doubleOrNull("spikeCoins")?.toInt() ?: default.spikeCoins,
         altFilter = values["altFilter"] as? Boolean ?: default.altFilter,
@@ -172,6 +227,13 @@ fun BrktSettings.toMap(): Map<String, Any> = mapOf(
     "maxSl" to maxSl,
     "risk" to risk,
     "maxOpen" to maxOpen,
+    "minConfidence" to minConfidence.name,
+    "confidenceSizing" to confidenceSizing,
+    "tierMult" to mapOf(
+        "low" to tierMult.low,
+        "med" to tierMult.med,
+        "high" to tierMult.high,
+    ),
     "volCoins" to volCoins,
     "spikeCoins" to spikeCoins,
     "altFilter" to altFilter,

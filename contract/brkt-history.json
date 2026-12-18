@@ -11,7 +11,9 @@
       "time": 1797401703000,
       "closedAt": null,
       "won": null,
-      "r": null
+      "r": null,
+      "confidenceScore": 3,
+      "confidenceTier": "HIGH"
     },
     {
       "side": "SHORT",
@@ -20,7 +22,9 @@
       "time": 1797298203000,
       "closedAt": 1797395403000,
       "won": true,
-      "r": 1.99
+      "r": 1.99,
+      "confidenceScore": 3,
+      "confidenceTier": "HIGH"
     },
     {
       "side": "LONG",
@@ -29,7 +33,9 @@
       "time": 1796365803000,
       "closedAt": 1796452203000,
       "won": false,
-      "r": -1.02
+      "r": -1.02,
+      "confidenceScore": 1,
+      "confidenceTier": "LOW"
     }
   ]
 }

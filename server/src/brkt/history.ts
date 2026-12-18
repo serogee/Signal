@@ -5,6 +5,7 @@ import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.t
 import { startOfDay } from '../scan/pick-coins.ts';
 import { splitLive, type Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
+import { scoreBrktConfidence, type BrktConfidenceTier } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
 import { checkOpenTradeExit, evaluateBrktBar, smaAtr } from './strategy.ts';
 import { brktBreakEven, brktResultOf } from './trades.ts';
@@ -22,6 +23,8 @@ export interface BrktPastTrade {
   closedAt: number | null;
   won: boolean | null;
   r: number | null;
+  confidenceScore: number | null;
+  confidenceTier: BrktConfidenceTier | null;
 }
 
 /** One-year Brkt history for a single coin, newest first (brktHistory/{symbol}). */
@@ -44,6 +47,8 @@ export interface BrktReplayResult {
     slPct: number;
     tpPct: number;
     openedAt: number;
+    confidenceScore: number | null;
+    confidenceTier: BrktConfidenceTier | null;
   } | null;
   closed: BrktPastTrade[];
 }
@@ -55,6 +60,7 @@ export type ReplayBrktCoin = (
   now: number,
 ) => Promise<BrktReplayResult | null>;
 
+// Keep replay key independent of minConfidence / confidenceSizing / tierMult so toggling confidence avoids a full REST replay.
 const keyOf = (s: BrktSettings): string =>
   JSON.stringify([s.atrLen, s.atrMult, s.rr, s.minSl, s.maxSl, s.altFilter, s.btcFilter, s.btcRiseFilter]);
 
@@ -97,6 +103,8 @@ export function replayBrktCandles(
           closedAt: exit.closedAt,
           won: exit.won,
           r,
+          confidenceScore: open.confidenceScore,
+          confidenceTier: open.confidenceTier,
         });
         open = null;
       }
@@ -118,6 +126,19 @@ export function replayBrktCandles(
         atr,
       });
       if (signal) {
+        const conf = scoreBrktConfidence({
+          side: signal.side,
+          barOpen: signal.bar.open,
+          barHigh: signal.bar.high,
+          barLow: signal.bar.low,
+          barClose: signal.bar.close,
+          level: signal.level,
+          atr: signal.atrValue,
+          atrMult: settings.atrMult,
+          maxSl: settings.maxSl,
+          yestQuoteVolume: yest.quoteVolume,
+          rank: 0,
+        });
         open = {
           side: signal.side,
           entry: signal.prices.entry,
@@ -126,6 +147,8 @@ export function replayBrktCandles(
           slPct: signal.slPct,
           tpPct: signal.tpPct,
           openedAt: signal.openedAt,
+          confidenceScore: conf.score,
+          confidenceTier: conf.tier,
         };
       }
     }
@@ -179,6 +202,7 @@ export interface BrktHistoryCheck {
   closed1h: Candle[];
   prevHigh: number;
   prevLow: number;
+  yestVolume: number;
   market: Market;
   rules: PriceRules;
   settings: BrktSettings;
@@ -205,6 +229,7 @@ export class BrktCoinHistory {
     closed1h,
     prevHigh,
     prevLow,
+    yestVolume,
     market,
     rules,
     settings,
@@ -238,6 +263,8 @@ export class BrktCoinHistory {
             closedAt: exit.closedAt,
             won: exit.won,
             r,
+            confidenceScore: state.replay.open.confidenceScore,
+            confidenceTier: state.replay.open.confidenceTier,
           });
           state.replay.open = null;
           changed = true;
@@ -255,6 +282,19 @@ export class BrktCoinHistory {
           atr,
         });
         if (signal) {
+          const conf = scoreBrktConfidence({
+            side: signal.side,
+            barOpen: signal.bar.open,
+            barHigh: signal.bar.high,
+            barLow: signal.bar.low,
+            barClose: signal.bar.close,
+            level: signal.level,
+            atr: signal.atrValue,
+            atrMult: settings.atrMult,
+            maxSl: settings.maxSl,
+            yestQuoteVolume: yestVolume,
+            rank: 0,
+          });
           state.replay.open = {
             side: signal.side,
             entry: signal.prices.entry,
@@ -263,6 +303,8 @@ export class BrktCoinHistory {
             slPct: signal.slPct,
             tpPct: signal.tpPct,
             openedAt: signal.openedAt,
+            confidenceScore: conf.score,
+            confidenceTier: conf.tier,
           };
           changed = true;
         }
@@ -332,6 +374,8 @@ function documentOf(
           closedAt: null,
           won: null,
           r: null,
+          confidenceScore: replay.open.confidenceScore,
+          confidenceTier: replay.open.confidenceTier,
         },
       ]
     : replay.closed;
