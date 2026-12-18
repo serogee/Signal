@@ -29,6 +29,8 @@ enum class Icon(val data: String) {
     Back("M15 5l-7 7 7 7"),
     Plus("M12 5v14M5 12h14"),
     Refresh("M20 11a8 8 0 1 0-2.3 6.2M20 5v6h-6"),
+    Reset("M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"),
+    Down("M6 9l6 6 6-6"),
     Move("M8 19V5M5 8l3-3 3 3M16 5v14M13 16l3 3 3-3"),
     List("M5 7h14M5 12h14M5 17h9"),
     Next("M9 5l7 7-7 7"),

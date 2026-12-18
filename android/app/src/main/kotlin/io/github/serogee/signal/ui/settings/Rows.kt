@@ -45,15 +45,49 @@ import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.theme.textStyle
 
-/** Rows on a gray card, below a small title. */
+/** Rows on a gray card, below a small title, with an optional circle-arrow reset button and header control. */
 @Composable
-fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) {
+fun Group(
+    title: String?,
+    onReset: (() -> Unit)? = null,
+    resetActive: Boolean = false,
+    headerEnd: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(Modifier.fillMaxWidth()) {
         if (title != null) {
-            Txt(title, Modifier.padding(bottom = 5.dp).semantics { heading() }, 12, Colors.Muted, lineHeight = 16.0 / 12)
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 5.dp),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Txt(title, Modifier.semantics { heading() }, 12, Colors.Muted, lineHeight = 16.0 / 12)
+                if (headerEnd != null || onReset != null) {
+                    Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                        headerEnd?.invoke()
+                        if (onReset != null) {
+                            Box(
+                                Modifier
+                                    .size(28.dp, 24.dp)
+                                    .press("Reset $title to default", onClick = onReset),
+                                Alignment.Center,
+                            ) {
+                                IconView(
+                                    Icon.Reset,
+                                    13,
+                                    if (resetActive) Colors.Text else Colors.Faint,
+                                    2,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
         Column(
             Modifier.fillMaxWidth().background(Colors.Surface, RoundedCornerShape(10.dp)).padding(horizontal = 14.dp),

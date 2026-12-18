@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.AppRoot
 
 class MainActivity : ComponentActivity() {
@@ -25,10 +26,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openCoin(intent: Intent) {
+        intent.getStringExtra(STRATEGY)?.let { key ->
+            val target = Strategy.of(key)
+            app.setStrategy(target)
+            app.pressedStrategy.value = target
+        }
         intent.getStringExtra(SYMBOL)?.let { app.pressedSymbol.value = it }
     }
 
     companion object {
         const val SYMBOL = "symbol"
+        const val STRATEGY = "strategy"
     }
 }
