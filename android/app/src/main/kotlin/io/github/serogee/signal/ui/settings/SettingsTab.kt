@@ -15,7 +15,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.alerts.notifications
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.data.Updates
 import io.github.serogee.signal.data.installIntent
@@ -27,6 +29,14 @@ fun rememberSettings(app: SignalApp): SettingsState {
     // A change that was made just before the screen closed must still be saved.
     val state = remember { SettingsState(app.scope, app.database::save) }
     val read = app.database.settings.collectAsStateWithLifecycle(null).value
+    LaunchedEffect(read) { state.onRead(read) }
+    return state
+}
+
+@Composable
+fun rememberBrktSettings(app: SignalApp): BrktSettingsState {
+    val state = remember { BrktSettingsState(app.scope, app.database::saveBrkt) }
+    val read = app.database.brktSettings.collectAsStateWithLifecycle(null).value
     LaunchedEffect(read) { state.onRead(read) }
     return state
 }
@@ -43,7 +53,7 @@ private fun <T> onEachVisit(read: () -> T): T {
 }
 
 @Composable
-fun NotificationsPage(app: SignalApp, state: SettingsState, onBack: () -> Unit) {
+fun NotificationsPage(app: SignalApp, state: SettingsState, brktState: BrktSettingsState, onBack: () -> Unit) {
     val context = LocalContext.current
     val sounds = onEachVisit { AlertChannel.entries.associateWith { it.soundName(context) } }
     var offlineOn by remember { mutableStateOf(app.offlineAlert.isOn) }
@@ -52,10 +62,12 @@ fun NotificationsPage(app: SignalApp, state: SettingsState, onBack: () -> Unit) 
     DisposableEffect(player) { onDispose(player::stop) }
     NotificationsScreen(
         settings = state.value ?: Settings(),
+        brktSettings = brktState.value ?: BrktSettings(),
         offlineOn = offlineOn,
         sounds = sounds,
         playing = playing,
         onChange = state::change,
+        onBrktChange = brktState::change,
         onOffline = {
             offlineOn = it
             app.offlineAlert.isOn = it
@@ -83,7 +95,7 @@ fun Context.nextUpdateStep(updates: Updates) {
 }
 
 @Composable
-fun PhoneSetupPage(app: SignalApp, onBack: () -> Unit) {
+fun PhoneSetupPage(app: SignalApp, strategy: Strategy = Strategy.V5, onBack: () -> Unit) {
     val context = LocalContext.current
     val notificationsOn = onEachVisit { app.notifications.areNotificationsEnabled() }
     val batteryOn = onEachVisit { app.isBatteryFree() }
@@ -99,7 +111,9 @@ fun PhoneSetupPage(app: SignalApp, onBack: () -> Unit) {
         testSent = testSent,
         onOpen = { context.open(it) },
         onTest = {
-            if (!testSent) app.database.requestTest()
+            if (!testSent) {
+                if (strategy == Strategy.BRKT) app.database.requestBrktTest() else app.database.requestTest()
+            }
             testSent = true
         },
         onBack = onBack,

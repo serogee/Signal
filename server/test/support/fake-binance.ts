@@ -143,6 +143,8 @@ export class FakeBinance {
     switch (pathname) {
       case '/fapi/v1/klines':
         return Response.json(this.klines(searchParams));
+      case '/fapi/v1/fundingRate':
+        return Response.json([]);
       case '/fapi/v1/time':
         return Response.json({ serverTime: this.now });
       case '/fapi/v1/exchangeInfo':

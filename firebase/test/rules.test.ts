@@ -23,18 +23,26 @@ const others = () => [
 
 const READABLE = [
   'live/coins',
+  'live/brkt',
   'charts/1',
+  'brktCharts/1',
   'scan/latest',
   'scan/progress',
   'results/summary',
+  'brktResults/summary',
   'history/KAIAUSDT',
+  'brktHistory/KAIAUSDT',
   'alerts/1',
+  'brktAlerts/1',
 ];
 const WRITABLE = {
   'config/settings': { bigger: '15m' },
   'config/watchlist': { symbols: ['KAIAUSDT'] },
+  'config/brktSettings': { maxOpen: 0, volCoins: 3, spikeCoins: 0 },
+  'config/brktWatchlist': { symbols: ['ARCUSDT'] },
   'requests/rescan': { at: serverTimestamp() },
   'requests/test': { at: serverTimestamp() },
+  'requests/testBrkt': { at: serverTimestamp() },
   'devices/phone': { token: 'abc', updatedAt: serverTimestamp() },
 };
 
@@ -61,7 +69,15 @@ test('nobody else reads or writes anything', async () => {
 });
 
 test('the memory of the server and unknown documents stay closed', async () => {
-  for (const path of ['memory/server', 'trades/1', 'other/1', 'config/other', 'requests/other']) {
+  for (const path of [
+    'memory/server',
+    'memory/brkt',
+    'trades/1',
+    'brktTrades/1',
+    'other/1',
+    'config/other',
+    'requests/other',
+  ]) {
     await assertFails(getDoc(doc(owner(), path)));
     await assertFails(setDoc(doc(owner(), path), { at: serverTimestamp() }));
   }
@@ -100,10 +116,64 @@ test('only valid settings are accepted', async () => {
   }
 });
 
+test('only valid Brkt settings are accepted', async () => {
+  const save = (data: object) => setDoc(doc(owner(), 'config/brktSettings'), data);
+  await assertSucceeds(
+    save({
+      enabled: true,
+      atrLen: 14,
+      atrMult: 3,
+      rr: 2,
+      minSl: 2,
+      maxSl: 12,
+      risk: 0.6,
+      maxOpen: 0,
+      minConfidence: 'MED',
+      confidenceSizing: true,
+      tierMult: { low: 0.5, med: 1, high: 1.5 },
+      volCoins: 3,
+      spikeCoins: 0,
+      altFilter: true,
+      btcFilter: true,
+      btcRiseFilter: false,
+      muted: ['ARCUSDT'],
+      alerts: { enabled: true, entry: true, closed: true, forming: false },
+    }),
+  );
+  for (const wrong of [
+    { enabled: 'yes' },
+    { atrLen: 7 },
+    { atrMult: 0 },
+    { rr: 11 },
+    { minSl: 15, maxSl: 10 },
+    { maxSl: 30 },
+    { risk: -1 },
+    { maxOpen: 4 },
+    { minConfidence: 'ULTRA' },
+    { confidenceSizing: 'yes' },
+    { tierMult: { low: 0 } },
+    { tierMult: { low: 0.2 } },
+    { tierMult: { high: 3.5 } },
+    { tierMult: { other: 1 } },
+    { volCoins: 4 },
+    { spikeCoins: 3 },
+    { btcRiseFilter: 'no' },
+    { muted: 'ARCUSDT' },
+    { alerts: { entry: 'yes' } },
+    { alerts: { other: true } },
+    { other: true },
+  ]) {
+    await assertFails(save(wrong));
+  }
+});
+
 test('at most 20 watched coins, and requests carry the time of the server', async () => {
   const coins = Array.from({ length: 21 }, (_, i) => `COIN${i}USDT`);
   await assertFails(setDoc(doc(owner(), 'config/watchlist'), { symbols: coins }));
   await assertSucceeds(setDoc(doc(owner(), 'config/watchlist'), { symbols: coins.slice(1) }));
+  await assertFails(setDoc(doc(owner(), 'config/brktWatchlist'), { symbols: coins }));
+  await assertSucceeds(setDoc(doc(owner(), 'config/brktWatchlist'), { symbols: coins.slice(1) }));
   await assertFails(setDoc(doc(owner(), 'requests/rescan'), { at: new Date(2030, 1, 1) }));
+  await assertFails(setDoc(doc(owner(), 'requests/testBrkt'), { at: new Date(2030, 1, 1) }));
   await assertFails(setDoc(doc(owner(), 'devices/phone'), { token: '', updatedAt: serverTimestamp() }));
 });

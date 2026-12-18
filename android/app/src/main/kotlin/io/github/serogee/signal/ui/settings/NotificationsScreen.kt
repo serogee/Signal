@@ -17,17 +17,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.alerts.toneUri
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.ui.BackBar
 import io.github.serogee.signal.ui.color
@@ -42,60 +44,159 @@ import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import java.io.IOException
 
-/** Null for the alert that the phone makes itself. */
-private val AlertChannel.type
+private val AlertChannel.v5Type
     get() = when (this) {
         AlertChannel.Place -> AlertType.PLACE
         AlertChannel.Move -> AlertType.MOVE
         AlertChannel.Remove -> AlertType.REMOVE
         AlertChannel.Triggered -> AlertType.TRIGGERED
         AlertChannel.Almost -> AlertType.ALMOST
-        AlertChannel.Offline -> null
+        else -> null
     }
 
-/** [sounds] has the name of each channel's sound, and [playing] is the one that sounds now. */
+private val AlertChannel.brktType
+    get() = when (this) {
+        AlertChannel.BrktEntry -> BrktAlertType.ENTRY
+        AlertChannel.BrktClosed -> BrktAlertType.CLOSED
+        AlertChannel.BrktForming -> BrktAlertType.FORMING
+        else -> null
+    }
+
+private fun AlertChannel.iconLook(): Pair<Icon, Color> = when (this) {
+    AlertChannel.BrktEntry -> Icon.Plus to Colors.Text
+    AlertChannel.BrktClosed -> Icon.Check to Colors.Muted
+    AlertChannel.BrktForming -> Icon.Clock to Colors.Muted
+    AlertChannel.Offline -> Icon.ServerOff to Colors.Red
+    else -> (v5Type?.icon ?: Icon.Bell) to (v5Type?.color ?: Colors.Text)
+}
+
+/**
+ * Clean single-list Notifications screen grouped by Brkt, V5, and Shared, with per-strategy master switches
+ * and per-group circle-arrow reset-to-default buttons.
+ */
 @Composable
 fun NotificationsScreen(
     settings: Settings,
+    brktSettings: BrktSettings = BrktSettings(),
     offlineOn: Boolean,
     sounds: Map<AlertChannel, String>,
     playing: AlertChannel?,
     onChange: ((Settings) -> Settings) -> Unit,
+    onBrktChange: ((BrktSettings) -> BrktSettings) -> Unit = {},
     onOffline: (Boolean) -> Unit,
     onPlay: (AlertChannel) -> Unit,
     onSound: (AlertChannel) -> Unit,
     onBack: () -> Unit,
 ) = Column(Modifier.fillMaxSize()) {
     BackBar("Notifications", onBack)
+    val defaultV5 = Settings()
+    val defaultBrkt = BrktSettings()
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
-        Arrangement.spacedBy(16.dp),
+        Arrangement.spacedBy(14.dp),
     ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(Colors.Surface, RoundedCornerShape(10.dp))
-                .padding(start = 10.dp, end = 14.dp),
+        val brktDirty = brktSettings.alertsEnabled != defaultBrkt.alertsEnabled ||
+            brktSettings.alertsOff != defaultBrkt.alertsOff
+        Group(
+            "Brkt (1h breakout)",
+            onReset = {
+                onBrktChange { it.copy(alertsEnabled = defaultBrkt.alertsEnabled, alertsOff = defaultBrkt.alertsOff) }
+            },
+            resetActive = brktDirty,
+            headerEnd = {
+                Toggle(brktSettings.alertsEnabled, "Brkt notifications") { on ->
+                    onBrktChange { it.copy(alertsEnabled = on) }
+                }
+            },
         ) {
-            for (channel in AlertChannel.entries) {
-                val type = channel.type
+            AlertChannel.BRKT.forEachIndexed { index, channel ->
+                val type = channel.brktType!!
                 ChannelRow(
-                    channel,
-                    sounds[channel] ?: channel.sound,
-                    isOn = if (type == null) offlineOn else type !in settings.alertsOff,
+                    channel = channel,
+                    sound = sounds[channel] ?: channel.sound,
+                    isOn = brktSettings.alertsEnabled && type !in brktSettings.alertsOff,
+                    dimmed = !brktSettings.alertsEnabled,
                     isPlaying = playing == channel,
+                    last = index == AlertChannel.BRKT.lastIndex,
                     onPlay = { onPlay(channel) },
                     onSound = { onSound(channel) },
                     onToggle = { on ->
-                        if (type == null) onOffline(on)
-                        else onChange { it.copy(alertsOff = if (on) it.alertsOff - type else it.alertsOff + type) }
+                        onBrktChange {
+                            it.copy(
+                                alertsEnabled = if (on) true else it.alertsEnabled,
+                                alertsOff = if (on) it.alertsOff - type else it.alertsOff + type,
+                            )
+                        }
                     },
                 )
             }
         }
+
+        val v5Dirty = settings.alertsEnabled != defaultV5.alertsEnabled || settings.alertsOff != defaultV5.alertsOff
+        Group(
+            "V5 (1m / 15m)",
+            onReset = {
+                onChange { it.copy(alertsEnabled = defaultV5.alertsEnabled, alertsOff = defaultV5.alertsOff) }
+            },
+            resetActive = v5Dirty,
+            headerEnd = {
+                Toggle(settings.alertsEnabled, "V5 notifications") { on ->
+                    onChange { it.copy(alertsEnabled = on) }
+                }
+            },
+        ) {
+            AlertChannel.V5.forEachIndexed { index, channel ->
+                val type = channel.v5Type!!
+                ChannelRow(
+                    channel = channel,
+                    sound = sounds[channel] ?: channel.sound,
+                    isOn = settings.alertsEnabled && type !in settings.alertsOff,
+                    dimmed = !settings.alertsEnabled,
+                    isPlaying = playing == channel,
+                    last = index == AlertChannel.V5.lastIndex,
+                    onPlay = { onPlay(channel) },
+                    onSound = { onSound(channel) },
+                    onToggle = { on ->
+                        onChange {
+                            it.copy(
+                                alertsEnabled = if (on) true else it.alertsEnabled,
+                                alertsOff = if (on) it.alertsOff - type else it.alertsOff + type,
+                            )
+                        }
+                    },
+                )
+            }
+        }
+
+        Group(
+            "Shared",
+            onReset = { onOffline(true) },
+            resetActive = !offlineOn,
+        ) {
+            ChannelRow(
+                channel = AlertChannel.Offline,
+                sound = sounds[AlertChannel.Offline] ?: AlertChannel.Offline.sound,
+                isOn = offlineOn,
+                dimmed = false,
+                isPlaying = playing == AlertChannel.Offline,
+                last = true,
+                onPlay = { onPlay(AlertChannel.Offline) },
+                onSound = { onSound(AlertChannel.Offline) },
+                onToggle = onOffline,
+            )
+        }
+
+        if (brktSettings.muted.isNotEmpty()) {
+            Group("Brkt muted coins") {
+                for (symbol in brktSettings.muted.sorted()) {
+                    MutedCoin(symbol) { onBrktChange { it.copy(muted = it.muted - symbol) } }
+                }
+            }
+        }
+
         if (settings.muted.isNotEmpty()) {
             Group("Muted coins") {
                 for (symbol in settings.muted.sorted()) {
@@ -103,7 +204,12 @@ fun NotificationsScreen(
                 }
             }
         }
-        Group(null) {
+
+        Group(
+            "V5 expiry",
+            onReset = { onChange { it.copy(expiryMinutes = defaultV5.expiryMinutes) } },
+            resetActive = settings.expiryMinutes != defaultV5.expiryMinutes,
+        ) {
             Line("Alerts expire after", last = true) {
                 val choices = Settings.EXPIRY
                 fun move(by: Int) {
@@ -132,20 +238,24 @@ private fun ChannelRow(
     channel: AlertChannel,
     sound: String,
     isOn: Boolean,
+    dimmed: Boolean,
     isPlaying: Boolean,
+    last: Boolean,
     onPlay: () -> Unit,
     onSound: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
-    val last = channel == AlertChannel.entries.last()
+    val (icon, color) = channel.iconLook()
     Row(
-        Modifier.fillMaxWidth().height(if (last) 60.dp else 61.dp).then(if (last) Modifier else Modifier.lineBelow()),
+        Modifier
+            .fillMaxWidth()
+            .height(if (last) 56.dp else 57.dp)
+            .alpha(if (dimmed) 0.4f else 1f)
+            .then(if (last) Modifier else Modifier.lineBelow()),
         Arrangement.spacedBy(10.dp),
         Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(24.dp), Alignment.Center) {
-            IconView(channel.type?.icon ?: Icon.ServerOff, 19, channel.type?.color ?: Colors.Red, 2)
-        }
+        Box(Modifier.width(24.dp), Alignment.Center) { IconView(icon, 19, color, 2) }
         Column(
             Modifier
                 .weight(1f)
@@ -162,7 +272,7 @@ private fun ChannelRow(
         if (channel.tone == null) {
             Box(Modifier.width(44.dp), Alignment.Center) { IconView(Icon.Silent, 18, Color(0xFF6D7482)) }
         } else {
-            Box(Modifier.size(44.dp).press("Play $sound", onClick = onPlay), Alignment.Center) {
+            Box(Modifier.size(44.dp).press("Play ${channel.title.lowercase()} $sound", onClick = onPlay), Alignment.Center) {
                 Box(
                     Modifier.size(32.dp).background(if (isPlaying) Colors.Green else Color(0xFF23272F), CircleShape),
                     Alignment.Center,

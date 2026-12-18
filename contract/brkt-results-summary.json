@@ -1,0 +1,276 @@
+{
+  "atrMult": 3,
+  "rr": 2,
+  "breakEven": 0.3390957446808511,
+  "minConfidence": "MED",
+  "backtest": 0.391,
+  "allByTier": {
+    "high": {
+      "won": 2,
+      "trades": 2,
+      "r": 3.9987142857142857,
+      "rPerTrade": 1.9993571428571428
+    },
+    "med": {
+      "won": 0,
+      "trades": 1,
+      "r": -1.0216666666666665,
+      "rPerTrade": -1.0216666666666665
+    },
+    "low": {
+      "won": 0,
+      "trades": 1,
+      "r": -1.02,
+      "rPerTrade": -1.02
+    }
+  },
+  "day": {
+    "from": 1797379200000,
+    "won": 1,
+    "trades": 1,
+    "r": 2.0007142857142854,
+    "dollars": 1.2004285714285712,
+    "risk": 0.6,
+    "avgStopPct": 0.084,
+    "losingStreak": 0,
+    "deepestDrop": 0,
+    "curve": [
+      {
+        "time": 1797395403000,
+        "r": 2.0007142857142854
+      }
+    ],
+    "shorts": {
+      "won": 1,
+      "trades": 1
+    },
+    "longs": {
+      "won": 0,
+      "trades": 0
+    },
+    "volatile": {
+      "won": 1,
+      "trades": 1
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "byTier": {
+      "high": {
+        "won": 1,
+        "trades": 1,
+        "r": 2.0007142857142854,
+        "rPerTrade": 2.0007142857142854
+      },
+      "med": {
+        "won": 0,
+        "trades": 0,
+        "r": 0,
+        "rPerTrade": 0
+      },
+      "low": {
+        "won": 0,
+        "trades": 0,
+        "r": 0,
+        "rPerTrade": 0
+      }
+    },
+    "recent": [
+      {
+        "symbol": "ARCUSDT",
+        "side": "SHORT",
+        "won": true,
+        "r": 2.0007142857142854,
+        "slPct": 0.084,
+        "time": 1797395403000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
+      }
+    ]
+  },
+  "week": {
+    "from": 1796797803000,
+    "won": 1,
+    "trades": 2,
+    "r": 0.9790476190476189,
+    "dollars": 0.5874285714285713,
+    "risk": 0.6,
+    "avgStopPct": 0.10200000000000001,
+    "losingStreak": 1,
+    "deepestDrop": -1.0216666666666665,
+    "curve": [
+      {
+        "time": 1797273003000,
+        "r": -1.0216666666666665
+      },
+      {
+        "time": 1797395403000,
+        "r": 0.9790476190476189
+      }
+    ],
+    "shorts": {
+      "won": 1,
+      "trades": 1
+    },
+    "longs": {
+      "won": 0,
+      "trades": 1
+    },
+    "volatile": {
+      "won": 1,
+      "trades": 2
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "byTier": {
+      "high": {
+        "won": 1,
+        "trades": 1,
+        "r": 2.0007142857142854,
+        "rPerTrade": 2.0007142857142854
+      },
+      "med": {
+        "won": 0,
+        "trades": 1,
+        "r": -1.0216666666666665,
+        "rPerTrade": -1.0216666666666665
+      },
+      "low": {
+        "won": 0,
+        "trades": 0,
+        "r": 0,
+        "rPerTrade": 0
+      }
+    },
+    "recent": [
+      {
+        "symbol": "ARCUSDT",
+        "side": "SHORT",
+        "won": true,
+        "r": 2.0007142857142854,
+        "slPct": 0.084,
+        "time": 1797395403000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
+      },
+      {
+        "symbol": "SIRENUSDT",
+        "side": "LONG",
+        "won": false,
+        "r": -1.0216666666666665,
+        "slPct": 0.12,
+        "time": 1797273003000,
+        "confidenceScore": 2,
+        "confidenceTier": "MED"
+      }
+    ]
+  },
+  "month": {
+    "from": 1794810603000,
+    "won": 2,
+    "trades": 3,
+    "r": 2.977047619047619,
+    "dollars": 1.786228571428571,
+    "risk": 0.6,
+    "avgStopPct": 0.10133333333333333,
+    "losingStreak": 1,
+    "deepestDrop": -1.0216666666666665,
+    "curve": [
+      {
+        "time": 1796625003000,
+        "r": 1.998
+      },
+      {
+        "time": 1797273003000,
+        "r": 0.9763333333333335
+      },
+      {
+        "time": 1797395403000,
+        "r": 2.977047619047619
+      }
+    ],
+    "shorts": {
+      "won": 2,
+      "trades": 2
+    },
+    "longs": {
+      "won": 0,
+      "trades": 1
+    },
+    "volatile": {
+      "won": 2,
+      "trades": 3
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "byTier": {
+      "high": {
+        "won": 2,
+        "trades": 2,
+        "r": 3.9987142857142857,
+        "rPerTrade": 1.9993571428571428
+      },
+      "med": {
+        "won": 0,
+        "trades": 1,
+        "r": -1.0216666666666665,
+        "rPerTrade": -1.0216666666666665
+      },
+      "low": {
+        "won": 0,
+        "trades": 1,
+        "r": -1.02,
+        "rPerTrade": -1.02
+      }
+    },
+    "recent": [
+      {
+        "symbol": "ARCUSDT",
+        "side": "SHORT",
+        "won": true,
+        "r": 2.0007142857142854,
+        "slPct": 0.084,
+        "time": 1797395403000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
+      },
+      {
+        "symbol": "SIRENUSDT",
+        "side": "LONG",
+        "won": false,
+        "r": -1.0216666666666665,
+        "slPct": 0.12,
+        "time": 1797273003000,
+        "confidenceScore": 2,
+        "confidenceTier": "MED"
+      },
+      {
+        "symbol": "PIPPINUSDT",
+        "side": "SHORT",
+        "won": true,
+        "r": 1.998,
+        "slPct": 0.1,
+        "time": 1796625003000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
+      }
+    ]
+  }
+}

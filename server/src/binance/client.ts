@@ -82,6 +82,26 @@ export async function fetchCandles(request: CandleRequest): Promise<Candle[]> {
   return (await get<RawCandle[]>(`/fapi/v1/klines?${query}`)).map(parseCandle);
 }
 
+export interface FundingRate {
+  fundingTime: number;
+  fundingRate: number;
+}
+
+export async function fetchFundingRates(
+  symbol: string,
+  startTime: number,
+  endTime: number,
+): Promise<FundingRate[]> {
+  const query = new URLSearchParams({
+    symbol,
+    startTime: String(startTime),
+    endTime: String(endTime),
+    limit: '1000',
+  });
+  const rows = await get<{ fundingTime: number; fundingRate: string }[]>(`/fapi/v1/fundingRate?${query}`);
+  return rows.map((row) => ({ fundingTime: row.fundingTime, fundingRate: Number(row.fundingRate) }));
+}
+
 export const fetchSymbols = async (): Promise<SymbolInfo[]> =>
   (await get<{ symbols: SymbolInfo[] }>('/fapi/v1/exchangeInfo')).symbols;
 

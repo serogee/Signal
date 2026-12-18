@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,25 +19,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import io.github.serogee.signal.data.MarketChange
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
-import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.StatusDot
 import io.github.serogee.signal.ui.TitleBar
 import io.github.serogee.signal.ui.WideButton
-import io.github.serogee.signal.ui.coins.color
+import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
@@ -46,14 +40,6 @@ import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import java.math.BigDecimal
 import java.math.RoundingMode
-
-// The server accepts nothing outside these.
-private val STOP = 0.1..50.0
-private val TARGET = 0.1..100.0
-private val RISK = 0.01..100_000.0
-
-/** Binance accepts no smaller order. */
-private const val SMALLEST = 5.0
 
 /** 4 and 4.5, but not 4.0. */
 fun short(value: Double): String = BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
@@ -63,74 +49,53 @@ private fun cents(value: Double): String = BigDecimal.valueOf(value).setScale(2,
 /** $10, or $13.33. */
 fun dollars(value: Double) = "$" + cents(value).removeSuffix(".00")
 
-/** [serverIsOn] is null until the app knows. [stopped] has what the market filters stop now. */
+/** Settings Hub with Strategies (V5, Brkt) and App (Notifications, Phone setup, Server, Version). */
 @Composable
 fun SettingsScreen(
     settings: Settings?,
+    brktSettings: BrktSettings?,
     serverIsOn: Boolean?,
-    stopped: Map<MarketChange, Stopped>,
     version: String,
     update: UpdateState,
-    onChange: ((Settings) -> Settings) -> Unit,
-    onBigger: () -> Unit,
+    onV5: () -> Unit,
+    onBrkt: () -> Unit,
     onNotifications: () -> Unit,
     onPhoneSetup: () -> Unit,
     onUpdate: () -> Unit,
 ) = Column(Modifier.fillMaxSize()) {
     TitleBar("Settings")
     if (settings == null) return@Column
+    val brkt = brktSettings ?: BrktSettings()
     Column(
         Modifier
             .fillMaxSize()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 10.dp),
-        Arrangement.spacedBy(10.dp),
+            .padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 14.dp),
+        Arrangement.spacedBy(12.dp),
     ) {
-        Group("Time frames") {
-            Line("Current") { Txt("1m", Modifier.padding(end = 21.dp), weight = FontWeight.SemiBold) }
-            Line("Bigger", last = true, onClick = onBigger) {
-                Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                    Txt(settings.bigger, weight = FontWeight.SemiBold)
-                    Arrow()
-                }
-            }
-        }
-        OrderGroup(settings, onChange)
-        Group("Coins a day") {
-            Line("Top volatility") {
-                Box(Modifier.width(46.dp), Alignment.Center) { Txt("2", weight = FontWeight.SemiBold) }
-            }
-            Line("Top volume spike", last = true) {
-                Row {
-                    for (count in 1..2) {
-                        SpikeCount(count, count == settings.spikeCoins) { onChange { it.copy(spikeCoins = count) } }
-                    }
-                }
-            }
-        }
-        Group("Filters") {
-            @Composable
-            fun Filter(
-                name: String,
-                limit: String,
-                days: String,
-                change: MarketChange,
-                on: Boolean,
-                last: Boolean = false,
-                with: Settings.(Boolean) -> Settings,
-            ) {
-                val detail = buildAnnotatedString {
-                    withStyle(SpanStyle(stopped[change].takeIf { on }.color)) { append(limit) }
-                    append(" in $days")
-                }
-                Line(name, last, detail = detail) { Toggle(on, name) { onChange { old -> old.with(it) } } }
-            }
-            Filter("Altcoins", "10%", "14d", MarketChange.Alts14, settings.altFilter) { copy(altFilter = it) }
-            Filter("BTC drop", "5%", "7d", MarketChange.Btc7, settings.btcFilter) { copy(btcFilter = it) }
-            Filter("BTC rise", "15%", "30d", MarketChange.Btc30, settings.btcRiseFilter, last = true) {
-                copy(btcRiseFilter = it)
-            }
+        Group("Strategies") {
+            val v5Summary = "\$${cents(settings.risk)}, ${short(settings.stopLoss)}% / ${short(settings.takeProfit)}%, " +
+                "${settings.volCoins}+${settings.spikeCoins} list"
+            StrategyRow(
+                name = "V5",
+                subtitle = "1m / ${settings.bigger}",
+                summary = v5Summary,
+                active = settings.enabled,
+                last = false,
+                onClick = onV5,
+            )
+            val capText = if (brkt.maxOpen > 0) ", max ${brkt.maxOpen}" else ", unlimited"
+            val confText = "${brkt.minConfidence.filterLabel} ${if (brkt.confidenceSizing) "scaled" else "flat"}"
+            val brktSummary = "\$${cents(brkt.risk)}, $confText, ${brkt.volCoins}+${brkt.spikeCoins} list$capText"
+            StrategyRow(
+                name = "Brkt",
+                subtitle = "1h",
+                summary = brktSummary,
+                active = brkt.enabled,
+                last = true,
+                onClick = onBrkt,
+            )
         }
         Group("App") {
             Line("Notifications", onClick = onNotifications) { Arrow() }
@@ -143,6 +108,38 @@ fun SettingsScreen(
                 }
             }
             VersionLine(version, update, onUpdate)
+        }
+    }
+}
+
+@Composable
+private fun StrategyRow(
+    name: String,
+    subtitle: String,
+    summary: String,
+    active: Boolean,
+    last: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(if (last) 56.dp else 57.dp)
+            .then(if (last) Modifier else Modifier.lineBelow())
+            .press("Open $name settings", onClick = onClick),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Txt(name, weight = FontWeight.SemiBold)
+                Txt(subtitle, size = 12, color = Colors.Muted)
+            }
+            Txt(summary, size = 12, color = Colors.Muted)
+        }
+        Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Txt(if (active) "On" else "Off", size = 12, color = if (active) Colors.Green else Colors.Muted)
+            Arrow()
         }
     }
 }
@@ -167,44 +164,6 @@ private fun VersionLine(version: String, update: UpdateState, onUpdate: () -> Un
 
 @Composable
 private fun Arrow() = IconView(Icon.Next, 15, Colors.Muted, 2)
-
-@Composable
-private fun OrderGroup(settings: Settings, onChange: ((Settings) -> Settings) -> Unit) = Group("Order") {
-    NumberLine("Risk per trade (1R)", settings.risk, RISK, 0.1, ::cents, before = "$", width = 36) { risk ->
-        onChange { it.copy(risk = risk) }
-    }
-    NumberLine("Stop loss", settings.stopLoss, STOP, 0.5, ::short, after = "%") { stop ->
-        onChange { it.copy(stopLoss = stop) }
-    }
-    NumberLine("Take profit", settings.takeProfit, TARGET, 0.5, ::short, after = "%") { target ->
-        onChange { it.copy(takeProfit = target) }
-    }
-    Line("Position size", last = true) {
-        val small = settings.position < SMALLEST
-        val text = dollars(settings.position) + if (small) ", minimum is $5" else ""
-        Txt(text, color = if (small) Colors.Red else Colors.Text, weight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun SpikeCount(count: Int, on: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier
-            .width(46.dp)
-            .height(43.dp)
-            .semantics { selected = on }
-            .press(if (count == 1) "1 volume spike coin" else "2 volume spike coins", onClick = onClick),
-        Alignment.Center,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .background(if (on) Colors.Selected else Color.Transparent, RoundedCornerShape(6.dp)),
-            Alignment.Center,
-        ) { Txt("$count", color = if (on) Colors.Text else Colors.Muted, weight = FontWeight.SemiBold) }
-    }
-}
 
 /** Picks the bigger time frame, at the bottom of the screen. */
 @Composable

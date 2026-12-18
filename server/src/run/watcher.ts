@@ -1,6 +1,7 @@
 import type { CandleStream } from '../binance/candle-stream.ts';
 import { pool } from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
+import { signalInputs } from '../results/inputs.ts';
 import { summarize, type Summary } from '../results/summary.ts';
 import type { Picked, PlacedOrder, TradeRecord } from '../results/trades.ts';
 import { blockReason } from '../scan/market.ts';
@@ -18,6 +19,8 @@ import type { ChartDocument, CoinView, LiveDocument, ScanDocument } from './docu
 const MAX_WATCHED = 20;
 const CHART_COINS = 4;
 const KEEP_RESULTS = 32 * 86_400_000;
+/** Trades are kept longer, for the win rate of a coin in 90 days. */
+export const KEEP_TRADES = 91 * 86_400_000;
 /** The daily candles of yesterday need a moment to settle. */
 const SCAN_DELAY = 30_000;
 
@@ -127,6 +130,11 @@ export class Watcher {
     }
   }
 
+  /** Latest shared daily scan for isolated companion strategies. */
+  get currentScan(): SavedScan | null {
+    return this.scan;
+  }
+
   /** Alerts that an earlier run saved but did not send, without the ones that are too old. */
   takeUnsent(now: number): Alert[] {
     const alerts = this.unsent.filter((a) => a.keepUntil > now);
@@ -148,7 +156,7 @@ export class Watcher {
     const problems: string[] = [];
     const newScan = await this.updateScan(now, rescan, problems, report);
     const scan = this.scan!;
-    const picked = pickCoins(scan.scan.coins, settings.spikeCoins);
+    const picked = pickCoins(scan.scan.coins, settings.spikeCoins, settings.volCoins);
     const listed = this.updateList(picked, inputs.watchlist, settings);
 
     let failed = 0;
@@ -182,7 +190,7 @@ export class Watcher {
         orders.push({ time: event.time, watched, bigger: coin.memory.bigger });
       } else if (event.type === 'CLOSED') {
         const { trade, time, won } = event;
-        this.addTrade(changed, { ...recordOf(symbol, coin, trade), closedAt: time, won });
+        this.addTrade(changed, { ...this.recordOf(symbol, coin, trade), closedAt: time, won });
       } else {
         addAlert(alertOf(event, symbol, coin.rules, settings, now));
       }
@@ -190,7 +198,7 @@ export class Watcher {
     for (const [symbol, coin] of this.coins) {
       const { trade } = coin.memory;
       if (trade && !this.trades.some((t) => t.id === tradeId(symbol, trade))) {
-        this.addTrade(changed, recordOf(symbol, coin, trade));
+        this.addTrade(changed, this.recordOf(symbol, coin, trade));
       }
     }
     if (orders) this.orders = orders;
@@ -304,10 +312,16 @@ export class Watcher {
     if (history) this.histories.set(symbol, history);
   }
 
+  /** A new record. Its inputs come from the trades that had closed when it opened. */
+  private recordOf(symbol: string, coin: CoinRecord, trade: NonNullable<CoinMemory['trade']>): TradeRecord {
+    const inputs = signalInputs(trade, symbol, trade.candle, this.scan?.scan ?? null, this.trades);
+    return recordOf(symbol, coin, trade, inputs);
+  }
+
   private addTrade(changed: Map<string, TradeRecord>, trade: TradeRecord): void {
     const opened = this.trades.find((t) => t.id === trade.id);
-    // The coin may have moved to another group since, so the first pick is kept.
-    const record = { ...trade, pick: opened?.pick ?? trade.pick };
+    // The coin may have moved to another group since, so the first pick and inputs are kept.
+    const record = opened ? { ...trade, pick: opened.pick, inputs: opened.inputs ?? null } : trade;
     this.trades = [...this.trades.filter((t) => t.id !== trade.id), record];
     changed.set(trade.id, record);
   }
@@ -340,7 +354,8 @@ export class Watcher {
 
   /** The results change with a trade, an order, a setting, or the hour, because old trades leave a period. */
   private results(settings: Settings, now: number, changed: boolean): Summary | null {
-    const { bigger, stopLoss, takeProfit, altFilter, btcFilter, btcRiseFilter, spikeCoins } = settings;
+    const { bigger, stopLoss, takeProfit, altFilter, btcFilter, btcRiseFilter, volCoins, spikeCoins } =
+      settings;
     const key = JSON.stringify([
       bigger,
       stopLoss,
@@ -348,12 +363,13 @@ export class Watcher {
       altFilter,
       btcFilter,
       btcRiseFilter,
+      volCoins,
       spikeCoins,
       Math.floor(now / 3_600_000),
     ]);
     if (!changed && key === this.resultsFor) return null;
     this.resultsFor = key;
-    this.trades = this.trades.filter((t) => t.closedAt === null || t.closedAt > now - KEEP_RESULTS);
+    this.trades = this.trades.filter((t) => t.closedAt === null || t.closedAt > now - KEEP_TRADES);
     return summarize(this.trades, this.orders, settings, now);
   }
 }
@@ -383,7 +399,8 @@ const tradeId = (symbol: string, trade: { candle: number }): string => `${symbol
 const recordOf = (
   symbol: string,
   coin: CoinRecord,
-  trade: NonNullable<CoinMemory['trade']>,
+  { chart, ...trade }: NonNullable<CoinMemory['trade']>,
+  inputs: TradeRecord['inputs'],
 ): TradeRecord => ({
-  ...{ ...trade, id: tradeId(symbol, trade), symbol, pick: coin.pick, closedAt: null, won: null },
+  ...{ ...trade, id: tradeId(symbol, trade), symbol, pick: coin.pick, closedAt: null, won: null, inputs },
 });

@@ -123,6 +123,7 @@ class ContractTest {
         assertEquals(Settings(), settingsOf(null))
         assertEquals(Settings(), settingsOf(Settings().toMap()))
         val changed = Settings(
+            enabled = false,
             bigger = "1h",
             stopLoss = 2.5,
             takeProfit = 6.0,
@@ -130,14 +131,125 @@ class ContractTest {
             altFilter = false,
             btcFilter = false,
             btcRiseFilter = false,
-            spikeCoins = 1,
+            volCoins = 3,
+            spikeCoins = 0,
+            alertsEnabled = false,
             alertsOff = setOf(AlertType.ALMOST),
             expiryMinutes = 5,
             muted = setOf("WIFUSDT"),
         )
         assertEquals(changed, settingsOf(changed.toMap()))
         assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["almost"])
+        assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["enabled"])
         assertEquals(10.0, Settings().position)
+    }
+
+    @Test
+    fun `reads all five Brkt contract documents`() {
+        val live = Contract.fields("live-brkt").toBrktLive()
+        assertTrue(live.enabled)
+        assertFalse(live.btcRiseFilter)
+        assertEquals(BrktConfidenceTier.MED, live.minConfidence)
+        assertFalse(live.confidenceSizing)
+        assertEquals(2, live.openCount)
+        assertEquals(0, live.maxOpen)
+        assertEquals(4, live.coins.size)
+        val arc = live.coins.first { it.symbol == "ARCUSDT" }
+        assertEquals(BrktStatus.TRIGGERED, arc.status)
+        assertEquals(Side.SHORT, arc.side)
+        assertEquals(0.084, arc.slPct, 0.0001)
+        assertEquals(0.168, arc.tpPct, 0.0001)
+        assertEquals(3, arc.confidence?.score)
+        assertEquals(BrktConfidenceTier.HIGH, arc.confidence?.tier)
+        assertFalse(arc.filtered)
+        assertTrue(arc.canEnterNow(arc.price, live.checkedAt))
+        val late = arc.enteredAt(arc.price, BrktSettings())
+        assertEquals(arc.price, late.entry, 0.0001)
+        val wif = live.coins.first { it.symbol == "WIFUSDT" }
+        assertTrue(wif.filtered)
+        assertEquals(BrktConfidenceTier.LOW, wif.confidence?.tier)
+        assertFalse(wif.isActiveTrade)
+        assertFalse(wif.canEnterNow(wif.price, live.checkedAt))
+
+        val charts = Contract.fields("brkt-charts-1").toBrktCharts()
+        val arcChart = assertNotNull(charts["ARCUSDT"])
+        assertEquals(3_600_000L, arcChart.h1.step)
+        assertEquals(86_400_000L, arcChart.d1.step)
+        assertEquals(48, arcChart.h1.toCandles().size)
+        assertEquals(14, arcChart.d1.toCandles().size)
+
+        val history = Contract.fields("brkt-history").toBrktHistory()
+        assertEquals(3, history.signals.size)
+        assertTrue(history.breakEven in 0.3..0.4)
+        assertEquals(3, history.signals.first().confidenceScore)
+        assertEquals(BrktConfidenceTier.HIGH, history.signals.first().confidenceTier)
+
+        val results = Contract.fields("brkt-results-summary").toBrktResults()
+        assertEquals(3.0, results.atrMult)
+        assertEquals(2.0, results.rr)
+        assertEquals(BrktConfidenceTier.MED, results.minConfidence)
+        assertEquals(0.391, results.backtest)
+        assertTrue(results.month.trades >= results.week.trades)
+        assertEquals(4, results.allByTier.totalTrades)
+        assertEquals(1, results.allByTier.low.trades)
+        assertNotNull(results.month.avgStopPct)
+
+        val alerts = Contract.list("brkt-alerts").map { it.toBrktAlert() }
+        val entry = alerts.first { it.type == BrktAlertType.ENTRY && !it.filtered }
+        assertEquals("ARCUSDT", entry.symbol)
+        assertEquals(Side.SHORT, entry.side)
+        assertEquals(7.14, entry.sizeUsd)
+        assertEquals(0.6, entry.riskUsd)
+        assertEquals(3, entry.confidenceScore)
+        assertEquals(BrktConfidenceTier.HIGH, entry.confidenceTier)
+        val filtered = alerts.first { it.type == BrktAlertType.ENTRY && it.filtered }
+        assertEquals("WIFUSDT", filtered.symbol)
+        assertEquals(BrktConfidenceTier.LOW, filtered.confidenceTier)
+    }
+
+    @Test
+    fun `Brkt settings survive the way to the server and back`() {
+        assertEquals(BrktSettings(), brktSettingsOf(null))
+        assertEquals(BrktSettings(), brktSettingsOf(BrktSettings().toMap()))
+        val changed = BrktSettings(
+            enabled = false,
+            maxSl = 8.0,
+            risk = 0.4,
+            maxOpen = 5,
+            minConfidence = BrktConfidenceTier.HIGH,
+            confidenceSizing = true,
+            tierMult = BrktTierMult(low = 0.25, med = 1.0, high = 1.5),
+            volCoins = 2,
+            spikeCoins = 1,
+            btcRiseFilter = true,
+            alertsEnabled = false,
+            alertsOff = setOf(BrktAlertType.CLOSED),
+            muted = setOf("ARCUSDT"),
+        )
+        assertEquals(changed, brktSettingsOf(changed.toMap()))
+        assertEquals(5.0, BrktSettings().smallestSize, 0.001)
+        assertEquals(2.5, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(5.0, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(7.5, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
+    }
+
+    @Test
+    fun `pickCoins supports 3+0 and 2+2 independently`() {
+        val coins = listOf(
+            ScannedCoin("S1USDT", 5e7, 5.0, 0.01, 0.1),
+            ScannedCoin("S2USDT", 5e7, 4.0, 0.01, 0.1),
+            ScannedCoin("V1USDT", 5e7, 1.0, 0.01, 0.5),
+            ScannedCoin("V2USDT", 5e7, 1.0, 0.01, 0.4),
+            ScannedCoin("V3USDT", 5e7, 1.0, 0.01, 0.3),
+        )
+        assertEquals(
+            listOf("V1USDT", "V2USDT", "V3USDT"),
+            pickCoins(coins, spikeCoins = 0, volCoins = 3).map { it.symbol },
+        )
+        assertEquals(
+            listOf("V1USDT", "V2USDT", "S1USDT", "S2USDT"),
+            pickCoins(coins, spikeCoins = 2, volCoins = 2).map { it.symbol },
+        )
     }
 
     @Test

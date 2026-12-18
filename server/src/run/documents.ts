@@ -162,6 +162,7 @@ export const coinChart = (a: Analysis): ChartDocument['coins'][string] => ({
 
 export const scanDocument = (scan: Scan, picked: PickedCoin[]): ScanDocument => ({
   ...{ time: scan.time, day: scan.day, total: scan.symbols.length, picked },
-  coins: scan.coins,
+  // The numbers that are only used on the server stay out of the app's document.
+  coins: scan.coins.map(({ range7, volumeRatio20, prevHigh, prevLow, ...coin }) => coin),
   symbols: scan.symbols,
 });

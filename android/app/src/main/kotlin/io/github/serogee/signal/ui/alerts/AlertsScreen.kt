@@ -16,14 +16,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.alerts.label
 import io.github.serogee.signal.data.Alert
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.Message
-import io.github.serogee.signal.ui.TitleBar
+import io.github.serogee.signal.ui.StrategyTitleBar
 import io.github.serogee.signal.ui.color
 import io.github.serogee.signal.ui.dayOf
 import io.github.serogee.signal.ui.icon
@@ -36,8 +38,14 @@ import io.github.serogee.signal.ui.timeOf
 
 /** The last alerts, newest first. [alerts] is null until they were read. */
 @Composable
-fun AlertsScreen(alerts: List<Alert>?, now: Long) = Column(Modifier.fillMaxSize()) {
-    TitleBar("Alerts")
+fun AlertsScreen(
+    alerts: List<Alert>?,
+    now: Long,
+    strategy: Strategy? = null,
+    otherActivity: Color? = null,
+    onSwitchStrategy: (() -> Unit)? = null,
+) = Column(Modifier.fillMaxSize()) {
+    StrategyTitleBar("Alerts", strategy, otherActivity = otherActivity, onSwitch = onSwitchStrategy)
     if (alerts == null) return@Column
     if (alerts.isEmpty()) return@Column Message("No alerts yet")
     val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }

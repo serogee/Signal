@@ -6,6 +6,7 @@ import com.google.firebase.messaging.RemoteMessage
 import io.github.serogee.signal.app
 import io.github.serogee.signal.data.fieldsOfJson
 import io.github.serogee.signal.data.toAlert
+import io.github.serogee.signal.data.toBrktAlert
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
@@ -13,6 +14,17 @@ import org.json.JSONException
 /** Receives the alerts of the server, also while the app is closed. */
 class AlertService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
+        message.data["brktAlert"]?.let { brktJson ->
+            val brkt = try {
+                fieldsOfJson(brktJson).toBrktAlert()
+            } catch (error: JSONException) {
+                return unreadable(error)
+            } catch (error: IllegalArgumentException) {
+                return unreadable(error)
+            }
+            app.notifier.showBrkt(brkt)
+            return
+        }
         val json = message.data["alert"] ?: return
         val alert = try {
             fieldsOfJson(json).toAlert()

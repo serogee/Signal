@@ -22,11 +22,15 @@ data class Read<T>(val value: T?)
  */
 class Database(private val firestore: FirebaseFirestore, private val onRefused: () -> Unit) {
     val live = document("live/coins") { Fields(it).toLive() }
+    val brktLive = document("live/brkt") { Fields(it).toBrktLive() }
     val scan = document("scan/latest") { Fields(it).toScan() }
     val scanProgress = document(SCAN_PROGRESS) { Fields(it).toScanProgress() }.mapNotNull { it.value }
     val results = document("results/summary") { Fields(it).toResults() }
+    val brktResults = document("brktResults/summary") { Fields(it).toBrktResults() }
     val settings = document("config/settings") { settingsOf(it) }
+    val brktSettings = document("config/brktSettings") { brktSettingsOf(it) }
     val watched = document("config/watchlist") { Fields(it).strings("symbols") }
+    val brktWatched = document("config/brktWatchlist") { Fields(it).strings("symbols") }
 
     /** The last check of the server, asked from Firebase itself. Null when that did not work. */
     suspend fun lastCheck(): Live? = fromFirebase { ask("live/coins") { Fields(it).toLive() } }
@@ -51,8 +55,14 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
     /** The lines of up to four coins, about 80 KB. Follow it only while a coin is open. */
     fun charts(number: Int) = document("charts/$number") { Fields(it).toCharts() }
 
+    /** Isolated Brkt 1h and 1d candle series. Follow it only while a Brkt coin is open. */
+    fun brktCharts(number: Int) = document("brktCharts/$number") { Fields(it).toBrktCharts() }
+
     /** The last year of a coin. Follow it only while the coin is open. */
     fun history(symbol: String) = document("history/$symbol") { Fields(it).toHistory() }
+
+    /** The last year of a Brkt coin. Follow it only while the Brkt coin is open. */
+    fun brktHistory(symbol: String) = document("brktHistory/$symbol") { Fields(it).toBrktHistory() }
 
     /** The newest alerts first. */
     val alerts: Flow<List<Alert>> = callbackFlow {
@@ -67,16 +77,38 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
         awaitClose { listener.remove() }
     }
 
+    /** Isolated Brkt alerts, newest first. */
+    val brktAlerts: Flow<List<BrktAlert>> = callbackFlow {
+        val query = firestore.collection("brktAlerts").orderBy("number", Query.Direction.DESCENDING).limit(ALERTS)
+        val listener = query.addSnapshotListener { result, error ->
+            if (error != null) {
+                refused(error)
+            } else if (result != null) {
+                trySend(result.documents.mapNotNull { read(it.reference.path, it.data) { data -> Fields(data).toBrktAlert() } })
+            }
+        }
+        awaitClose { listener.remove() }
+    }
+
     fun save(settings: Settings) {
         firestore.document("config/settings").set(settings.toMap())
+    }
+
+    fun saveBrkt(settings: BrktSettings) {
+        firestore.document("config/brktSettings").set(settings.toMap())
     }
 
     fun saveWatched(symbols: List<String>) {
         firestore.document("config/watchlist").set(mapOf("symbols" to symbols))
     }
 
+    fun saveBrktWatched(symbols: List<String>) {
+        firestore.document("config/brktWatchlist").set(mapOf("symbols" to symbols))
+    }
+
     fun requestScan() = request("rescan")
     fun requestTest() = request("test")
+    fun requestBrktTest() = request("testBrkt")
 
     private fun request(name: String) {
         firestore.document("requests/$name").set(mapOf("at" to FieldValue.serverTimestamp()))

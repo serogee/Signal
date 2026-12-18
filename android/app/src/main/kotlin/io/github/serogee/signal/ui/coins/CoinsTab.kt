@@ -148,7 +148,13 @@ fun watchedCoins(coins: List<Coin>, watched: List<String>): List<Coin> =
     coins.filter { it.kind == Kind.WATCHED || it.symbol in watched }.sortedBy { watched.indexOf(it.symbol) }
 
 @Composable
-fun CoinsTab(state: CoinsState, now: Long, onAdd: () -> Unit) {
+fun CoinsTab(
+    state: CoinsState,
+    now: Long,
+    onAdd: () -> Unit,
+    otherActivity: androidx.compose.ui.graphics.Color? = null,
+    onSwitchStrategy: (() -> Unit)? = null,
+) {
     // The rows of an offline server keep the prices of its last check, so that the whole row is from the same time.
     val follows = state.live?.value?.let { !isOffline(it.checkedAt, now) } == true
     val prices = if (follows) remember { followPrices() }.collectAsStateWithLifecycle(null).value else null
@@ -156,7 +162,19 @@ fun CoinsTab(state: CoinsState, now: Long, onAdd: () -> Unit) {
         Read(read.value?.copy(coins = state.listed.orEmpty())?.with(prices))
     }
     val watched = state.watched?.value.orEmpty()
-    CoinsScreen(live, now, watched, state.muted, state.view, state::nextView, { state.touched = it?.symbol }, { state.open(it.symbol) }, onAdd)
+    CoinsScreen(
+        live,
+        now,
+        watched,
+        state.muted,
+        state.view,
+        state::nextView,
+        { state.touched = it?.symbol },
+        { state.open(it.symbol) },
+        onAdd,
+        otherActivity = otherActivity,
+        onSwitchStrategy = onSwitchStrategy,
+    )
 }
 
 /** Loads the open coin, or the one under a finger, and shows it in the panel. */

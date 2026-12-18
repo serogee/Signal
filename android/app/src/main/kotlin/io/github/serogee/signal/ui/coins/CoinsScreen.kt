@@ -81,9 +81,11 @@ fun CoinsScreen(
     onTouch: (Coin?) -> Unit,
     onOpen: (Coin) -> Unit,
     onAdd: () -> Unit,
+    otherActivity: Color? = null,
+    onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
     val data = live?.value
-    HomeBar(data, now, view, onView)
+    HomeBar(data, now, view, onView, otherActivity = otherActivity, onSwitchStrategy = onSwitchStrategy)
     if (data == null) {
         // Nothing to show for the moment that it takes to read the phone's copy.
         if (live != null) Message("No coins yet", "Start the server")

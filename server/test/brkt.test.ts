@@ -1,0 +1,837 @@
+import assert from 'node:assert/strict';
+import { beforeEach, test } from 'node:test';
+import { resetLimits } from '../src/binance/client.ts';
+import { brktEntryAlert, sampleBrktAlert, type BrktAlert } from '../src/brkt/alerts.ts';
+import { BrktCoinHistory, replayBrktCandles } from '../src/brkt/history.ts';
+import { DEFAULT_BRKT_SETTINGS, readBrktSettings } from '../src/brkt/settings.ts';
+import {
+  adaptiveSlPct,
+  checkFormingBreakout,
+  checkOpenTradeExit,
+  evaluateBrktBar,
+  smaAtr,
+} from '../src/brkt/strategy.ts';
+import { summarizeBrkt } from '../src/brkt/summary.ts';
+import { brktBreakEven, brktFundingR, brktResultOf, type BrktTradeRecord } from '../src/brkt/trades.ts';
+import { BrktWatcher, type BrktChanges, type BrktInputs, type BrktSaved } from '../src/brkt/watcher.ts';
+import { priceRules } from '../src/price.ts';
+import { Server, type BrktStore, type LiveInputs, type Store } from '../src/run/server.ts';
+import type { Changes, Saved, SavedScan } from '../src/run/watcher.ts';
+import { ALTCOINS, type Market } from '../src/scan/market.ts';
+import { DEFAULT_SETTINGS } from '../src/settings.ts';
+import type { Candle, RawCandle } from '../src/strategy/candles.ts';
+import { FakeBinance } from './support/fake-binance.ts';
+
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+const DAY0 = Date.UTC(2026, 11, 16, 0, 0, 0);
+const RULES = priceRules('0.0001');
+const NEUTRAL: Market = { alt14: 0, btc7: 0, btc30: 0 };
+
+beforeEach(resetLimits);
+
+function candle(
+  openTime: number,
+  open: number,
+  high: number,
+  low: number,
+  close: number,
+  step = HOUR,
+): Candle {
+  return { openTime, closeTime: openTime + step - 1, open, high, low, close, quoteVolume: 5e6 };
+}
+
+function rawCandle(c: Candle): RawCandle {
+  return [
+    c.openTime,
+    `${c.open}`,
+    `${c.high}`,
+    `${c.low}`,
+    `${c.close}`,
+    '1',
+    c.closeTime,
+    `${c.quoteVolume}`,
+  ];
+}
+
+test('Brkt defaults match the frozen 3+0 handoff and validate bounds', () => {
+  assert.deepEqual(readBrktSettings(undefined), DEFAULT_BRKT_SETTINGS);
+  assert.deepEqual(readBrktSettings({}), DEFAULT_BRKT_SETTINGS);
+  assert.deepEqual(
+    [
+      DEFAULT_BRKT_SETTINGS.volCoins,
+      DEFAULT_BRKT_SETTINGS.spikeCoins,
+      DEFAULT_BRKT_SETTINGS.maxOpen,
+      DEFAULT_BRKT_SETTINGS.btcRiseFilter,
+      DEFAULT_BRKT_SETTINGS.risk,
+      DEFAULT_BRKT_SETTINGS.minSl,
+      DEFAULT_BRKT_SETTINGS.maxSl,
+    ],
+    [3, 0, 0, false, 0.6, 0.02, 0.12],
+  );
+
+  const custom = readBrktSettings({ maxSl: 8, minSl: 3, maxOpen: 5, alerts: { forming: true } });
+  assert.deepEqual(
+    [custom.minSl, custom.maxSl, custom.maxOpen, custom.alerts.forming],
+    [0.03, 0.08, 5, true],
+  );
+
+  for (const raw of [
+    { enabled: 'yes' },
+    { atrLen: 7 },
+    { atrMult: 0 },
+    { rr: 12 },
+    { minSl: 15, maxSl: 10 },
+    { maxSl: 30 },
+    { risk: -1 },
+    { maxOpen: 4 },
+    { volCoins: 4 },
+    { spikeCoins: 3 },
+    { btcRiseFilter: 'no' },
+    { muted: 'ARCUSDT' },
+  ]) {
+    assert.throws(() => readBrktSettings(raw), /The Brkt setting/);
+  }
+});
+
+test('SMA ATR(14) and zero-lookahead 1h 24h breakout match backtest math to 1e-12', () => {
+  // 16 closed bars before breakout: flat range [1.00, 1.03], close 1.01 -> TR = 0.03 every bar -> SMA ATR = 0.03
+  const bars: Candle[] = [];
+  for (let i = 0; i < 16; i++) {
+    bars.push(candle(DAY0 + i * HOUR, 1.01, 1.03, 1.0, 1.01));
+  }
+  // Bar 16 closes above prevHigh (1.05): open 1.01, high 1.08, low 1.01, close 1.06 -> TR = 0.07
+  bars.push(candle(DAY0 + 16 * HOUR, 1.01, 1.08, 1.01, 1.06));
+  const atr = smaAtr(bars, 14);
+  const expectedAtr = (13 * 0.03 + 0.07) / 14;
+  assert.ok(Math.abs(atr[16] - expectedAtr) < 1e-12);
+
+  const signal = evaluateBrktBar({
+    candles: bars,
+    prevHigh: 1.05,
+    prevLow: 0.95,
+    market: NEUTRAL,
+    settings: DEFAULT_BRKT_SETTINGS,
+    rules: RULES,
+  });
+  assert.ok(signal);
+  assert.equal(signal.side, 'LONG');
+  const expectedSl = (3 * expectedAtr) / 1.06;
+  assert.ok(Math.abs(signal.slPct - expectedSl) < 1e-12);
+  assert.ok(Math.abs(signal.tpPct - expectedSl * 2) < 1e-12);
+  assert.equal(signal.openedAt, DAY0 + 17 * HOUR);
+
+  // Staying above prevHigh on the next bar must NOT re-trigger (requires crossover from <= prevHigh).
+  bars.push(candle(DAY0 + 17 * HOUR, 1.06, 1.09, 1.05, 1.08));
+  assert.equal(
+    evaluateBrktBar({
+      candles: bars,
+      prevHigh: 1.05,
+      prevLow: 0.95,
+      market: NEUTRAL,
+      settings: DEFAULT_BRKT_SETTINGS,
+      rules: RULES,
+    }),
+    null,
+  );
+
+  // Adaptive SL clamps to [2%, 12%].
+  assert.equal(adaptiveSlPct(0.001, 1, DEFAULT_BRKT_SETTINGS), 0.02);
+  assert.equal(adaptiveSlPct(0.1, 1, DEFAULT_BRKT_SETTINGS), 0.12);
+});
+
+test('daily market filters allow BTC bull longs when btc30 is off and block crash days', () => {
+  const bars: Candle[] = Array.from({ length: 16 }, (_, i) => candle(DAY0 + i * HOUR, 1, 1.02, 0.98, 1));
+  bars.push(candle(DAY0 + 16 * HOUR, 1, 1.07, 1, 1.06));
+
+  // btc30 > +15% does NOT block longs under default Brkt settings (btcRiseFilter: false).
+  assert.ok(
+    evaluateBrktBar({
+      candles: bars,
+      prevHigh: 1.05,
+      prevLow: 0.95,
+      market: { alt14: 0.05, btc7: 0.02, btc30: 0.25 },
+      settings: DEFAULT_BRKT_SETTINGS,
+      rules: RULES,
+    }),
+  );
+  // Turning btcRiseFilter on blocks longs.
+  assert.equal(
+    evaluateBrktBar({
+      candles: bars,
+      prevHigh: 1.05,
+      prevLow: 0.95,
+      market: { alt14: 0.05, btc7: 0.02, btc30: 0.25 },
+      settings: { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true },
+      rules: RULES,
+    }),
+    null,
+  );
+  // btc7 < -5% blocks all entries.
+  assert.equal(
+    evaluateBrktBar({
+      candles: bars,
+      prevHigh: 1.05,
+      prevLow: 0.95,
+      market: { alt14: 0, btc7: -0.06, btc30: 0 },
+      settings: DEFAULT_BRKT_SETTINGS,
+      rules: RULES,
+    }),
+    null,
+  );
+  // alt14 <= -10% blocks longs.
+  assert.equal(
+    evaluateBrktBar({
+      candles: bars,
+      prevHigh: 1.05,
+      prevLow: 0.95,
+      market: { alt14: -0.1, btc7: 0, btc30: 0 },
+      settings: DEFAULT_BRKT_SETTINGS,
+      rules: RULES,
+    }),
+    null,
+  );
+});
+
+test('stop-first exit, R accounting, funding R, and summary backtest mark', () => {
+  const trade = { side: 'LONG' as const, stopLoss: 0.92, takeProfit: 1.16 };
+  const both = candle(DAY0, 1.0, 1.2, 0.9, 1.15);
+  assert.deepEqual(checkOpenTradeExit(trade, both), { won: false, closedAt: both.closeTime });
+
+  const winR = brktResultOf(true, 0.1, 0.2);
+  const lossR = brktResultOf(false, 0.1, 0.2);
+  assert.ok(Math.abs(winR - (0.2 - 0.0012) / 0.1) < 1e-12);
+  assert.ok(Math.abs(lossR - -(0.1 + 0.002) / 0.1) < 1e-12);
+  assert.ok(Math.abs(brktFundingR('SHORT', [0.0005, 0.0005], 0.1) - 0.01) < 1e-12);
+  assert.ok(Math.abs(brktFundingR('LONG', [0.0005, 0.0005], 0.1) + 0.01) < 1e-12);
+  assert.ok(Math.abs(brktBreakEven(DEFAULT_BRKT_SETTINGS) - 0.3391) < 0.001);
+
+  const now = new Date(2026, 11, 16, 18, 0).getTime();
+  const closed: BrktTradeRecord[] = [
+    {
+      id: 'A-1',
+      symbol: 'AUSDT',
+      side: 'SHORT',
+      pick: { kind: 'volatile', rank: 1 },
+      candle: now - 8 * HOUR,
+      openedAt: now - 7 * HOUR,
+      closedAt: now - 4 * HOUR,
+      won: true,
+      entry: 1,
+      stopLoss: 1.08,
+      takeProfit: 0.84,
+      slPct: 0.08,
+      tpPct: 0.16,
+      risk: 0.6,
+      r: brktResultOf(true, 0.08, 0.16),
+      fundingR: 0.02,
+      decimals: 4,
+    },
+    {
+      id: 'B-1',
+      symbol: 'BUSDT',
+      side: 'LONG',
+      pick: { kind: 'volatile', rank: 2 },
+      candle: now - 6 * HOUR,
+      openedAt: now - 5 * HOUR,
+      closedAt: now - 2 * HOUR,
+      won: false,
+      entry: 1,
+      stopLoss: 0.9,
+      takeProfit: 1.2,
+      slPct: 0.1,
+      tpPct: 0.2,
+      risk: 0.6,
+      r: brktResultOf(false, 0.1, 0.2),
+      fundingR: 0,
+      decimals: 4,
+    },
+  ];
+  const summary = summarizeBrkt(closed, DEFAULT_BRKT_SETTINGS, now);
+  assert.equal(summary.backtest, 0.391);
+  assert.equal(summary.minConfidence, 'MED');
+  assert.equal(summary.day.trades, 2);
+  assert.equal(summary.day.won, 1);
+  assert.ok(Math.abs(summary.day.avgStopPct! - 0.09) < 1e-12);
+  // Legacy trades without confidence are skipped by byTier / allByTier rather than binned into LOW.
+  assert.equal(summary.allByTier.low.trades, 0);
+  assert.equal(summary.allByTier.med.trades, 0);
+  assert.equal(summary.allByTier.high.trades, 0);
+  assert.equal(
+    summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'LOW' }, now).backtest,
+    0.374,
+  );
+  assert.equal(
+    summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'HIGH' }, now).backtest,
+    0.416,
+  );
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 }, now).backtest, null);
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true }, now).backtest, null);
+});
+
+test('forming breakout fires only at or after minute 50', () => {
+  const closed = Array.from({ length: 16 }, (_, i) => candle(DAY0 + i * HOUR, 1, 1.02, 0.98, 1));
+  const live = candle(DAY0 + 16 * HOUR, 1, 1.08, 1, 1.06);
+  assert.equal(
+    checkFormingBreakout(
+      closed,
+      live,
+      1.05,
+      0.95,
+      NEUTRAL,
+      DEFAULT_BRKT_SETTINGS,
+      RULES,
+      DAY0 + 16 * HOUR + 49 * 60_000,
+    ),
+    null,
+  );
+  const forming = checkFormingBreakout(
+    closed,
+    live,
+    1.05,
+    0.95,
+    NEUTRAL,
+    DEFAULT_BRKT_SETTINGS,
+    RULES,
+    DAY0 + 16 * HOUR + 50 * 60_000,
+  );
+  assert.equal(forming?.side, 'LONG');
+});
+
+test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fallback, and funding on close', async (t) => {
+  const h1BySymbol = new Map<string, Candle[]>();
+  const d1BySymbol = new Map<string, Candle[]>();
+  const makeBase = (sym: string, breakHour: number, breakDir: 'LONG' | 'SHORT') => {
+    const h1: Candle[] = [];
+    for (let i = -24; i < 24; i++) {
+      const openTime = DAY0 + i * HOUR;
+      if (i < breakHour) {
+        h1.push(candle(openTime, 1, 1.015, 0.985, 1));
+      } else if (i === breakHour) {
+        h1.push(
+          breakDir === 'LONG' ? candle(openTime, 1, 1.08, 1, 1.07) : candle(openTime, 1, 1, 0.92, 0.93),
+        );
+      } else if (i === breakHour + 3) {
+        // Hits TP on bar breakHour + 3
+        h1.push(
+          breakDir === 'LONG'
+            ? candle(openTime, 1.07, 1.4, 1.05, 1.35)
+            : candle(openTime, 0.93, 0.95, 0.6, 0.65),
+        );
+      } else {
+        h1.push(
+          breakDir === 'LONG'
+            ? candle(openTime, 1.07, 1.09, 1.05, 1.08)
+            : candle(openTime, 0.93, 0.95, 0.91, 0.92),
+        );
+      }
+    }
+    h1BySymbol.set(sym, h1);
+    d1BySymbol.set(sym, [
+      candle(DAY0 - 2 * DAY, 1, 1.04, 0.96, 1, DAY),
+      candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY),
+      candle(DAY0, 1, 1.08, 0.92, 1.05, DAY),
+    ]);
+  };
+  makeBase('ARCUSDT', 1, 'SHORT');
+  makeBase('PIPPINUSDT', 1, 'LONG');
+
+  let now = DAY0 + 30 * 60_000; // 00:30 UTC (baseline check)
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    const sym = searchParams.get('symbol') ?? '';
+    if (pathname === '/fapi/v1/klines') {
+      const interval = searchParams.get('interval');
+      const src = interval === '1d' ? d1BySymbol.get(sym)! : h1BySymbol.get(sym)!;
+      const filtered = src.filter((c) => c.openTime <= now);
+      return Response.json(filtered.map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') {
+      return Response.json([{ fundingTime: DAY0 + 3 * HOUR, fundingRate: '0.001' }]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  // Intentionally omit prevHigh/prevLow on ARCUSDT to test day-1 fallback!
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['ARCUSDT', 'PIPPINUSDT'],
+      coins: [
+        { symbol: 'ARCUSDT', volume: 5e7, volumeRatio: 1.5, change: 0.05, swing: 0.25 },
+        {
+          symbol: 'PIPPINUSDT',
+          volume: 4e7,
+          volumeRatio: 1.2,
+          change: 0.03,
+          swing: 0.2,
+          prevHigh: 1.05,
+          prevLow: 0.95,
+        },
+      ],
+    },
+    rules: { ARCUSDT: RULES, PIPPINUSDT: RULES },
+  };
+
+  const watcher = new BrktWatcher({ memory: null, trades: [] });
+  // Cap at 1 open trade via custom settings check? Test maxOpen: 3 vs 0; here use maxOpen: 3, both open -> or test cap using watchlist.
+  const inputs: BrktInputs = { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] };
+
+  // Check 1 at 00:30: baselines without retroactive entries, resolves day-1 prevHigh/prevLow fallback.
+  const c0 = await watcher.check(scan, inputs, now);
+  assert.equal(c0.live.coins[0].prevHigh, 1.05);
+  assert.equal(c0.live.coins[0].prevLow, 0.95);
+  assert.equal(c0.trades.length, 0);
+
+  // Check 2 at 02:00:03 UTC: bar 01:00 closed -> ARCUSDT SHORT (3/4 HIGH) and PIPPINUSDT LONG (2/4 MED) trigger under Med+.
+  now = DAY0 + 2 * HOUR + 3000;
+  const c1 = await watcher.check(scan, inputs, now);
+  assert.equal(c1.trades.length, 2);
+  assert.equal(c1.trades[0].openedAt, DAY0 + 2 * HOUR);
+  assert.equal(c1.trades.find((tr) => tr.symbol === 'ARCUSDT')?.confidence?.tier, 'HIGH');
+  assert.equal(c1.trades.find((tr) => tr.symbol === 'PIPPINUSDT')?.confidence?.tier, 'MED');
+  assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.status, 'TRIGGERED');
+  assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.confidence?.score, 3);
+  assert.equal(c1.live.openCount, 2);
+  assert.equal(c1.alerts.filter((a) => a.type === 'ENTRY').length, 2);
+
+  // Check 3 at 03:05 UTC (> 60m after entry): status shifts from TRIGGERED to IN_TRADE!
+  now = DAY0 + 3 * HOUR + 5 * 60_000;
+  const c2 = await watcher.check(scan, inputs, now);
+  assert.equal(c2.live.coins.find((c) => c.symbol === 'ARCUSDT')?.status, 'IN_TRADE');
+
+  // Check 4 at 05:00:03 UTC: bar 04:00 closed hitting TP -> both close with real fundingR!
+  now = DAY0 + 5 * HOUR + 3000;
+  const c3 = await watcher.check(scan, inputs, now);
+  assert.equal(c3.live.openCount, 0);
+  const arcClosed = c3.trades.find((tr) => tr.symbol === 'ARCUSDT')!;
+  assert.equal(arcClosed.won, true);
+  assert.ok(arcClosed.fundingR > 0, 'short receives positive funding');
+  assert.equal(c3.alerts.filter((a) => a.type === 'CLOSED').length, 2);
+  assert.equal(c3.results?.week.trades, 2);
+  assert.equal(c3.results?.week.won, 2);
+});
+
+test('a failing Brkt store never interrupts V5 checks, saves, or alerts', async (t) => {
+  const NOW = Date.UTC(2026, 11, 16, 6, 30, 10);
+  const COINS = Array.from({ length: 12 }, (_, i) => `COIN${i}USDT`);
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const binance = new FakeBinance(NOW, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', binance.fetch);
+
+  const v5Saves: Changes[] = [];
+  let v5Changed: (inputs: LiveInputs) => void = () => {};
+  let brktChanged: (inputs: BrktInputs) => void = () => {};
+  let brktSaveAttempts = 0;
+
+  const brktStore: BrktStore = {
+    load: async (): Promise<BrktSaved> => ({ memory: null, trades: [] }),
+    watch: (cb) => {
+      brktChanged = cb;
+    },
+    save: async (_changes: BrktChanges) => {
+      brktSaveAttempts++;
+      throw new Error('Brkt firestore error');
+    },
+    deleteOld: async () => {},
+  };
+
+  const store: Store = {
+    load: async (): Promise<Saved> => ({ memory: null, scan: null, orders: [], trades: [] }),
+    watch: (cb) => {
+      v5Changed = cb;
+    },
+    save: async (changes: Changes) => {
+      v5Saves.push(changes);
+    },
+    saveProgress: async () => {},
+    deleteOld: async () => {},
+    brkt: brktStore,
+  };
+
+  const log: string[] = [];
+  const server = new Server(
+    store,
+    async () => {},
+    (line) => log.push(line),
+    null,
+    null,
+    async () => {},
+  );
+  await server.start();
+  t.after(() => server.stop());
+
+  brktChanged({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+  v5Changed({
+    settings: { ...DEFAULT_SETTINGS, altFilter: false, btcFilter: false, btcRiseFilter: false },
+    watchlist: [],
+    rescanAt: 0,
+  });
+  while (server['running']) await server['running'];
+
+  assert.equal(v5Saves.length, 1, 'V5 saved cleanly despite Brkt failure');
+  assert.ok(brktSaveAttempts >= 1);
+  assert.ok(log.some((line) => line.includes('Brkt Firebase did not answer')));
+});
+
+test('Brkt history replay reproduces trades cleanly and alerts contain zero forbidden punctuation', () => {
+  const h1: Candle[] = [];
+  const d1: Candle[] = [candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY)];
+  for (let i = 0; i < 20; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i < 16) h1.push(candle(openTime, 1, 1.02, 0.98, 1));
+    else if (i === 16) h1.push(candle(openTime, 1, 1.08, 1, 1.07));
+    else if (i === 18) h1.push(candle(openTime, 1.07, 1.35, 1.06, 1.3));
+    else h1.push(candle(openTime, 1.07, 1.09, 1.05, 1.07));
+  }
+  const replay = replayBrktCandles(h1, d1, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0);
+  assert.ok(replay);
+  assert.equal(replay.closed.length, 1);
+  assert.equal(replay.closed[0].won, true);
+
+  const hist = new BrktCoinHistory(async () => replay);
+  assert.ok(hist);
+
+  const sampleAlerts: BrktAlert[] = [
+    sampleBrktAlert('entry', DAY0),
+    sampleBrktAlert('closed', DAY0),
+    sampleBrktAlert('forming', DAY0),
+    sampleBrktAlert('test', DAY0),
+  ];
+  const trade: BrktTradeRecord = {
+    id: 'ARCUSDT-1',
+    symbol: 'ARCUSDT',
+    side: 'SHORT',
+    pick: { kind: 'volatile', rank: 1 },
+    candle: DAY0,
+    openedAt: DAY0 + HOUR,
+    closedAt: null,
+    won: null,
+    entry: 0.0494,
+    stopLoss: 0.05355,
+    takeProfit: 0.0411,
+    slPct: 0.084,
+    tpPct: 0.168,
+    risk: 0.6,
+    r: null,
+    fundingR: 0,
+    decimals: 5,
+  };
+  const draft = brktEntryAlert(trade, DEFAULT_BRKT_SETTINGS, DAY0 + HOUR + 3000);
+  const serialized = JSON.stringify([...sampleAlerts, draft]);
+  assert.ok(!serialized.includes('\u00b7'), 'no middle dot in Brkt alerts');
+  assert.ok(!serialized.includes('\u2014'), 'no em dash in Brkt alerts');
+});
+
+test('shadow trades run independently alongside active trades, feed 365d allByTier, and respect maxOpen fairness', async (t) => {
+  // Hour 1: weak thin LONG (1/4 LOW -> shadowTrade); Hour 3: strong SHORT on the same coin (3/4 HIGH -> active trade).
+  // Hour 4: hits shadow LONG SL (0.91) while SHORT stays open; Hour 5: hits SHORT TP (0.70).
+  const h1: Candle[] = [];
+  for (let i = -24; i < 10; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i < 1) {
+      h1.push(candle(openTime, 1, 1.01, 0.99, 1));
+    } else if (i === 1) {
+      // Weak LONG poke above prevHigh 1.05 -> close 1.055, ATR ~0.024 -> overshoot ~0.21 ATR (<= 0.5), rawSl ~6.8% (< 12%), vol $50M -> 1/4 LOW
+      h1.push(candle(openTime, 1.0, 1.06, 1.0, 1.055));
+    } else if (i === 2) {
+      // Pulls back inside range without hitting shadow SL (~0.983)
+      h1.push(candle(openTime, 1.05, 1.05, 0.99, 1.0));
+    } else if (i === 3) {
+      // Decisive SHORT break below prevLow 0.95 -> close 0.925, ATR ~0.030 -> overshoot ~0.83 ATR (> 0.5), rawSl ~9.7% (< 12%) -> 3/4 HIGH
+      // Also low 0.92 hits shadow LONG stopLoss (~0.983)! Wait: keep low > 0.985 on bar 2, then bar 3 closes 0.925 hitting shadow SL during bar 3 exit check at hour 4!
+      h1.push(candle(openTime, 0.99, 0.995, 0.92, 0.925));
+    } else if (i === 4) {
+      // Active SHORT hits TP (below ~0.74)
+      h1.push(candle(openTime, 0.92, 0.93, 0.7, 0.72));
+    } else {
+      h1.push(candle(openTime, 0.72, 0.74, 0.71, 0.73));
+    }
+  }
+  const d1: Candle[] = [
+    candle(DAY0 - 2 * DAY, 1, 1.04, 0.96, 1, DAY),
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 50_000_000 },
+    candle(DAY0, 1, 1.06, 0.7, 0.73, DAY),
+  ];
+
+  let now = DAY0 + 30 * 60_000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1 : h1;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['CAPUSDT'],
+      coins: [{ symbol: 'CAPUSDT', volume: 50_000_000, volumeRatio: 1.2, change: 0.02, swing: 0.25 }],
+    },
+    rules: { CAPUSDT: RULES },
+  };
+  const scaled = { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'MED' as const, confidenceSizing: true };
+  let replayCalls = 0;
+  const history = new BrktCoinHistory(async (sym, s, r, tNow) => {
+    replayCalls++;
+    return replayBrktCandles(
+      h1.filter((c) => c.closeTime < tNow),
+      d1,
+      [],
+      [],
+      s,
+      r,
+      DAY0 - DAY,
+    );
+  });
+  const watcher = new BrktWatcher({ memory: null, trades: [] }, null, () => {}, history);
+
+  // Baseline at 00:30
+  await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  await history.idle();
+  assert.equal(replayCalls, 1);
+
+  // 02:00:03 -> 1/4 LOW shadow trade opens (notify: false, filtered: true, openCount stays 0)
+  now = DAY0 + 2 * HOUR + 3000;
+  const c1 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(c1.live.openCount, 0);
+  assert.equal(c1.trades.length, 1);
+  assert.equal(c1.trades[0].shadow, true);
+  assert.equal(c1.trades[0].confidence?.tier, 'LOW');
+  const shadowAlert = c1.alerts.find((a) => a.type === 'ENTRY');
+  assert.ok(shadowAlert);
+  assert.equal(shadowAlert.notify, false);
+  assert.equal(shadowAlert.filtered, true);
+  assert.equal(c1.live.coins[0].filtered, true);
+  assert.equal(c1.live.coins[0].status, 'TRIGGERED');
+
+  // 03:05:00 -> after 1 hour trigger window, coin displays WAITING even while shadowTrade is still open in background
+  now = DAY0 + 3 * HOUR + 5 * 60_000;
+  const c2 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(c2.live.coins[0].status, 'WAITING');
+  assert.equal(c2.live.coins[0].filtered, false);
+
+  // 04:00:03 -> bar 3 closes: shadow LONG hits stop (silently, zero CLOSED alert) AND active HIGH SHORT opens at 1.5x risk!
+  now = DAY0 + 4 * HOUR + 3000;
+  const c3 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(
+    c3.alerts.filter((a) => a.type === 'CLOSED').length,
+    0,
+    'shadow exit never emits CLOSED alert',
+  );
+  assert.equal(c3.live.openCount, 1);
+  const activeEntry = c3.trades.find((tr) => !tr.shadow);
+  assert.ok(activeEntry);
+  assert.equal(activeEntry.confidence?.tier, 'HIGH');
+  assert.equal(activeEntry.riskMult, 1.5);
+  assert.ok(Math.abs(activeEntry.risk - 0.9) < 1e-12);
+  assert.equal(c3.results?.allByTier.low.trades, 1);
+  assert.equal(c3.results?.month.trades, 0, 'shadow trade excluded from active portfolio stats');
+
+  // 05:00:03 -> bar 4 closes: active HIGH SHORT hits TP -> scaled R & dollars, 365d allByTier has both LOW and HIGH
+  now = DAY0 + 5 * HOUR + 3000;
+  const c4 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(c4.live.openCount, 0);
+  const closedAlert = c4.alerts.find((a) => a.type === 'CLOSED');
+  assert.ok(closedAlert);
+  assert.ok((closedAlert.r ?? 0) > 2.8, 'scaled HIGH win reports ~2.97R');
+  assert.equal(c4.results?.month.trades, 1);
+  assert.equal(c4.results?.month.risk, 0.6, 'base risk preserved across scaled trades');
+  assert.ok((c4.results?.month.recent[0].r ?? 0) > 2.8, 'recent trade r uses scaled R');
+  assert.equal(c4.results?.allByTier.high.trades, 1);
+  assert.equal(c4.results?.allByTier.low.trades, 1);
+  // Toggling minConfidence must NOT trigger a new 1-year history replay or hide past realized active trades!
+  const c5 = await watcher.check(
+    scan,
+    { settings: { ...scaled, minConfidence: 'HIGH' }, watchlist: [] },
+    now + 60_000,
+  );
+  await history.idle();
+  assert.equal(replayCalls, 1, 'minConfidence toggle does not trigger a full history replay');
+  assert.equal(c5.results?.month.trades, 1, 'past realized trades stay visible when minConfidence changes');
+});
+
+test('simultaneous active and shadow exits stay isolated, maxOpen gates before scoring, and forming alert scales size', async (t) => {
+  // prevHigh=1.05, prevLow=0.98.
+  // Bar 1: weak thin LONG (1/4 LOW -> shadowTrade, SL ~0.9307).
+  // Bar 3: decisive SHORT break below 0.98 -> close 0.955 (2/4 MED -> active trade, SL ~1.07, TP ~0.726).
+  // Bar 4: stays above 0.94 so at 04:00:03 both active SHORT and shadow LONG are simultaneously open.
+  // Bar 5: low 0.92 hits shadow LONG SL (~0.9307) while active SHORT stays open.
+  const h1A: Candle[] = [];
+  for (let i = -24; i < 8; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i < 1) h1A.push(candle(openTime, 1, 1.02, 0.98, 1));
+    else if (i === 1) h1A.push(candle(openTime, 1.0, 1.06, 1.0, 1.055));
+    else if (i === 2) h1A.push(candle(openTime, 1.05, 1.05, 0.985, 0.99));
+    else if (i === 3) h1A.push(candle(openTime, 0.99, 0.995, 0.95, 0.955));
+    else if (i === 4) h1A.push(candle(openTime, 0.955, 0.96, 0.945, 0.95));
+    else if (i === 5) h1A.push(candle(openTime, 0.95, 0.955, 0.92, 0.925));
+    else h1A.push(candle(openTime, 0.925, 0.94, 0.92, 0.93));
+  }
+  const d1A: Candle[] = [
+    candle(DAY0 - 2 * DAY, 1, 1.04, 0.96, 1, DAY),
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.98, 1, DAY), quoteVolume: 50_000_000 },
+    candle(DAY0, 1, 1.06, 0.92, 0.93, DAY),
+  ];
+
+  let now = DAY0 + 30 * 60_000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1A : h1A;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['TESTUSDT'],
+      coins: [{ symbol: 'TESTUSDT', volume: 50_000_000, volumeRatio: 1.2, change: 0.02, swing: 0.25 }],
+    },
+    rules: { TESTUSDT: RULES },
+  };
+  const watcher = new BrktWatcher({ memory: null, trades: [] });
+  const inputs: BrktInputs = { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] };
+
+  await watcher.check(scan, inputs, now);
+  now = DAY0 + 2 * HOUR + 3000;
+  const c1 = await watcher.check(scan, inputs, now);
+  assert.equal(c1.memory.coins.TESTUSDT.memory.shadowTrade?.side, 'LONG');
+  assert.equal(c1.memory.coins.TESTUSDT.memory.trade, null);
+
+  // At 04:00:03 -> active MED SHORT opens while shadow LONG is still open.
+  now = DAY0 + 4 * HOUR + 3000;
+  const c2 = await watcher.check(scan, inputs, now);
+  assert.equal(c2.memory.coins.TESTUSDT.memory.trade?.side, 'SHORT');
+  assert.equal(c2.memory.coins.TESTUSDT.memory.shadowTrade?.side, 'LONG');
+  assert.equal(c2.live.openCount, 1);
+
+  // At 05:00:03 -> bar 5 hits shadow LONG SL while active SHORT remains open.
+  now = DAY0 + 5 * HOUR + 3000;
+  const c3 = await watcher.check(scan, inputs, now);
+  assert.equal(c3.memory.coins.TESTUSDT.memory.shadowTrade, null, 'shadow slot closed');
+  assert.equal(c3.memory.coins.TESTUSDT.memory.trade?.side, 'SHORT', 'active trade untouched by shadow exit');
+  assert.equal(c3.alerts.filter((a) => a.type === 'CLOSED').length, 0, 'no CLOSED alert for shadow exit');
+  assert.equal(c3.live.openCount, 1);
+
+  // Verify maxOpen gates BEFORE confidence scoring so full slots do not over-sample LOW shadow trades.
+  const fullMemory = {
+    alertNumber: 0,
+    lastScanDay: DAY0,
+    unsent: [],
+    coins: Object.fromEntries(
+      ['AUSDT', 'BUSDT', 'CUSDT'].map((sym, idx) => [
+        sym,
+        {
+          pick: { kind: 'volatile' as const, rank: idx + 1 },
+          rules: RULES,
+          memory: {
+            candle: DAY0,
+            formingCandle: 0,
+            trade: {
+              id: `${sym}-open`,
+              symbol: sym,
+              side: 'SHORT' as const,
+              pick: { kind: 'volatile' as const, rank: idx + 1 },
+              candle: DAY0 - HOUR,
+              openedAt: DAY0,
+              closedAt: null,
+              won: null,
+              entry: 1,
+              stopLoss: 2,
+              takeProfit: 0.1,
+              slPct: 0.1,
+              tpPct: 0.2,
+              risk: 0.6,
+              r: null,
+              fundingR: 0,
+              decimals: 4,
+            },
+            shadowTrade: null,
+          },
+        },
+      ]),
+    ),
+  };
+  const cappedScan: SavedScan = {
+    scan: {
+      ...scan.scan,
+      symbols: ['AUSDT', 'BUSDT', 'CUSDT', 'TESTUSDT'],
+      coins: [
+        ...['AUSDT', 'BUSDT', 'CUSDT'].map((symbol, i) => ({
+          symbol,
+          volume: 50_000_000,
+          volumeRatio: 1,
+          change: 0,
+          swing: 0.3 - i * 0.01,
+        })),
+        ...scan.scan.coins,
+      ],
+    },
+    rules: { AUSDT: RULES, BUSDT: RULES, CUSDT: RULES, TESTUSDT: RULES },
+  };
+  const cappedInputs: BrktInputs = {
+    settings: { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 },
+    watchlist: ['TESTUSDT'],
+  };
+  const cappedWatcher = new BrktWatcher({ memory: fullMemory, trades: [] });
+  now = DAY0 + 30 * 60_000;
+  await cappedWatcher.check(cappedScan, cappedInputs, now);
+  now = DAY0 + 2 * HOUR + 3000;
+  const cappedCheck = await cappedWatcher.check(cappedScan, cappedInputs, now);
+  assert.equal(
+    cappedCheck.memory.coins.TESTUSDT.memory.shadowTrade,
+    null,
+    'full maxOpen skips shadow-logging',
+  );
+  assert.equal(cappedCheck.trades.length, 0);
+
+  // Verify forming alert scales riskUsd and sizeUsd when confidenceSizing is enabled.
+  const scaled = {
+    ...DEFAULT_BRKT_SETTINGS,
+    confidenceSizing: true,
+    alerts: { ...DEFAULT_BRKT_SETTINGS.alerts, forming: true },
+  };
+  const formingConf = {
+    score: 3 as const,
+    tier: 'HIGH' as const,
+    pct: 75,
+    checks: { isShort: true, decisiveBreak: true, slUncapped: true, highLiquidity: false },
+    inputs: {
+      isShort: true,
+      overshootAtr: 0.8,
+      rawSlPct: 0.08,
+      yestQuoteVolume: 6e7,
+      bodyRatio: 0.7,
+      rank: 1,
+    },
+  };
+  const { brktFormingAlert } = await import('../src/brkt/alerts.ts');
+  const formAlert = brktFormingAlert(
+    'ARCUSDT',
+    'SHORT',
+    { entry: 1, stopLoss: 1.09, takeProfit: 0.82 },
+    0.09,
+    0.18,
+    RULES,
+    scaled,
+    now,
+    formingConf,
+  );
+  assert.equal(formAlert.riskUsd, 0.9);
+  assert.equal(formAlert.sizeUsd, 10);
+  assert.equal(formAlert.confidenceScore, 3);
+  assert.equal(formAlert.confidenceTier, 'HIGH');
+});

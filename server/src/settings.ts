@@ -6,6 +6,7 @@ export type Bigger = (typeof BIGGER)[number];
 export const EXPIRY_MINUTES = [1, 2, 5, 10] as const;
 
 export interface AlertSwitches {
+  enabled: boolean;
   place: boolean;
   move: boolean;
   remove: boolean;
@@ -14,6 +15,7 @@ export interface AlertSwitches {
 }
 
 export interface Settings {
+  enabled: boolean;
   bigger: Bigger;
   /** Share of the entry price: 0.04 is 4%. */
   stopLoss: number;
@@ -25,8 +27,10 @@ export interface Settings {
   btcFilter: boolean;
   /** Stops longs after a BTC rise. */
   btcRiseFilter: boolean;
-  /** Volume spike coins in the daily list, next to the 2 most volatile. */
-  spikeCoins: 1 | 2;
+  /** Most volatile coins in the daily list. */
+  volCoins: 1 | 2 | 3;
+  /** Volume spike coins in the daily list, next to the most volatile. */
+  spikeCoins: 0 | 1 | 2;
   alerts: AlertSwitches;
   /** How long a Place, Move, or Almost ready alert stays useful. */
   expiryMinutes: number;
@@ -34,6 +38,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
+  enabled: true,
   bigger: '15m',
   stopLoss: 0.04,
   takeProfit: 0.08,
@@ -41,8 +46,9 @@ export const DEFAULT_SETTINGS: Settings = {
   altFilter: true,
   btcFilter: true,
   btcRiseFilter: true,
+  volCoins: 2,
   spikeCoins: 2,
-  alerts: { place: true, move: true, remove: true, triggered: true, almost: true },
+  alerts: { enabled: true, place: true, move: true, remove: true, triggered: true, almost: true },
   expiryMinutes: 2,
   muted: [],
 };
@@ -71,6 +77,7 @@ export function readSettings(raw: Raw | undefined): Settings {
   const alerts = (raw.alerts ?? {}) as Raw;
   const muted = raw.muted ?? [];
   return {
+    enabled: flag('enabled', d.enabled),
     bigger: oneOf('bigger', d.bigger, BIGGER),
     stopLoss: amount('stopLoss', 4, 50) / 100,
     takeProfit: amount('takeProfit', 8, 100) / 100,
@@ -78,8 +85,10 @@ export function readSettings(raw: Raw | undefined): Settings {
     altFilter: flag('altFilter', d.altFilter),
     btcFilter: flag('btcFilter', d.btcFilter),
     btcRiseFilter: flag('btcRiseFilter', d.btcRiseFilter),
-    spikeCoins: oneOf('spikeCoins', d.spikeCoins, [1, 2]),
+    volCoins: oneOf('volCoins', d.volCoins, [1, 2, 3]),
+    spikeCoins: oneOf('spikeCoins', d.spikeCoins, [0, 1, 2]),
     alerts: {
+      enabled: flag('enabled', true, alerts),
       place: flag('place', true, alerts),
       move: flag('move', true, alerts),
       remove: flag('remove', true, alerts),

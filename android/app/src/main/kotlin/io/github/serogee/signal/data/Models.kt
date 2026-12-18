@@ -187,6 +187,7 @@ data class Alert(
 
 /** The same settings as in the server. Percentages are 4 for 4%. */
 data class Settings(
+    val enabled: Boolean = true,
     val bigger: String = "15m",
     val stopLoss: Double = 4.0,
     val takeProfit: Double = 8.0,
@@ -194,7 +195,9 @@ data class Settings(
     val altFilter: Boolean = true,
     val btcFilter: Boolean = true,
     val btcRiseFilter: Boolean = true,
+    val volCoins: Int = 2,
     val spikeCoins: Int = 2,
+    val alertsEnabled: Boolean = true,
     /** Alert types that are switched off. */
     val alertsOff: Set<AlertType> = emptySet(),
     val expiryMinutes: Int = 2,

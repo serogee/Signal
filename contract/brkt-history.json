@@ -1,0 +1,41 @@
+{
+  "symbol": "ARCUSDT",
+  "updatedAt": 1797402603000,
+  "since": 1765866603000,
+  "breakEven": 0.3390957446808511,
+  "trades": [
+    {
+      "side": "SHORT",
+      "entry": 0.0494,
+      "slPct": 0.084,
+      "time": 1797401703000,
+      "closedAt": null,
+      "won": null,
+      "r": null,
+      "confidenceScore": 3,
+      "confidenceTier": "HIGH"
+    },
+    {
+      "side": "SHORT",
+      "entry": 0.052,
+      "slPct": 0.084,
+      "time": 1797298203000,
+      "closedAt": 1797395403000,
+      "won": true,
+      "r": 1.99,
+      "confidenceScore": 3,
+      "confidenceTier": "HIGH"
+    },
+    {
+      "side": "LONG",
+      "entry": 0.048,
+      "slPct": 0.11,
+      "time": 1796365803000,
+      "closedAt": 1796452203000,
+      "won": false,
+      "r": -1.02,
+      "confidenceScore": 1,
+      "confidenceTier": "LOW"
+    }
+  ]
+}

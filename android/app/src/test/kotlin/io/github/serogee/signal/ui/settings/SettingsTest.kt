@@ -18,6 +18,10 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktSettings
+import io.github.serogee.signal.data.BrktTierMult
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
@@ -32,6 +36,7 @@ import kotlin.test.assertEquals
 
 class SettingsTest : Screenshots() {
     private var settings by mutableStateOf(Settings())
+    private var brktSettings by mutableStateOf(BrktSettings())
     private val pressed = mutableListOf<String>()
 
     @Composable
@@ -41,36 +46,56 @@ class SettingsTest : Screenshots() {
     }
 
     @Composable
-    private fun Main(
+    private fun Hub(
         serverIsOn: Boolean? = true,
         update: UpdateState = UpdateState.Idle,
-        stopped: Map<MarketChange, Stopped> = emptyMap(),
     ) = WithBar {
         SettingsScreen(
-            settings,
-            serverIsOn,
-            stopped,
-            "0.1.0",
-            update,
-            { settings = it(settings) },
-            { pressed += "bigger" },
-            { pressed += "notifications" },
-            { pressed += "phone" },
-            { pressed += "update" },
+            settings = settings,
+            brktSettings = brktSettings,
+            serverIsOn = serverIsOn,
+            version = "0.1.0",
+            update = update,
+            onV5 = { pressed += "v5" },
+            onBrkt = { pressed += "brkt" },
+            onNotifications = { pressed += "notifications" },
+            onPhoneSetup = { pressed += "phone" },
+            onUpdate = { pressed += "update" },
         )
     }
 
+    @Composable
+    private fun V5Page(stopped: Map<MarketChange, Stopped> = emptyMap()) = V5SettingsPage(
+        settings = settings,
+        stopped = stopped,
+        onChange = { settings = it(settings) },
+        onBigger = { pressed += "bigger" },
+        onBack = { pressed += "back" },
+    )
+
+    @Composable
+    private fun BrktPage(stopped: Map<MarketChange, Stopped> = emptyMap()) = BrktSettingsPage(
+        settings = brktSettings,
+        stopped = stopped,
+        onChange = { brktSettings = it(brktSettings) },
+        onBack = { pressed += "back" },
+    )
+
     @Test
-    fun `the approved settings`() {
-        show { Main() }
+    fun `the approved settings hub`() {
+        show { Hub() }
         compare("settings")
-        for (row in listOf("Bigger", "Notifications", "Phone setup")) compose.onNodeWithText(row).performScrollTo().performClick()
-        assertEquals(listOf("bigger", "notifications", "phone"), pressed)
+        compose.onNodeWithContentDescription("Open V5 settings").performClick()
+        compose.onNodeWithContentDescription("Open Brkt settings").performClick()
+        for (row in listOf("Notifications", "Phone setup")) {
+            compose.onNodeWithText(row).performScrollTo().performClick()
+        }
+        assertEquals(listOf("v5", "brkt", "notifications", "phone"), pressed)
     }
 
     @Test
     fun `the server is offline`() {
-        show { Main(serverIsOn = false) }
+        show { Hub(serverIsOn = false) }
         compose.onNodeWithText("Offline").performScrollTo()
         compare("settings-offline")
     }
@@ -78,7 +103,7 @@ class SettingsTest : Screenshots() {
     @Test
     fun `each step of an update`() {
         var update by mutableStateOf<UpdateState>(UpdateState.Idle)
-        show { Main(update = update) }
+        show { Hub(update = update) }
         compose.onNodeWithText("Check").performScrollTo()
         compare("settings-end")
         val buttons = listOf(
@@ -104,8 +129,11 @@ class SettingsTest : Screenshots() {
     }
 
     @Test
-    fun `steps and typed numbers change the position`() {
-        show { Main() }
+    fun `v5 settings page steps, inputs, and group resets`() {
+        show { V5Page() }
+        compare("settings-v5")
+        compose.onNodeWithText("Bigger").performClick()
+        assertEquals(listOf("bigger"), pressed)
         compose.onNodeWithContentDescription("Raise risk per trade (1r)").performClick()
         assertEquals(0.5, settings.risk)
         compose.onNodeWithText("$12.50").assertIsDisplayed()
@@ -113,16 +141,19 @@ class SettingsTest : Screenshots() {
         assertEquals(3.5, settings.stopLoss)
         compose.onNodeWithContentDescription("Take profit").performTextReplacement("7,25")
         assertEquals(7.25, settings.takeProfit)
-        // Half a number is not saved, and the box goes back to the last good one.
         compose.onNodeWithContentDescription("Take profit").performTextReplacement(".")
         compose.onNodeWithContentDescription("Take profit").performImeAction()
         assertEquals(7.25, settings.takeProfit)
+        compose.onNodeWithContentDescription("Reset Order to default").performClick()
+        assertEquals(0.4, settings.risk)
+        assertEquals(4.0, settings.stopLoss)
+        assertEquals(8.0, settings.takeProfit)
     }
 
     @Test
     fun `a step never leaves the limits`() {
         settings = Settings(stopLoss = 0.5, risk = 0.1)
-        show { Main() }
+        show { V5Page() }
         compose.onNodeWithContentDescription("Lower stop loss").performClick()
         compose.onNodeWithContentDescription("Lower risk per trade (1r)").performClick()
         assertEquals(Settings(stopLoss = 0.5, risk = 0.1), settings)
@@ -134,40 +165,88 @@ class SettingsTest : Screenshots() {
     @Test
     fun `a position that Binance does not accept is red`() {
         settings = Settings(risk = 0.1)
-        show { Main() }
+        show { V5Page() }
         compose.onNodeWithText("$2.50, minimum is $5").assertIsDisplayed()
     }
 
     @Test
-    fun `the filters and the number of spike coins`() {
-        show { Main() }
+    fun `v5 filters, coin counts, and resets`() {
+        show { V5Page() }
+        compose.onNodeWithContentDescription("3 volatility coins").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("0 volume spike coins").performScrollTo().performClick()
+        assertEquals(3, settings.volCoins)
+        assertEquals(0, settings.spikeCoins)
+        compose.onNodeWithContentDescription("Reset Coins a day to default").performScrollTo().performClick()
+        assertEquals(2, settings.volCoins)
+        assertEquals(2, settings.spikeCoins)
         compose.onNodeWithContentDescription("Altcoins").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("1 volume spike coin").performClick()
+        compose.onNodeWithContentDescription("1 volume spike coin").performScrollTo().performClick()
         assertEquals(Settings(altFilter = false, spikeCoins = 1), settings)
         compose.onNodeWithContentDescription("BTC rise").performScrollTo().performClick()
         assertEquals(Settings(altFilter = false, btcRiseFilter = false, spikeCoins = 1), settings)
         compose.onNodeWithContentDescription("BTC drop").performScrollTo().performClick()
         assertEquals(false, settings.btcFilter)
+        compose.onNodeWithContentDescription("Reset Filters to default").performScrollTo().performClick()
+        assertEquals(true, settings.altFilter)
+        assertEquals(true, settings.btcFilter)
+        assertEquals(true, settings.btcRiseFilter)
     }
 
     @Test
     fun `the limit of a filter gets a color while it stops a side`() {
-        // The altcoin filter was just switched off, and the server has not checked since.
         settings = Settings(altFilter = false)
         val stopped = mapOf(
             MarketChange.Alts14 to Stopped.Shorts,
             MarketChange.Btc7 to Stopped.Both,
             MarketChange.Btc30 to Stopped.Longs,
         )
-        show { Main(stopped = stopped) }
+        show { V5Page(stopped = stopped) }
         compose.onNodeWithText("BTC rise").performScrollTo()
         compare("settings-filters")
     }
 
     @Test
+    fun `brkt settings page defaults, confidence controls, choices, and group resets`() {
+        show { BrktPage() }
+        compare("settings-brkt")
+        compose.onNodeWithContentDescription("Variable risk").performClick()
+        assertEquals(true, brktSettings.confidenceSizing)
+        compare("settings-brkt-scaled")
+        compose.onNodeWithContentDescription("Raise high multiplier").performClick()
+        assertEquals(1.75, brktSettings.tierMult.high)
+        compose.onNodeWithContentDescription("Min confidence Low+").performClick()
+        assertEquals(BrktConfidenceTier.LOW, brktSettings.minConfidence)
+        compose.onNodeWithText("$2.50, min is $5").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reset Confidence to default").performScrollTo().performClick()
+        assertEquals(BrktConfidenceTier.MED, brktSettings.minConfidence)
+        assertEquals(false, brktSettings.confidenceSizing)
+        assertEquals(BrktTierMult(), brktSettings.tierMult)
+
+        compose.onNodeWithContentDescription("Max stop loss 8%").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Max open cap 3").performScrollTo().performClick()
+        assertEquals(8.0, brktSettings.maxSl)
+        assertEquals(3, brktSettings.maxOpen)
+        compose.onNodeWithText("$7.50").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reset Order to default").performScrollTo().performClick()
+        assertEquals(12.0, brktSettings.maxSl)
+        assertEquals(0, brktSettings.maxOpen)
+        compose.onNodeWithContentDescription("2 volatility coins").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("1 volume spike coin").performScrollTo().performClick()
+        assertEquals(2, brktSettings.volCoins)
+        assertEquals(1, brktSettings.spikeCoins)
+        compose.onNodeWithContentDescription("Reset Coins a day to default").performScrollTo().performClick()
+        assertEquals(3, brktSettings.volCoins)
+        assertEquals(0, brktSettings.spikeCoins)
+        compose.onNodeWithContentDescription("BTC rise").performScrollTo().performClick()
+        assertEquals(true, brktSettings.btcRiseFilter)
+        compose.onNodeWithContentDescription("Reset Filters to default").performScrollTo().performClick()
+        assertEquals(false, brktSettings.btcRiseFilter)
+    }
+
+    @Test
     fun `the approved time frames`() {
         show {
-            Main()
+            V5Page()
             TimeFrameSheet(settings.bigger, { settings = settings.copy(bigger = it) }) { pressed += "done" }
         }
         compare("time-frames")
@@ -181,13 +260,15 @@ class SettingsTest : Screenshots() {
     @Composable
     private fun Notifications(playing: AlertChannel? = null) = NotificationsScreen(
         settings,
+        brktSettings = brktSettings,
         offlineOn = true,
         sounds = emptyMap(),
         playing = playing,
         onChange = { settings = it(settings) },
+        onBrktChange = { brktSettings = it(brktSettings) },
         onOffline = { pressed += "offline $it" },
-        onPlay = { pressed += "play ${it.sound}" },
-        onSound = { pressed += "sound ${it.sound}" },
+        onPlay = { pressed += "play ${it.title} ${it.sound}" },
+        onSound = { pressed += "sound ${it.title} ${it.sound}" },
         onBack = {},
     )
 
@@ -196,14 +277,18 @@ class SettingsTest : Screenshots() {
         settings = Settings(muted = setOf("WIFUSDT"))
         show { Notifications() }
         compare("notifications")
-        compose.onNodeWithContentDescription("Triggered").performClick()
-        compose.onNodeWithContentDescription("Server offline").performClick()
-        compose.onNodeWithContentDescription("Play Rise").performClick()
-        compose.onNodeWithContentDescription("Change the remove order sound, Drop").performClick()
-        compose.onNodeWithContentDescription("Longer").performClick()
-        compose.onNodeWithContentDescription("Unmute WIF").performClick()
+        compose.onNodeWithContentDescription("Forming at :50").performClick()
+        assertEquals(emptySet(), brktSettings.alertsOff)
+        compose.onNodeWithContentDescription("Reset Brkt (1h breakout) to default").performClick()
+        assertEquals(setOf(BrktAlertType.FORMING), brktSettings.alertsOff)
+        compose.onNodeWithContentDescription("Triggered").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Server offline").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Play move order Pulse").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Change the remove order sound, Drop").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Longer").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Unmute WIF").performScrollTo().performClick()
         assertEquals(Settings(alertsOff = setOf(AlertType.TRIGGERED), expiryMinutes = 5), settings)
-        assertEquals(listOf("offline false", "play Rise", "sound Drop"), pressed)
+        assertEquals(listOf("offline false", "play Move order Pulse", "sound Remove order Drop"), pressed)
         compose.onAllNodesWithText("Muted coins").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }
 

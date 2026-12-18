@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ScanProgress } from '../src/run/scan-progress.ts';
+import { sampleBrktDocuments } from './support/sample-brkt.ts';
 import { SAMPLE_TIME, sampleChanges } from './support/sample-changes.ts';
 
 const FOLDER = join(import.meta.dirname, '..', '..', 'contract');
@@ -31,6 +32,26 @@ test('the documents for the app match contract/', async (t) => {
     'results-summary': results!,
     history: history.get('COIN0USDT')!,
     alerts: [...types.values()],
+  };
+  for (const [name, document] of Object.entries(documents)) {
+    const file = join(FOLDER, `${name}.json`);
+    if (process.env.UPDATE_CONTRACT) {
+      mkdirSync(FOLDER, { recursive: true });
+      writeFileSync(file, toJson(document));
+    }
+    assert.equal(toJson(document), readFileSync(file, 'utf8'), `contract/${name}.json is different`);
+  }
+});
+
+test('the Brkt documents for the app match contract/', () => {
+  process.env.TZ = 'UTC';
+  const { live, chart1, history, results, alerts } = sampleBrktDocuments();
+  const documents = {
+    'live-brkt': live,
+    'brkt-charts-1': chart1,
+    'brkt-history': history,
+    'brkt-results-summary': results,
+    'brkt-alerts': alerts,
   };
   for (const [name, document] of Object.entries(documents)) {
     const file = join(FOLDER, `${name}.json`);

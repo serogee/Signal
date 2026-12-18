@@ -1,9 +1,12 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import { DEFAULT_BRKT_SETTINGS, readBrktSettings, type BrktSettings } from '../brkt/settings.ts';
+import type { BrktTradeRecord } from '../brkt/trades.ts';
+import { BRKT_KEEP_TRADES, type BrktChanges, type BrktInputs, type BrktSaved } from '../brkt/watcher.ts';
 import type { TradeRecord } from '../results/trades.ts';
 import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
 import type { ScanProgress } from '../run/scan-progress.ts';
-import type { LiveInputs, Log, Store } from '../run/server.ts';
-import type { Changes, Saved } from '../run/watcher.ts';
+import type { BrktStore, LiveInputs, Log, Store } from '../run/server.ts';
+import { KEEP_TRADES, type Changes, type Saved } from '../run/watcher.ts';
 
 const DAY = 86_400_000;
 /** Firestore tries for minutes when it is offline, which would hold up the next checks. */
@@ -27,7 +30,7 @@ export class FirestoreStore implements Store {
     const [[server, scan, orders], open, closed] = await Promise.all([
       this.db.getAll(...['server', 'scan', 'orders'].map((id) => this.db.doc(`memory/${id}`))),
       trades.where('closedAt', '==', null).get(),
-      trades.where('closedAt', '>', now - 32 * DAY).get(),
+      trades.where('closedAt', '>', now - KEEP_TRADES).get(),
     ]);
     return {
       memory: read(server) ?? null,
@@ -108,6 +111,80 @@ export class FirestoreStore implements Store {
       first = false;
     });
   }
+
+  /** Isolated Firestore persistence for Brkt. Never reads or writes any V5 document. */
+  readonly brkt: BrktStore = {
+    load: async (now: number): Promise<BrktSaved> => {
+      const trades = this.db.collection('brktTrades');
+      const [memory, open, closed] = await Promise.all([
+        this.db.doc('memory/brkt').get(),
+        trades.where('closedAt', '==', null).get(),
+        trades.where('closedAt', '>', now - BRKT_KEEP_TRADES).get(),
+      ]);
+      return {
+        memory: read(memory) ?? null,
+        trades: [...open.docs, ...closed.docs].map((d) => d.data() as BrktTradeRecord),
+      };
+    },
+
+    save: async (changes: BrktChanges): Promise<void> => {
+      const batch = this.db.batch();
+      const set = (path: string, data: object) => batch.set(this.db.doc(path), data);
+      set('live/brkt', changes.live);
+      for (const [number, chart] of changes.charts) set(`brktCharts/${number}`, chart);
+      for (const alert of changes.alerts) set(`brktAlerts/${alert.id}`, alert);
+      for (const trade of changes.trades) set(`brktTrades/${trade.id}`, trade);
+      for (const history of changes.history.values()) set(`brktHistory/${history.symbol}`, history);
+      if (changes.results) set('brktResults/summary', changes.results);
+      set('memory/brkt', { json: JSON.stringify(changes.memory) });
+      await inTime(batch.commit());
+    },
+
+    deleteOld: async (now: number): Promise<void> => {
+      const before = now - 30 * DAY;
+      const old = (collection: string, field: string) =>
+        inTime(this.db.collection(collection).where(field, '<', before).limit(200).get());
+      const [alerts, histories] = await Promise.all([
+        old('brktAlerts', 'time'),
+        old('brktHistory', 'updatedAt'),
+      ]);
+      const batch = this.db.batch();
+      for (const { ref } of [...alerts.docs, ...histories.docs]) batch.delete(ref);
+      await inTime(batch.commit());
+    },
+
+    watch: (changed: (inputs: BrktInputs) => void): void => {
+      let settings: BrktSettings | null = null;
+      let watchlist: string[] | null = null;
+      const report = () => {
+        if (settings && watchlist) changed({ settings, watchlist });
+      };
+      this.listen('config/brktSettings', (document) => {
+        try {
+          settings = readBrktSettings(document.data());
+        } catch (error) {
+          this.log(
+            `${error instanceof Error ? error.message : error}. The last good Brkt settings stay in use`,
+          );
+          settings ??= DEFAULT_BRKT_SETTINGS;
+        }
+        report();
+      });
+      this.listen('config/brktWatchlist', (document) => {
+        const symbols: unknown = document.data()?.symbols;
+        watchlist = Array.isArray(symbols) ? symbols.filter((s) => typeof s === 'string') : [];
+        report();
+      });
+    },
+
+    watchTests: (asked: () => void): void => {
+      let first = true;
+      this.listen('requests/testBrkt', () => {
+        if (!first) asked();
+        first = false;
+      });
+    },
+  };
 
   stop(): void {
     this.stopped = true;

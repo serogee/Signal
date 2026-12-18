@@ -35,8 +35,11 @@ import io.github.serogee.signal.MainActivity
 import io.github.serogee.signal.R
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BrktAlert
+import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Live
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.isOffline
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
@@ -55,11 +58,35 @@ class Notifier(private val context: Context, private val saved: SharedPreference
         val builder = builder(channel, text.title, alert.time, look(alert.type))
             .setContentText(first)
             .setStyle(Notification.BigTextStyle().bigText(all))
-            .setContentIntent(openApp(alert.symbol))
+            .setContentIntent(openApp(alert.symbol, Strategy.V5))
         for (button in text.buttons) builder.addAction(copyAction(tag, button))
         context.notifications.notify(tag, ID, builder.build())
         if (alert.type == AlertType.PLACE && alert.number != 0L) saved.edit { putLong("$PLACED $tag", alert.time) }
         return true
+    }
+
+    /** Shows an isolated Brkt notification under its own brkt: tag and dedup key so it never overwrites V5. */
+    fun showBrkt(alert: BrktAlert, now: Long = System.currentTimeMillis()): Boolean {
+        val channel = AlertChannel.of(alert.type) ?: return false
+        if (now > alert.expiresAt || !isNewestBrkt(alert)) return false
+        val text = textOf(alert)
+        val tag = "brkt:${alert.symbol ?: alert.type.name}"
+        val builder = builder(channel, text.title, alert.time, lookBrkt(alert))
+            .setContentText(text.lines[0])
+            .setStyle(Notification.BigTextStyle().bigText(text.lines.joinToString("\n")))
+            .setContentIntent(openApp(alert.symbol, Strategy.BRKT))
+        for (button in text.buttons) builder.addAction(copyAction(tag, button))
+        context.notifications.notify(tag, ID, builder.build())
+        return true
+    }
+
+    private fun isNewestBrkt(alert: BrktAlert): Boolean {
+        if (alert.number == 0L || alert.symbol == null) return true
+        val key = "brkt:${alert.symbol}"
+        val last = saved.getString(key, null)?.split(' ')?.map { it.toLong() }
+        val isNewer = last == null || alert.time > last[0] || (alert.time == last[0] && alert.number > last[1])
+        if (isNewer) saved.edit { putString(key, "${alert.time} ${alert.number}") }
+        return isNewer
     }
 
     /** The phone was offline, so the prices in the alert are old. */
@@ -115,9 +142,12 @@ class Notifier(private val context: Context, private val saved: SharedPreference
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setCategory(Notification.CATEGORY_STATUS)
 
-    private fun openApp(symbol: String?): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).putExtra(MainActivity.SYMBOL, symbol)
-        return PendingIntent.getActivity(context, symbol.hashCode(), intent, FLAGS)
+    private fun openApp(symbol: String?, strategy: Strategy? = null): PendingIntent {
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra(MainActivity.SYMBOL, symbol)
+            .apply { if (strategy != null) putExtra(MainActivity.STRATEGY, strategy.key) }
+        val key = "${strategy?.key.orEmpty()}:${symbol.orEmpty()}"
+        return PendingIntent.getActivity(context, key.hashCode(), intent, FLAGS)
     }
 
     private fun copyAction(tag: String, button: CopyButton): Notification.Action {
@@ -132,7 +162,9 @@ class Notifier(private val context: Context, private val saved: SharedPreference
     /** The new price of a moved order is bold. */
     private fun boldEnd(text: String, bold: Boolean, end: Int = text.length): CharSequence {
         if (!bold) return text
-        val from = text.indexOf("→") + 2
+        val arrow = text.indexOf("->")
+        if (arrow < 0) return text
+        val from = arrow + 3
         return SpannableString(text).apply { setSpan(StyleSpan(Typeface.BOLD), from, end, 0) }
     }
 
@@ -144,6 +176,17 @@ class Notifier(private val context: Context, private val saved: SharedPreference
         AlertType.TRIGGERED, AlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
         AlertType.ALMOST -> Look(Icon.Clock, Colors.Text, Colors.Tag)
         else -> Look(Icon.Plus, Colors.Text, Colors.Tag)
+    }
+
+    /** Breakout entry matches V5 Place order (+ icon); Trade closed reflects win/loss; Forming uses clock. */
+    private fun lookBrkt(alert: BrktAlert) = when (alert.type) {
+        BrktAlertType.ENTRY -> Look(Icon.Plus, Colors.Text, Colors.Tag)
+        BrktAlertType.CLOSED ->
+            if (alert.won == true) Look(Icon.Check, Colors.Green, Colors.GreenBack)
+            else Look(Icon.Cross, Colors.Red, Colors.RedBack)
+        BrktAlertType.FORMING -> Look(Icon.Clock, Colors.Text, Colors.Tag)
+        BrktAlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
+        BrktAlertType.NEW_LIST -> Look(Icon.List, Colors.Text, Colors.Tag)
     }
 
     /** The round symbol at the right of the card. */

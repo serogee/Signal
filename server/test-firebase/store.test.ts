@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import { phoneSender } from '../src/firebase/send.ts';
+import { sampleBrktAlert } from '../src/brkt/alerts.ts';
+import type { BrktChanges, BrktInputs } from '../src/brkt/watcher.ts';
+import { brktPhoneSender, phoneSender } from '../src/firebase/send.ts';
 import { FirestoreStore } from '../src/firebase/store.ts';
 import { sampleAlert } from '../src/run/samples.ts';
 import type { LiveInputs } from '../src/run/server.ts';
+import { sampleBrktDocuments } from '../test/support/sample-brkt.ts';
 import { sampleChanges, SAMPLE_TIME } from '../test/support/sample-changes.ts';
 
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST, 'Run this with: npm run test:firebase');
@@ -153,4 +156,120 @@ test('sends to every phone, removes the ones that are gone, and fails when none 
   );
   codes.A = 'messaging/server-unavailable';
   await assert.rejects(send(alerts), /refused/);
+});
+
+test('Brkt persistence, alerts, and settings stay completely isolated from V5 collections', async () => {
+  const sample = sampleBrktDocuments();
+  const changes: BrktChanges = {
+    live: sample.live,
+    charts: new Map([[1, sample.chart1]]),
+    memory: { alertNumber: 5, lastScanDay: SAMPLE_TIME, coins: {}, unsent: [] },
+    alerts: sample.alerts,
+    trades: [
+      {
+        id: 'ARCUSDT-1',
+        symbol: 'ARCUSDT',
+        side: 'SHORT',
+        pick: { kind: 'volatile', rank: 1 },
+        candle: SAMPLE_TIME - 3_600_000,
+        openedAt: SAMPLE_TIME,
+        closedAt: null,
+        won: null,
+        entry: 0.0494,
+        stopLoss: 0.05355,
+        takeProfit: 0.0411,
+        slPct: 0.084,
+        tpPct: 0.168,
+        risk: 0.6,
+        r: null,
+        fundingR: 0,
+        decimals: 5,
+      },
+    ],
+    results: sample.results,
+    history: new Map([[sample.history.symbol, sample.history]]),
+    problems: [],
+  };
+
+  await open().brkt.save(changes);
+
+  // Confirm zero V5 documents were created by Brkt.
+  assert.equal((await db.doc('live/coins').get()).exists, false);
+  assert.equal((await db.collection('charts').get()).size, 0);
+  assert.equal((await db.collection('alerts').get()).size, 0);
+  assert.equal((await db.collection('trades').get()).size, 0);
+  assert.equal((await db.collection('history').get()).size, 0);
+  assert.equal((await db.doc('results/summary').get()).exists, false);
+  assert.equal((await db.doc('memory/server').get()).exists, false);
+
+  // Confirm Brkt round-trip load matches saved state.
+  const loaded = await open().brkt.load(SAMPLE_TIME);
+  assert.deepEqual(loaded.memory, changes.memory);
+  assert.equal(loaded.trades.length, 1);
+  assert.equal(loaded.trades[0].id, 'ARCUSDT-1');
+  assert.equal((await db.doc('live/brkt').get()).exists, true);
+  assert.equal((await db.doc('brktResults/summary').get()).exists, true);
+
+  // Confirm Brkt settings watch and invalid settings fallback.
+  let latest: BrktInputs | null = null;
+  let heard = () => {};
+  const next = () => new Promise<void>((done) => (heard = done));
+  const store = open();
+  let arrived = next();
+  store.brkt.watch((inputs) => {
+    latest = inputs;
+    heard();
+  });
+  await arrived;
+  assert.deepEqual(
+    [latest!.settings.volCoins, latest!.settings.spikeCoins, latest!.settings.maxOpen],
+    [3, 0, 0],
+  );
+
+  arrived = next();
+  await db.doc('config/brktSettings').set({ maxOpen: 5, btcRiseFilter: true });
+  await arrived;
+  assert.deepEqual([latest!.settings.maxOpen, latest!.settings.btcRiseFilter], [5, true]);
+
+  arrived = next();
+  await db.doc('config/brktSettings').set({ maxOpen: 9 });
+  await arrived;
+  assert.equal(latest!.settings.maxOpen, 5);
+
+  // Confirm Brkt test request fires only after startup.
+  let asked = 0;
+  let testHeard = () => {};
+  open().brkt.watchTests?.(() => {
+    asked++;
+    testHeard();
+  });
+  await new Promise((done) => setTimeout(done, 400));
+  assert.equal(asked, 0);
+  const testArrived = new Promise<void>((done) => (testHeard = done));
+  await db.doc('requests/testBrkt').set({ at: FieldValue.serverTimestamp() });
+  await testArrived;
+  assert.equal(asked, 1);
+
+  // Confirm brktPhoneSender uses the isolated brktAlert FCM data key.
+  await db.doc('devices/a').set({ token: 'A' });
+  const payloads: Record<string, string>[] = [];
+  const sendBrkt = brktPhoneSender(
+    db,
+    (text) => log.push(text),
+    async ({ data }) => {
+      payloads.push(data as Record<string, string>);
+      return { responses: [{ success: true }] };
+    },
+  );
+  await sendBrkt([sampleBrktAlert('entry', Date.now())]);
+  assert.equal(payloads.length, 1);
+  assert.ok('brktAlert' in payloads[0]);
+  assert.ok(!('alert' in payloads[0]));
+  assert.equal(JSON.parse(payloads[0].brktAlert).type, 'ENTRY');
+
+  // Confirm Brkt 30-day alert cleanup leaves recent alerts untouched.
+  await db.doc('brktAlerts/old').set({ time: SAMPLE_TIME - 31 * 86_400_000 });
+  await open().brkt.deleteOld(SAMPLE_TIME);
+  assert.equal((await db.doc('brktAlerts/old').get()).exists, false);
+  assert.equal((await db.doc('brktAlerts/00000002').get()).exists, true);
 });

@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.annotation.RawRes
 import io.github.serogee.signal.R
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BrktAlertType
 
 /**
  * Each kind of alert has its own Android channel, so that each has its own tone. Android does not let the app change a
@@ -25,8 +26,11 @@ enum class AlertChannel(
     @RawRes val tone: Int?,
     private val importance: Int,
 ) {
+    BrktEntry("brkt-entry", "Breakout entry", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
+    BrktClosed("brkt-closed", "Trade closed", "Drop", R.raw.tone_drop, NotificationManager.IMPORTANCE_DEFAULT),
+    BrktForming("brkt-forming", "Forming at :50", "Tap", R.raw.tone_tap, NotificationManager.IMPORTANCE_DEFAULT),
     Place("place-rise", "Place order", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
-    Move("move", "Move order", "Silent", null, NotificationManager.IMPORTANCE_LOW),
+    Move("move-pulse", "Move order", "Pulse", R.raw.tone_pulse, NotificationManager.IMPORTANCE_DEFAULT),
     Remove("remove", "Remove order", "Drop", R.raw.tone_drop, NotificationManager.IMPORTANCE_DEFAULT),
     Triggered("triggered", "Triggered", "Chime", R.raw.tone_chime, NotificationManager.IMPORTANCE_HIGH),
     Almost("almost", "Almost ready", "Tap", R.raw.tone_tap, NotificationManager.IMPORTANCE_DEFAULT),
@@ -66,7 +70,10 @@ enum class AlertChannel(
 
     companion object {
         /** Channels of earlier versions, with a tone that the app no longer has. */
-        private val OLD = listOf("place")
+        private val OLD = listOf("place", "move")
+
+        val BRKT = listOf(BrktEntry, BrktClosed, BrktForming)
+        val V5 = listOf(Place, Move, Remove, Triggered, Almost)
 
         fun createAll(context: Context) {
             OLD.forEach(context.notifications::deleteNotificationChannel)
@@ -81,6 +88,13 @@ enum class AlertChannel(
             AlertType.TRIGGERED -> Triggered
             AlertType.ALMOST -> Almost
             AlertType.NEW_LIST -> null
+        }
+
+        fun of(type: BrktAlertType) = when (type) {
+            BrktAlertType.ENTRY, BrktAlertType.TEST -> BrktEntry
+            BrktAlertType.CLOSED -> BrktClosed
+            BrktAlertType.FORMING -> BrktForming
+            BrktAlertType.NEW_LIST -> null
         }
     }
 }

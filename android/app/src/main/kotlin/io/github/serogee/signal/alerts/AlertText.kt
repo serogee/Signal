@@ -2,9 +2,15 @@ package io.github.serogee.signal.alerts
 
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BrktAlert
+import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.price
+import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /** A price that a notification offers to copy. */
 data class CopyButton(val label: String, val price: String)
@@ -23,6 +29,15 @@ val AlertType.label
         AlertType.TEST -> "Test alert"
     }
 
+val BrktAlertType.label
+    get() = when (this) {
+        BrktAlertType.ENTRY -> "Breakout entry"
+        BrktAlertType.CLOSED -> "Trade closed"
+        BrktAlertType.FORMING -> "Forming at :50"
+        BrktAlertType.NEW_LIST -> "New list"
+        BrktAlertType.TEST -> "Test alert"
+    }
+
 fun textOf(alert: Alert): AlertText {
     if (alert.type == AlertType.TEST) return AlertText("Test alert", listOf("Alerts reach this phone"))
     val side = if (alert.side == Side.LONG) "long" else "short"
@@ -34,11 +49,63 @@ fun textOf(alert: Alert): AlertText {
     val copyOrder = listOf(CopyButton("Copy SL", stop), CopyButton("Copy TP", target))
     val copyAll = listOf(CopyButton("Copy entry", entry)) + copyOrder
     return when (alert.type) {
-        AlertType.PLACE -> AlertText(title, listOf("Entry $entry · SL $stop", "TP $target"), copyAll)
-        AlertType.MOVE -> AlertText(title, listOf("Entry ${text(alert.from)} → $entry", "SL $stop · TP $target"), copyAll)
+        AlertType.PLACE -> AlertText(title, listOf("Entry $entry, SL $stop", "TP $target"), copyAll)
+        AlertType.MOVE -> AlertText(title, listOf("Entry ${text(alert.from)} -> $entry", "SL $stop, TP $target"), copyAll)
         // The order is filled, so its entry is of no more use.
-        AlertType.TRIGGERED -> AlertText(title, listOf("Entry $entry · SL $stop", "TP $target"), copyOrder)
-        AlertType.ALMOST -> AlertText(title, listOf("Entry $entry · ${alert.text.orEmpty()}"))
+        AlertType.TRIGGERED -> AlertText(title, listOf("Entry $entry, SL $stop", "TP $target"), copyOrder)
+        AlertType.ALMOST -> AlertText(title, listOf("Entry $entry, ${alert.text.orEmpty()}"))
         else -> AlertText(title, listOf(alert.text.orEmpty()))
+    }
+}
+
+private fun cleanPct(share: Double?): String {
+    val value = (share ?: 0.0) * 100.0
+    val rounded = BigDecimal.valueOf(value).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+    return "$rounded%"
+}
+
+private fun usdText(amount: Double?, plus: Boolean = false): String {
+    val value = amount ?: 0.0
+    val formatted = signed(value, 2, plus)
+    return if (formatted[0].isDigit()) "$$formatted" else "${formatted[0]}$${formatted.drop(1)}"
+}
+
+/** Notification copy for isolated Brkt alerts. Uses Copy entry, Copy SL, Copy TP and zero middle dots or em dashes. */
+fun textOf(alert: BrktAlert): AlertText {
+    if (alert.type == BrktAlertType.TEST) return AlertText("Brkt: Test alert", listOf("Brkt alerts reach this phone"))
+    val side = if (alert.side == Side.LONG) "long" else "short"
+    val sym = symbolText(alert.symbol.orEmpty()).toString()
+    fun text(price: Double?) = price?.let { price(it, alert.decimals) }.orEmpty()
+    val entry = text(alert.entry)
+    val stop = text(alert.stopLoss)
+    val target = text(alert.takeProfit)
+    val slPct = cleanPct(alert.slPct)
+    val tpPct = cleanPct(alert.tpPct)
+    val tierSuffix = if (alert.confidenceTier != null && alert.confidenceScore != null) {
+        " (${alert.confidenceTier.label} ${alert.confidenceScore}/4)"
+    } else {
+        ""
+    }
+    val riskPart = alert.riskUsd?.let { ", Risk ${usdText(it)}" }.orEmpty()
+    val copyAll = listOf(CopyButton("Copy entry", entry), CopyButton("Copy SL", stop), CopyButton("Copy TP", target))
+    return when (alert.type) {
+        BrktAlertType.ENTRY -> AlertText(
+            "Brkt: $sym $side$tierSuffix",
+            listOf("Entry $entry, SL $stop ($slPct)", "TP $target ($tpPct)$riskPart, Size ${usdText(alert.sizeUsd)}"),
+            copyAll,
+        )
+        BrktAlertType.CLOSED -> {
+            val outcome = alert.text ?: if (alert.won == true) "Target hit" else "Stop hit"
+            val rText = "${signed(alert.r ?: 0.0, 2)}R"
+            AlertText(
+                "Brkt: $sym $side closed",
+                listOf("$outcome ($rText, ${usdText(alert.dollars, plus = true)})"),
+            )
+        }
+        BrktAlertType.FORMING -> AlertText(
+            "Brkt: $sym $side forming$tierSuffix",
+            listOf("Entry $entry, SL $stop ($slPct)", alert.text ?: "10 minutes to 1h close"),
+        )
+        else -> AlertText("Brkt: ${alert.type.label}", listOf(alert.text ?: percent(0.0, 0, plus = false)))
     }
 }

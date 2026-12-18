@@ -47,9 +47,10 @@ import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.RescanState
 import io.github.serogee.signal.data.Scan
 import io.github.serogee.signal.data.ScannedCoin
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.Message
-import io.github.serogee.signal.ui.TitleBar
+import io.github.serogee.signal.ui.StrategyTitleBar
 import io.github.serogee.signal.ui.millions
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
@@ -77,9 +78,12 @@ fun ScanScreen(
     onAdd: () -> Unit,
     onScan: () -> Unit,
     onOpen: (Yesterday) -> Unit,
+    strategy: Strategy? = null,
+    otherActivity: Color? = null,
+    onSwitchStrategy: (() -> Unit)? = null,
 ) =
     Column(Modifier.fillMaxSize()) {
-        TitleBar("Scan") {
+        StrategyTitleBar("Scan", strategy, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
             Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ScanButton(rescan, onScan)
                 IconButton(Icon.Plus, "Add coin", onAdd, stroke = 1.9)
