@@ -18,6 +18,7 @@ import io.github.serogee.signal.data.Database
 import io.github.serogee.signal.data.FirebaseScans
 import io.github.serogee.signal.data.GitHubUpdates
 import io.github.serogee.signal.data.Rescan
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.Updates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,8 +49,19 @@ class SignalApp : Application() {
     /** The coin of an alert that was pressed, until the screen has opened it. */
     val pressedSymbol = MutableStateFlow<String?>(null)
 
+    /** The strategy of an alert that was pressed, so tapping a Brkt alert switches directly to Brkt. */
+    val pressedStrategy = MutableStateFlow<Strategy?>(null)
+
     /** What the owner chose on the screens of this phone. */
     val screen by lazy { getSharedPreferences("screen", MODE_PRIVATE) }
+
+    /** Active strategy persisted across tabs and app restarts. */
+    val strategy by lazy { MutableStateFlow(Strategy.of(screen.getString(STRATEGY_KEY, null))) }
+
+    fun setStrategy(next: Strategy) {
+        strategy.value = next
+        screen.edit { putString(STRATEGY_KEY, next.key) }
+    }
 
     private val phone by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
 
@@ -70,6 +82,10 @@ class SignalApp : Application() {
         if (account.state.value != AccountState.Owner) return
         val id = phone.getString("id", null) ?: UUID.randomUUID().toString().also { phone.edit { putString("id", it) } }
         database.saveDevice(id, token)
+    }
+
+    private companion object {
+        const val STRATEGY_KEY = "active_strategy"
     }
 }
 

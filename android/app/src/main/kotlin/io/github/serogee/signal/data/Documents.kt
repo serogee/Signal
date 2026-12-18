@@ -176,6 +176,7 @@ fun settingsOf(values: Map<*, *>?): Settings {
     val fields = Fields(values)
     val alerts = values["alerts"] as? Map<*, *>
     return Settings(
+        enabled = values["enabled"] as? Boolean ?: default.enabled,
         bigger = fields.stringOrNull("bigger") ?: default.bigger,
         stopLoss = fields.doubleOrNull("stopLoss") ?: default.stopLoss,
         takeProfit = fields.doubleOrNull("takeProfit") ?: default.takeProfit,
@@ -183,7 +184,9 @@ fun settingsOf(values: Map<*, *>?): Settings {
         altFilter = values["altFilter"] as? Boolean ?: default.altFilter,
         btcFilter = values["btcFilter"] as? Boolean ?: default.btcFilter,
         btcRiseFilter = values["btcRiseFilter"] as? Boolean ?: default.btcRiseFilter,
+        volCoins = fields.doubleOrNull("volCoins")?.toInt() ?: default.volCoins,
         spikeCoins = fields.doubleOrNull("spikeCoins")?.toInt() ?: default.spikeCoins,
+        alertsEnabled = alerts?.get("enabled") as? Boolean ?: default.alertsEnabled,
         alertsOff = SWITCHES.filterValues { alerts?.get(it) == false }.keys,
         expiryMinutes = fields.doubleOrNull("expiryMinutes")?.toInt() ?: default.expiryMinutes,
         muted = (values["muted"] as? List<*>).orEmpty().filterIsInstance<String>().toSet(),
@@ -191,6 +194,7 @@ fun settingsOf(values: Map<*, *>?): Settings {
 }
 
 fun Settings.toMap(): Map<String, Any> = mapOf(
+    "enabled" to enabled,
     "bigger" to bigger,
     "stopLoss" to stopLoss,
     "takeProfit" to takeProfit,
@@ -198,8 +202,9 @@ fun Settings.toMap(): Map<String, Any> = mapOf(
     "altFilter" to altFilter,
     "btcFilter" to btcFilter,
     "btcRiseFilter" to btcRiseFilter,
+    "volCoins" to volCoins,
     "spikeCoins" to spikeCoins,
-    "alerts" to SWITCHES.entries.associate { (type, name) -> name to (type !in alertsOff) },
+    "alerts" to (mapOf("enabled" to alertsEnabled) + SWITCHES.entries.associate { (type, name) -> name to (type !in alertsOff) }),
     "expiryMinutes" to expiryMinutes,
     "muted" to muted.sorted(),
 )
