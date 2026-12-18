@@ -48,10 +48,10 @@ test('a coin that moved 8% or more is not a spike', () => {
   assert.equal(moved.kind, 'volatile');
 });
 
-const daily = (change: (candles: Candle[]) => Candle[] = (c) => c): Candle[] =>
+const daily = (change: (candles: Candle[]) => Candle[] = (c) => c, length = 10): Candle[] =>
   change(
-    Array.from({ length: 10 }, (_, i) => {
-      const openTime = startOfDay(NOW) - (9 - i) * DAY;
+    Array.from({ length }, (_, i) => {
+      const openTime = startOfDay(NOW) - (length - 1 - i) * DAY;
       return {
         openTime,
         closeTime: openTime + DAY - 1,
@@ -79,6 +79,14 @@ test('a coin needs 8 whole days in a row and $20M yesterday', () => {
   assert.equal(scanCoin('A', daily().slice(0, -2), NOW), null, 'yesterday is missing');
   const quiet = daily((c) => c.map((x) => ({ ...x, quoteVolume: 19_999_999 })));
   assert.equal(scanCoin('A', quiet, NOW), null);
+});
+
+test('a coin records its 7-day range and the volume of 20 days, which need 21 whole days', () => {
+  const busy = (c: Candle[]) => c.map((x, i) => (i === c.length - 2 ? { ...x, quoteVolume: 6e7 } : x));
+  const coin = scanCoin('A', daily(busy, 22), NOW)!;
+  assert.equal(coin.range7?.toFixed(6), '0.300000');
+  assert.equal(coin.volumeRatio20, 2);
+  assert.equal(scanCoin('A', daily(busy, 21), NOW)!.volumeRatio20, null, 'only 20 finished days');
 });
 
 test('market filters stop the sides that lost in the backtest', () => {

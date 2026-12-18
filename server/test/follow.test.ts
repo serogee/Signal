@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { dropOrder, follow, outcome } from '../src/strategy/follow.ts';
 import type { CoinEvent, CoinMemory, Context, Trade } from '../src/strategy/follow.ts';
+import { chartInputsAt } from '../src/strategy/signal-inputs.ts';
 import { analysisOf, at, MINUTE, type Step } from './support/analysis.ts';
 
 const TERMS = { stopLoss: 0.04, takeProfit: 0.08, risk: 0.4 };
@@ -130,6 +131,12 @@ test('a trade ends at the target or the stop, and both in one candle count as a 
   const long = { side: 'LONG', stopLoss: 96, takeProfit: 108 } as const;
   assert.equal(result({ low: 97, high: 108, close: 100 }, long), 'WON');
   assert.equal(result({ low: 96, high: 100, close: 100 }, long), 'LOST');
+});
+
+test('a trade keeps the chart inputs of its order', () => {
+  const { memory } = live([READY, { low: 99 }]);
+  const a = analysisOf([WAITING, READY]);
+  assert.deepEqual(memory.trade?.chart, chartInputsAt(a, a.candles.length - 1, memory.trade!.side));
 });
 
 test('a coin with a trade gets no new order until the trade ends', () => {
