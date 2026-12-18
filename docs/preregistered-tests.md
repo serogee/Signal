@@ -1,6 +1,6 @@
 # Pre-registered live tests
 
-First committed in: see the line below, added right after.
+First committed in: commit `8f766d2`, 2026-12-18T11:57:18+08:00. Only trades opened after this time count.
 Frozen models from: commit `dda64ce`, [the confidence score report](research/confidence-score.md).
 
 These five tests were written down before any live trade with `inputs` existed. They run once, and nothing in this file may change after its first commit. No test is tuned, and none is added later.
