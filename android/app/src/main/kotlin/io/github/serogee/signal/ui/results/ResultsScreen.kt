@@ -49,9 +49,10 @@ import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Period
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Results
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
-import io.github.serogee.signal.ui.TitleBar
+import io.github.serogee.signal.ui.StrategyTitleBar
 import io.github.serogee.signal.ui.dayOf
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.percent
@@ -88,10 +89,19 @@ private fun money(value: Double, plus: Boolean = true): String =
     signed(value, 2, plus).let { if (it[0].isDigit()) "$$it" else "${it[0]}$${it.drop(1)}" }
 
 @Composable
-fun ResultsScreen(results: Read<Results>?, now: Long, start: Span = Span.Month) = Column(Modifier.fillMaxSize()) {
+fun ResultsScreen(
+    results: Read<Results>?,
+    now: Long,
+    start: Span = Span.Month,
+    strategy: Strategy? = null,
+    otherActivity: Color? = null,
+    onSwitchStrategy: (() -> Unit)? = null,
+) = Column(Modifier.fillMaxSize()) {
     var span by rememberSaveable { mutableStateOf(start) }
     val value = results?.value
-    TitleBar("Results") { if (value != null) Txt("1m / ${value.bigger}", size = 12, color = Colors.Muted) }
+    StrategyTitleBar("Results", strategy, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
+        if (value != null) Txt("1m / ${value.bigger}", size = 12, color = Colors.Muted)
+    }
     if (value == null) {
         if (results != null) Message("No results yet", "Start the server")
         return@Column
@@ -157,13 +167,13 @@ private fun Totals(period: Period) = Row(Modifier.fillMaxWidth(), Arrangement.Sp
     Column {
         Txt("Win rate", size = 12, color = Colors.Muted)
         Big(whole(period.total.rate), Colors.Text)
-        val hint = if (period.trades < FEW) " · too few to judge" else ""
+        val hint = if (period.trades < FEW) ", too few to judge" else ""
         Txt("${period.won} of ${period.trades} won$hint", size = 12, color = Colors.Muted)
     }
     Column(horizontalAlignment = Alignment.End) {
         Txt("After fees", size = 12, color = Colors.Muted)
         Big(inR(period.r), sign(period.r))
-        val risk = period.risk?.let { " · 1R = ${money(it, plus = false)}" }.orEmpty()
+        val risk = period.risk?.let { " (1R = ${money(it, plus = false)})" }.orEmpty()
         Txt(money(period.dollars) + risk, size = 12, color = Colors.Muted)
     }
 }

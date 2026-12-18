@@ -25,6 +25,7 @@ import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.RescanState
 import io.github.serogee.signal.data.Scan
 import io.github.serogee.signal.data.ScannedCoin
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.Ticker
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
@@ -74,7 +75,17 @@ class ScanTest : Screenshots() {
 
     @Composable
     private fun Screen(scan: Read<Scan>?, rescan: RescanState = RescanState.Idle) = Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) { ScanScreen(scan, rescan, { pressed += "add" }, { pressed += "scan" }) { pressed += it.coin.symbol } }
+        Box(Modifier.weight(1f)) {
+            ScanScreen(
+                scan = scan,
+                rescan = rescan,
+                onAdd = { pressed += "add" },
+                onScan = { pressed += "scan" },
+                onOpen = { pressed += it.coin.symbol },
+                strategy = Strategy.V5,
+                onSwitchStrategy = {},
+            )
+        }
         BottomBar(Tab.Scan) {}
     }
 

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Samples.at
@@ -33,7 +34,7 @@ class AlertsScreenTest : Screenshots() {
 
     private fun showAlerts(alerts: List<Alert>) = show {
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) { AlertsScreen(alerts, Samples.now) }
+            Box(Modifier.weight(1f)) { AlertsScreen(alerts, Samples.now, strategy = Strategy.V5, onSwitchStrategy = {}) }
             BottomBar(Tab.Alerts) {}
         }
     }

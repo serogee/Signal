@@ -17,6 +17,7 @@ import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.alerts.notifications
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.data.Updates
 import io.github.serogee.signal.data.installIntent
@@ -94,7 +95,7 @@ fun Context.nextUpdateStep(updates: Updates) {
 }
 
 @Composable
-fun PhoneSetupPage(app: SignalApp, onBack: () -> Unit) {
+fun PhoneSetupPage(app: SignalApp, strategy: Strategy = Strategy.V5, onBack: () -> Unit) {
     val context = LocalContext.current
     val notificationsOn = onEachVisit { app.notifications.areNotificationsEnabled() }
     val batteryOn = onEachVisit { app.isBatteryFree() }
@@ -110,7 +111,9 @@ fun PhoneSetupPage(app: SignalApp, onBack: () -> Unit) {
         testSent = testSent,
         onOpen = { context.open(it) },
         onTest = {
-            if (!testSent) app.database.requestTest()
+            if (!testSent) {
+                if (strategy == Strategy.BRKT) app.database.requestBrktTest() else app.database.requestTest()
+            }
             testSent = true
         },
         onBack = onBack,

@@ -49,7 +49,18 @@ class CoinsScreenTest : Screenshots() {
         onView: () -> Unit = {},
     ) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().weight(1f)) {
-            CoinsScreen(live, now, watched, setOf("WIFUSDT"), view, onView, {}, { opened += it.symbol }, { opened += "add" })
+            CoinsScreen(
+                live,
+                now,
+                watched,
+                setOf("WIFUSDT"),
+                view,
+                onView,
+                {},
+                { opened += it.symbol },
+                { opened += "add" },
+                onSwitchStrategy = { opened += "switch" },
+            )
         }
         BottomBar(Tab.Coins) {}
     }
