@@ -81,11 +81,17 @@ fun textOf(alert: BrktAlert): AlertText {
     val target = text(alert.takeProfit)
     val slPct = cleanPct(alert.slPct)
     val tpPct = cleanPct(alert.tpPct)
+    val tierSuffix = if (alert.confidenceTier != null && alert.confidenceScore != null) {
+        " (${alert.confidenceTier.label} ${alert.confidenceScore}/4)"
+    } else {
+        ""
+    }
+    val riskPart = alert.riskUsd?.let { ", Risk ${usdText(it)}" }.orEmpty()
     val copyAll = listOf(CopyButton("Copy entry", entry), CopyButton("Copy SL", stop), CopyButton("Copy TP", target))
     return when (alert.type) {
         BrktAlertType.ENTRY -> AlertText(
-            "Brkt: $sym $side",
-            listOf("Entry $entry, SL $stop ($slPct)", "TP $target ($tpPct), Size ${usdText(alert.sizeUsd)}"),
+            "Brkt: $sym $side$tierSuffix",
+            listOf("Entry $entry, SL $stop ($slPct)", "TP $target ($tpPct)$riskPart, Size ${usdText(alert.sizeUsd)}"),
             copyAll,
         )
         BrktAlertType.CLOSED -> {
@@ -97,7 +103,7 @@ fun textOf(alert: BrktAlert): AlertText {
             )
         }
         BrktAlertType.FORMING -> AlertText(
-            "Brkt: $sym $side forming",
+            "Brkt: $sym $side forming$tierSuffix",
             listOf("Entry $entry, SL $stop ($slPct)", alert.text ?: "10 minutes to 1h close"),
         )
         else -> AlertText("Brkt: ${alert.type.label}", listOf(alert.text ?: percent(0.0, 0, plus = false)))

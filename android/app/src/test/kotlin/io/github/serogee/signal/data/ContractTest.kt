@@ -149,6 +149,8 @@ class ContractTest {
         val live = Contract.fields("live-brkt").toBrktLive()
         assertTrue(live.enabled)
         assertFalse(live.btcRiseFilter)
+        assertEquals(BrktConfidenceTier.MED, live.minConfidence)
+        assertFalse(live.confidenceSizing)
         assertEquals(2, live.openCount)
         assertEquals(0, live.maxOpen)
         assertEquals(4, live.coins.size)
@@ -157,9 +159,17 @@ class ContractTest {
         assertEquals(Side.SHORT, arc.side)
         assertEquals(0.084, arc.slPct, 0.0001)
         assertEquals(0.168, arc.tpPct, 0.0001)
+        assertEquals(3, arc.confidence?.score)
+        assertEquals(BrktConfidenceTier.HIGH, arc.confidence?.tier)
+        assertFalse(arc.filtered)
         assertTrue(arc.canEnterNow(arc.price, live.checkedAt))
         val late = arc.enteredAt(arc.price, BrktSettings())
         assertEquals(arc.price, late.entry, 0.0001)
+        val wif = live.coins.first { it.symbol == "WIFUSDT" }
+        assertTrue(wif.filtered)
+        assertEquals(BrktConfidenceTier.LOW, wif.confidence?.tier)
+        assertFalse(wif.isActiveTrade)
+        assertFalse(wif.canEnterNow(wif.price, live.checkedAt))
 
         val charts = Contract.fields("brkt-charts-1").toBrktCharts()
         val arcChart = assertNotNull(charts["ARCUSDT"])
@@ -171,19 +181,30 @@ class ContractTest {
         val history = Contract.fields("brkt-history").toBrktHistory()
         assertEquals(3, history.signals.size)
         assertTrue(history.breakEven in 0.3..0.4)
+        assertEquals(3, history.signals.first().confidenceScore)
+        assertEquals(BrktConfidenceTier.HIGH, history.signals.first().confidenceTier)
 
         val results = Contract.fields("brkt-results-summary").toBrktResults()
         assertEquals(3.0, results.atrMult)
         assertEquals(2.0, results.rr)
-        assertEquals(0.37, results.backtest)
+        assertEquals(BrktConfidenceTier.MED, results.minConfidence)
+        assertEquals(0.391, results.backtest)
         assertTrue(results.month.trades >= results.week.trades)
+        assertEquals(4, results.allByTier.totalTrades)
+        assertEquals(1, results.allByTier.low.trades)
         assertNotNull(results.month.avgStopPct)
 
         val alerts = Contract.list("brkt-alerts").map { it.toBrktAlert() }
-        val entry = alerts.first { it.type == BrktAlertType.ENTRY }
+        val entry = alerts.first { it.type == BrktAlertType.ENTRY && !it.filtered }
         assertEquals("ARCUSDT", entry.symbol)
         assertEquals(Side.SHORT, entry.side)
         assertEquals(7.14, entry.sizeUsd)
+        assertEquals(0.6, entry.riskUsd)
+        assertEquals(3, entry.confidenceScore)
+        assertEquals(BrktConfidenceTier.HIGH, entry.confidenceTier)
+        val filtered = alerts.first { it.type == BrktAlertType.ENTRY && it.filtered }
+        assertEquals("WIFUSDT", filtered.symbol)
+        assertEquals(BrktConfidenceTier.LOW, filtered.confidenceTier)
     }
 
     @Test
@@ -195,6 +216,9 @@ class ContractTest {
             maxSl = 8.0,
             risk = 0.4,
             maxOpen = 5,
+            minConfidence = BrktConfidenceTier.HIGH,
+            confidenceSizing = true,
+            tierMult = BrktTierMult(low = 0.25, med = 1.0, high = 1.5),
             volCoins = 2,
             spikeCoins = 1,
             btcRiseFilter = true,
@@ -204,6 +228,9 @@ class ContractTest {
         )
         assertEquals(changed, brktSettingsOf(changed.toMap()))
         assertEquals(5.0, BrktSettings().smallestSize, 0.001)
+        assertEquals(2.5, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(5.0, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(7.5, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
     }
 
     @Test

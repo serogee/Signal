@@ -248,10 +248,23 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
     },
   ];
   const summary = summarizeBrkt(closed, DEFAULT_BRKT_SETTINGS, now);
-  assert.equal(summary.backtest, 0.37);
+  assert.equal(summary.backtest, 0.391);
+  assert.equal(summary.minConfidence, 'MED');
   assert.equal(summary.day.trades, 2);
   assert.equal(summary.day.won, 1);
   assert.ok(Math.abs(summary.day.avgStopPct! - 0.09) < 1e-12);
+  // Legacy trades without confidence are skipped by byTier / allByTier rather than binned into LOW.
+  assert.equal(summary.allByTier.low.trades, 0);
+  assert.equal(summary.allByTier.med.trades, 0);
+  assert.equal(summary.allByTier.high.trades, 0);
+  assert.equal(
+    summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'LOW' }, now).backtest,
+    0.374,
+  );
+  assert.equal(
+    summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'HIGH' }, now).backtest,
+    0.416,
+  );
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 }, now).backtest, null);
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true }, now).backtest, null);
 });
@@ -293,7 +306,7 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
     for (let i = -24; i < 24; i++) {
       const openTime = DAY0 + i * HOUR;
       if (i < breakHour) {
-        h1.push(candle(openTime, 1, 1.03, 0.97, 1));
+        h1.push(candle(openTime, 1, 1.015, 0.985, 1));
       } else if (i === breakHour) {
         h1.push(
           breakDir === 'LONG' ? candle(openTime, 1, 1.08, 1, 1.07) : candle(openTime, 1, 1, 0.92, 0.93),
@@ -372,12 +385,15 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
   assert.equal(c0.live.coins[0].prevLow, 0.95);
   assert.equal(c0.trades.length, 0);
 
-  // Check 2 at 02:00:03 UTC: bar 01:00 closed -> both ARCUSDT SHORT and PIPPINUSDT LONG trigger deterministically at 02:00:00!
+  // Check 2 at 02:00:03 UTC: bar 01:00 closed -> ARCUSDT SHORT (3/4 HIGH) and PIPPINUSDT LONG (2/4 MED) trigger under Med+.
   now = DAY0 + 2 * HOUR + 3000;
   const c1 = await watcher.check(scan, inputs, now);
   assert.equal(c1.trades.length, 2);
   assert.equal(c1.trades[0].openedAt, DAY0 + 2 * HOUR);
+  assert.equal(c1.trades.find((tr) => tr.symbol === 'ARCUSDT')?.confidence?.tier, 'HIGH');
+  assert.equal(c1.trades.find((tr) => tr.symbol === 'PIPPINUSDT')?.confidence?.tier, 'MED');
   assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.status, 'TRIGGERED');
+  assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.confidence?.score, 3);
   assert.equal(c1.live.openCount, 2);
   assert.equal(c1.alerts.filter((a) => a.type === 'ENTRY').length, 2);
 
@@ -507,4 +523,315 @@ test('Brkt history replay reproduces trades cleanly and alerts contain zero forb
   const serialized = JSON.stringify([...sampleAlerts, draft]);
   assert.ok(!serialized.includes('\u00b7'), 'no middle dot in Brkt alerts');
   assert.ok(!serialized.includes('\u2014'), 'no em dash in Brkt alerts');
+});
+
+test('shadow trades run independently alongside active trades, feed 365d allByTier, and respect maxOpen fairness', async (t) => {
+  // Hour 1: weak thin LONG (1/4 LOW -> shadowTrade); Hour 3: strong SHORT on the same coin (3/4 HIGH -> active trade).
+  // Hour 4: hits shadow LONG SL (0.91) while SHORT stays open; Hour 5: hits SHORT TP (0.70).
+  const h1: Candle[] = [];
+  for (let i = -24; i < 10; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i < 1) {
+      h1.push(candle(openTime, 1, 1.01, 0.99, 1));
+    } else if (i === 1) {
+      // Weak LONG poke above prevHigh 1.05 -> close 1.055, ATR ~0.024 -> overshoot ~0.21 ATR (<= 0.5), rawSl ~6.8% (< 12%), vol $50M -> 1/4 LOW
+      h1.push(candle(openTime, 1.0, 1.06, 1.0, 1.055));
+    } else if (i === 2) {
+      // Pulls back inside range without hitting shadow SL (~0.983)
+      h1.push(candle(openTime, 1.05, 1.05, 0.99, 1.0));
+    } else if (i === 3) {
+      // Decisive SHORT break below prevLow 0.95 -> close 0.925, ATR ~0.030 -> overshoot ~0.83 ATR (> 0.5), rawSl ~9.7% (< 12%) -> 3/4 HIGH
+      // Also low 0.92 hits shadow LONG stopLoss (~0.983)! Wait: keep low > 0.985 on bar 2, then bar 3 closes 0.925 hitting shadow SL during bar 3 exit check at hour 4!
+      h1.push(candle(openTime, 0.99, 0.995, 0.92, 0.925));
+    } else if (i === 4) {
+      // Active SHORT hits TP (below ~0.74)
+      h1.push(candle(openTime, 0.92, 0.93, 0.7, 0.72));
+    } else {
+      h1.push(candle(openTime, 0.72, 0.74, 0.71, 0.73));
+    }
+  }
+  const d1: Candle[] = [
+    candle(DAY0 - 2 * DAY, 1, 1.04, 0.96, 1, DAY),
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 50_000_000 },
+    candle(DAY0, 1, 1.06, 0.7, 0.73, DAY),
+  ];
+
+  let now = DAY0 + 30 * 60_000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1 : h1;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['CAPUSDT'],
+      coins: [{ symbol: 'CAPUSDT', volume: 50_000_000, volumeRatio: 1.2, change: 0.02, swing: 0.25 }],
+    },
+    rules: { CAPUSDT: RULES },
+  };
+  const scaled = { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'MED' as const, confidenceSizing: true };
+  let replayCalls = 0;
+  const history = new BrktCoinHistory(async (sym, s, r, tNow) => {
+    replayCalls++;
+    return replayBrktCandles(
+      h1.filter((c) => c.closeTime < tNow),
+      d1,
+      [],
+      [],
+      s,
+      r,
+      DAY0 - DAY,
+    );
+  });
+  const watcher = new BrktWatcher({ memory: null, trades: [] }, null, () => {}, history);
+
+  // Baseline at 00:30
+  await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  await history.idle();
+  assert.equal(replayCalls, 1);
+
+  // 02:00:03 -> 1/4 LOW shadow trade opens (notify: false, filtered: true, openCount stays 0)
+  now = DAY0 + 2 * HOUR + 3000;
+  const c1 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(c1.live.openCount, 0);
+  assert.equal(c1.trades.length, 1);
+  assert.equal(c1.trades[0].shadow, true);
+  assert.equal(c1.trades[0].confidence?.tier, 'LOW');
+  const shadowAlert = c1.alerts.find((a) => a.type === 'ENTRY');
+  assert.ok(shadowAlert);
+  assert.equal(shadowAlert.notify, false);
+  assert.equal(shadowAlert.filtered, true);
+  assert.equal(c1.live.coins[0].filtered, true);
+  assert.equal(c1.live.coins[0].status, 'TRIGGERED');
+
+  // 03:05:00 -> after 1 hour trigger window, coin displays WAITING even while shadowTrade is still open in background
+  now = DAY0 + 3 * HOUR + 5 * 60_000;
+  const c2 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(c2.live.coins[0].status, 'WAITING');
+  assert.equal(c2.live.coins[0].filtered, false);
+
+  // 04:00:03 -> bar 3 closes: shadow LONG hits stop (silently, zero CLOSED alert) AND active HIGH SHORT opens at 1.5x risk!
+  now = DAY0 + 4 * HOUR + 3000;
+  const c3 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(
+    c3.alerts.filter((a) => a.type === 'CLOSED').length,
+    0,
+    'shadow exit never emits CLOSED alert',
+  );
+  assert.equal(c3.live.openCount, 1);
+  const activeEntry = c3.trades.find((tr) => !tr.shadow);
+  assert.ok(activeEntry);
+  assert.equal(activeEntry.confidence?.tier, 'HIGH');
+  assert.equal(activeEntry.riskMult, 1.5);
+  assert.ok(Math.abs(activeEntry.risk - 0.9) < 1e-12);
+  assert.equal(c3.results?.allByTier.low.trades, 1);
+  assert.equal(c3.results?.month.trades, 0, 'shadow trade excluded from active portfolio stats');
+
+  // 05:00:03 -> bar 4 closes: active HIGH SHORT hits TP -> scaled R & dollars, 365d allByTier has both LOW and HIGH
+  now = DAY0 + 5 * HOUR + 3000;
+  const c4 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
+  assert.equal(c4.live.openCount, 0);
+  const closedAlert = c4.alerts.find((a) => a.type === 'CLOSED');
+  assert.ok(closedAlert);
+  assert.ok((closedAlert.r ?? 0) > 2.8, 'scaled HIGH win reports ~2.97R');
+  assert.equal(c4.results?.month.trades, 1);
+  assert.equal(c4.results?.month.risk, 0.6, 'base risk preserved across scaled trades');
+  assert.ok((c4.results?.month.recent[0].r ?? 0) > 2.8, 'recent trade r uses scaled R');
+  assert.equal(c4.results?.allByTier.high.trades, 1);
+  assert.equal(c4.results?.allByTier.low.trades, 1);
+  // Toggling minConfidence must NOT trigger a new 1-year history replay or hide past realized active trades!
+  const c5 = await watcher.check(
+    scan,
+    { settings: { ...scaled, minConfidence: 'HIGH' }, watchlist: [] },
+    now + 60_000,
+  );
+  await history.idle();
+  assert.equal(replayCalls, 1, 'minConfidence toggle does not trigger a full history replay');
+  assert.equal(c5.results?.month.trades, 1, 'past realized trades stay visible when minConfidence changes');
+});
+
+test('simultaneous active and shadow exits stay isolated, maxOpen gates before scoring, and forming alert scales size', async (t) => {
+  // prevHigh=1.05, prevLow=0.98.
+  // Bar 1: weak thin LONG (1/4 LOW -> shadowTrade, SL ~0.9307).
+  // Bar 3: decisive SHORT break below 0.98 -> close 0.955 (2/4 MED -> active trade, SL ~1.07, TP ~0.726).
+  // Bar 4: stays above 0.94 so at 04:00:03 both active SHORT and shadow LONG are simultaneously open.
+  // Bar 5: low 0.92 hits shadow LONG SL (~0.9307) while active SHORT stays open.
+  const h1A: Candle[] = [];
+  for (let i = -24; i < 8; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i < 1) h1A.push(candle(openTime, 1, 1.02, 0.98, 1));
+    else if (i === 1) h1A.push(candle(openTime, 1.0, 1.06, 1.0, 1.055));
+    else if (i === 2) h1A.push(candle(openTime, 1.05, 1.05, 0.985, 0.99));
+    else if (i === 3) h1A.push(candle(openTime, 0.99, 0.995, 0.95, 0.955));
+    else if (i === 4) h1A.push(candle(openTime, 0.955, 0.96, 0.945, 0.95));
+    else if (i === 5) h1A.push(candle(openTime, 0.95, 0.955, 0.92, 0.925));
+    else h1A.push(candle(openTime, 0.925, 0.94, 0.92, 0.93));
+  }
+  const d1A: Candle[] = [
+    candle(DAY0 - 2 * DAY, 1, 1.04, 0.96, 1, DAY),
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.98, 1, DAY), quoteVolume: 50_000_000 },
+    candle(DAY0, 1, 1.06, 0.92, 0.93, DAY),
+  ];
+
+  let now = DAY0 + 30 * 60_000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1A : h1A;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['TESTUSDT'],
+      coins: [{ symbol: 'TESTUSDT', volume: 50_000_000, volumeRatio: 1.2, change: 0.02, swing: 0.25 }],
+    },
+    rules: { TESTUSDT: RULES },
+  };
+  const watcher = new BrktWatcher({ memory: null, trades: [] });
+  const inputs: BrktInputs = { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] };
+
+  await watcher.check(scan, inputs, now);
+  now = DAY0 + 2 * HOUR + 3000;
+  const c1 = await watcher.check(scan, inputs, now);
+  assert.equal(c1.memory.coins.TESTUSDT.memory.shadowTrade?.side, 'LONG');
+  assert.equal(c1.memory.coins.TESTUSDT.memory.trade, null);
+
+  // At 04:00:03 -> active MED SHORT opens while shadow LONG is still open.
+  now = DAY0 + 4 * HOUR + 3000;
+  const c2 = await watcher.check(scan, inputs, now);
+  assert.equal(c2.memory.coins.TESTUSDT.memory.trade?.side, 'SHORT');
+  assert.equal(c2.memory.coins.TESTUSDT.memory.shadowTrade?.side, 'LONG');
+  assert.equal(c2.live.openCount, 1);
+
+  // At 05:00:03 -> bar 5 hits shadow LONG SL while active SHORT remains open.
+  now = DAY0 + 5 * HOUR + 3000;
+  const c3 = await watcher.check(scan, inputs, now);
+  assert.equal(c3.memory.coins.TESTUSDT.memory.shadowTrade, null, 'shadow slot closed');
+  assert.equal(c3.memory.coins.TESTUSDT.memory.trade?.side, 'SHORT', 'active trade untouched by shadow exit');
+  assert.equal(c3.alerts.filter((a) => a.type === 'CLOSED').length, 0, 'no CLOSED alert for shadow exit');
+  assert.equal(c3.live.openCount, 1);
+
+  // Verify maxOpen gates BEFORE confidence scoring so full slots do not over-sample LOW shadow trades.
+  const fullMemory = {
+    alertNumber: 0,
+    lastScanDay: DAY0,
+    unsent: [],
+    coins: Object.fromEntries(
+      ['AUSDT', 'BUSDT', 'CUSDT'].map((sym, idx) => [
+        sym,
+        {
+          pick: { kind: 'volatile' as const, rank: idx + 1 },
+          rules: RULES,
+          memory: {
+            candle: DAY0,
+            formingCandle: 0,
+            trade: {
+              id: `${sym}-open`,
+              symbol: sym,
+              side: 'SHORT' as const,
+              pick: { kind: 'volatile' as const, rank: idx + 1 },
+              candle: DAY0 - HOUR,
+              openedAt: DAY0,
+              closedAt: null,
+              won: null,
+              entry: 1,
+              stopLoss: 2,
+              takeProfit: 0.1,
+              slPct: 0.1,
+              tpPct: 0.2,
+              risk: 0.6,
+              r: null,
+              fundingR: 0,
+              decimals: 4,
+            },
+            shadowTrade: null,
+          },
+        },
+      ]),
+    ),
+  };
+  const cappedScan: SavedScan = {
+    scan: {
+      ...scan.scan,
+      symbols: ['AUSDT', 'BUSDT', 'CUSDT', 'TESTUSDT'],
+      coins: [
+        ...['AUSDT', 'BUSDT', 'CUSDT'].map((symbol, i) => ({
+          symbol,
+          volume: 50_000_000,
+          volumeRatio: 1,
+          change: 0,
+          swing: 0.3 - i * 0.01,
+        })),
+        ...scan.scan.coins,
+      ],
+    },
+    rules: { AUSDT: RULES, BUSDT: RULES, CUSDT: RULES, TESTUSDT: RULES },
+  };
+  const cappedInputs: BrktInputs = {
+    settings: { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 },
+    watchlist: ['TESTUSDT'],
+  };
+  const cappedWatcher = new BrktWatcher({ memory: fullMemory, trades: [] });
+  now = DAY0 + 30 * 60_000;
+  await cappedWatcher.check(cappedScan, cappedInputs, now);
+  now = DAY0 + 2 * HOUR + 3000;
+  const cappedCheck = await cappedWatcher.check(cappedScan, cappedInputs, now);
+  assert.equal(
+    cappedCheck.memory.coins.TESTUSDT.memory.shadowTrade,
+    null,
+    'full maxOpen skips shadow-logging',
+  );
+  assert.equal(cappedCheck.trades.length, 0);
+
+  // Verify forming alert scales riskUsd and sizeUsd when confidenceSizing is enabled.
+  const scaled = {
+    ...DEFAULT_BRKT_SETTINGS,
+    confidenceSizing: true,
+    alerts: { ...DEFAULT_BRKT_SETTINGS.alerts, forming: true },
+  };
+  const formingConf = {
+    score: 3 as const,
+    tier: 'HIGH' as const,
+    pct: 75,
+    checks: { isShort: true, decisiveBreak: true, slUncapped: true, highLiquidity: false },
+    inputs: {
+      isShort: true,
+      overshootAtr: 0.8,
+      rawSlPct: 0.08,
+      yestQuoteVolume: 6e7,
+      bodyRatio: 0.7,
+      rank: 1,
+    },
+  };
+  const { brktFormingAlert } = await import('../src/brkt/alerts.ts');
+  const formAlert = brktFormingAlert(
+    'ARCUSDT',
+    'SHORT',
+    { entry: 1, stopLoss: 1.09, takeProfit: 0.82 },
+    0.09,
+    0.18,
+    RULES,
+    scaled,
+    now,
+    formingConf,
+  );
+  assert.equal(formAlert.riskUsd, 0.9);
+  assert.equal(formAlert.sizeUsd, 10);
+  assert.equal(formAlert.confidenceScore, 3);
+  assert.equal(formAlert.confidenceTier, 'HIGH');
 });

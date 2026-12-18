@@ -3,6 +3,13 @@ import type { Picked } from '../results/trades.ts';
 import { blocks, type Market } from '../scan/market.ts';
 import type { Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
+import {
+  liveConfidenceFromResult,
+  riskMultForTier,
+  waitingConfidence,
+  type BrktLiveConfidence,
+  type BrktMinConfidence,
+} from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
 import type { BrktTradeRecord } from './trades.ts';
 
@@ -24,8 +31,18 @@ export interface BrktCoinView {
   slPct: number;
   /** Active trade target share when triggered or in trade, else atrSlPct * rr. */
   tpPct: number;
-  /** Position notional in USD for configured risk (risk / slPct). */
+  /** Effective dollar risk for this coin or open trade. */
+  riskUsd: number;
+  /** Effective tier risk multiplier (1 when flat or waiting). */
+  riskMult: number;
+  /** Position notional in USD for effective risk (riskUsd / slPct). */
   posUsd: number;
+  /** True when suggested position notional is below Binance's $5 minimum order. */
+  belowMinNotional: boolean;
+  /** Pure 4-point confidence state (null only while loading). */
+  confidence: BrktLiveConfidence | null;
+  /** True when showing a recent below-minConfidence shadow breakout. */
+  filtered: boolean;
   entry: number;
   stopLoss: number;
   takeProfit: number;
@@ -47,6 +64,8 @@ export interface BrktLiveDocument {
   shortsBlocked: boolean;
   openCount: number;
   maxOpen: number;
+  minConfidence: BrktMinConfidence;
+  confidenceSizing: boolean;
   coins: BrktCoinView[];
 }
 
@@ -68,6 +87,9 @@ const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const H1_CANDLES = 120;
 const D1_CANDLES = 60;
+const MIN_NOTIONAL_USD = 5;
+
+const round2 = (value: number): number => Math.round(value * 100) / 100;
 
 const pack = (values: number[], size: number): Packed =>
   new Uint8Array(Float32Array.from(values.slice(-size)).buffer);
@@ -111,7 +133,10 @@ export interface BrktCoinViewInput {
   prevHigh: number;
   prevLow: number;
   atrSlPct: number;
+  rawSlPct?: number;
+  yestVolume?: number;
   trade: BrktTradeRecord | null;
+  shadowTrade?: BrktTradeRecord | null;
   allBlocked: boolean;
   now: number;
 }
@@ -126,7 +151,10 @@ export function brktCoinView({
   prevHigh,
   prevLow,
   atrSlPct,
+  rawSlPct = atrSlPct,
+  yestVolume = 0,
   trade,
+  shadowTrade = null,
   allBlocked,
   now,
 }: BrktCoinViewInput): BrktCoinView {
@@ -143,6 +171,8 @@ export function brktCoinView({
   if (price === null) {
     const slPct = atrSlPct;
     const tpPct = slPct * settings.rr;
+    const riskUsd = round2(settings.risk);
+    const posUsd = slPct > 0 ? round2(settings.risk / slPct) : 0;
     return {
       ...base,
       status: 'LOADING',
@@ -150,7 +180,12 @@ export function brktCoinView({
       price: 0,
       slPct,
       tpPct,
-      posUsd: slPct > 0 ? Math.round((settings.risk / slPct) * 100) / 100 : 0,
+      riskUsd,
+      riskMult: 1,
+      posUsd,
+      belowMinNotional: posUsd < MIN_NOTIONAL_USD,
+      confidence: null,
+      filtered: false,
       entry: 0,
       stopLoss: 0,
       takeProfit: 0,
@@ -161,6 +196,8 @@ export function brktCoinView({
   const roundedPrice = roundPrice(price, rules);
   if (trade) {
     const status: BrktCoinStatus = now - trade.openedAt < HOUR ? 'TRIGGERED' : 'IN_TRADE';
+    const riskUsd = round2(trade.risk);
+    const posUsd = trade.slPct > 0 ? round2(trade.risk / trade.slPct) : 0;
     return {
       ...base,
       status,
@@ -168,7 +205,12 @@ export function brktCoinView({
       price: roundedPrice,
       slPct: trade.slPct,
       tpPct: trade.tpPct,
-      posUsd: trade.slPct > 0 ? Math.round((trade.risk / trade.slPct) * 100) / 100 : 0,
+      riskUsd,
+      riskMult: trade.riskMult ?? 1,
+      posUsd,
+      belowMinNotional: posUsd < MIN_NOTIONAL_USD,
+      confidence: trade.confidence ? liveConfidenceFromResult(trade.confidence) : null,
+      filtered: false,
       entry: trade.entry,
       stopLoss: trade.stopLoss,
       takeProfit: trade.takeProfit,
@@ -176,9 +218,37 @@ export function brktCoinView({
     };
   }
 
+  // Show a recent filtered shadow breakout during the 1-hour trigger window so users can inspect why it was filtered.
+  if (shadowTrade && now - shadowTrade.openedAt < HOUR) {
+    const mult = shadowTrade.confidence ? riskMultForTier(shadowTrade.confidence.tier, settings) : 1;
+    const rawRisk = settings.risk * mult;
+    const riskUsd = round2(rawRisk);
+    const posUsd = shadowTrade.slPct > 0 ? round2(rawRisk / shadowTrade.slPct) : 0;
+    return {
+      ...base,
+      status: 'TRIGGERED',
+      side: shadowTrade.side,
+      price: roundedPrice,
+      slPct: shadowTrade.slPct,
+      tpPct: shadowTrade.tpPct,
+      riskUsd,
+      riskMult: mult,
+      posUsd,
+      belowMinNotional: posUsd < MIN_NOTIONAL_USD,
+      confidence: shadowTrade.confidence ? liveConfidenceFromResult(shadowTrade.confidence) : null,
+      filtered: true,
+      entry: shadowTrade.entry,
+      stopLoss: shadowTrade.stopLoss,
+      takeProfit: shadowTrade.takeProfit,
+      openedAt: shadowTrade.openedAt,
+    };
+  }
+
   const slPct = atrSlPct;
   const tpPct = slPct * settings.rr;
   const status: BrktCoinStatus = !settings.enabled || allBlocked ? 'BLOCKED' : 'WAITING';
+  const riskUsd = round2(settings.risk);
+  const posUsd = slPct > 0 ? round2(settings.risk / slPct) : 0;
   return {
     ...base,
     status,
@@ -186,7 +256,12 @@ export function brktCoinView({
     price: roundedPrice,
     slPct,
     tpPct,
-    posUsd: slPct > 0 ? Math.round((settings.risk / slPct) * 100) / 100 : 0,
+    riskUsd,
+    riskMult: 1,
+    posUsd,
+    belowMinNotional: posUsd < MIN_NOTIONAL_USD,
+    confidence: waitingConfidence(rawSlPct, settings.maxSl, yestVolume),
+    filtered: false,
     entry: 0,
     stopLoss: 0,
     takeProfit: 0,
@@ -214,6 +289,8 @@ export function brktLiveDocument(
     shortsBlocked: found.some(({ sides }) => sides.includes('SHORT')),
     openCount,
     maxOpen: settings.maxOpen,
+    minConfidence: settings.minConfidence,
+    confidenceSizing: settings.confidenceSizing,
     coins,
   };
 }

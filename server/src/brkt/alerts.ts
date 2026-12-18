@@ -1,7 +1,8 @@
 import type { PriceRules } from '../price.ts';
 import type { Side } from '../strategy/setup.ts';
+import { riskUsdForTier, type BrktConfidenceResult, type BrktConfidenceTier } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
-import { brktNetR, type BrktTradeRecord } from './trades.ts';
+import { brktNetR, brktScaledR, type BrktTradeRecord } from './trades.ts';
 
 export type BrktAlertType = 'ENTRY' | 'CLOSED' | 'FORMING' | 'NEW_LIST' | 'TEST';
 
@@ -21,6 +22,10 @@ export interface BrktAlert {
   slPct: number | null;
   tpPct: number | null;
   sizeUsd: number | null;
+  riskUsd: number | null;
+  confidenceScore: number | null;
+  confidenceTier: BrktConfidenceTier | null;
+  filtered: boolean;
   r: number | null;
   dollars: number | null;
   won: boolean | null;
@@ -34,6 +39,8 @@ const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const FORMING_WINDOW = 10 * 60_000;
 
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+
 const EMPTY = {
   symbol: null,
   side: null,
@@ -43,6 +50,10 @@ const EMPTY = {
   slPct: null,
   tpPct: null,
   sizeUsd: null,
+  riskUsd: null,
+  confidenceScore: null,
+  confidenceTier: null,
+  filtered: false,
   r: null,
   dollars: null,
   won: null,
@@ -52,7 +63,9 @@ const EMPTY = {
 export function brktEntryAlert(trade: BrktTradeRecord, settings: BrktSettings, now: number): BrktAlertDraft {
   const time = trade.openedAt;
   const keepUntil = time + DAY;
-  const sizeUsd = trade.slPct > 0 ? Math.round((trade.risk / trade.slPct) * 100) / 100 : 0;
+  const filtered = Boolean(trade.shadow);
+  const riskUsd = round2(trade.risk);
+  const sizeUsd = trade.slPct > 0 ? round2(trade.risk / trade.slPct) : 0;
   return {
     ...EMPTY,
     type: 'ENTRY',
@@ -60,6 +73,7 @@ export function brktEntryAlert(trade: BrktTradeRecord, settings: BrktSettings, n
     expiresAt: time + HOUR,
     keepUntil,
     notify:
+      !filtered &&
       settings.enabled &&
       settings.alerts.enabled &&
       settings.alerts.entry &&
@@ -73,6 +87,10 @@ export function brktEntryAlert(trade: BrktTradeRecord, settings: BrktSettings, n
     slPct: trade.slPct,
     tpPct: trade.tpPct,
     sizeUsd,
+    riskUsd,
+    confidenceScore: trade.confidence?.score ?? null,
+    confidenceTier: trade.confidence?.tier ?? null,
+    filtered,
     decimals: trade.decimals,
   };
 }
@@ -80,8 +98,8 @@ export function brktEntryAlert(trade: BrktTradeRecord, settings: BrktSettings, n
 export function brktClosedAlert(trade: BrktTradeRecord, settings: BrktSettings, now: number): BrktAlertDraft {
   const time = trade.closedAt ?? now;
   const keepUntil = time + DAY;
-  const netR = brktNetR(trade);
-  const dollars = netR * trade.risk;
+  const scaledR = brktScaledR(trade);
+  const dollars = brktNetR(trade) * trade.risk;
   return {
     ...EMPTY,
     type: 'CLOSED',
@@ -101,8 +119,11 @@ export function brktClosedAlert(trade: BrktTradeRecord, settings: BrktSettings, 
     takeProfit: trade.takeProfit,
     slPct: trade.slPct,
     tpPct: trade.tpPct,
-    r: Math.round(netR * 100) / 100,
-    dollars: Math.round(dollars * 100) / 100,
+    riskUsd: round2(trade.risk),
+    confidenceScore: trade.confidence?.score ?? null,
+    confidenceTier: trade.confidence?.tier ?? null,
+    r: round2(scaledR),
+    dollars: round2(dollars),
     won: trade.won,
     text: trade.won ? 'Target hit' : 'Stop hit',
     decimals: trade.decimals,
@@ -118,9 +139,12 @@ export function brktFormingAlert(
   rules: PriceRules,
   settings: BrktSettings,
   now: number,
+  confidence?: BrktConfidenceResult,
 ): BrktAlertDraft {
   const expiresAt = now + FORMING_WINDOW;
-  const sizeUsd = slPct > 0 ? Math.round((settings.risk / slPct) * 100) / 100 : 0;
+  const rawRisk = confidence ? riskUsdForTier(confidence.tier, settings) : settings.risk;
+  const riskUsd = round2(rawRisk);
+  const sizeUsd = slPct > 0 ? round2(rawRisk / slPct) : 0;
   return {
     ...EMPTY,
     type: 'FORMING',
@@ -141,6 +165,9 @@ export function brktFormingAlert(
     slPct,
     tpPct,
     sizeUsd,
+    riskUsd,
+    confidenceScore: confidence?.score ?? null,
+    confidenceTier: confidence?.tier ?? null,
     text: '10 minutes to 1h close',
     decimals: rules.decimals,
   };
@@ -168,6 +195,10 @@ const BRKT_SAMPLES: Record<string, Partial<BrktAlert>> = {
     slPct: 0.084,
     tpPct: 0.168,
     sizeUsd: 7.14,
+    riskUsd: 0.6,
+    confidenceScore: 3,
+    confidenceTier: 'HIGH',
+    filtered: false,
     decimals: 5,
   },
   closed: {
@@ -179,6 +210,9 @@ const BRKT_SAMPLES: Record<string, Partial<BrktAlert>> = {
     takeProfit: 0.01913,
     slPct: 0.12,
     tpPct: 0.24,
+    riskUsd: 0.6,
+    confidenceScore: 2,
+    confidenceTier: 'MED',
     r: 1.98,
     dollars: 1.19,
     won: true,
@@ -195,6 +229,9 @@ const BRKT_SAMPLES: Record<string, Partial<BrktAlert>> = {
     slPct: 0.084,
     tpPct: 0.168,
     sizeUsd: 7.14,
+    riskUsd: 0.6,
+    confidenceScore: 3,
+    confidenceTier: 'HIGH',
     text: '10 minutes to 1h close',
     decimals: 5,
   },

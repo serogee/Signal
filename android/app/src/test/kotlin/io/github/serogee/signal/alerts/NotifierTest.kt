@@ -12,6 +12,7 @@ import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Contract
 import io.github.serogee.signal.data.Side
@@ -166,20 +167,23 @@ class NotifierTest {
             takeProfit = 0.04110,
             slPct = 0.084,
             tpPct = 0.168,
-            sizeUsd = 7.14,
+            sizeUsd = 10.71,
             r = null,
             dollars = null,
             won = null,
             text = null,
             decimals = 5,
+            riskUsd = 0.90,
+            confidenceScore = 3,
+            confidenceTier = BrktConfidenceTier.HIGH,
         )
         assertTrue(notifier.show(place, now))
         assertTrue(notifier.showBrkt(brktEntry, now))
         assertEquals(2, context.notifications.activeNotifications.size)
         val brktNotif = assertNotNull(shown("brkt:KAIAUSDT"))
         assertEquals(AlertChannel.BrktEntry.id, brktNotif.channelId)
-        assertEquals("Brkt: KAIAUSDT.P short", brktNotif.title())
-        assertEquals("Entry 0.04940, SL 0.05355 (8.4%)\nTP 0.04110 (16.8%), Size $7.14", brktNotif.text())
+        assertEquals("Brkt: KAIAUSDT.P short (High 3/4)", brktNotif.title())
+        assertEquals("Entry 0.04940, SL 0.05355 (8.4%)\nTP 0.04110 (16.8%), Risk $0.90, Size $10.71", brktNotif.text())
         assertEquals(listOf("Copy entry", "Copy SL", "Copy TP"), brktNotif.actions.map { it.title.toString() })
         assertEquals(Strategy.BRKT.key, shadowOf(brktNotif.contentIntent).savedIntent.getStringExtra(MainActivity.STRATEGY))
 

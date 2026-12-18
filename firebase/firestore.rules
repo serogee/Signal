@@ -92,7 +92,8 @@ service cloud.firestore {
     // The same limits as readBrktSettings in the server.
     function areBrktSettings(s) {
       return s.keys().hasOnly(['enabled', 'atrLen', 'atrMult', 'rr', 'minSl', 'maxSl', 'risk', 'maxOpen',
-          'volCoins', 'spikeCoins', 'altFilter', 'btcFilter', 'btcRiseFilter', 'alerts', 'muted'])
+          'minConfidence', 'confidenceSizing', 'tierMult', 'volCoins', 'spikeCoins', 'altFilter', 'btcFilter',
+          'btcRiseFilter', 'alerts', 'muted'])
         && s.get('enabled', true) is bool
         && s.get('atrLen', 14) in [14]
         && isAmount(s.get('atrMult', 3), 10)
@@ -102,6 +103,9 @@ service cloud.firestore {
         && s.get('minSl', 2) <= s.get('maxSl', 12)
         && isAmount(s.get('risk', 0.6), 100000)
         && s.get('maxOpen', 0) in [0, 3, 5]
+        && s.get('minConfidence', 'MED') in ['LOW', 'MED', 'HIGH']
+        && s.get('confidenceSizing', false) is bool
+        && areTierMult(s.get('tierMult', {}))
         && s.get('volCoins', 3) in [1, 2, 3]
         && s.get('spikeCoins', 0) in [0, 1, 2]
         && s.get('altFilter', true) is bool
@@ -110,6 +114,16 @@ service cloud.firestore {
         && s.get('muted', []) is list
         && s.get('muted', []).size() <= 100
         && areBrktAlerts(s.get('alerts', {}));
+    }
+    function isTierMult(value) {
+      return value is number && value >= 0.25 && value <= 3;
+    }
+    function areTierMult(m) {
+      return m is map
+        && m.keys().hasOnly(['low', 'med', 'high'])
+        && isTierMult(m.get('low', 0.5))
+        && isTierMult(m.get('med', 1))
+        && isTierMult(m.get('high', 1.5));
     }
     function areBrktAlerts(a) {
       return a is map

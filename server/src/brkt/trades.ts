@@ -1,5 +1,6 @@
 import type { Picked } from '../results/trades.ts';
 import type { Side } from '../strategy/setup.ts';
+import type { BrktConfidenceResult } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
 
 /** Deterministic :00 UTC candle-close Brkt trade record (server-only collection brktTrades/{id}). */
@@ -20,10 +21,17 @@ export interface BrktTradeRecord {
   takeProfit: number;
   slPct: number;
   tpPct: number;
+  /** Actual dollar risk applied to this trade (baseRisk * riskMult). */
   risk: number;
-  /** Result in R after fees and slippage (before funding), or null while open. */
+  /** Tier risk multiplier applied when opened (1 for flat or shadow). */
+  riskMult?: number;
+  /** True when filtered out by minConfidence or zero tier multiplier and tracked only for live tier auditing. */
+  shadow?: boolean;
+  /** Pure 4-point confidence score and inputs captured at trigger close. */
+  confidence?: BrktConfidenceResult;
+  /** Result in unscaled 1x R after fees and slippage (before funding), or null while open. */
   r: number | null;
-  /** Settled Binance funding in R while open (0 while open). */
+  /** Settled Binance funding in unscaled 1x R while open (0 while open). */
   fundingR: number;
   decimals: number;
 }
@@ -47,9 +55,13 @@ export function brktFundingR(side: Side, rates: number[], slPct: number): number
   return (-dir * sum) / slPct;
 }
 
-/** Total net R including funding for a closed Brkt trade. */
+/** Total net unscaled 1x R including funding for a closed Brkt trade. */
 export const brktNetR = (trade: Pick<BrktTradeRecord, 'r' | 'fundingR'>): number =>
   (trade.r ?? 0) + trade.fundingR;
+
+/** Total net R in base-1R units after applying the trade's tier risk multiplier. */
+export const brktScaledR = (trade: Pick<BrktTradeRecord, 'r' | 'fundingR' | 'riskMult'>): number =>
+  brktNetR(trade) * (trade.riskMult ?? 1);
 
 /** Break-even win rate at typical average stop (10%) and configured risk/reward ratio. */
 export function brktBreakEven(settings: Pick<BrktSettings, 'rr' | 'minSl' | 'maxSl'>): number {

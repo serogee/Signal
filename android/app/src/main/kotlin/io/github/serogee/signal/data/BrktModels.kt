@@ -17,6 +17,56 @@ enum class Strategy(val key: String, val label: String) {
 
 enum class BrktStatus { LOADING, WAITING, TRIGGERED, BLOCKED, IN_TRADE }
 
+/** Pure 4-point confidence tier: 0-1/4 -> LOW, 2/4 -> MED, 3-4/4 -> HIGH. */
+enum class BrktConfidenceTier(val label: String, val filterLabel: String) {
+    LOW("Low", "Low+"),
+    MED("Med", "Med+"),
+    HIGH("High", "High");
+
+    fun meets(min: BrktConfidenceTier): Boolean = ordinal >= min.ordinal
+}
+
+data class BrktTierMult(
+    val low: Double = 0.5,
+    val med: Double = 1.0,
+    val high: Double = 1.5,
+) {
+    fun of(tier: BrktConfidenceTier): Double = when (tier) {
+        BrktConfidenceTier.LOW -> low
+        BrktConfidenceTier.MED -> med
+        BrktConfidenceTier.HIGH -> high
+    }
+}
+
+data class BrktConfidenceChecks(
+    val isShort: Boolean?,
+    val decisiveBreak: Boolean?,
+    val slUncapped: Boolean,
+    val highLiquidity: Boolean,
+)
+
+data class BrktConfidence(
+    val score: Int?,
+    val tier: BrktConfidenceTier?,
+    val pct: Int?,
+    val checks: BrktConfidenceChecks,
+)
+
+data class BrktTierStat(
+    val won: Int = 0,
+    val trades: Int = 0,
+    val r: Double = 0.0,
+    val rPerTrade: Double = 0.0,
+)
+
+data class BrktTierBreakdown(
+    val high: BrktTierStat = BrktTierStat(),
+    val med: BrktTierStat = BrktTierStat(),
+    val low: BrktTierStat = BrktTierStat(),
+) {
+    val totalTrades get() = high.trades + med.trades + low.trades
+}
+
 private const val MINUTE = 60_000L
 private const val BRKT_LATE_WINDOW = 60 * MINUTE
 private const val TINY = 1e-9
@@ -40,8 +90,29 @@ data class BrktCoin(
     val decimals: Int,
     val tick: Double,
     val chart: Int,
+    val riskUsd: Double = 0.0,
+    val riskMult: Double = 1.0,
+    val belowMinNotional: Boolean = false,
+    val confidence: BrktConfidence? = null,
+    val filtered: Boolean = false,
 ) {
     val hasTrade get() = (status == BrktStatus.TRIGGERED || status == BrktStatus.IN_TRADE) && side != null && entry > 0
+
+    /** True only for real active trades, never for shadow-logged filtered LOW breakouts. */
+    val isActiveTrade get() = hasTrade && !filtered
+
+    /** Effective dollar risk: locked at entry for open active trades, reactive to Settings otherwise. */
+    fun effectiveRisk(settings: BrktSettings): Double {
+        if (isActiveTrade && riskUsd > 0.0) return riskUsd
+        return settings.risk * effectiveMult(settings)
+    }
+
+    /** Effective tier risk multiplier: locked at entry for open active trades, reactive otherwise. */
+    fun effectiveMult(settings: BrktSettings): Double {
+        if (isActiveTrade && riskUsd > 0.0) return riskMult
+        val tier = confidence?.tier ?: return 1.0
+        return if (settings.confidenceSizing) settings.tierMult.of(tier) else 1.0
+    }
 
     /** Profit of an open Brkt trade without costs, rounded to 0.01%. */
     val profit: Double
@@ -55,9 +126,9 @@ data class BrktCoin(
             return if (span <= 0.0) 0.5f else ((price - prevLow) / span).toFloat()
         }
 
-    /** Client-side Enter now availability: unlocked up to 60 minutes after :00 while inside original SL and TP. */
+    /** Client-side Enter now availability: unlocked up to 60 minutes after :00 on active trades inside original SL and TP. */
     fun canEnterNow(livePrice: Double, now: Long): Boolean {
-        if (!hasTrade || openedAt == null || tick <= 0) return false
+        if (!isActiveTrade || openedAt == null || tick <= 0) return false
         val age = now - openedAt
         return age in 0..BRKT_LATE_WINDOW &&
             livePrice > minOf(stopLoss, takeProfit) &&
@@ -79,13 +150,16 @@ data class BrktCoin(
         val newTarget = round(targetSteps) * tick
         val actualSl = if (newEntry > 0) abs(newEntry - newStop) / newEntry else slPct
         val actualTp = if (newEntry > 0) abs(newTarget - newEntry) / newEntry else tpPct
+        val risk = effectiveRisk(settings)
+        val nextPos = if (actualSl > 0) risk / actualSl else posUsd
         return copy(
             entry = newEntry,
             stopLoss = newStop,
             takeProfit = newTarget,
             slPct = actualSl,
             tpPct = actualTp,
-            posUsd = if (actualSl > 0) settings.risk / actualSl else posUsd,
+            posUsd = nextPos,
+            belowMinNotional = nextPos < 5.0,
         )
     }
 }
@@ -103,6 +177,8 @@ data class BrktLive(
     val openCount: Int,
     val maxOpen: Int,
     val coins: List<BrktCoin>,
+    val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
+    val confidenceSizing: Boolean = false,
 ) {
     val stopped: Map<MarketChange, Stopped>
         get() = blockedBy.associateWith {
@@ -141,6 +217,8 @@ data class BrktPastSignal(
     val won: Boolean?,
     val closedAt: Long?,
     val r: Double?,
+    val confidenceScore: Int? = null,
+    val confidenceTier: BrktConfidenceTier? = null,
 )
 
 data class BrktHistory(
@@ -156,6 +234,8 @@ data class BrktClosedTrade(
     val r: Double,
     val slPct: Double,
     val time: Long,
+    val confidenceScore: Int? = null,
+    val confidenceTier: BrktConfidenceTier? = null,
 )
 
 data class BrktPeriod(
@@ -175,6 +255,7 @@ data class BrktPeriod(
     val spike: Count,
     val watched: Count,
     val recent: List<BrktClosedTrade>,
+    val byTier: BrktTierBreakdown = BrktTierBreakdown(),
 )
 
 data class BrktResults(
@@ -185,6 +266,8 @@ data class BrktResults(
     val day: BrktPeriod,
     val week: BrktPeriod,
     val month: BrktPeriod,
+    val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
+    val allByTier: BrktTierBreakdown = BrktTierBreakdown(),
 )
 
 enum class BrktAlertType { ENTRY, CLOSED, FORMING, NEW_LIST, TEST }
@@ -209,6 +292,10 @@ data class BrktAlert(
     val won: Boolean?,
     val text: String?,
     val decimals: Int,
+    val riskUsd: Double? = null,
+    val confidenceScore: Int? = null,
+    val confidenceTier: BrktConfidenceTier? = null,
+    val filtered: Boolean = false,
 )
 
 /** Isolated Brkt settings matching server/src/brkt/settings.ts. Percentages are 2 and 12 for 2% and 12%. */
@@ -221,6 +308,9 @@ data class BrktSettings(
     val maxSl: Double = 12.0,
     val risk: Double = 0.6,
     val maxOpen: Int = 0,
+    val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
+    val confidenceSizing: Boolean = false,
+    val tierMult: BrktTierMult = BrktTierMult(),
     val volCoins: Int = 3,
     val spikeCoins: Int = 0,
     val altFilter: Boolean = true,
@@ -230,14 +320,25 @@ data class BrktSettings(
     val alertsOff: Set<BrktAlertType> = setOf(BrktAlertType.FORMING),
     val muted: Set<String> = emptySet(),
 ) {
-    /** Smallest order notional when ATR hits maxSl. */
-    val smallestSize get() = risk / (maxSl / 100.0)
+    /** Lowest multiplier among tiers that pass minConfidence (1.0 when flat). */
+    val lowestActiveMult: Double
+        get() = if (!confidenceSizing) {
+            1.0
+        } else {
+            BrktConfidenceTier.entries
+                .filter { it.meets(minConfidence) }
+                .minOf { tierMult.of(it) }
+        }
+
+    /** Smallest order notional across active tiers when ATR hits maxSl. */
+    val smallestSize get() = (risk * lowestActiveMult) / (maxSl / 100.0)
 
     companion object {
         val MAX_SL_CHOICES = listOf(8.0, 12.0)
         val MAX_OPEN_CHOICES = listOf(0, 3, 5)
         val VOL_CHOICES = listOf(1, 2, 3)
         val SPIKE_CHOICES = listOf(0, 1, 2)
+        val TIER_MULT_RANGE = 0.25..3.0
     }
 }
 

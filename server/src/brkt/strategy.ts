@@ -46,6 +46,10 @@ export interface BrktSignal {
   side: Side;
   candle: number;
   openedAt: number;
+  level: number;
+  atrValue: number;
+  rawSlPct: number;
+  bar: Candle;
   slPct: number;
   tpPct: number;
   prices: OrderPrices;
@@ -86,10 +90,23 @@ export function evaluateBrktBar({
   if (!side) return null;
   if (blockReason(market, settings, side)) return null;
 
+  const level = side === 'LONG' ? prevHigh : prevLow;
+  const rawSlPct = (settings.atrMult * atrValue) / bar.close;
   const slPct = adaptiveSlPct(atrValue, bar.close, settings);
   const tpPct = slPct * settings.rr;
   const prices = roundOrder(side, bar.close, { stopLoss: slPct, takeProfit: tpPct }, rules);
-  return { side, candle: bar.openTime, openedAt: bar.closeTime + 1, slPct, tpPct, prices };
+  return {
+    side,
+    candle: bar.openTime,
+    openedAt: bar.closeTime + 1,
+    level,
+    atrValue,
+    rawSlPct,
+    bar,
+    slPct,
+    tpPct,
+    prices,
+  };
 }
 
 export interface OpenBrktExit {
@@ -116,6 +133,10 @@ export function checkOpenTradeExit(
 export interface FormingSignal {
   side: Side;
   candle: number;
+  level: number;
+  atrValue: number;
+  rawSlPct: number;
+  bar: Candle;
   slPct: number;
   tpPct: number;
   prices: OrderPrices;
@@ -142,8 +163,11 @@ export function checkFormingBreakout(
 
   const all = [...closed, live];
   const atrValue = smaAtr(all, settings.atrLen).at(-1) ?? NaN;
+  const level = side === 'LONG' ? prevHigh : prevLow;
+  const rawSlPct =
+    Number.isFinite(atrValue) && live.close > 0 ? (settings.atrMult * atrValue) / live.close : settings.maxSl;
   const slPct = adaptiveSlPct(atrValue, live.close, settings);
   const tpPct = slPct * settings.rr;
   const prices = roundOrder(side, live.close, { stopLoss: slPct, takeProfit: tpPct }, rules);
-  return { side, candle: live.openTime, slPct, tpPct, prices };
+  return { side, candle: live.openTime, level, atrValue, rawSlPct, bar: live, slPct, tpPct, prices };
 }
