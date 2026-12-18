@@ -2,6 +2,8 @@ import type { Candle } from '../strategy/candles.ts';
 
 const DAY = 86_400_000;
 const MIN_VOLUME = 20_000_000;
+/** Finished daily candles that the 20-day volume needs: yesterday and the 20 days before. */
+export const COIN_DAYS = 21;
 
 export const startOfDay = (time: number): number => Math.floor(time / DAY) * DAY;
 
@@ -13,6 +15,13 @@ export interface ScannedCoin {
   volumeRatio: number;
   change: number;
   swing: number;
+  /**
+   * Recorded on trades and not used by any rule. Missing in a list of an older server. The average high minus low
+   * of the last 7 days, as a share of the close.
+   */
+  range7?: number;
+  /** Yesterday's volume compared with the average of the 20 days before. Null for a younger coin. */
+  volumeRatio20?: number | null;
 }
 
 export type PickKind = 'volatile' | 'spike';
@@ -48,12 +57,17 @@ export function scanCoin(symbol: string, daily: Candle[], now: number): ScannedC
   const yesterday = days[7];
   if (yesterday.quoteVolume < MIN_VOLUME) return null;
   const average = days.slice(0, 7).reduce((sum, c) => sum + c.quoteVolume, 0) / 7;
+  const month = daily.filter((c) => c.openTime < today).slice(-COIN_DAYS);
+  const isFull = month.length === COIN_DAYS && month[0].openTime === today - COIN_DAYS * DAY;
+  const average20 = month.slice(0, -1).reduce((sum, c) => sum + c.quoteVolume, 0) / (COIN_DAYS - 1);
   return {
     symbol,
     volume: yesterday.quoteVolume,
     volumeRatio: yesterday.quoteVolume / average,
     change: yesterday.close / days[6].close - 1,
     swing: (yesterday.high - yesterday.low) / yesterday.close,
+    range7: days.slice(1).reduce((sum, c) => sum + (c.high - c.low) / c.close, 0) / 7,
+    volumeRatio20: isFull ? yesterday.quoteVolume / average20 : null,
   };
 }
 

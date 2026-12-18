@@ -2,7 +2,7 @@ import { fetchCandles, fetchSymbols, pool, waitForRoom } from '../binance/client
 import type { Candle } from '../strategy/candles.ts';
 import { priceRules, type PriceRules } from '../price.ts';
 import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from './market.ts';
-import { isTradable, scanCoin, startOfDay, type ScannedCoin } from './pick-coins.ts';
+import { COIN_DAYS, isTradable, scanCoin, startOfDay, type ScannedCoin } from './pick-coins.ts';
 
 export interface Scan {
   time: number;
@@ -53,7 +53,7 @@ export async function scanMarket(
   const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 8, closed);
   let done = 0;
   const coins = await pool(symbols, 8, async (symbol) => {
-    const candles = await daily(symbol, 10);
+    const candles = await daily(symbol, COIN_DAYS + 1);
     report(++done, symbols.length);
     return scanCoin(symbol, candles, now);
   });

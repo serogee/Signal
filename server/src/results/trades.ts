@@ -1,6 +1,7 @@
 import type { Bigger } from '../settings.ts';
 import type { PickKind } from '../scan/pick-coins.ts';
 import type { Terms, Trade } from '../strategy/follow.ts';
+import type { SignalInputs } from './inputs.ts';
 
 /** How a coin got into the list. Watched coins were added by hand. */
 export interface Picked {
@@ -9,13 +10,15 @@ export interface Picked {
 }
 
 /** A triggered signal, as it is saved. */
-export interface TradeRecord extends Trade {
+export interface TradeRecord extends Omit<Trade, 'chart'> {
   id: string;
   symbol: string;
   pick: Picked;
   /** Null while the trade is open. */
   closedAt: number | null;
   won: boolean | null;
+  /** Recorded only. Missing in a trade of an older server, and null when its order had no chart inputs. */
+  inputs?: SignalInputs | null;
 }
 
 export interface PlacedOrder {

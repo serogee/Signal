@@ -3,7 +3,7 @@ import type { TradeRecord } from '../results/trades.ts';
 import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
 import type { ScanProgress } from '../run/scan-progress.ts';
 import type { LiveInputs, Log, Store } from '../run/server.ts';
-import type { Changes, Saved } from '../run/watcher.ts';
+import { KEEP_TRADES, type Changes, type Saved } from '../run/watcher.ts';
 
 const DAY = 86_400_000;
 /** Firestore tries for minutes when it is offline, which would hold up the next checks. */
@@ -27,7 +27,7 @@ export class FirestoreStore implements Store {
     const [[server, scan, orders], open, closed] = await Promise.all([
       this.db.getAll(...['server', 'scan', 'orders'].map((id) => this.db.doc(`memory/${id}`))),
       trades.where('closedAt', '==', null).get(),
-      trades.where('closedAt', '>', now - 32 * DAY).get(),
+      trades.where('closedAt', '>', now - KEEP_TRADES).get(),
     ]);
     return {
       memory: read(server) ?? null,

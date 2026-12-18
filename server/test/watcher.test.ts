@@ -68,6 +68,10 @@ test('a restart sends nothing twice and misses nothing', async (t) => {
   const steady = await run(1000);
   const types = new Set(steady.map((text) => JSON.parse(text).type));
   for (const type of ['PLACE', 'REMOVE', 'TRIGGERED', 'ALMOST']) assert.ok(types.has(type), `no ${type}`);
+  const records = steady.map((text) => JSON.parse(text)).filter((x) => 'pick' in x);
+  assert.ok(
+    records.length > 0 && records.every((r) => typeof r.inputs?.btc30 === 'number' && !('chart' in r)),
+  );
   assert.deepEqual(await run(40), steady);
 });
 
