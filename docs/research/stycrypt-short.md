@@ -4,7 +4,15 @@ Report only. Nothing goes live. Binance USDT-M perpetuals, delisted coins includ
 
 ## Verdict
 
-To be filled in after step 4. Steps 1 to 3, including the exact rule, were committed before any backtest ran.
+**Fail.** It fails three of the four pass conditions, so it is not tuned.
+
+- It made +11.2R over 2,290 trades, +0.005R a trade: +33.7R in 2021-2023 but -22.5R from 2024 to September 2026.
+- Shorting the same signals at market (C1) made more, +82.6R, though C1 also lost in 2021-2023 (-45.5R) and fell 189.5R at its worst.
+- Only 3 of the 8 neighbours were above 0 in both eras.
+- Waiting for the extra 15% picks the wrong half. Of 4,783 signals, the 48% that rose another 15% were the ones that kept rising: shorted at market, they lost 2,124.5R, and the limit only brought them back to about even. The 52% that never rose 15% fell instead, a median 13.2% within 7 days, and the limit never got in.
+- His own calls were 5 closed trades with stops, +2.24R before costs. That is far too few to judge him by.
+
+Steps 1 to 3, including the exact rule, were committed before any backtest ran (commit `3530b9e`).
 
 ## Step 1: his 13 calls, replayed
 
@@ -127,3 +135,54 @@ Pass, all of these:
 - At least 5 of the 8 neighbours above 0 in both eras.
 
 If it fails, it is not tuned.
+
+## Step 4: backtest, January 2021 to September 2026
+
+All USDT perps with a signal under the step 3 rule, 4,783 signals in all. Fills and exits come from 1m candles: daily candles find the fill day and the first day that reaches the stop or the target, and that day's 1m candles settle it. Four trades were checked again with separate code, and all matched. Deepest drop, worst month and longest losing streak come from closed trades, in the order they closed. R includes funding.
+
+| Pass condition                                    | Result                | Met |
+| ------------------------------------------------- | --------------------- | --- |
+| Above 0 in 2021-2023 and 2024 to Sep 2026         | +33.7R and -22.5R     | No  |
+| Above 0 in at least 2/3 of half-years with trades | 8 of 12               | Yes |
+| More total R than C1                              | +11.2R against +82.6R | No  |
+| At least 5 of 8 neighbours above 0 in both eras   | 3 of 8                | No  |
+
+| Setting                                   | Signals | Filled | Trades | Won   | Total  | R/trade | 2021-2023 | 2024 to Sep 2026 | Half-years up | Deepest drop | Worst month | Longest losing streak | Funding | Open over 30 days | Both eras above 0 |
+| ----------------------------------------- | ------- | ------ | ------ | ----- | ------ | ------- | --------- | ---------------- | ------------- | ------------ | ----------- | --------------------- | ------- | ----------------- | ----------------- |
+| Fixed: +15%, stop 13%, target 25%, 7 days | 4,783   | 48%    | 2,290  | 34.8% | +11.2R | +0.005R | +33.7R    | -22.5R           | 8 of 12       | 72.7R        | -52.6R      | 38                    | -11.4R  | 42                | No                |
+| C1: market at the signal                  | 4,782   | 100%   | 4,782  | 35.4% | +82.6R | +0.017R | -45.5R    | +128.0R          | 6 of 12       | 189.5R       | -86.0R      | 76                    | -21.3R  | 230               | No                |
+| entry +10%                                | 4,784   | 61%    | 2,899  | 34.9% | +22.3R | +0.008R | -22.1R    | +44.4R           | 7 of 12       | 112.0R       | -77.2R      | 67                    | -20.6R  | 62                | No                |
+| entry +20%                                | 4,784   | 38%    | 1,841  | 36.1% | +82.4R | +0.045R | +34.7R    | +47.7R           | 8 of 12       | 47.7R        | -22.2R      | 26                    | -7.2R   | 22                | Yes               |
+| stop 10%                                  | 4,784   | 48%    | 2,291  | 29.9% | +68.5R | +0.030R | +76.7R    | -8.2R            | 8 of 12       | 77.5R        | -57.4R      | 47                    | -14.8R  | 28                | No                |
+| stop 16%                                  | 4,783   | 48%    | 2,290  | 39.6% | +9.7R  | +0.004R | +13.6R    | -3.9R            | 8 of 12       | 68.9R        | -43.0R      | 38                    | -10.2R  | 52                | No                |
+| target 20%                                | 4,784   | 48%    | 2,290  | 40.5% | +34.5R | +0.015R | +34.3R    | +0.2R            | 10 of 12      | 66.6R        | -22.6R      | 22                    | -10.7R  | 14                | Yes               |
+| target 30%                                | 4,782   | 48%    | 2,290  | 30.2% | -31.3R | -0.014R | -2.8R     | -28.5R           | 6 of 12       | 117.8R       | -54.3R      | 42                    | -8.5R   | 101               | No                |
+| valid 3 days                              | 4,783   | 36%    | 1,702  | 34.1% | -34.3R | -0.020R | +29.9R    | -64.2R           | 5 of 12       | 81.0R        | -30.9R      | 27                    | -17.7R  | 26                | No                |
+| valid 14 days                             | 4,783   | 57%    | 2,707  | 34.9% | +30.5R | +0.011R | +27.7R    | +2.8R            | 7 of 12       | 85.6R        | -62.5R      | 41                    | -5.7R   | 55                | Yes               |
+
+C1 enters every signal, so it has twice the trades of the fixed setting, and its drops are larger for that reason too.
+
+**C2, the market.** Half-years go by the day the order filled; C1's by the signal day. BTC's change is from the half-year's first open to its last close.
+
+| Half-year        | Fixed        | C1            | BTC (C2) |
+| ---------------- | ------------ | ------------- | -------- |
+| 2021 H1          | +14.7R (256) | -73.9R (409)  | +21.0%   |
+| 2021 H2          | +8.2R (136)  | -43.3R (271)  | +31.9%   |
+| 2022 H1          | +5.0R (78)   | +44.3R (218)  | -56.9%   |
+| 2022 H2          | +11.1R (52)  | +87.2R (199)  | -17.0%   |
+| 2023 H1          | +2.5R (91)   | -2.9R (188)   | +84.2%   |
+| 2023 H2          | -7.9R (109)  | -57.0R (246)  | +38.9%   |
+| 2024 H1          | +9.1R (179)  | +28.9R (368)  | +48.3%   |
+| 2024 H2          | -15.6R (237) | -79.0R (476)  | +49.0%   |
+| 2025 H1          | +15.6R (255) | +80.0R (579)  | +14.5%   |
+| 2025 H2          | +9.0R (366)  | +118.2R (769) | -18.2%   |
+| 2026 H1          | -39.2R (343) | +31.8R (702)  | -33.1%   |
+| 2026 H2 (to Sep) | -1.4R (188)  | -51.9R (357)  | +42.6%   |
+
+In the 4 half-years BTC fell, the fixed setting made -14.0R; in the 8 it rose, +25.2R. So it did not depend on a falling market: its worst half-year, 2026 H1 (-39.2R), was one of BTC's worst too.
+
+**How the trades ended.** 1,491 stops, 794 targets, 4 closed when their coin was delisted, and 1 still open at the end of the data, closed at its last price. A win was +1.89R on average, after costs and funding, and a loss -1.00R. The median trade lasted 1.6 days; 42 lasted more than 30.
+
+**What the unfilled signals did.** 2,493 signals never rose 15% within 7 days; their median highest point was 6.0% above the signal price. After 7 days, 90% were lower than the signal price, by a median 13.2%. After 30 days, 77% were lower, by a median 20.1%. Shorted at market (C1), they made +2,210.0R, while the 2,288 signals that did fill lost 2,124.5R at market.
+
+That split can't be traded: whether a signal will rise another 15% is only known afterwards. It shows that the extra 15% is not a better price for the same trade. It sorts the signals into coins still running, which the limit shorts, and coins already turning down, which it misses.
