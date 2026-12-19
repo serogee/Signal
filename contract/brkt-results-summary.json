@@ -12,10 +12,10 @@
       "rPerTrade": 1.9993571428571428
     },
     "med": {
-      "won": 0,
-      "trades": 1,
-      "r": -1.0216666666666665,
-      "rPerTrade": -1.0216666666666665
+      "won": 1,
+      "trades": 2,
+      "r": 0.9743333333333335,
+      "rPerTrade": 0.48716666666666675
     },
     "low": {
       "won": 0,
@@ -38,6 +38,14 @@
       {
         "time": 1797395403000,
         "r": 2.0007142857142854
+      }
+    ],
+    "daily": [
+      {
+        "day": "2026-12-16",
+        "r": 2.0007142857142854,
+        "won": 1,
+        "lost": 0
       }
     ],
     "shorts": {
@@ -111,6 +119,20 @@
       {
         "time": 1797395403000,
         "r": 0.9790476190476189
+      }
+    ],
+    "daily": [
+      {
+        "day": "2026-12-14",
+        "r": -1.0216666666666665,
+        "won": 0,
+        "lost": 1
+      },
+      {
+        "day": "2026-12-16",
+        "r": 2.0007142857142854,
+        "won": 1,
+        "lost": 0
       }
     ],
     "shorts": {
@@ -200,6 +222,26 @@
         "r": 2.977047619047619
       }
     ],
+    "daily": [
+      {
+        "day": "2026-12-07",
+        "r": 1.998,
+        "won": 1,
+        "lost": 0
+      },
+      {
+        "day": "2026-12-14",
+        "r": -1.0216666666666665,
+        "won": 0,
+        "lost": 1
+      },
+      {
+        "day": "2026-12-16",
+        "r": 2.0007142857142854,
+        "won": 1,
+        "lost": 0
+      }
+    ],
     "shorts": {
       "won": 2,
       "trades": 2
@@ -270,6 +312,143 @@
         "time": 1796625003000,
         "confidenceScore": 3,
         "confidenceTier": "HIGH"
+      }
+    ]
+  },
+  "all": {
+    "from": 1792305003000,
+    "won": 3,
+    "trades": 4,
+    "r": 4.973047619047619,
+    "dollars": 2.983828571428571,
+    "risk": 0.6,
+    "avgStopPct": 0.101,
+    "losingStreak": 1,
+    "deepestDrop": -1.0216666666666665,
+    "curve": [
+      {
+        "time": 1792305003000,
+        "r": 1.996
+      },
+      {
+        "time": 1796625003000,
+        "r": 3.9939999999999998
+      },
+      {
+        "time": 1797273003000,
+        "r": 2.9723333333333333
+      },
+      {
+        "time": 1797395403000,
+        "r": 4.973047619047619
+      }
+    ],
+    "daily": [
+      {
+        "day": "2026-10-18",
+        "r": 1.996,
+        "won": 1,
+        "lost": 0
+      },
+      {
+        "day": "2026-12-07",
+        "r": 1.998,
+        "won": 1,
+        "lost": 0
+      },
+      {
+        "day": "2026-12-14",
+        "r": -1.0216666666666665,
+        "won": 0,
+        "lost": 1
+      },
+      {
+        "day": "2026-12-16",
+        "r": 2.0007142857142854,
+        "won": 1,
+        "lost": 0
+      }
+    ],
+    "shorts": {
+      "won": 3,
+      "trades": 3
+    },
+    "longs": {
+      "won": 0,
+      "trades": 1
+    },
+    "volatile": {
+      "won": 3,
+      "trades": 4
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "byTier": {
+      "high": {
+        "won": 2,
+        "trades": 2,
+        "r": 3.9987142857142857,
+        "rPerTrade": 1.9993571428571428
+      },
+      "med": {
+        "won": 1,
+        "trades": 2,
+        "r": 0.9743333333333335,
+        "rPerTrade": 0.48716666666666675
+      },
+      "low": {
+        "won": 0,
+        "trades": 1,
+        "r": -1.02,
+        "rPerTrade": -1.02
+      }
+    },
+    "recent": [
+      {
+        "symbol": "ARCUSDT",
+        "side": "SHORT",
+        "won": true,
+        "r": 2.0007142857142854,
+        "slPct": 0.084,
+        "time": 1797395403000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
+      },
+      {
+        "symbol": "SIRENUSDT",
+        "side": "LONG",
+        "won": false,
+        "r": -1.0216666666666665,
+        "slPct": 0.12,
+        "time": 1797273003000,
+        "confidenceScore": 2,
+        "confidenceTier": "MED"
+      },
+      {
+        "symbol": "PIPPINUSDT",
+        "side": "SHORT",
+        "won": true,
+        "r": 1.998,
+        "slPct": 0.1,
+        "time": 1796625003000,
+        "confidenceScore": 3,
+        "confidenceTier": "HIGH"
+      },
+      {
+        "symbol": "PIPPINUSDT",
+        "side": "SHORT",
+        "won": true,
+        "r": 1.996,
+        "slPct": 0.1,
+        "time": 1792305003000,
+        "confidenceScore": 2,
+        "confidenceTier": "MED"
       }
     ]
   }

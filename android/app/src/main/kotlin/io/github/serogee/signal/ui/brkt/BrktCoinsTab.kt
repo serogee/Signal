@@ -21,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -35,6 +34,7 @@ import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.MAX_WATCHED
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.followPrices
 import io.github.serogee.signal.data.with
@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val LEVERAGE_KEY = "brkt_leverage"
+private const val ROWS_KEY = "brkt_rows"
 private const val DEFAULT_LEVERAGE = 5
 
 /** Isolated state for the Brkt Coins tab, watchlist, leverage calculator preference, and open coin sheet. */
@@ -75,6 +76,11 @@ class BrktCoinsState(
     var live by mutableStateOf<Read<BrktLive>?>(null)
     var watched by mutableStateOf<Read<List<String>>?>(null)
 
+    var view by mutableStateOf(
+        BrktRowView.entries.find { it.name == app.screen.getString(ROWS_KEY, null) } ?: BrktRowView.TpSl,
+    )
+        private set
+
     var leverage by mutableIntStateOf(
         app.screen.getInt(LEVERAGE_KEY, DEFAULT_LEVERAGE).takeIf { it in BRKT_LEVERAGE_STEPS } ?: DEFAULT_LEVERAGE,
     )
@@ -83,6 +89,11 @@ class BrktCoinsState(
     val muted get() = settings.value?.muted.orEmpty()
 
     val listed get() = live?.value?.let { withBrktWatched(it.coins, watched?.value) }
+
+    fun toggleView() {
+        view = view.next
+        app.screen.edit { putString(ROWS_KEY, view.name) }
+    }
 
     fun changeLeverage(next: Int) {
         if (next !in BRKT_LEVERAGE_STEPS) return
@@ -160,7 +171,8 @@ fun BrktCoinsTab(
     state: BrktCoinsState,
     now: Long,
     onAdd: () -> Unit,
-    otherActivity: Color? = null,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) {
     val follows = state.live?.value?.let { !isOffline(it.checkedAt, now) } == true
@@ -177,24 +189,34 @@ fun BrktCoinsTab(
         onTouch = { state.touched = it?.symbol },
         onOpen = { state.open(it.symbol) },
         onAdd = onAdd,
-        otherActivity = otherActivity,
+        view = state.view,
+        onView = state::toggleView,
+        openDirection = openDirection,
+        strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )
 }
 
 @Composable
-fun BrktCoinPanelHost(state: BrktCoinsState, now: Long) {
+fun BrktCoinPanelHost(state: BrktCoinsState, now: Long, openDirection: OpenDirection = OpenDirection.ENTRY) {
     val density = LocalDensity.current.density
     var height by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height / density })
     LaunchedEffect(Unit) { if (state.opened != null) state.panel.go(Place.PREVIEW) }
     val symbol = state.opened ?: state.touched ?: return
     val live = state.live?.value ?: return
-    key(symbol) { OpenBrktCoin(state, symbol, live, now, height) }
+    key(symbol) { OpenBrktCoin(state, symbol, live, now, height, openDirection) }
 }
 
 @Composable
-private fun OpenBrktCoin(state: BrktCoinsState, symbol: String, live: BrktLive, now: Long, height: Float) {
+private fun OpenBrktCoin(
+    state: BrktCoinsState,
+    symbol: String,
+    live: BrktLive,
+    now: Long,
+    height: Float,
+    openDirection: OpenDirection,
+) {
     val context = LocalContext.current
     val panel = state.panel
     val yesterday = state.yesterday.takeIf { state.opened != null }
@@ -212,6 +234,7 @@ private fun OpenBrktCoin(state: BrktCoinsState, symbol: String, live: BrktLive, 
     ).copy(
         followed = yesterday == null || found != null || yesterday.picked,
         isFresh = found != null && !isOffline(live.checkedAt, now),
+        openDirection = openDirection,
     )
     if (state.opened == null || height == 0f) return
     SideEffect { panel.resize(height, view.previewHeight) }
@@ -249,6 +272,9 @@ private fun rememberBrktCoinView(
     val history = if (yesterday != null) null else {
         remember { app.database.brktHistory(coin.symbol) }.collectAsStateWithLifecycle(null).value
     }
+    val results = if (yesterday != null) null else {
+        remember { app.database.brktResults }.collectAsStateWithLifecycle(null).value?.value
+    }
     val liveH1 = rememberBrktCandles(app, coin.symbol, "1h")
     val liveD1 = rememberBrktCandles(app, coin.symbol, "1d")
     val h1Candles = remember(liveH1, storedCharts) {
@@ -275,6 +301,7 @@ private fun rememberBrktCoinView(
         h1Candles = h1Candles,
         d1Candles = d1Candles,
         history = history,
+        results = results,
         now = now,
         settings = settings,
         yesterday = yesterday,

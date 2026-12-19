@@ -37,6 +37,7 @@ import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MAX_WATCHED
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.followPrices
 import io.github.serogee.signal.data.with
@@ -152,7 +153,8 @@ fun CoinsTab(
     state: CoinsState,
     now: Long,
     onAdd: () -> Unit,
-    otherActivity: androidx.compose.ui.graphics.Color? = null,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) {
     // The rows of an offline server keep the prices of its last check, so that the whole row is from the same time.
@@ -172,7 +174,8 @@ fun CoinsTab(
         { state.touched = it?.symbol },
         { state.open(it.symbol) },
         onAdd,
-        otherActivity = otherActivity,
+        openDirection = openDirection,
+        strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )
 }

@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -42,10 +41,10 @@ fun AlertsScreen(
     alerts: List<Alert>?,
     now: Long,
     strategy: Strategy? = null,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
-    StrategyTitleBar("Alerts", strategy, otherActivity = otherActivity, onSwitch = onSwitchStrategy)
+    StrategyTitleBar("Alerts", strategy, active = strategyActive, onSwitch = onSwitchStrategy)
     if (alerts == null) return@Column
     if (alerts.isEmpty()) return@Column Message("No alerts yet")
     val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }

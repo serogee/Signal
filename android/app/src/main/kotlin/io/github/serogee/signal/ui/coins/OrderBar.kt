@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.CoinStatus
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.ui.LimitText
 import io.github.serogee.signal.ui.price
@@ -44,57 +45,89 @@ val Coin.toEntry: Double
 val Coin.profit: Double
     get() = round((price / entry - 1) * (if (side == Side.SHORT) -1 else 1) * 10_000) / 10_000
 
-/** Where [value] is between the stop loss, 0, and the take profit, 1. It works for both sides. */
-private fun Coin.place(value: Double): Float {
-    val range = takeProfit - stopLoss
-    return if (range == 0.0) 0f else ((value - stopLoss) / range).toFloat().coerceIn(0f, 1f)
+/** Signed price move vs entry (positive above entry, negative below), rounded to 0.01%. */
+val Coin.entryMove: Double
+    get() = if (entry <= 0 || price <= 0) 0.0 else round((price / entry - 1) * 10_000) / 10_000
+
+/** Open-trade move percentage according to [direction]: profit-signed for ENTRY, price-signed for PRICE. */
+fun Coin.moveFor(direction: OpenDirection = OpenDirection.ENTRY): Double =
+    if (direction == OpenDirection.PRICE) entryMove else profit
+
+/** Where [value] sits on the open bar (0 = left edge, 1 = right edge). */
+fun Coin.barPlace(value: Double, direction: OpenDirection = OpenDirection.ENTRY): Float {
+    val shortPrice = direction == OpenDirection.PRICE && side == Side.SHORT
+    val left = if (shortPrice) takeProfit else stopLoss
+    val right = if (shortPrice) stopLoss else takeProfit
+    val range = right - left
+    return if (range == 0.0) 0f else ((value - left) / range).toFloat().coerceIn(0f, 1f)
 }
 
-/** Where the dot of the price is. It waits at the entry until the server has seen that the order was triggered. */
-val Coin.pricePlace: Float
-    get() = place(price).let { if (status == CoinStatus.READY) min(it, entryPlace) else it }
+fun Coin.barEntryPlace(direction: OpenDirection = OpenDirection.ENTRY): Float = barPlace(entry, direction)
 
-val Coin.entryPlace get() = place(entry)
+/** Where the price dot sits on the open bar. A waiting order stays on its entry side until triggered. */
+fun Coin.barPricePlace(direction: OpenDirection = OpenDirection.ENTRY): Float {
+    val raw = barPlace(price, direction)
+    if (status != CoinStatus.READY) return raw
+    val entryPos = barEntryPlace(direction)
+    return if (direction == OpenDirection.PRICE && side == Side.SHORT) max(raw, entryPos) else min(raw, entryPos)
+}
+
+/** Where the dot of the price is in default Track entry orientation. */
+val Coin.pricePlace: Float
+    get() = barPricePlace(OpenDirection.ENTRY)
+
+val Coin.entryPlace get() = barEntryPlace(OpenDirection.ENTRY)
 
 /** Green for a gain, red for a loss. */
 fun profitColor(profit: Double) = if (profit > 0) Colors.Green else if (profit < 0) Colors.Red else Colors.Text
 
-/** The way from the stop loss to the take profit, with a mark at the entry and a dot at the price. */
+/** The way between stop loss and take profit, with a mark at the entry and a dot at the price. */
 @Composable
-fun OrderBar(coin: Coin) = Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
-    val fill = when (coin.status) {
-        CoinStatus.IN_TRADE -> profitColor(coin.profit)
-        CoinStatus.READY -> Colors.Muted
-        else -> null
-    }
-    Canvas(Modifier.fillMaxWidth().height(12.dp)) {
-        val entry = coin.entryPlace * size.width
-        val now = coin.pricePlace * size.width
-        val thick = 4.dp.toPx()
-        val top = center.y - thick / 2
-        drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
-        if (fill != null) drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
-        val mark = 2.dp.toPx()
-        drawRect(if (coin.hasOrder) Colors.Text else Colors.Muted, Offset(entry - mark / 2, 0f), Size(mark, size.height))
-        val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
-        drawCircle(Colors.Black, 5.dp.toPx(), dot)
-        drawCircle(fill ?: Colors.Faint, 3.dp.toPx(), dot)
-    }
-    // Bigger text would not leave room for both prices.
-    LimitText(1f) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            val stop = price(coin.stopLoss, coin.decimals)
-            val target = price(coin.takeProfit, coin.decimals)
-            val size = if (stop.length + target.length > 18) 11.sp else 12.sp
-            val number = SpanStyle(if (coin.hasOrder) Colors.Text else Colors.Muted, size, FontWeight.Medium)
-            Txt(buildAnnotatedString {
-                withStyle(number) { append(stop) }
-                append(" SL")
-            }, size = 11, color = Colors.Muted)
-            Txt(buildAnnotatedString {
-                append("TP ")
-                withStyle(number) { append(target) }
-            }, size = 11, color = Colors.Muted)
+fun OrderBar(coin: Coin, openDirection: OpenDirection = OpenDirection.ENTRY) =
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
+        val shortPrice = openDirection == OpenDirection.PRICE && coin.side == Side.SHORT
+        val fill = when (coin.status) {
+            CoinStatus.IN_TRADE -> profitColor(coin.profit)
+            CoinStatus.READY -> Colors.Muted
+            else -> null
+        }
+        val entryColor = when {
+            coin.status == CoinStatus.IN_TRADE -> fill ?: Colors.Text
+            coin.hasOrder -> Colors.Text
+            else -> Colors.Muted
+        }
+        Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+            val entry = coin.barEntryPlace(openDirection) * size.width
+            val now = coin.barPricePlace(openDirection) * size.width
+            val thick = 4.dp.toPx()
+            val top = center.y - thick / 2
+            drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
+            if (fill != null) drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
+            val mark = 2.dp.toPx()
+            drawRect(entryColor, Offset(entry - mark / 2, 0f), Size(mark, size.height))
+            val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
+            drawCircle(Colors.Black, 5.dp.toPx(), dot)
+            drawCircle(if (coin.hasOrder) Colors.Text else Colors.Faint, 3.dp.toPx(), dot)
+        }
+        // Bigger text would not leave room for both prices.
+        LimitText(1f) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                val stop = price(coin.stopLoss, coin.decimals)
+                val target = price(coin.takeProfit, coin.decimals)
+                val size = if (stop.length + target.length > 18) 11.sp else 12.sp
+                val number = SpanStyle(if (coin.hasOrder) Colors.Text else Colors.Muted, size, FontWeight.Medium)
+                val leftPrice = if (shortPrice) target else stop
+                val leftTag = if (shortPrice) " TP" else " SL"
+                val rightTag = if (shortPrice) "SL " else "TP "
+                val rightPrice = if (shortPrice) stop else target
+                Txt(buildAnnotatedString {
+                    withStyle(number) { append(leftPrice) }
+                    append(leftTag)
+                }, size = 11, color = Colors.Muted)
+                Txt(buildAnnotatedString {
+                    append(rightTag)
+                    withStyle(number) { append(rightPrice) }
+                }, size = 11, color = Colors.Muted)
+            }
         }
     }
-}

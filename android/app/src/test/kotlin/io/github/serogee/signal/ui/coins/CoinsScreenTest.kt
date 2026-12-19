@@ -26,6 +26,7 @@ import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MarketChange
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.ui.BottomBar
@@ -46,6 +47,7 @@ class CoinsScreenTest : Screenshots() {
         now: Long = Samples.now,
         watched: List<String> = emptyList(),
         view: RowView = RowView.Mixed,
+        openDirection: OpenDirection = OpenDirection.ENTRY,
         onView: () -> Unit = {},
     ) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().weight(1f)) {
@@ -59,6 +61,7 @@ class CoinsScreenTest : Screenshots() {
                 {},
                 { opened += it.symbol },
                 { opened += "add" },
+                openDirection = openDirection,
                 onSwitchStrategy = { opened += "switch" },
             )
         }
@@ -140,6 +143,38 @@ class CoinsScreenTest : Screenshots() {
         assertEquals(-0.02, long.profit)
         assertEquals(0.03, short.copy(price = 97.0).profit)
         assertEquals(0.0, long.copy(price = 100.001).profit)
+    }
+
+    @Test
+    fun `Track price puts lower prices on the left for shorts and uses price move sign`() {
+        // Long is unchanged between Entry and Price modes.
+        assertEquals(1 / 3f, long.barEntryPlace(OpenDirection.PRICE), 0.001f)
+        assertEquals(1 / 6f, long.barPricePlace(OpenDirection.PRICE), 0.001f)
+        assertEquals(-0.02, long.moveFor(OpenDirection.PRICE))
+
+        // Short flips TP (92) to the left and SL (104) to the right, so entry (100) sits at 2/3.
+        assertEquals(2 / 3f, short.barEntryPlace(OpenDirection.PRICE), 0.001f)
+        // Waiting READY short (price 102 is above entry 100 -> on the right side).
+        assertEquals(5 / 6f, short.barPricePlace(OpenDirection.PRICE), 0.001f)
+        // Waiting READY short whose price crossed below entry (99) clamps at entry (2/3) until triggered.
+        assertEquals(2 / 3f, short.copy(price = 99.0).barPricePlace(OpenDirection.PRICE), 0.001f)
+
+        // Open IN_TRADE short in profit (price 96 moves left toward TP 92; negative move, positive profit).
+        val openWin = short.copy(status = CoinStatus.IN_TRADE, price = 96.0)
+        assertEquals(1 / 3f, openWin.barPricePlace(OpenDirection.PRICE), 0.001f)
+        assertEquals(-0.04, openWin.moveFor(OpenDirection.PRICE))
+        assertEquals(0.04, openWin.moveFor(OpenDirection.ENTRY))
+        // Open IN_TRADE short in loss (price 102 moves right toward SL 104; positive move, negative profit).
+        val openLoss = short.copy(status = CoinStatus.IN_TRADE, price = 102.0)
+        assertEquals(5 / 6f, openLoss.barPricePlace(OpenDirection.PRICE), 0.001f)
+        assertEquals(0.02, openLoss.moveFor(OpenDirection.PRICE))
+        assertEquals(-0.02, openLoss.moveFor(OpenDirection.ENTRY))
+
+        show { Coins(Read(Samples.live), openDirection = OpenDirection.PRICE) }
+        compare("coins-track-price")
+        compose.onNodeWithText("0.2614 TP").assertIsDisplayed()
+        compose.onNodeWithText("SL 0.2954").assertIsDisplayed()
+        compose.onNodeWithText("−1.80%").assertIsDisplayed()
     }
 
     @Test

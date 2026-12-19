@@ -23,6 +23,7 @@ import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTierMult
 import io.github.serogee.signal.data.MarketChange
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Stopped
@@ -37,6 +38,7 @@ import kotlin.test.assertEquals
 class SettingsTest : Screenshots() {
     private var settings by mutableStateOf(Settings())
     private var brktSettings by mutableStateOf(BrktSettings())
+    private var openDirection by mutableStateOf(OpenDirection.ENTRY)
     private val pressed = mutableListOf<String>()
 
     @Composable
@@ -61,6 +63,8 @@ class SettingsTest : Screenshots() {
             onNotifications = { pressed += "notifications" },
             onPhoneSetup = { pressed += "phone" },
             onUpdate = { pressed += "update" },
+            openDirection = openDirection,
+            onOpenDirection = { openDirection = it },
         )
     }
 
@@ -85,6 +89,13 @@ class SettingsTest : Screenshots() {
     fun `the approved settings hub`() {
         show { Hub() }
         compare("settings")
+        compose.onNodeWithText("Open direction").assertIsDisplayed()
+        compose.onNodeWithText("Track entry, profit right").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open direction Price").performClick()
+        assertEquals(OpenDirection.PRICE, openDirection)
+        compose.onNodeWithText("Track price, up right").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open direction Entry").performClick()
+        assertEquals(OpenDirection.ENTRY, openDirection)
         compose.onNodeWithContentDescription("Open V5 settings").performClick()
         compose.onNodeWithContentDescription("Open Brkt settings").performClick()
         for (row in listOf("Notifications", "Phone setup")) {

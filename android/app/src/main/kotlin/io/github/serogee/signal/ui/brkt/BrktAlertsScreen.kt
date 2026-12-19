@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -46,10 +45,10 @@ fun BrktAlertsScreen(
     alerts: List<BrktAlert>?,
     now: Long,
     minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
-    StrategyTitleBar("Alerts", Strategy.BRKT, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
+    StrategyTitleBar("Alerts", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
         Txt("Min: ${minConfidence.filterLabel}", size = 12, color = Colors.Muted)
     }
     if (alerts == null) return@Column

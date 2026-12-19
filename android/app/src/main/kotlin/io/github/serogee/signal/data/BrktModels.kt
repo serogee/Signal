@@ -4,14 +4,29 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.round
+import kotlin.math.sqrt
 
 /** Active strategy shown across Coins, Scan, Results, and Alerts. Persisted on the phone. */
 enum class Strategy(val key: String, val label: String) {
     V5("v5", "V5"),
     BRKT("brkt", "Brkt");
 
+    val other get() = if (this == V5) BRKT else V5
+
     companion object {
         fun of(key: String?) = entries.find { it.key == key } ?: V5
+    }
+}
+
+/** How open trade progress bars and move percentages orient for longs and shorts across V5 and Brkt. */
+enum class OpenDirection(val key: String, val label: String, val summary: String) {
+    /** Profit is positive (+) and to the right of entry; loss is negative (-) and to the left. */
+    ENTRY("entry", "Entry", "Track entry, profit right"),
+    /** Upward price movement is positive (+) and to the right; downward is negative (-) and to the left. */
+    PRICE("price", "Price", "Track price, up right");
+
+    companion object {
+        fun of(key: String?) = entries.find { it.key == key } ?: ENTRY
     }
 }
 
@@ -71,6 +86,13 @@ private const val MINUTE = 60_000L
 private const val BRKT_LATE_WINDOW = 60 * MINUTE
 private const val TINY = 1e-9
 
+/** Distance from the closest yesterday 24h level; exact ties prioritize prevHigh. */
+data class BrktRangeDistance(
+    val distance: Double,
+    val up: Boolean,
+    val toHigh: Boolean,
+)
+
 data class BrktCoin(
     val symbol: String,
     val kind: Kind,
@@ -114,10 +136,42 @@ data class BrktCoin(
         return if (settings.confidenceSizing) settings.tierMult.of(tier) else 1.0
     }
 
+    /** Signed price move of [livePrice] vs entry (positive above entry, negative below), rounded to 0.01%. */
+    fun entryMoveAt(livePrice: Double): Double =
+        if (entry <= 0 || livePrice <= 0) 0.0
+        else round((livePrice / entry - 1) * 10_000) / 10_000
+
+    /** Signed price move vs entry for the coin's current price, rounded to 0.01%. */
+    val entryMove: Double
+        get() = entryMoveAt(price)
+
+    /** Profit of [livePrice] on an open Brkt trade without costs, rounded to 0.01%. */
+    fun profitAt(livePrice: Double): Double =
+        if (entry <= 0 || livePrice <= 0 || side == null) 0.0
+        else round((livePrice / entry - 1) * (if (side == Side.SHORT) -1 else 1) * 10_000) / 10_000
+
     /** Profit of an open Brkt trade without costs, rounded to 0.01%. */
     val profit: Double
-        get() = if (entry <= 0 || side == null) 0.0
-        else round((price / entry - 1) * (if (side == Side.SHORT) -1 else 1) * 10_000) / 10_000
+        get() = profitAt(price)
+
+    /** Open-trade move percentage according to [direction]: profit-signed for ENTRY, price-signed for PRICE. */
+    fun moveAt(livePrice: Double, direction: OpenDirection = OpenDirection.ENTRY): Double =
+        if (direction == OpenDirection.PRICE) entryMoveAt(livePrice) else profitAt(livePrice)
+
+    /** Open-trade move percentage for the coin's current price according to [direction]. */
+    fun moveFor(direction: OpenDirection = OpenDirection.ENTRY): Double = moveAt(price, direction)
+
+    /** Distance from the closest yesterday 24h level; ties prioritize prevHigh. [up] is true when price >= level. */
+    val closestLevel: BrktRangeDistance
+        get() {
+            val distHigh = abs(prevHigh - price)
+            val distLow = abs(price - prevLow)
+            val eps = maxOf(abs(prevHigh), abs(prevLow), abs(price)) * TINY
+            val closerHigh = distHigh <= distLow + eps
+            val ref = if (closerHigh) prevHigh else prevLow
+            val distance = if (ref > 0 && price > 0) abs(price / ref - 1) else 0.0
+            return BrktRangeDistance(distance = distance, up = price >= ref - eps, toHigh = closerHigh)
+        }
 
     /** Position of current price across yesterday's 24h range (0 = prevLow, 1 = prevHigh). */
     val rangePos: Float
@@ -238,6 +292,15 @@ data class BrktClosedTrade(
     val confidenceTier: BrktConfidenceTier? = null,
 )
 
+data class BrktDailyStat(
+    val day: String,
+    val r: Double,
+    val won: Int,
+    val lost: Int,
+) {
+    val trades get() = won + lost
+}
+
 data class BrktPeriod(
     val from: Long,
     val won: Int,
@@ -256,6 +319,38 @@ data class BrktPeriod(
     val watched: Count,
     val recent: List<BrktClosedTrade>,
     val byTier: BrktTierBreakdown = BrktTierBreakdown(),
+    val daily: List<BrktDailyStat> = emptyList(),
+)
+
+/** 95% Wilson score interval for a live win rate, clamped to [0, 1]. */
+data class BrktWinRange(val low: Double, val high: Double)
+
+private const val WILSON_Z95 = 1.96
+
+fun wilson95(won: Int, trades: Int): BrktWinRange {
+    if (trades <= 0) return BrktWinRange(0.0, 1.0)
+    val n = trades.toDouble()
+    val p = won.coerceIn(0, trades) / n
+    val z2 = WILSON_Z95 * WILSON_Z95
+    val denom = 1.0 + z2 / n
+    val center = (p + z2 / (2.0 * n)) / denom
+    val half = (WILSON_Z95 * sqrt((p * (1.0 - p)) / n + z2 / (4.0 * n * n))) / denom
+    return BrktWinRange((center - half).coerceIn(0.0, 1.0), (center + half).coerceIn(0.0, 1.0))
+}
+
+/** Frozen 6-year (2021 to 2026) Binance FULL 3+0 backtest reference per confidence tier. */
+data class BrktBacktestTier(
+    val tier: BrktConfidenceTier,
+    val title: String,
+    val winRate: Double,
+    val trades: Int,
+    val won: Int = round(winRate * trades).toInt(),
+)
+
+val BRKT_TIER_BACKTEST = listOf(
+    BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 0.417, 838),
+    BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 0.383, 887),
+    BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 0.297, 427),
 )
 
 data class BrktResults(
@@ -266,6 +361,7 @@ data class BrktResults(
     val day: BrktPeriod,
     val week: BrktPeriod,
     val month: BrktPeriod,
+    val all: BrktPeriod = month,
     val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
     val allByTier: BrktTierBreakdown = BrktTierBreakdown(),
 )

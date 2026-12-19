@@ -94,12 +94,12 @@ fun ResultsScreen(
     now: Long,
     start: Span = Span.Month,
     strategy: Strategy? = null,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
     var span by rememberSaveable { mutableStateOf(start) }
     val value = results?.value
-    StrategyTitleBar("Results", strategy, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
+    StrategyTitleBar("Results", strategy, active = strategyActive, onSwitch = onSwitchStrategy) {
         if (value != null) Txt("1m / ${value.bigger}", size = 12, color = Colors.Muted)
     }
     if (value == null) {

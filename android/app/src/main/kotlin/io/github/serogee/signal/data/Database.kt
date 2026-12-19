@@ -5,6 +5,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreException.Code
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.channels.awaitClose
@@ -120,14 +121,26 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
     }
 
     private fun <T> document(path: String, convert: (Map<String, Any>) -> T): Flow<Read<T>> = callbackFlow {
-        val listener = firestore.document(path).addSnapshotListener { snapshot, error ->
+        var sentMissing = false
+        var lastData: Map<String, Any>? = null
+        // Include metadata changes so a missing document emits Read(null) once the server confirms isFromCache = false.
+        val listener = firestore.document(path).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (error != null) {
                 refused(error)
             } else if (snapshot != null) {
                 val data = snapshot.data
                 // A missing document in the phone's copy only means that it was never downloaded.
-                if (data != null) read(path, data, convert)?.let { trySend(Read(it)) }
-                else if (!snapshot.metadata.isFromCache) trySend(Read(null))
+                if (data != null) {
+                    sentMissing = false
+                    if (data != lastData) {
+                        lastData = data
+                        read(path, data, convert)?.let { trySend(Read(it)) }
+                    }
+                } else if (!snapshot.metadata.isFromCache && !sentMissing) {
+                    lastData = null
+                    sentMissing = true
+                    trySend(Read(null))
+                }
             }
         }
         awaitClose { listener.remove() }

@@ -337,6 +337,28 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       fundingR: 0,
       decimals: 5,
     },
+    {
+      id: 'PIPPINUSDT-older-5',
+      symbol: 'PIPPINUSDT',
+      side: 'SHORT',
+      pick: { kind: 'volatile', rank: 2 },
+      candle: now - 60 * DAY,
+      openedAt: now - 60 * DAY + HOUR,
+      closedAt: now - 59 * DAY,
+      won: true,
+      entry: 0.029,
+      stopLoss: 0.0319,
+      takeProfit: 0.0232,
+      slPct: 0.1,
+      tpPct: 0.2,
+      risk: 0.6,
+      riskMult: 1,
+      shadow: false,
+      confidence: pippinConf,
+      r: brktResultOf(true, 0.1, 0.2),
+      fundingR: 0.008,
+      decimals: 5,
+    },
   ];
   const results = summarizeBrkt(closedTrades, DEFAULT_BRKT_SETTINGS, now);
 

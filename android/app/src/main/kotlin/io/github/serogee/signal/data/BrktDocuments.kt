@@ -90,17 +90,21 @@ fun Fields.toBrktHistory() = BrktHistory(
     },
 )
 
-fun Fields.toBrktResults() = BrktResults(
-    atrMult = double("atrMult"),
-    rr = double("rr"),
-    breakEven = double("breakEven"),
-    backtest = doubleOrNull("backtest"),
-    day = map("day").toBrktPeriod(),
-    week = map("week").toBrktPeriod(),
-    month = map("month").toBrktPeriod(),
-    minConfidence = enumOrNull<BrktConfidenceTier>("minConfidence") ?: BrktConfidenceTier.MED,
-    allByTier = mapOrNull("allByTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
-)
+fun Fields.toBrktResults(): BrktResults {
+    val month = map("month").toBrktPeriod()
+    return BrktResults(
+        atrMult = double("atrMult"),
+        rr = double("rr"),
+        breakEven = double("breakEven"),
+        backtest = doubleOrNull("backtest"),
+        day = map("day").toBrktPeriod(),
+        week = map("week").toBrktPeriod(),
+        month = month,
+        all = mapOrNull("all")?.toBrktPeriod() ?: month,
+        minConfidence = enumOrNull<BrktConfidenceTier>("minConfidence") ?: BrktConfidenceTier.MED,
+        allByTier = mapOrNull("allByTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
+    )
+}
 
 private fun Fields.toBrktPeriod() = BrktPeriod(
     from = long("from"),
@@ -131,6 +135,14 @@ private fun Fields.toBrktPeriod() = BrktPeriod(
         )
     },
     byTier = mapOrNull("byTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
+    daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
+        BrktDailyStat(
+            day = it.string("day"),
+            r = it.double("r"),
+            won = it.int("won"),
+            lost = it.int("lost"),
+        )
+    },
 )
 
 private fun Fields.toBrktTierBreakdown() = BrktTierBreakdown(
