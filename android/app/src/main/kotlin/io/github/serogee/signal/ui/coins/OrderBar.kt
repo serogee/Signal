@@ -67,6 +67,11 @@ fun OrderBar(coin: Coin) = Column(Modifier.fillMaxWidth().padding(horizontal = 4
         CoinStatus.READY -> Colors.Muted
         else -> null
     }
+    val entryColor = when {
+        coin.status == CoinStatus.IN_TRADE -> fill ?: Colors.Text
+        coin.hasOrder -> Colors.Text
+        else -> Colors.Muted
+    }
     Canvas(Modifier.fillMaxWidth().height(12.dp)) {
         val entry = coin.entryPlace * size.width
         val now = coin.pricePlace * size.width
@@ -75,10 +80,10 @@ fun OrderBar(coin: Coin) = Column(Modifier.fillMaxWidth().padding(horizontal = 4
         drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
         if (fill != null) drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
         val mark = 2.dp.toPx()
-        drawRect(if (coin.hasOrder) Colors.Text else Colors.Muted, Offset(entry - mark / 2, 0f), Size(mark, size.height))
+        drawRect(entryColor, Offset(entry - mark / 2, 0f), Size(mark, size.height))
         val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
         drawCircle(Colors.Black, 5.dp.toPx(), dot)
-        drawCircle(fill ?: Colors.Faint, 3.dp.toPx(), dot)
+        drawCircle(if (coin.hasOrder) Colors.Text else Colors.Faint, 3.dp.toPx(), dot)
     }
     // Bigger text would not leave room for both prices.
     LimitText(1f) {

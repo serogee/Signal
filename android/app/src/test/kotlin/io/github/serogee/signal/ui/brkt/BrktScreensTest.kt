@@ -249,8 +249,9 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt coins screen shows n over 4 tier badges, filtered row, and neutral range bars`() {
+    fun `brkt coins screen toggles TP SL and High Low views with immediate SL TP on active triggers`() {
         val events = mutableListOf<String>()
+        var rowView by mutableStateOf(BrktRowView.TpSl)
         show {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
@@ -262,6 +263,8 @@ class BrktScreensTest : Screenshots() {
                         onTouch = {},
                         onOpen = { events += it.symbol },
                         onAdd = { events += "add" },
+                        view = rowView,
+                        onView = { rowView = rowView.next },
                         onSwitchStrategy = { events += "switch" },
                     )
                 }
@@ -270,13 +273,37 @@ class BrktScreensTest : Screenshots() {
         }
         compare("brkt-coins")
         assertNoForbiddenPunctuation()
+        compose.onNodeWithText("TP/SL").assertIsDisplayed()
+        compose.onAllNodesWithText("24h Low to High / Open")[0].assertIsDisplayed()
         compose.onNodeWithText("High 3/4").assertIsDisplayed()
         compose.onNodeWithText("Med 2/4").assertIsDisplayed()
         compose.onNodeWithText("Low 1/4").assertIsDisplayed()
         compose.onNodeWithText("Filtered").assertIsDisplayed()
+        // Active TRIGGERED BULLA switches straight to SL/TP and shows negative price move on winning short.
+        compose.onNodeWithText("0.02623 SL").assertIsDisplayed()
+        compose.onNodeWithText("TP 0.02013").assertIsDisplayed()
+        compose.onNodeWithText("−0.41%").assertIsDisplayed()
+        compose.onNodeWithText("−3.91%").assertIsDisplayed()
+        // Waiting SIREN keeps neutral 24h range bar and distance from closer Low.
         compose.onNodeWithText("0.00925 L").assertIsDisplayed()
         compose.onNodeWithText("H 0.02022").assertIsDisplayed()
-        compose.onNodeWithText("1 open").assertIsDisplayed()
+        compose.onNodeWithText("18.3%").assertIsDisplayed()
+
+        // Toggle top-right button to High/Low: active rows switch to 24h range bars and closest-level distance.
+        compose.onNodeWithContentDescription("Show High/Low").performClick()
+        compose.waitForIdle()
+        assertEquals(BrktRowView.HighLow, rowView)
+        compare("brkt-coins-high-low")
+        assertNoForbiddenPunctuation()
+        compose.onNodeWithText("High/Low").assertIsDisplayed()
+        compose.onAllNodesWithText("24h Low to High")[0].assertIsDisplayed()
+        compose.onNodeWithText("0.02450 L").assertIsDisplayed()
+        compose.onNodeWithText("H 0.02980").assertIsDisplayed()
+
+        // Toggle back to TP/SL and verify row interactions.
+        compose.onNodeWithContentDescription("Show TP/SL").performClick()
+        compose.waitForIdle()
+        assertEquals(BrktRowView.TpSl, rowView)
         compose.onNodeWithContentDescription("Switch strategy, Brkt").performClick()
         compose.onNodeWithText("BULLAUSDT.P").performClick()
         compose.onNodeWithText("Add coin").performClick()
@@ -284,7 +311,44 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt coins screen shows BTC 30d when rise filter is enabled and max open cap`() {
+    fun `brkt entry move sign follows price vs entry while profit tracks trade side, and closest level ties prioritize high`() {
+        // Winning SHORT (price below entry): negative move, positive profit.
+        val winShort = bulla.copy(side = Side.SHORT, entry = 0.01520, price = 0.01472)
+        assertEquals(-0.0316, winShort.entryMove)
+        assertEquals(0.0316, winShort.profit)
+        // Losing SHORT (price above entry): positive move, negative profit.
+        val loseShort = bulla.copy(side = Side.SHORT, entry = 0.2510, price = 0.2564)
+        assertEquals(0.0215, loseShort.entryMove)
+        assertEquals(-0.0215, loseShort.profit)
+        // Winning LONG (price above entry): positive move, positive profit.
+        val winLong = bulla.copy(side = Side.LONG, entry = 0.0994, price = 0.1048)
+        assertEquals(0.0543, winLong.entryMove)
+        assertEquals(0.0543, winLong.profit)
+        // Losing LONG (price below entry): negative move, negative profit.
+        val loseLong = bulla.copy(side = Side.LONG, entry = 0.1000, price = 0.0975)
+        assertEquals(-0.025, loseLong.entryMove)
+        assertEquals(-0.025, loseLong.profit)
+
+        // Closer to Low while inside range -> up arrow (price above Low).
+        val nearLow = siren.copy(prevLow = 0.0556, prevHigh = 0.0684, price = 0.0568).closestLevel
+        assertFalse(nearLow.toHigh)
+        kotlin.test.assertTrue(nearLow.up)
+        assertEquals(0.0216, nearLow.distance, 0.0005)
+
+        // Exact midpoint tie -> prioritizes High, down arrow (price below High).
+        val tied = siren.copy(prevLow = 0.1000, prevHigh = 0.1100, price = 0.1050).closestLevel
+        kotlin.test.assertTrue(tied.toHigh)
+        assertFalse(tied.up)
+        assertEquals(0.0455, tied.distance, 0.0005)
+
+        // Breakdown below Low -> down arrow from Low.
+        val brokeLow = siren.copy(prevLow = 0.01540, prevHigh = 0.02022, price = 0.01472).closestLevel
+        assertFalse(brokeLow.toHigh)
+        assertFalse(brokeLow.up)
+    }
+
+    @Test
+    fun `brkt coins screen shows BTC 30d when rise filter is enabled`() {
         val capped = live.copy(btcRiseFilter = true, maxOpen = 3, blockedBy = setOf(MarketChange.Btc30), longsBlocked = true)
         show {
             BrktCoinsScreen(
@@ -299,7 +363,7 @@ class BrktScreensTest : Screenshots() {
             )
         }
         compose.onNodeWithText("BTC 30d").assertIsDisplayed()
-        compose.onNodeWithText("1 / 3 open").assertIsDisplayed()
+        compose.onNodeWithText("TP/SL").assertIsDisplayed()
         compose.onNodeWithText("Shorts only").assertIsDisplayed()
     }
 
@@ -376,6 +440,7 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-panel")
         assertNoForbiddenPunctuation()
         // Locked riskUsd ($0.60 at entry, 1x) does NOT jump to $0.90 when confidenceSizing is toggled later.
+        compose.onNodeWithText("−0.41% from entry, 14m ago").assertIsDisplayed()
         compose.onNodeWithText("Stop 8.4%").assertIsDisplayed()
         compose.onNodeWithText("Target 16.8%").assertIsDisplayed()
         compose.onAllNodesWithText("Short").fetchSemanticsNodes().let { kotlin.test.assertTrue(it.size >= 2) }

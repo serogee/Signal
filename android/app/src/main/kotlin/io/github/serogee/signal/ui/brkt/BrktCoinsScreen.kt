@@ -1,9 +1,22 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +35,13 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -36,8 +52,10 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -79,13 +97,22 @@ import io.github.serogee.signal.ui.theme.textStyle
 import io.github.serogee.signal.ui.timeOf
 import java.math.BigDecimal
 import java.math.RoundingMode
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 private val MIDDLE = 176.dp
 private val CURRENT = 62.dp
 private const val HOUR_MS = 3_600_000L
+internal const val BRKT_VIEW_FADE = 240
+private val SwapEase = CubicBezierEasing(0.34f, 1.4f, 0.64f, 1f)
+
+/** What active Brkt trade rows show in the middle bar and right distance column. */
+enum class BrktRowView(val label: String) {
+    TpSl("TP/SL"),
+    HighLow("High/Low");
+
+    val next get() = if (this == TpSl) HighLow else TpSl
+}
 
 internal fun formatPctShare(share: Double): String {
     val pct = BigDecimal.valueOf(share * 100.0).setScale(1, RoundingMode.HALF_UP).stripTrailingZeros()
@@ -109,11 +136,13 @@ fun BrktCoinsScreen(
     onTouch: (BrktCoin?) -> Unit,
     onOpen: (BrktCoin) -> Unit,
     onAdd: () -> Unit,
+    view: BrktRowView = BrktRowView.TpSl,
+    onView: () -> Unit = {},
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
     val data = live?.value
-    BrktHomeBar(data, now, strategyActive, onSwitchStrategy)
+    BrktHomeBar(data, now, view, onView, strategyActive, onSwitchStrategy)
     if (data == null) {
         if (live != null) Message("No Brkt coins yet", "Start the server")
         return@Column
@@ -122,7 +151,7 @@ fun BrktCoinsScreen(
     val old = if (offline) Modifier.gray() else Modifier
     if (offline) BrktOfflineBox(data.checkedAt) else BrktMarketBar(data, now)
     LazyColumn(Modifier.fillMaxSize()) {
-        val row: @Composable (BrktCoin) -> Unit = { BrktCoinRow(it, it.symbol in muted, old, onTouch, onOpen) }
+        val row: @Composable (BrktCoin) -> Unit = { BrktCoinRow(it, it.symbol in muted, view, old, onTouch, onOpen) }
         val groups = listOf(
             "Top volatility" to data.coins.filter { it.kind == Kind.VOLATILE },
             "Top volume spike" to data.coins.filter { it.kind == Kind.SPIKE },
@@ -131,7 +160,7 @@ fun BrktCoinsScreen(
         groups.forEachIndexed { i, (title, coins) ->
             item(title) {
                 BrktHeading(title, coins.size, if (i == 0) 16.dp else 18.dp, old)
-                if (coins.isNotEmpty()) BrktColumnNames()
+                if (coins.isNotEmpty()) BrktColumnNames(view)
             }
             items(coins, { "$title ${it.symbol}" }) { row(it) }
         }
@@ -148,26 +177,79 @@ fun BrktCoinsScreen(
 private fun BrktHomeBar(
     live: BrktLive?,
     now: Long,
+    view: BrktRowView,
+    onView: () -> Unit,
     strategyActive: Boolean,
     onSwitchStrategy: (() -> Unit)?,
 ) = Row(
-    Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
+    Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Box(Modifier.weight(1f), Alignment.CenterStart) {
         StrategyBrand(Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy)
     }
     if (live != null) {
-        Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            LiveDot(live.checkedAt, now)
-            val openText = if (live.maxOpen > 0) "${live.openCount} / ${live.maxOpen} open" else "${live.openCount} open"
-            Box(
-                Modifier
-                    .height(28.dp)
-                    .background(Colors.Raised, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 9.dp),
-                Alignment.Center,
-            ) { Txt(openText, size = 12, color = Colors.Text, weight = FontWeight.Medium) }
+        LiveDot(live.checkedAt, now)
+        BrktViewButton(view, onView)
+    }
+}
+
+@Composable
+private fun BrktViewButton(view: BrktRowView, onView: () -> Unit) {
+    val labelWidth = with(LocalDensity.current) { 54.sp.toDp() }
+    val touches = remember { MutableInteractionSource() }
+    val pressed by touches.collectIsPressedAsState()
+    val press by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = if (pressed) snap() else tween(BRKT_VIEW_FADE),
+        label = "brktViewPress",
+    )
+    val swapRotation by animateFloatAsState(
+        targetValue = if (view == BrktRowView.HighLow) 180f else 0f,
+        animationSpec = tween(260, easing = SwapEase),
+        label = "brktViewSwap",
+    )
+    val iconColor = lerp(Colors.Muted, Colors.Text, press)
+    Box(
+        Modifier
+            .height(52.dp)
+            .press("Show ${view.next.label}", touches = touches, onClick = onView)
+            .padding(start = 12.dp, end = 16.dp),
+        Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .scale(1f - 0.05f * press)
+                .height(28.dp)
+                .background(lerp(Colors.Raised, Colors.Tag, press), RoundedCornerShape(8.dp))
+                .padding(horizontal = 9.dp),
+            Arrangement.spacedBy(5.dp),
+            Alignment.CenterVertically,
+        ) {
+            AnimatedContent(
+                targetState = view,
+                modifier = Modifier.width(labelWidth).height(18.dp).clipToBounds(),
+                transitionSpec = {
+                    val dir = if (targetState == BrktRowView.HighLow) 1 else -1
+                    (slideInVertically(tween(BRKT_VIEW_FADE, easing = BrktEase)) { dir * it } + fadeIn(tween(180))) togetherWith
+                        (slideOutVertically(tween(BRKT_VIEW_FADE, easing = BrktEase)) { -dir * it } + fadeOut(tween(150))) using
+                        SizeTransform(clip = true)
+                },
+                contentAlignment = Alignment.Center,
+                label = "brktViewLabel",
+            ) { shown ->
+                Txt(
+                    shown.label,
+                    Modifier.fillMaxWidth(),
+                    size = 12,
+                    color = Colors.Text,
+                    weight = FontWeight.Medium,
+                    align = TextAlign.Center,
+                )
+            }
+            Box(Modifier.graphicsLayer { rotationZ = swapRotation }) {
+                IconView(Icon.Swap, 13, iconColor, 2.2)
+            }
         }
     }
 }
@@ -217,9 +299,26 @@ private fun BrktHeading(text: String, count: Int, space: Dp, modifier: Modifier)
 }
 
 @Composable
-private fun BrktColumnNames() = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+private fun BrktColumnNames(view: BrktRowView) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
     Txt("Stop / Tier", Modifier.weight(1f), 11, Colors.Muted)
-    Txt("24h Low to High / Open", Modifier.padding(start = 8.dp).width(MIDDLE), 11, Colors.Muted)
+    AnimatedContent(
+        targetState = view,
+        modifier = Modifier.padding(start = 8.dp).width(MIDDLE).clipToBounds(),
+        transitionSpec = {
+            val dir = if (targetState == BrktRowView.HighLow) 1 else -1
+            (slideInVertically(tween(220, easing = BrktEase)) { dir * it } + fadeIn(tween(180))) togetherWith
+                (slideOutVertically(tween(220, easing = BrktEase)) { -dir * it } + fadeOut(tween(150))) using
+                SizeTransform(clip = true)
+        },
+        contentAlignment = Alignment.CenterStart,
+        label = "brktColName",
+    ) { shown ->
+        Txt(
+            if (shown == BrktRowView.TpSl) "24h Low to High / Open" else "24h Low to High",
+            size = 11,
+            color = Colors.Muted,
+        )
+    }
     Txt("Current", Modifier.padding(start = 4.dp).width(CURRENT), 11, Colors.Muted, align = TextAlign.End)
 }
 
@@ -227,13 +326,14 @@ private fun BrktColumnNames() = Row(Modifier.fillMaxWidth().padding(horizontal =
 private fun BrktCoinRow(
     coin: BrktCoin,
     muted: Boolean,
+    view: BrktRowView,
     modifier: Modifier,
     onTouch: (BrktCoin?) -> Unit,
     onOpen: (BrktCoin) -> Unit,
 ) {
     val current by rememberUpdatedState(coin)
     val isTriggered = coin.status == BrktStatus.TRIGGERED
-    val isInTrade = coin.status == BrktStatus.IN_TRADE
+    val showsOrder = coin.isActiveTrade && view == BrktRowView.TpSl
     val triggeredColor = coin.side?.color.takeIf { isTriggered && !coin.filtered }
     val symColor = when {
         triggeredColor != null -> triggeredColor
@@ -296,14 +396,50 @@ private fun BrktCoinRow(
             Modifier.padding(start = 8.dp).fillMaxHeight().width(MIDDLE).padding(end = 4.dp),
             Alignment.CenterStart,
         ) {
-            if (isInTrade && coin.isActiveTrade) {
-                BrktOrderBar(coin)
+            if (coin.isActiveTrade) {
+                AnimatedContent(
+                    targetState = showsOrder,
+                    transitionSpec = {
+                        val dir = if (targetState) -1 else 1
+                        (slideInVertically(tween(BRKT_VIEW_FADE, easing = BrktEase)) { dir * it / 2 } + fadeIn(tween(190))) togetherWith
+                            (slideOutVertically(tween(BRKT_VIEW_FADE, easing = BrktEase)) { -dir * it / 2 } + fadeOut(tween(150))) using
+                            SizeTransform(clip = false)
+                    },
+                    contentAlignment = Alignment.CenterStart,
+                    label = "brktRowBar",
+                ) { order ->
+                    if (order) {
+                        BrktOrderBar(coin)
+                    } else if (coin.prevHigh > 0 && coin.prevLow > 0) {
+                        BrktRangeBar(coin)
+                    }
+                }
             } else if (coin.status != BrktStatus.LOADING && coin.prevHigh > 0 && coin.prevLow > 0) {
                 BrktRangeBar(coin)
             }
         }
         Column(Modifier.padding(start = 4.dp).width(CURRENT), horizontalAlignment = Alignment.End) {
-            if (coin.status != BrktStatus.LOADING && coin.price > 0) BrktCurrent(coin)
+            if (coin.status != BrktStatus.LOADING && coin.price > 0) {
+                if (coin.isActiveTrade) {
+                    AnimatedContent(
+                        targetState = showsOrder,
+                        transitionSpec = {
+                            val dir = if (targetState) -1 else 1
+                            (slideInVertically(tween(BRKT_VIEW_FADE, easing = BrktEase)) { dir * it / 2 } + fadeIn(tween(190))) togetherWith
+                                (slideOutVertically(tween(BRKT_VIEW_FADE, easing = BrktEase)) { -dir * it / 2 } + fadeOut(tween(150))) using
+                                SizeTransform(clip = false)
+                        },
+                        contentAlignment = Alignment.CenterEnd,
+                        label = "brktRowCurrent",
+                    ) { order ->
+                        Column(horizontalAlignment = Alignment.End) {
+                            if (order) BrktEntryCurrent(coin) else BrktRangeCurrent(coin)
+                        }
+                    }
+                } else {
+                    BrktInactiveCurrent(coin)
+                }
+            }
         }
     }
 }
@@ -318,12 +454,7 @@ fun BrktRangeBar(coin: BrktCoin) = Column(Modifier.fillMaxWidth().padding(horizo
     val breakDown = coin.status == BrktStatus.TRIGGERED && coin.side == Side.SHORT && !coin.filtered
     val loTickColor = if (breakDown) Colors.Red else Colors.Muted
     val hiTickColor = if (breakUp) Colors.Green else Colors.Muted
-    val dotColor = when {
-        coin.filtered -> Colors.Muted
-        breakUp -> Colors.Green
-        breakDown -> Colors.Red
-        else -> Colors.Text
-    }
+    val dotColor = if (coin.filtered) Colors.Muted else Colors.Text
     Canvas(Modifier.fillMaxWidth().height(12.dp)) {
         val loX = size.width * 0.14f
         val hiX = size.width * 0.86f
@@ -386,10 +517,10 @@ fun BrktOrderBar(coin: BrktCoin) = Column(Modifier.fillMaxWidth().padding(horizo
         drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
         drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
         val mark = 2.dp.toPx()
-        drawRect(Colors.Text, Offset(entry - mark / 2, 0f), Size(mark, size.height))
+        drawRect(fill, Offset(entry - mark / 2, 0f), Size(mark, size.height))
         val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
         drawCircle(Colors.Black, 5.dp.toPx(), dot)
-        drawCircle(fill, 3.dp.toPx(), dot)
+        drawCircle(Colors.Text, 3.dp.toPx(), dot)
     }
     LimitText(1f) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -425,42 +556,46 @@ private fun BrktPriceText(value: Double, decimals: Int, size: Int, color: Color,
     autoSize = TextAutoSize.StepBased(8.sp, size.sp, 0.5.sp),
 )
 
+/** Active trade price and signed price-vs-entry move, colored green on profit and red on loss. */
 @Composable
-private fun BrktCurrent(coin: BrktCoin) {
-    val inTrade = coin.status == BrktStatus.IN_TRADE
-    val triggered = coin.status == BrktStatus.TRIGGERED
-    val topColor = if (inTrade) profitColor(coin.profit) else Colors.Text
-    BrktPriceText(coin.price, coin.decimals, 15, topColor, FontWeight.SemiBold)
-    if (inTrade) {
-        Txt(percent(coin.profit, 2), size = 12, color = topColor)
-        return
+private fun BrktEntryCurrent(coin: BrktCoin) {
+    val color = profitColor(coin.profit)
+    BrktPriceText(coin.price, coin.decimals, 15, color, FontWeight.SemiBold)
+    Txt(percent(coin.entryMove, 2), size = 12, color = color)
+}
+
+/** Price and distance from the closest 24h High/Low level (exact ties prioritize High). */
+@Composable
+private fun BrktRangeCurrent(coin: BrktCoin) {
+    BrktPriceText(coin.price, coin.decimals, 15, Colors.Text, FontWeight.SemiBold)
+    if (coin.prevHigh > 0 && coin.prevLow > 0) {
+        val closest = coin.closestLevel
+        Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
+            BrktArrow(up = closest.up)
+            Txt(percent(closest.distance, 1, plus = false), size = 12, color = Colors.Muted)
+        }
     }
-    if (triggered && coin.filtered) {
+}
+
+@Composable
+private fun BrktInactiveCurrent(coin: BrktCoin) {
+    if (coin.status == BrktStatus.TRIGGERED && coin.filtered) {
+        BrktPriceText(coin.price, coin.decimals, 15, Colors.Text, FontWeight.SemiBold)
         Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
             IconView(Icon.Lock, 12, Colors.Muted, 2)
             LimitText(1f) { Txt("Filtered", size = 11.5, color = Colors.Muted) }
         }
         return
     }
-    if (triggered && coin.side != null) {
-        LimitText(1f) { Txt(formatUsd(coin.posUsd), size = 12, color = coin.side.color, weight = FontWeight.SemiBold) }
-        return
-    }
     if (coin.status == BrktStatus.BLOCKED) {
+        BrktPriceText(coin.price, coin.decimals, 15, Colors.Text, FontWeight.SemiBold)
         Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
             IconView(Icon.Lock, 12, Colors.Muted, 2)
             LimitText(1f) { Txt("Blocked", size = 12, color = Colors.Muted) }
         }
         return
     }
-    val toHigh = if (coin.price > 0) abs(coin.prevHigh / coin.price - 1) else 0.0
-    val toLow = if (coin.price > 0) abs(coin.prevLow / coin.price - 1) else 0.0
-    val closerHigh = toHigh <= toLow
-    val dist = if (closerHigh) toHigh else toLow
-    Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
-        BrktArrow(up = closerHigh)
-        Txt(percent(dist, 1, plus = false), size = 12, color = Colors.Muted)
-    }
+    BrktRangeCurrent(coin)
 }
 
 @Composable

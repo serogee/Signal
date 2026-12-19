@@ -74,6 +74,13 @@ private const val MINUTE = 60_000L
 private const val BRKT_LATE_WINDOW = 60 * MINUTE
 private const val TINY = 1e-9
 
+/** Distance from the closest yesterday 24h level; exact ties prioritize prevHigh. */
+data class BrktRangeDistance(
+    val distance: Double,
+    val up: Boolean,
+    val toHigh: Boolean,
+)
+
 data class BrktCoin(
     val symbol: String,
     val kind: Kind,
@@ -117,10 +124,35 @@ data class BrktCoin(
         return if (settings.confidenceSizing) settings.tierMult.of(tier) else 1.0
     }
 
+    /** Signed price move of [livePrice] vs entry (positive above entry, negative below), rounded to 0.01%. */
+    fun entryMoveAt(livePrice: Double): Double =
+        if (entry <= 0 || livePrice <= 0) 0.0
+        else round((livePrice / entry - 1) * 10_000) / 10_000
+
+    /** Signed price move vs entry for the coin's current price, rounded to 0.01%. */
+    val entryMove: Double
+        get() = entryMoveAt(price)
+
+    /** Profit of [livePrice] on an open Brkt trade without costs, rounded to 0.01%. */
+    fun profitAt(livePrice: Double): Double =
+        if (entry <= 0 || livePrice <= 0 || side == null) 0.0
+        else round((livePrice / entry - 1) * (if (side == Side.SHORT) -1 else 1) * 10_000) / 10_000
+
     /** Profit of an open Brkt trade without costs, rounded to 0.01%. */
     val profit: Double
-        get() = if (entry <= 0 || side == null) 0.0
-        else round((price / entry - 1) * (if (side == Side.SHORT) -1 else 1) * 10_000) / 10_000
+        get() = profitAt(price)
+
+    /** Distance from the closest yesterday 24h level; ties prioritize prevHigh. [up] is true when price >= level. */
+    val closestLevel: BrktRangeDistance
+        get() {
+            val distHigh = abs(prevHigh - price)
+            val distLow = abs(price - prevLow)
+            val eps = maxOf(abs(prevHigh), abs(prevLow), abs(price)) * TINY
+            val closerHigh = distHigh <= distLow + eps
+            val ref = if (closerHigh) prevHigh else prevLow
+            val distance = if (ref > 0 && price > 0) abs(price / ref - 1) else 0.0
+            return BrktRangeDistance(distance = distance, up = price >= ref - eps, toHigh = closerHigh)
+        }
 
     /** Position of current price across yesterday's 24h range (0 = prevLow, 1 = prevHigh). */
     val rangePos: Float

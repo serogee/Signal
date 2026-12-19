@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val LEVERAGE_KEY = "brkt_leverage"
+private const val ROWS_KEY = "brkt_rows"
 private const val DEFAULT_LEVERAGE = 5
 
 /** Isolated state for the Brkt Coins tab, watchlist, leverage calculator preference, and open coin sheet. */
@@ -74,6 +75,11 @@ class BrktCoinsState(
     var live by mutableStateOf<Read<BrktLive>?>(null)
     var watched by mutableStateOf<Read<List<String>>?>(null)
 
+    var view by mutableStateOf(
+        BrktRowView.entries.find { it.name == app.screen.getString(ROWS_KEY, null) } ?: BrktRowView.TpSl,
+    )
+        private set
+
     var leverage by mutableIntStateOf(
         app.screen.getInt(LEVERAGE_KEY, DEFAULT_LEVERAGE).takeIf { it in BRKT_LEVERAGE_STEPS } ?: DEFAULT_LEVERAGE,
     )
@@ -82,6 +88,11 @@ class BrktCoinsState(
     val muted get() = settings.value?.muted.orEmpty()
 
     val listed get() = live?.value?.let { withBrktWatched(it.coins, watched?.value) }
+
+    fun toggleView() {
+        view = view.next
+        app.screen.edit { putString(ROWS_KEY, view.name) }
+    }
 
     fun changeLeverage(next: Int) {
         if (next !in BRKT_LEVERAGE_STEPS) return
@@ -176,6 +187,8 @@ fun BrktCoinsTab(
         onTouch = { state.touched = it?.symbol },
         onOpen = { state.open(it.symbol) },
         onAdd = onAdd,
+        view = state.view,
+        onView = state::toggleView,
         strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )

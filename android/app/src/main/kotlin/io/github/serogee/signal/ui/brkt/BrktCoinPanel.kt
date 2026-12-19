@@ -105,6 +105,7 @@ import io.github.serogee.signal.ui.coins.ChartWindow
 import io.github.serogee.signal.ui.coins.CoinActions
 import io.github.serogee.signal.ui.coins.PanelState
 import io.github.serogee.signal.ui.coins.Place
+import io.github.serogee.signal.ui.coins.profitColor
 import io.github.serogee.signal.ui.coins.wholePercent
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.pastTime
@@ -503,19 +504,28 @@ private fun BrktPriceBlock(view: BrktCoinView) {
                 Txt(label, size = 12, color = color, weight = FontWeight.SemiBold)
             }
         }
-        val subtitle = when {
+        when {
             coin.filtered -> {
                 val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
-                "Shadow logged$age"
+                Txt("Shadow logged$age", size = 12, color = Colors.Muted)
             }
-            coin.hasTrade && coin.entry > 0 && view.price > 0 -> {
-                val dist = percent(abs(view.price / coin.entry - 1), 2, plus = false)
+            coin.isActiveTrade && coin.entry > 0 && view.price > 0 -> {
+                val move = coin.entryMoveAt(view.price)
+                val pnlColor = profitColor(coin.profitAt(view.price))
                 val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
-                "$dist from entry$age"
+                Txt(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(pnlColor, fontWeight = FontWeight.Medium)) {
+                            append(percent(move, 2))
+                        }
+                        append(" from entry$age")
+                    },
+                    size = 12,
+                    color = Colors.Muted,
+                )
             }
-            else -> "Next 1h close ${timeOf(nextHourCloseTime(view.now))}"
+            else -> Txt("Next 1h close ${timeOf(nextHourCloseTime(view.now))}", size = 12, color = Colors.Muted)
         }
-        Txt(subtitle, size = 12, color = Colors.Muted)
     }
 }
 
