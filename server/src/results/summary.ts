@@ -3,6 +3,7 @@ import type { Side } from '../strategy/setup.ts';
 import { breakEven, resultOf, type PlacedOrder, type TradeRecord } from './trades.ts';
 
 const DAY = 86_400_000;
+const RETAINED = 91 * DAY;
 const RECENT = 50;
 
 /**
@@ -14,6 +15,13 @@ const BACKTEST: Partial<Record<Settings['spikeCoins'], number>> = { 1: 0.38, 2: 
 export interface Count {
   won: number;
   trades: number;
+}
+
+export interface DailyStat {
+  day: string;
+  r: number;
+  won: number;
+  lost: number;
 }
 
 export interface Period {
@@ -32,6 +40,8 @@ export interface Period {
   deepestDrop: number;
   /** The sum after each trade, oldest first. */
   curve: { time: number; r: number }[];
+  /** Daily realized R and win/loss buckets for listed closed trades, chronological. */
+  daily: DailyStat[];
   shorts: Count;
   longs: Count;
   volatile: Count;
@@ -48,6 +58,8 @@ export interface Summary {
   day: Period;
   week: Period;
   month: Period;
+  /** All retained closed trades of the active time frame (up to 91 days). */
+  all: Period;
 }
 
 const isBacktest = (s: Settings): boolean =>
@@ -59,6 +71,14 @@ const isBacktest = (s: Settings): boolean =>
   s.btcFilter &&
   s.btcRiseFilter;
 
+const localDayKey = (time: number): string => {
+  const date = new Date(time);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 /** The numbers of the Results screen. Only trades of the time frames in use count. */
 export function summarize(
   trades: TradeRecord[],
@@ -69,6 +89,8 @@ export function summarize(
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const own = trades.filter((t) => t.bigger === settings.bigger);
   const ownOrders = orders.filter((o) => o.bigger === settings.bigger && !o.watched);
+  const earliest = own.reduce((min, t) => (t.closedAt !== null ? Math.min(min, t.closedAt) : min), Infinity);
+  const allFrom = Number.isFinite(earliest) ? earliest : now - RETAINED;
   const period = (from: number) => periodOf(own, ownOrders, from);
   return {
     bigger: settings.bigger,
@@ -77,6 +99,7 @@ export function summarize(
     day: period(midnight),
     week: period(now - 7 * DAY),
     month: period(now - 30 * DAY),
+    all: period(allFrom),
   };
 }
 
@@ -96,6 +119,7 @@ function periodOf(trades: TradeRecord[], orders: PlacedOrder[], from: number): P
   let deepestDrop = 0;
   let streak = 0;
   let losingStreak = 0;
+  const byDay = new Map<string, DailyStat>();
   const curve = listed.map((t) => {
     const r = resultOf(t.won!, t.terms);
     sum += r;
@@ -104,8 +128,15 @@ function periodOf(trades: TradeRecord[], orders: PlacedOrder[], from: number): P
     deepestDrop = Math.min(deepestDrop, sum - high);
     streak = t.won ? 0 : streak + 1;
     losingStreak = Math.max(losingStreak, streak);
+    const day = localDayKey(t.closedAt!);
+    const bucket = byDay.get(day) ?? { day, r: 0, won: 0, lost: 0 };
+    bucket.r += r;
+    if (t.won) bucket.won += 1;
+    else bucket.lost += 1;
+    byDay.set(day, bucket);
     return { time: t.closedAt!, r: sum };
   });
+  const daily = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
   const risks = new Set(listed.map((t) => t.terms.risk));
   return {
     from,
@@ -118,6 +149,7 @@ function periodOf(trades: TradeRecord[], orders: PlacedOrder[], from: number): P
     losingStreak,
     deepestDrop,
     curve,
+    daily,
     shorts: count((t) => t.side === 'SHORT'),
     longs: count((t) => t.side === 'LONG'),
     volatile: count((t) => t.pick.kind === 'volatile'),

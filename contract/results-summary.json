@@ -14,6 +14,7 @@
     "losingStreak": 0,
     "deepestDrop": 0,
     "curve": [],
+    "daily": [],
     "shorts": {
       "won": 0,
       "trades": 0
@@ -48,6 +49,7 @@
     "losingStreak": 0,
     "deepestDrop": 0,
     "curve": [],
+    "daily": [],
     "shorts": {
       "won": 0,
       "trades": 0
@@ -82,6 +84,42 @@
     "losingStreak": 0,
     "deepestDrop": 0,
     "curve": [],
+    "daily": [],
+    "shorts": {
+      "won": 0,
+      "trades": 0
+    },
+    "longs": {
+      "won": 0,
+      "trades": 0
+    },
+    "volatile": {
+      "won": 0,
+      "trades": 0
+    },
+    "spike": {
+      "won": 0,
+      "trades": 0
+    },
+    "watched": {
+      "won": 0,
+      "trades": 0
+    },
+    "recent": []
+  },
+  "all": {
+    "from": 1789545603000,
+    "won": 0,
+    "trades": 0,
+    "r": 0,
+    "dollars": 0,
+    "risk": null,
+    "orders": 0,
+    "triggered": 0,
+    "losingStreak": 0,
+    "deepestDrop": 0,
+    "curve": [],
+    "daily": [],
     "shorts": {
       "won": 0,
       "trades": 0
