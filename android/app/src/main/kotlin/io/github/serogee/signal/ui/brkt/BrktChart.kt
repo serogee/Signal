@@ -108,7 +108,7 @@ fun BrktPriceChart(
         }
         val values = visible.flatMap { (_, c) -> listOf(c.low, c.high) } + extras
         val low = values.min()
-        val range = (values.max() - low).takeIf { it > 0 } ?: (values.max() * 0.01)
+        val range = (values.max() - low).takeIf { it > 0 } ?: (values.max() * 0.01).takeIf { it > 0 } ?: 1.0
         val margin = maxOf(11.dp.toPx(), size.height * 0.105f)
         val y = { price: Double -> (margin + (low + range - price) / range * (size.height - 2 * margin)).toFloat() }
         val priceAt = { at: Float -> low + range - (at - margin) / (size.height - 2 * margin) * range }

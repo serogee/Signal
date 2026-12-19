@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -21,7 +22,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeRight
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktClosedTrade
@@ -62,6 +65,7 @@ import io.github.serogee.signal.ui.scan.forStrategy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class BrktScreensTest : Screenshots() {
     private val now = at(2026, 12, 18, 9, 14)
@@ -760,6 +764,95 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithText("100%").assertIsDisplayed()
         assertNoForbiddenPunctuation()
+    }
+
+    @Test
+    fun `brkt R bars chart supports 1-finger scroll, scrolled bar tap, and 2-finger pinch zoom`() {
+        show {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    BrktResultsScreen(
+                        results = null,
+                        now = now,
+                        onSwitchStrategy = {},
+                        initialBacktest = true,
+                    )
+                }
+                BottomBar(Tab.Results) {}
+            }
+        }
+        compose.onNodeWithContentDescription("Bars").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Dec 2026").assertIsDisplayed()
+        compose.onNodeWithText("100%").assertIsDisplayed()
+
+        // 1-finger swipe right scrolls toward older years instead of being swallowed by pinch zoom.
+        compose.onNodeWithContentDescription("R bars chart").performTouchInput {
+            swipeRight()
+            swipeRight()
+        }
+        compose.waitForIdle()
+        // Tapping a visible older bar updates the readout away from Dec 2026.
+        compose.onNodeWithContentDescription("R bars chart").performTouchInput {
+            click(center)
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("Dec 2026").fetchSemanticsNodes().isEmpty())
+
+        // 2-finger pinch out zooms in smoothly above 100%.
+        compose.onNodeWithContentDescription("R bars chart").performTouchInput {
+            pinch(
+                start0 = Offset(centerX - 30f, centerY),
+                end0 = Offset(centerX - 110f, centerY),
+                start1 = Offset(centerX + 30f, centerY),
+                end1 = Offset(centerX + 110f, centerY),
+            )
+        }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("100%").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `brkt live day calendar keeps buckets ahead of device clock across midnight`() {
+        val futureDay = BrktDailyStat("2026-12-19", 1.97, 1, 0)
+        val trade = BrktClosedTrade("BULLAUSDT", Side.SHORT, true, 1.97, 0.084, at(2026, 12, 19, 0, 5), 3, BrktConfidenceTier.HIGH)
+        val period = BrktPeriod(
+            from = at(2026, 12, 18, 0, 0),
+            won = 1,
+            trades = 1,
+            r = 1.97,
+            dollars = 1.18,
+            risk = 0.60,
+            avgStopPct = 0.084,
+            losingStreak = 0,
+            deepestDrop = 0.0,
+            curve = listOf(1.97f),
+            shorts = Count(1, 1),
+            longs = Count(0, 0),
+            volatile = Count(1, 1),
+            spike = Count(0, 0),
+            watched = Count(0, 0),
+            recent = listOf(trade),
+            daily = listOf(futureDay),
+        )
+        val skewedResults = BrktResults(
+            atrMult = 3.0,
+            rr = 2.0,
+            breakEven = 0.34,
+            backtest = 0.391,
+            day = period,
+            week = period,
+            month = period,
+            all = period,
+            minConfidence = BrktConfidenceTier.MED,
+            allByTier = BrktTierBreakdown(high = BrktTierStat(1, 1, 1.97, 1.97)),
+        )
+        show {
+            BrktResultsScreen(Read(skewedResults), now = at(2026, 12, 18, 23, 59), start = BrktSpan.All, onSwitchStrategy = {})
+        }
+        compose.onNodeWithContentDescription("Heatmap").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("2026-12-19").assertIsDisplayed()
     }
 
     @Test
