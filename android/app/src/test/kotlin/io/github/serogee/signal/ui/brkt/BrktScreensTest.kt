@@ -63,6 +63,7 @@ import io.github.serogee.signal.ui.coins.CoinActions
 import io.github.serogee.signal.ui.coins.PanelState
 import io.github.serogee.signal.ui.coins.Place
 import io.github.serogee.signal.ui.scan.forStrategy
+import io.github.serogee.signal.ui.theme.Colors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -359,6 +360,14 @@ class BrktScreensTest : Screenshots() {
         val brokeLow = siren.copy(prevLow = 0.01540, prevHigh = 0.02022, price = 0.01472).closestLevel
         assertFalse(brokeLow.toHigh)
         assertFalse(brokeLow.up)
+
+        // Range price bar carries breakout color only on active triggered breaks and stays muted when filtered.
+        assertEquals(Colors.Red, brktRangeBarColor(bulla, beyondHigh = false, beyondLow = true))
+        assertEquals(Colors.Text, brktRangeBarColor(bulla, beyondHigh = false, beyondLow = false))
+        assertEquals(Colors.Green, brktRangeBarColor(bulla.copy(side = Side.LONG), beyondHigh = true, beyondLow = false))
+        assertEquals(Colors.Muted, brktRangeBarColor(capFiltered, beyondHigh = true, beyondLow = false))
+        assertEquals(Colors.Text, brktRangeBarColor(siren, beyondHigh = true, beyondLow = false))
+        assertEquals(Colors.Text, brktRangeBarColor(ena, beyondHigh = false, beyondLow = true))
     }
 
     @Test

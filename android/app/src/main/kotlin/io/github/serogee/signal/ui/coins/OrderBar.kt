@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +82,14 @@ val Coin.entryPlace get() = barEntryPlace(OpenDirection.ENTRY)
 /** Green for a gain, red for a loss. */
 fun profitColor(profit: Double) = if (profit > 0) Colors.Green else if (profit < 0) Colors.Red else Colors.Text
 
-/** The way between stop loss and take profit, with a mark at the entry and a dot at the price. */
+/** Color of the live price vertical bar on V5 OrderBar. */
+internal fun orderPriceBarColor(coin: Coin): Color = when {
+    coin.status == CoinStatus.IN_TRADE -> profitColor(coin.profit)
+    coin.hasOrder -> Colors.Text
+    else -> Colors.Faint
+}
+
+/** The way between stop loss and take profit, with a neutral dot at the entry and a colored bar at the price. */
 @Composable
 fun OrderBar(coin: Coin, openDirection: OpenDirection = OpenDirection.ENTRY) =
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
@@ -91,11 +99,7 @@ fun OrderBar(coin: Coin, openDirection: OpenDirection = OpenDirection.ENTRY) =
             CoinStatus.READY -> Colors.Muted
             else -> null
         }
-        val entryColor = when {
-            coin.status == CoinStatus.IN_TRADE -> fill ?: Colors.Text
-            coin.hasOrder -> Colors.Text
-            else -> Colors.Muted
-        }
+        val barColor = orderPriceBarColor(coin)
         Canvas(Modifier.fillMaxWidth().height(12.dp)) {
             val entry = coin.barEntryPlace(openDirection) * size.width
             val now = coin.barPricePlace(openDirection) * size.width
@@ -103,11 +107,14 @@ fun OrderBar(coin: Coin, openDirection: OpenDirection = OpenDirection.ENTRY) =
             val top = center.y - thick / 2
             drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
             if (fill != null) drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
-            val mark = 2.dp.toPx()
-            drawRect(entryColor, Offset(entry - mark / 2, 0f), Size(mark, size.height))
-            val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
-            drawCircle(Colors.Black, 5.dp.toPx(), dot)
-            drawCircle(if (coin.hasOrder) Colors.Text else Colors.Faint, 3.dp.toPx(), dot)
+            val entryDot = Offset(entry.coerceIn(5.dp.toPx(), size.width - 5.dp.toPx()), center.y)
+            drawCircle(Colors.Black, 5.dp.toPx(), entryDot)
+            drawCircle(Colors.Muted, 3.dp.toPx(), entryDot)
+            val nowX = now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx())
+            val haloW = 6.dp.toPx()
+            val barW = 2.5.dp.toPx()
+            drawRoundRect(Colors.Black, Offset(nowX - haloW / 2, 0f), Size(haloW, size.height), CornerRadius(2.dp.toPx()))
+            drawRoundRect(barColor, Offset(nowX - barW / 2, 0f), Size(barW, size.height), CornerRadius(1.dp.toPx()))
         }
         // Bigger text would not leave room for both prices.
         LimitText(1f) {
