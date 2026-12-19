@@ -152,7 +152,7 @@ fun CoinsTab(
     state: CoinsState,
     now: Long,
     onAdd: () -> Unit,
-    otherActivity: androidx.compose.ui.graphics.Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) {
     // The rows of an offline server keep the prices of its last check, so that the whole row is from the same time.
@@ -172,7 +172,7 @@ fun CoinsTab(
         { state.touched = it?.symbol },
         { state.open(it.symbol) },
         onAdd,
-        otherActivity = otherActivity,
+        strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )
 }

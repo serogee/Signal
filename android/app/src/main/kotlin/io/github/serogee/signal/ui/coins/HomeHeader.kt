@@ -62,14 +62,14 @@ fun HomeBar(
     now: Long,
     view: RowView,
     onView: () -> Unit,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Row(
     Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Box(Modifier.weight(1f), Alignment.CenterStart) {
-        StrategyBrand(Strategy.V5, otherActivity = otherActivity, onSwitch = onSwitchStrategy)
+        StrategyBrand(Strategy.V5, active = strategyActive, onSwitch = onSwitchStrategy)
     }
     if (live != null) {
         LiveDot(live.checkedAt, now)

@@ -10,6 +10,8 @@ enum class Strategy(val key: String, val label: String) {
     V5("v5", "V5"),
     BRKT("brkt", "Brkt");
 
+    val other get() = if (this == V5) BRKT else V5
+
     companion object {
         fun of(key: String?) = entries.find { it.key == key } ?: V5
     }

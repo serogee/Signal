@@ -21,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -160,7 +159,7 @@ fun BrktCoinsTab(
     state: BrktCoinsState,
     now: Long,
     onAdd: () -> Unit,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) {
     val follows = state.live?.value?.let { !isOffline(it.checkedAt, now) } == true
@@ -177,7 +176,7 @@ fun BrktCoinsTab(
         onTouch = { state.touched = it?.symbol },
         onOpen = { state.open(it.symbol) },
         onAdd = onAdd,
-        otherActivity = otherActivity,
+        strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )
 }

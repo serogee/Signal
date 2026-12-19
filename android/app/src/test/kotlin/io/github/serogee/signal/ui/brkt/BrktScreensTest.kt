@@ -14,6 +14,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -51,13 +52,12 @@ import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples.at
 import io.github.serogee.signal.ui.Screenshots
-import io.github.serogee.signal.ui.StrategyPickerSheet
+import io.github.serogee.signal.ui.StrategyTitleBar
 import io.github.serogee.signal.ui.Tab
 import io.github.serogee.signal.ui.coins.CoinActions
 import io.github.serogee.signal.ui.coins.PanelState
 import io.github.serogee.signal.ui.coins.Place
 import io.github.serogee.signal.ui.scan.forStrategy
-import io.github.serogee.signal.ui.theme.Colors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -262,7 +262,6 @@ class BrktScreensTest : Screenshots() {
                         onTouch = {},
                         onOpen = { events += it.symbol },
                         onAdd = { events += "add" },
-                        otherActivity = Colors.Green,
                         onSwitchStrategy = { events += "switch" },
                     )
                 }
@@ -584,22 +583,43 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `strategy picker switches between V5 and Brkt`() {
-        var picked by mutableStateOf<Strategy?>(null)
+    fun `strategy flip toggle switches V5 and Brkt directly and greys out inactive name`() {
+        var current by mutableStateOf(Strategy.BRKT)
+        var brktActive by mutableStateOf(false)
         show {
-            BrktCoinsScreen(Read(live), now, listOf("CAPUSDT"), emptySet(), {}, {}, {}, onSwitchStrategy = {})
-            StrategyPickerSheet(
-                current = Strategy.BRKT,
-                v5Summary = "1 ready, 1 open",
-                brktSummary = "1 triggered, 1 open",
-                onPick = { picked = it },
-                onClose = {},
-            )
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    BrktCoinsScreen(
+                        live = Read(live),
+                        now = now,
+                        watched = listOf("CAPUSDT"),
+                        muted = emptySet(),
+                        onTouch = {},
+                        onOpen = {},
+                        onAdd = {},
+                        strategyActive = brktActive,
+                        onSwitchStrategy = { current = current.other },
+                    )
+                }
+                StrategyTitleBar(
+                    title = "Results",
+                    strategy = current,
+                    active = if (current == Strategy.BRKT) brktActive else true,
+                    onSwitch = { current = current.other },
+                )
+            }
         }
-        compare("strategy-picker")
+        compare("brkt-coins-inactive")
         assertNoForbiddenPunctuation()
-        compose.onNodeWithContentDescription("Switch to V5").performClick()
-        assertEquals(Strategy.V5, picked)
+        compose.onAllNodesWithText("Brkt")[0].assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Switch strategy, Brkt")[1].performClick()
+        compose.waitForIdle()
+        assertEquals(Strategy.V5, current)
+        compose.onNodeWithContentDescription("Switch strategy, V5").performClick()
+        compose.waitForIdle()
+        assertEquals(Strategy.BRKT, current)
+        brktActive = true
+        compose.waitForIdle()
     }
 
     @Test
