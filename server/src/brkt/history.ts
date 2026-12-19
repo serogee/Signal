@@ -204,6 +204,10 @@ export interface BrktHistoryCheck {
   prevHigh: number;
   prevLow: number;
   yestVolume: number;
+  /** Optional finalized daily candles (and scanDay) so cross-midnight catch-up uses each bar's prior UTC day. */
+  daily?: Candle[];
+  scanDay?: number;
+  marketForDay?: (day: number) => Market;
   market: Market;
   rules: PriceRules;
   settings: BrktSettings;
@@ -231,6 +235,9 @@ export class BrktCoinHistory {
     prevHigh,
     prevLow,
     yestVolume,
+    daily,
+    scanDay,
+    marketForDay,
     market,
     rules,
     settings,
@@ -239,7 +246,11 @@ export class BrktCoinHistory {
     const state = this.states.get(symbol);
     const key = keyOf(settings);
     const first = closed1h[0]?.openTime ?? Infinity;
-    if (!state || state.key !== key || state.replay.lastCandle < first) {
+    const spansOldDays =
+      state !== undefined &&
+      scanDay !== undefined &&
+      closed1h.some((b) => b.openTime > state.replay.lastCandle && startOfDay(b.openTime) < scanDay - DAY);
+    if (!state || state.key !== key || state.replay.lastCandle < first || spansOldDays) {
       this.states.delete(symbol);
       if (now - (this.failedAt.get(symbol) ?? 0) > TRY_AGAIN) this.request(symbol, settings, rules, now);
       return null;
@@ -248,6 +259,7 @@ export class BrktCoinHistory {
     const isNew = !this.shown.has(state);
     let changed = false;
     const atr = smaAtr(closed1h, settings.atrLen);
+    const dayByStart = daily ? new Map(daily.map((c) => [startOfDay(c.openTime), c])) : null;
     for (let i = 15; i < closed1h.length; i++) {
       const bar = closed1h[i];
       if (bar.openTime <= state.replay.lastCandle) continue;
@@ -271,43 +283,56 @@ export class BrktCoinHistory {
           changed = true;
         }
       }
-      if (!state.replay.open && prevHigh > 0 && prevLow > 0 && yestVolume >= MIN_HISTORY_VOLUME) {
-        const signal = evaluateBrktBar({
-          candles: closed1h,
-          index: i,
-          prevHigh,
-          prevLow,
-          market,
-          settings,
-          rules,
-          atr,
-        });
-        if (signal) {
-          const conf = scoreBrktConfidence({
-            side: signal.side,
-            barOpen: signal.bar.open,
-            barHigh: signal.bar.high,
-            barLow: signal.bar.low,
-            barClose: signal.bar.close,
-            level: signal.level,
-            atr: signal.atrValue,
-            atrMult: settings.atrMult,
-            maxSl: settings.maxSl,
-            yestQuoteVolume: yestVolume,
-            rank: 0,
+      if (!state.replay.open) {
+        const barDay = startOfDay(bar.openTime);
+        let barPrevHigh = prevHigh;
+        let barPrevLow = prevLow;
+        let barYestVolume = yestVolume;
+        if (scanDay !== undefined && barDay !== scanDay && dayByStart) {
+          const yest = dayByStart.get(barDay - DAY);
+          barPrevHigh = yest?.high ?? 0;
+          barPrevLow = yest?.low ?? 0;
+          barYestVolume = yest?.quoteVolume ?? 0;
+        }
+        const barMarket = marketForDay ? marketForDay(barDay) : market;
+        if (barPrevHigh > 0 && barPrevLow > 0 && barYestVolume >= MIN_HISTORY_VOLUME) {
+          const signal = evaluateBrktBar({
+            candles: closed1h,
+            index: i,
+            prevHigh: barPrevHigh,
+            prevLow: barPrevLow,
+            market: barMarket,
+            settings,
+            rules,
+            atr,
           });
-          state.replay.open = {
-            side: signal.side,
-            entry: signal.prices.entry,
-            stopLoss: signal.prices.stopLoss,
-            takeProfit: signal.prices.takeProfit,
-            slPct: signal.slPct,
-            tpPct: signal.tpPct,
-            openedAt: signal.openedAt,
-            confidenceScore: conf.score,
-            confidenceTier: conf.tier,
-          };
-          changed = true;
+          if (signal) {
+            const conf = scoreBrktConfidence({
+              side: signal.side,
+              barOpen: signal.bar.open,
+              barHigh: signal.bar.high,
+              barLow: signal.bar.low,
+              barClose: signal.bar.close,
+              level: signal.level,
+              atr: signal.atrValue,
+              atrMult: settings.atrMult,
+              maxSl: settings.maxSl,
+              yestQuoteVolume: barYestVolume,
+              rank: 0,
+            });
+            state.replay.open = {
+              side: signal.side,
+              entry: signal.prices.entry,
+              stopLoss: signal.prices.stopLoss,
+              takeProfit: signal.prices.takeProfit,
+              slPct: signal.slPct,
+              tpPct: signal.tpPct,
+              openedAt: signal.openedAt,
+              confidenceScore: conf.score,
+              confidenceTier: conf.tier,
+            };
+            changed = true;
+          }
         }
       }
       state.replay.lastCandle = bar.openTime;
