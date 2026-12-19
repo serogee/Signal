@@ -343,6 +343,7 @@ Until this phase, an alert opens its coin in the preview.
 - [x] 0.1.1: late entries, and the duration of each signal
 - [x] 0.2.0: 1h 24h Breakout (Brkt), pure 4-point confidence scoring, variable R sizing, and Settings Hub
 - [x] 0.3.0: Brkt unified Live and 6y Backtest visuals, quiet coin panel redesign, 1-tap strategy flip, TP/SL toggle, and shared Open direction setting
+- [x] 0.3.1: unified V5 Results with offline 6y backtest, newest-first heatmaps, expandable visuals, and swapped bar and circle markers
 
 **Updates:** the version row in Settings asks GitHub for the latest release only when it is pressed. It downloads the app, checks its name, version, and signing key, and opens Android's installer. A version from `npm run app:dev` has another key, so it has to be uninstalled once before the first release.
 
