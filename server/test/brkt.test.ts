@@ -275,6 +275,17 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
   assert.equal(summary.all.trades, 3);
   assert.equal(summary.all.won, 2);
   assert.equal(summary.all.from, now - 44 * DAY);
+  // Daily buckets aggregate same-day trades and sum to exact period totals chronologically.
+  assert.equal(summary.day.daily.length, 1);
+  assert.equal(summary.day.daily[0].won, 1);
+  assert.equal(summary.day.daily[0].lost, 1);
+  assert.ok(Math.abs(summary.day.daily[0].r - summary.day.r) < 1e-12);
+  assert.equal(summary.all.daily.length, 2);
+  assert.ok(summary.all.daily[0].day < summary.all.daily[1].day);
+  const allDailyR = summary.all.daily.reduce((acc, d) => acc + d.r, 0);
+  const allDailyTrades = summary.all.daily.reduce((acc, d) => acc + d.won + d.lost, 0);
+  assert.ok(Math.abs(allDailyR - summary.all.r) < 1e-12);
+  assert.equal(allDailyTrades, summary.all.trades);
   assert.ok(Math.abs(summary.day.avgStopPct! - 0.09) < 1e-12);
   // Legacy trades without confidence are skipped by byTier / allByTier rather than binned into LOW.
   assert.equal(summary.allByTier.low.trades, 0);

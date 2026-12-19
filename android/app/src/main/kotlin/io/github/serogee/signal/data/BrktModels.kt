@@ -273,6 +273,15 @@ data class BrktClosedTrade(
     val confidenceTier: BrktConfidenceTier? = null,
 )
 
+data class BrktDailyStat(
+    val day: String,
+    val r: Double,
+    val won: Int,
+    val lost: Int,
+) {
+    val trades get() = won + lost
+}
+
 data class BrktPeriod(
     val from: Long,
     val won: Int,
@@ -291,6 +300,7 @@ data class BrktPeriod(
     val watched: Count,
     val recent: List<BrktClosedTrade>,
     val byTier: BrktTierBreakdown = BrktTierBreakdown(),
+    val daily: List<BrktDailyStat> = emptyList(),
 )
 
 /** 95% Wilson score interval for a live win rate, clamped to [0, 1]. */

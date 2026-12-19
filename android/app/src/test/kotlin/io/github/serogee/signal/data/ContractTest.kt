@@ -194,13 +194,19 @@ class ContractTest {
         assertEquals(5, results.allByTier.totalTrades)
         assertEquals(1, results.allByTier.low.trades)
         assertNotNull(results.month.avgStopPct)
-        // Backward compatibility when an older server summary lacks the "all" field.
+        assertTrue(results.all.daily.isNotEmpty())
+        assertEquals(results.all.trades, results.all.daily.sumOf { it.trades })
+        assertEquals(results.all.r, results.all.daily.sumOf { it.r }, 0.001)
+        // Backward compatibility when an older server summary lacks the "all" or "daily" fields.
         val raw = org.json.JSONTokener(
             java.io.File(System.getProperty("contract")!!).resolve("brkt-results-summary.json").readText(),
         ).nextValue()
-        val legacyMap = (toPlain(raw) as Map<*, *>).filterKeys { it != "all" }
+        val rawMap = toPlain(raw) as Map<*, *>
+        val legacyMonth = (rawMap["month"] as Map<*, *>).filterKeys { it != "daily" }
+        val legacyMap = rawMap.filterKeys { it != "all" } + ("month" to legacyMonth)
         val legacyResults = Fields(legacyMap).toBrktResults()
         assertEquals(legacyResults.month, legacyResults.all)
+        assertTrue(legacyResults.month.daily.isEmpty())
         // Wilson 95% confidence bounds.
         assertEquals(BrktWinRange(0.0, 1.0), wilson95(0, 0))
         val early = wilson95(10, 24)

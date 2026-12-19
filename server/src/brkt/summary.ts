@@ -42,6 +42,13 @@ export interface BrktRecentTrade {
   confidenceTier: BrktConfidenceTier | null;
 }
 
+export interface BrktDailyStat {
+  day: string;
+  r: number;
+  won: number;
+  lost: number;
+}
+
 export interface BrktPeriod {
   from: number;
   won: number;
@@ -53,6 +60,7 @@ export interface BrktPeriod {
   losingStreak: number;
   deepestDrop: number;
   curve: { time: number; r: number }[];
+  daily: BrktDailyStat[];
   shorts: Count;
   longs: Count;
   volatile: Count;
@@ -133,6 +141,14 @@ function tierBreakdownOf(closed: BrktTradeRecord[]): BrktTierBreakdown {
   };
 }
 
+const localDayKey = (time: number): string => {
+  const date = new Date(time);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
   const closed = allClosed.filter((t) => t.closedAt! >= from).sort((a, b) => a.closedAt! - b.closedAt!);
   // Active realized trades only (!t.shadow) so changing minConfidence later never rewrites historical performance.
@@ -150,6 +166,7 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
   let streak = 0;
   let losingStreak = 0;
   let slSum = 0;
+  const byDay = new Map<string, BrktDailyStat>();
   const curve = listed.map((t) => {
     const scaledR = brktScaledR(t);
     sum += scaledR;
@@ -159,8 +176,15 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
     deepestDrop = Math.min(deepestDrop, sum - high);
     streak = t.won ? 0 : streak + 1;
     losingStreak = Math.max(losingStreak, streak);
+    const day = localDayKey(t.closedAt!);
+    const bucket = byDay.get(day) ?? { day, r: 0, won: 0, lost: 0 };
+    bucket.r += scaledR;
+    if (t.won) bucket.won += 1;
+    else bucket.lost += 1;
+    byDay.set(day, bucket);
     return { time: t.closedAt!, r: sum };
   });
+  const daily = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
   const baseRisks = new Set(listed.map((t) => Math.round((t.risk / (t.riskMult ?? 1)) * 10_000) / 10_000));
   return {
     from,
@@ -172,6 +196,7 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
     losingStreak,
     deepestDrop,
     curve,
+    daily,
     shorts: count((t) => t.side === 'SHORT'),
     longs: count((t) => t.side === 'LONG'),
     volatile: count((t) => t.pick.kind === 'volatile'),
