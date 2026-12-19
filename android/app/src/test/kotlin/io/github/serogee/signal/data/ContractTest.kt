@@ -104,6 +104,18 @@ class ContractTest {
         assertEquals(results.month.trades, results.month.curve.size)
         assertEquals(results.month.r, results.month.curve.lastOrNull()?.toDouble() ?: 0.0, 0.01)
         assertTrue(results.day.trades <= results.week.trades)
+        assertTrue(results.all.trades >= results.month.trades)
+        assertEquals(results.all.trades, results.all.daily.sumOf { it.trades })
+        // Backward compatibility when an older server summary lacks "all" or "daily".
+        val raw = org.json.JSONTokener(
+            java.io.File(System.getProperty("contract")!!).resolve("results-summary.json").readText(),
+        ).nextValue()
+        val rawMap = toPlain(raw) as Map<*, *>
+        val legacyMonth = (rawMap["month"] as Map<*, *>).filterKeys { it != "daily" }
+        val legacyMap = rawMap.filterKeys { it != "all" } + ("month" to legacyMonth)
+        val legacy = Fields(legacyMap).toResults()
+        assertEquals(legacy.month, legacy.all)
+        assertTrue(legacy.month.daily.isEmpty())
     }
 
     @Test

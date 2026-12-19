@@ -110,14 +110,18 @@ fun Fields.toHistory() = History(
     },
 )
 
-fun Fields.toResults() = Results(
-    bigger = string("bigger"),
-    breakEven = double("breakEven"),
-    backtest = doubleOrNull("backtest"),
-    day = map("day").toPeriod(),
-    week = map("week").toPeriod(),
-    month = map("month").toPeriod(),
-)
+fun Fields.toResults(): Results {
+    val month = map("month").toPeriod()
+    return Results(
+        bigger = string("bigger"),
+        breakEven = double("breakEven"),
+        backtest = doubleOrNull("backtest"),
+        day = map("day").toPeriod(),
+        week = map("week").toPeriod(),
+        month = month,
+        all = mapOrNull("all")?.toPeriod() ?: month,
+    )
+}
 
 private fun Fields.toPeriod() = Period(
     from = long("from"),
@@ -138,6 +142,14 @@ private fun Fields.toPeriod() = Period(
     watched = map("watched").toCount(),
     recent = maps("recent").map {
         ClosedTrade(it.string("symbol"), it.enum("side"), it.boolean("won"), it.double("r"), it.long("time"))
+    },
+    daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
+        BrktDailyStat(
+            day = it.string("day"),
+            r = it.double("r"),
+            won = it.int("won"),
+            lost = it.int("lost"),
+        )
     },
 )
 
