@@ -194,6 +194,74 @@ internal fun BrktSlidingSwitch(
 }
 
 /**
+ * Reusable spring-animated N-option sliding segmented switch for Brkt Results
+ * (Curve | Bars | Heatmap, Month | Day, Low+ | Med+ | High).
+ */
+@Composable
+internal fun BrktSegmentSwitch(
+    labels: List<String>,
+    selectedIndex: Int,
+    trackColor: Color,
+    thumbColor: Color,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    onSelect: (Int) -> Unit,
+) {
+    if (labels.isEmpty()) return
+    val clamped = selectedIndex.coerceIn(0, labels.lastIndex)
+    val thumbIndex by animateFloatAsState(
+        targetValue = clamped.toFloat(),
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+        label = "brktSegThumb",
+    )
+    val outerRadius = if (compact) 7.dp else 8.dp
+    val thumbRadius = if (compact) 5.dp else 6.dp
+    val trackPad = if (compact) 2.5.dp else 3.dp
+    val trackHeight = if (compact) 26.dp else 30.dp
+    val textSize = if (compact) 11.0 else 12.0
+
+    Row(
+        modifier
+            .height(trackHeight)
+            .background(trackColor, RoundedCornerShape(outerRadius))
+            .drawBehind {
+                val pad = trackPad.toPx()
+                val slotW = (size.width - pad * 2f) / labels.size
+                val h = size.height - pad * 2f
+                if (slotW > 0f && h > 0f) {
+                    drawRoundRect(
+                        color = thumbColor,
+                        topLeft = Offset(pad + thumbIndex * slotW, pad),
+                        size = Size(slotW, h),
+                        cornerRadius = CornerRadius(thumbRadius.toPx(), thumbRadius.toPx()),
+                    )
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        labels.forEachIndexed { index, label ->
+            val on = index == clamped
+            val textColor by animateColorAsState(
+                targetValue = if (on) Colors.Text else Colors.Muted,
+                animationSpec = tween(160),
+                label = "brktSegText$index",
+            )
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .semantics { selected = on }
+                    .press(label) { onSelect(index) }
+                    .padding(horizontal = 4.dp),
+                Alignment.Center,
+            ) {
+                Txt(label, size = textSize, color = textColor, weight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/**
  * Floating Copy Toast (Style A) displayed cleanly above the bottom Binance / TradingView bar.
  * Springs in smoothly and re-bounces on rapid consecutive copies.
  */
