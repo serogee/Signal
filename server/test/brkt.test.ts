@@ -876,3 +876,301 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
   assert.equal(formAlert.confidenceScore, 3);
   assert.equal(formAlert.confidenceTier, 'HIGH');
 });
+
+test('multi-hour outage catch-up closes active and shadow trades on intervening bars and frees maxOpen slots', async (t) => {
+  // prevHigh=105, prevLow=95.
+  // HOLD1USDT & HOLD2USDT: 2 pre-existing open trades so maxOpen: 3 leaves 1 free slot.
+  // ACTIVEUSDT: bar 20 breaks SHORT (3/4 HIGH, SL ~99.5 -> takes slot #3), bar 21 spikes to 105 (hits SL -> frees slot #3), bar 22 returns inside range.
+  // SHADOWUSDT: bar 20 pokes weakly LONG (1/4 LOW -> shadowTrade, SL ~99.3), bar 21 drops to 90 (hits shadow SL), bar 22 recovers.
+  // LATERUSDT: bar 22 breaks SHORT (3/4 HIGH) -> with maxOpen: 3, must open because ACTIVEUSDT already closed on bar 21!
+  const h1BySymbol = new Map<string, Candle[]>();
+  const d1BySymbol = new Map<string, Candle[]>();
+
+  const makeFlat = (endHour: number, extra: Record<number, Candle>) => {
+    const out: Candle[] = [];
+    for (let i = 0; i <= endHour; i++) {
+      const openTime = DAY0 + i * HOUR;
+      out.push(extra[i] ?? candle(openTime, 100, 101, 99, 100));
+    }
+    return out;
+  };
+
+  const bar21Close = DAY0 + 21 * HOUR + HOUR - 1;
+  h1BySymbol.set('HOLD1USDT', makeFlat(23, {}));
+  h1BySymbol.set('HOLD2USDT', makeFlat(23, {}));
+  h1BySymbol.set(
+    'ACTIVEUSDT',
+    makeFlat(23, {
+      20: candle(DAY0 + 20 * HOUR, 100, 100, 91.5, 92),
+      21: candle(DAY0 + 21 * HOUR, 92, 105, 91.5, 93),
+      22: candle(DAY0 + 22 * HOUR, 93, 94, 92, 93),
+      23: candle(DAY0 + 23 * HOUR, 93, 94, 92, 93),
+    }),
+  );
+  h1BySymbol.set(
+    'SHADOWUSDT',
+    makeFlat(23, {
+      20: candle(DAY0 + 20 * HOUR, 100, 106, 100, 105.5),
+      21: candle(DAY0 + 21 * HOUR, 105.5, 105.5, 90, 104),
+      22: candle(DAY0 + 22 * HOUR, 104, 105, 103, 104),
+      23: candle(DAY0 + 23 * HOUR, 104, 105, 103, 104),
+    }),
+  );
+  h1BySymbol.set(
+    'LATERUSDT',
+    makeFlat(23, {
+      22: candle(DAY0 + 22 * HOUR, 100, 100, 91.5, 92),
+      23: candle(DAY0 + 23 * HOUR, 92, 93, 91.5, 92.5),
+    }),
+  );
+
+  for (const sym of ['HOLD1USDT', 'HOLD2USDT', 'ACTIVEUSDT', 'SHADOWUSDT', 'LATERUSDT']) {
+    d1BySymbol.set(sym, [
+      { ...candle(DAY0 - 2 * DAY, 100, 104, 96, 100, DAY), quoteVolume: 50_000_000 },
+      { ...candle(DAY0 - DAY, 100, 105, 95, 100, DAY), quoteVolume: 50_000_000 },
+      { ...candle(DAY0, 100, 106, 90, 93, DAY), quoteVolume: 50_000_000 },
+    ]);
+  }
+
+  let now = DAY0 + 19 * HOUR + 30 * 60_000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    const sym = searchParams.get('symbol') ?? '';
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1BySymbol.get(sym)! : h1BySymbol.get(sym)!;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['SHADOWUSDT', 'ACTIVEUSDT', 'LATERUSDT'],
+      coins: [
+        { symbol: 'SHADOWUSDT', volume: 50_000_000, volumeRatio: 1.4, change: 0.04, swing: 0.35 },
+        { symbol: 'ACTIVEUSDT', volume: 50_000_000, volumeRatio: 1.5, change: 0.05, swing: 0.3 },
+        { symbol: 'LATERUSDT', volume: 50_000_000, volumeRatio: 1.3, change: 0.03, swing: 0.2 },
+      ],
+    },
+    rules: {
+      HOLD1USDT: RULES,
+      HOLD2USDT: RULES,
+      ACTIVEUSDT: RULES,
+      SHADOWUSDT: RULES,
+      LATERUSDT: RULES,
+    },
+  };
+
+  const preOpen = Object.fromEntries(
+    ['HOLD1USDT', 'HOLD2USDT'].map((sym, idx) => [
+      sym,
+      {
+        pick: { kind: 'volatile' as const, rank: idx + 1 },
+        rules: RULES,
+        memory: {
+          candle: DAY0 + 18 * HOUR,
+          formingCandle: 0,
+          trade: {
+            id: `${sym}-open`,
+            symbol: sym,
+            side: 'SHORT' as const,
+            pick: { kind: 'volatile' as const, rank: idx + 1 },
+            candle: DAY0,
+            openedAt: DAY0 + HOUR,
+            closedAt: null,
+            won: null,
+            entry: 100,
+            stopLoss: 112,
+            takeProfit: 76,
+            slPct: 0.12,
+            tpPct: 0.24,
+            risk: 0.6,
+            r: null,
+            fundingR: 0,
+            decimals: 4,
+          },
+          shadowTrade: null,
+        },
+      },
+    ]),
+  );
+
+  const watcher = new BrktWatcher({
+    memory: { alertNumber: 0, lastScanDay: DAY0, coins: preOpen, unsent: [] },
+    trades: [],
+  });
+  const inputs: BrktInputs = { settings: { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 }, watchlist: [] };
+
+  // Baseline at 19:30 UTC (last closed bar = 18:00).
+  await watcher.check(scan, inputs, now);
+
+  // Server returns at 23:10 UTC after missing bars 19:00, 20:00, 21:00, 22:00.
+  now = DAY0 + 23 * HOUR + 10 * 60_000;
+  const catchup = await watcher.check(scan, inputs, now);
+
+  assert.equal(
+    catchup.memory.coins.ACTIVEUSDT.memory.trade,
+    null,
+    'active trade closed on intervening bar 21',
+  );
+  const activeClosed = catchup.trades.find((tr) => tr.symbol === 'ACTIVEUSDT')!;
+  assert.ok(activeClosed);
+  assert.equal(activeClosed.won, false);
+  assert.equal(activeClosed.closedAt, bar21Close);
+
+  assert.equal(catchup.memory.coins.SHADOWUSDT.memory.shadowTrade, null, 'shadow trade closed on bar 21');
+  const shadowClosed = catchup.trades.find((tr) => tr.symbol === 'SHADOWUSDT')!;
+  assert.ok(shadowClosed);
+  assert.equal(shadowClosed.shadow, true);
+  assert.equal(shadowClosed.won, false);
+  assert.equal(shadowClosed.closedAt, bar21Close);
+  assert.equal(catchup.results?.allByTier.low.trades, 1);
+
+  const activeAlerts = catchup.alerts.filter((a) => a.symbol === 'ACTIVEUSDT');
+  assert.deepEqual(
+    activeAlerts.map((a) => a.type),
+    ['ENTRY', 'CLOSED'],
+  );
+  assert.equal(
+    catchup.alerts.filter((a) => a.symbol === 'SHADOWUSDT' && a.type === 'CLOSED').length,
+    0,
+    'shadow catch-up exit emits no CLOSED alert',
+  );
+
+  // Freed maxOpen slot allows LATERUSDT to open on bar 22 alongside HOLD1USDT and HOLD2USDT.
+  assert.equal(catchup.memory.coins.LATERUSDT.memory.trade?.side, 'SHORT');
+  assert.equal(catchup.live.openCount, 3);
+});
+
+test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatcher and BrktCoinHistory', async (t) => {
+  // Day 0 range: [95, 105] ($50M). Day 1 range: [80, 120] ($50M).
+  // Bar Day 1 23:00 breaks SHORT below Day 0 low 95 (close 92) while staying well inside Day 1 [80, 120].
+  // Day 1 market is neutral (btc7 = 0); Day 2 market is a crash day (btc7 = -0.08, blocking entries on Day 2).
+  // Missed 00:00:03 tick -> next check runs at Day 2 00:00:30 with Day 2 scan.
+  const h1: Candle[] = [];
+  for (let i = 0; i < 24; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i === 23) h1.push(candle(openTime, 100, 100, 91.5, 92));
+    else h1.push(candle(openTime, 100, 101, 99, 100));
+  }
+  // Live candle on Day 2 00:00
+  h1.push(candle(DAY0 + DAY, 92, 93, 91.5, 92.5));
+
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 100, 105, 95, 100, DAY), quoteVolume: 50_000_000 },
+    { ...candle(DAY0, 100, 120, 80, 92, DAY), quoteVolume: 50_000_000 },
+    { ...candle(DAY0 + DAY, 92, 93, 91.5, 92.5, DAY), quoteVolume: 50_000_000 },
+  ];
+
+  let now = DAY0 + 22 * HOUR + 30 * 60_000; // Day 1 22:30 UTC
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1 : h1;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const scanDay1: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['MIDUSDT'],
+      coins: [
+        {
+          symbol: 'MIDUSDT',
+          volume: 50_000_000,
+          volumeRatio: 1.5,
+          change: 0.05,
+          swing: 0.25,
+          prevHigh: 105,
+          prevLow: 95,
+        },
+      ],
+    },
+    rules: { MIDUSDT: RULES },
+  };
+  const scanDay2: SavedScan = {
+    scan: {
+      time: DAY0 + DAY + 30_000,
+      day: DAY0 + DAY,
+      market: { alt14: 0, btc7: -0.08, btc30: 0 },
+      symbols: ['MIDUSDT'],
+      coins: [
+        {
+          symbol: 'MIDUSDT',
+          volume: 50_000_000,
+          volumeRatio: 1.5,
+          change: -0.08,
+          swing: 0.4,
+          prevHigh: 120,
+          prevLow: 80,
+        },
+      ],
+    },
+    rules: { MIDUSDT: RULES },
+  };
+
+  let replayCalls = 0;
+  const history = new BrktCoinHistory(async (_sym, s, r, tNow) => {
+    replayCalls++;
+    return replayBrktCandles(
+      h1.filter((c) => c.closeTime < tNow),
+      d1.filter((c) => c.closeTime < tNow),
+      [],
+      [],
+      s,
+      r,
+      DAY0 - DAY,
+    );
+  });
+  const watcher = new BrktWatcher({ memory: null, trades: [] }, null, () => {}, history);
+  const inputs: BrktInputs = { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] };
+
+  // Baseline on Day 1 at 22:30 UTC (last closed bar = 21:00).
+  await watcher.check(scanDay1, inputs, now);
+  await history.idle();
+  assert.equal(replayCalls, 1);
+
+  // Missed 00:00:03 tick -> check runs on Day 2 at 00:00:30 with Day 2 scan.
+  now = DAY0 + DAY + 30_000;
+  const rollover = await watcher.check(scanDay2, inputs, now);
+  assert.equal(rollover.trades.length, 1, 'Day 1 23:00 bar triggers against Day 0 range and Day 1 market');
+  assert.equal(rollover.trades[0].side, 'SHORT');
+  assert.equal(rollover.trades[0].candle, DAY0 + 23 * HOUR);
+
+  const histDoc = rollover.history.get('MIDUSDT');
+  assert.ok(histDoc);
+  assert.equal(histDoc.trades.length, 1, 'BrktCoinHistory matches Day 1 23:00 breakout across midnight');
+  assert.equal(histDoc.trades[0].side, 'SHORT');
+  assert.equal(replayCalls, 1, 'single-day midnight catch-up reuses incremental update without full replay');
+
+  // Multi-day catch-up gap (> 1 day behind scanDay) triggers a fresh replay for accurate historical market filters.
+  const staleDoc = history.update({
+    symbol: 'MIDUSDT',
+    closed1h: [
+      ...h1.slice(0, 24),
+      candle(DAY0 + DAY, 92, 93, 91.5, 92.5),
+      candle(DAY0 + 3 * DAY, 92.5, 94, 92, 93),
+    ],
+    prevHigh: 120,
+    prevLow: 80,
+    yestVolume: 50_000_000,
+    daily: d1,
+    scanDay: DAY0 + 3 * DAY,
+    market: NEUTRAL,
+    rules: RULES,
+    settings: DEFAULT_BRKT_SETTINGS,
+    now: DAY0 + 3 * DAY + 2 * HOUR,
+  });
+  assert.equal(staleDoc, null);
+  await history.idle();
+  assert.equal(replayCalls, 2, 'multi-day outage triggers a clean full history replay');
+});

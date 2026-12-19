@@ -39,6 +39,7 @@ import { brktFundingR, brktResultOf, type BrktTradeRecord } from './trades.ts';
 const MAX_WATCHED = 20;
 const CHART_COINS = 4;
 const DAY = 86_400_000;
+const DAILY_SETTLE_DELAY = 30_000;
 export const BRKT_KEEP_TRADES = 365 * DAY;
 
 export interface BrktCoinMemory {
@@ -102,6 +103,7 @@ interface BrktCoin extends BrktCoinRecord {
   symbol: string;
   h1: CandleCache;
   d1Day: number;
+  d1FetchedAt: number;
   d1: Candle[];
   prevHigh: number;
   prevLow: number;
@@ -124,6 +126,8 @@ export class BrktWatcher {
   private trades: BrktTradeRecord[];
   private alertNumber: number;
   private lastScanDay: number;
+  private currentMarket: { day: number; market: SavedScan['scan']['market'] } | null = null;
+  private previousMarket: { day: number; market: SavedScan['scan']['market'] } | null = null;
   private resultsFor = '';
   private unsent: BrktAlert[];
   private readonly stream: CandleStream | null;
@@ -150,6 +154,7 @@ export class BrktWatcher {
         symbol,
         h1: new CandleCache(symbol, '1h', 120, stream),
         d1Day: 0,
+        d1FetchedAt: 0,
         d1: [],
         prevHigh: 0,
         prevLow: 0,
@@ -186,6 +191,11 @@ export class BrktWatcher {
       alerts.push({ ...draft, number, id: String(number).padStart(8, '0') });
     };
 
+    if (this.currentMarket?.day !== scan.day) {
+      if (this.currentMarket) this.previousMarket = this.currentMarket;
+      this.currentMarket = { day: scan.day, market: scan.market };
+    }
+
     const isNewDay = this.lastScanDay !== scan.day;
     if (isNewDay) {
       this.lastScanDay = scan.day;
@@ -193,7 +203,16 @@ export class BrktWatcher {
     }
 
     const scanBySymbol = new Map(scan.coins.map((c) => [c.symbol, c]));
-    const loaded = new Map<string, { closed: Candle[]; live: Candle | null; all: Candle[] }>();
+    const loaded = new Map<
+      string,
+      {
+        closed: Candle[];
+        live: Candle | null;
+        all: Candle[];
+        atr: number[];
+        indexByTime: Map<number, number>;
+      }
+    >();
 
     // Step 1: fetch 1h candles (and daily chart/range/volume once per UTC day) in parallel.
     let failed = 0;
@@ -204,7 +223,9 @@ export class BrktWatcher {
         await this.ensureDaily(coin, scanBySymbol.get(symbol), scan.day, now);
         const all = await coin.h1.read(now);
         const { closed, live } = splitLive(all, now);
-        loaded.set(symbol, { closed, live, all });
+        const indexByTime = new Map<number, number>();
+        closed.forEach((c, idx) => indexByTime.set(c.openTime, idx));
+        loaded.set(symbol, { closed, live, all, atr: smaAtr(closed, settings.atrLen), indexByTime });
       } catch (error) {
         failed++;
         problems.push(`Brkt ${symbol}: ${error instanceof Error ? error.message : error}`);
@@ -212,40 +233,89 @@ export class BrktWatcher {
     });
     if (failed > 0 && failed === activeSymbols.length) throw new Error(problems.at(-1));
 
-    // Step 2: evaluate exits first (both active trades and background shadow trades independently).
+    // Baseline brand-new coins to the latest closed 1h bar without retroactive triggers.
+    for (const symbol of activeSymbols) {
+      const coin = this.coins.get(symbol)!;
+      const data = loaded.get(symbol);
+      if (!data || data.closed.length === 0) continue;
+      if (coin.memory.candle === 0 && !coin.memory.trade && !coin.memory.shadowTrade) {
+        coin.memory.candle = data.closed[data.closed.length - 1].openTime;
+      }
+    }
+
+    const barTimesSet = new Set<number>();
     for (const symbol of activeSymbols) {
       const coin = this.coins.get(symbol)!;
       const data = loaded.get(symbol);
       if (!data) continue;
-      await this.checkExits(coin, data.closed, data.live, settings, now, changed, addAlert);
+      for (const bar of data.closed) {
+        if (bar.openTime > coin.memory.candle) barTimesSet.add(bar.openTime);
+      }
     }
+    const barTimes = [...barTimesSet].sort((a, b) => a - b);
 
-    // Step 3: evaluate new :00 breakout entries in deterministic list priority order (respecting maxOpen).
+    // Step 2: evaluate exits then entries chronologically bar-by-bar so multi-hour catch-up never skips exits.
     const orderedSymbols = [...listed, ...activeSymbols.filter((s) => !listed.has(s))];
     let openCount = [...this.coins.values()].filter((c) => c.memory.trade !== null).length;
+
+    for (const barTime of barTimes) {
+      for (const symbol of activeSymbols) {
+        const coin = this.coins.get(symbol)!;
+        const data = loaded.get(symbol);
+        if (!data || barTime <= coin.memory.candle) continue;
+        const idx = data.indexByTime.get(barTime);
+        if (idx === undefined) continue;
+        if (await this.checkCandleExits(coin, data.closed[idx], settings, now, changed, addAlert)) {
+          openCount = Math.max(0, openCount - 1);
+        }
+      }
+      for (const symbol of orderedSymbols) {
+        const coin = this.coins.get(symbol);
+        const data = loaded.get(symbol);
+        if (!coin || !data || barTime <= coin.memory.candle) continue;
+        const idx = data.indexByTime.get(barTime);
+        if (idx === undefined) continue;
+        coin.memory.candle = barTime;
+        if (idx < 15) continue;
+        if (
+          this.checkBarEntry(
+            coin,
+            listed.has(symbol),
+            data.closed,
+            idx,
+            data.atr,
+            scan,
+            settings,
+            openCount,
+            now,
+            changed,
+            addAlert,
+          )
+        ) {
+          openCount++;
+        }
+      }
+    }
+
+    // Step 3: evaluate live forming-candle exits, :50 forming alerts, snapshots, and 1-year coin histories.
+    for (const symbol of activeSymbols) {
+      const coin = this.coins.get(symbol)!;
+      const data = loaded.get(symbol);
+      if (!data?.live) continue;
+      if (await this.checkCandleExits(coin, data.live, settings, now, changed, addAlert, now)) {
+        openCount = Math.max(0, openCount - 1);
+      }
+    }
 
     for (const symbol of orderedSymbols) {
       const coin = this.coins.get(symbol);
       const data = loaded.get(symbol);
       if (!coin || !data) continue;
       const isListed = listed.has(symbol);
-      const opened = this.checkEntries(
-        coin,
-        isListed,
-        data.closed,
-        data.live,
-        scan.market,
-        settings,
-        openCount,
-        now,
-        changed,
-        addAlert,
-      );
-      if (opened) openCount++;
+      this.checkForming(coin, isListed, data.closed, data.live, scan, settings, openCount, now, addAlert);
 
       const currentPrice = (data.live ?? data.closed.at(-1))?.close ?? null;
-      const atrValue =
-        data.closed.length >= settings.atrLen ? smaAtr(data.closed, settings.atrLen).at(-1)! : NaN;
+      const atrValue = data.closed.length >= settings.atrLen ? data.atr.at(-1)! : NaN;
       const atrSlPct =
         currentPrice !== null ? adaptiveSlPct(atrValue, currentPrice, settings) : settings.maxSl;
       const rawSlPct =
@@ -263,6 +333,9 @@ export class BrktWatcher {
           prevHigh: coin.prevHigh,
           prevLow: coin.prevLow,
           yestVolume: coin.yestVolume,
+          daily: coin.d1.filter((c) => c.closeTime < coin.d1FetchedAt),
+          scanDay: scan.day,
+          marketForDay: (day) => this.marketFor(day, scan),
           market: scan.market,
           rules: coin.rules,
           settings,
@@ -281,7 +354,7 @@ export class BrktWatcher {
     this.history?.keepOnly(listed);
 
     return {
-      ...this.documents(visible, scan.market, settings, openCount, now),
+      ...this.documents(visible, scan, settings, openCount, now),
       memory: {
         alertNumber: this.alertNumber,
         lastScanDay: this.lastScanDay,
@@ -315,6 +388,7 @@ export class BrktWatcher {
           memory: { candle: 0, formingCandle: 0, trade: null, shadowTrade: null },
           h1: new CandleCache(symbol, '1h', 120, this.stream),
           d1Day: 0,
+          d1FetchedAt: 0,
           d1: [],
           prevHigh: 0,
           prevLow: 0,
@@ -333,7 +407,11 @@ export class BrktWatcher {
     scanDay: number,
     now: number,
   ): Promise<void> {
-    if (coin.d1Day === scanDay && coin.prevHigh > 0 && coin.prevLow > 0 && coin.yestVolume > 0) return;
+    const today = startOfDay(now);
+    const staleDay = today > startOfDay(coin.d1FetchedAt) && now - today >= DAILY_SETTLE_DELAY;
+    if (coin.d1Day === scanDay && !staleDay && coin.prevHigh > 0 && coin.prevLow > 0 && coin.yestVolume > 0) {
+      return;
+    }
     coin.prevHigh = scanned?.prevHigh ?? 0;
     coin.prevLow = scanned?.prevLow ?? 0;
     coin.yestVolume = scanned?.volume ?? 0;
@@ -341,6 +419,7 @@ export class BrktWatcher {
     const closedDays = splitLive(rawDaily, now).closed;
     coin.d1 = rawDaily;
     coin.d1Day = scanDay;
+    coin.d1FetchedAt = now;
     if ((coin.prevHigh <= 0 || coin.prevLow <= 0 || coin.yestVolume <= 0) && closedDays.length > 0) {
       const yesterday =
         closedDays.find((c) => startOfDay(c.openTime) === scanDay - DAY) ?? closedDays.at(-1)!;
@@ -350,39 +429,53 @@ export class BrktWatcher {
     }
   }
 
-  private async checkExits(
+  /** Resolves prior-UTC-day high, low, and quote volume for a bar's UTC day using finalized cached 1d candles across midnight. */
+  private dailyLevelsFor(
     coin: BrktCoin,
-    closed: Candle[],
-    live: Candle | null,
+    barDay: number,
+    scanDay: number,
+  ): { prevHigh: number; prevLow: number; yestVolume: number } | null {
+    if (barDay === scanDay) {
+      return coin.prevHigh > 0 && coin.prevLow > 0
+        ? { prevHigh: coin.prevHigh, prevLow: coin.prevLow, yestVolume: coin.yestVolume }
+        : null;
+    }
+    const prevDay = coin.d1.find(
+      (c) => c.closeTime < coin.d1FetchedAt && startOfDay(c.openTime) === barDay - DAY,
+    );
+    if (!prevDay || prevDay.high <= 0 || prevDay.low <= 0) return null;
+    return { prevHigh: prevDay.high, prevLow: prevDay.low, yestVolume: prevDay.quoteVolume };
+  }
+
+  private marketFor(barDay: number, scan: SavedScan['scan']): SavedScan['scan']['market'] {
+    if (this.previousMarket?.day === barDay) return this.previousMarket.market;
+    return scan.market;
+  }
+
+  private async checkCandleExits(
+    coin: BrktCoin,
+    candle: Candle,
     settings: BrktSettings,
     now: number,
     changed: Map<string, BrktTradeRecord>,
     addAlert: (draft: BrktAlertDraft | null) => void,
-  ): Promise<void> {
+    liveNow?: number,
+  ): Promise<boolean> {
     // Evaluate active and shadow trade slots independently so closing one never interferes with the other.
+    let closedActive = false;
     for (const slot of ['trade', 'shadowTrade'] as const) {
       const trade = coin.memory[slot];
-      if (!trade) continue;
-
-      const barsToCheck = closed.filter(
-        (c) => c.openTime >= trade.openedAt && c.openTime > coin.memory.candle,
-      );
-      let exited = false;
-      for (const bar of barsToCheck) {
-        const exit = checkOpenTradeExit(trade, bar);
-        if (exit) {
-          await this.closeTrade(coin, slot, trade, exit.won, exit.closedAt, settings, now, changed, addAlert);
-          exited = true;
-          break;
-        }
+      if (!trade || candle.openTime < trade.openedAt) continue;
+      // On a normal :00:03 tick, do not close a brand-new trade on a 3-second-old forming candle until the next minute.
+      if (liveNow !== undefined && candle.openTime === trade.openedAt && liveNow - trade.openedAt < 60_000) {
+        continue;
       }
-      if (!exited && live && live.openTime >= trade.openedAt) {
-        const exit = checkOpenTradeExit(trade, live, now);
-        if (exit) {
-          await this.closeTrade(coin, slot, trade, exit.won, exit.closedAt, settings, now, changed, addAlert);
-        }
-      }
+      const exit = checkOpenTradeExit(trade, candle, liveNow);
+      if (!exit) continue;
+      await this.closeTrade(coin, slot, trade, exit.won, exit.closedAt, settings, now, changed, addAlert);
+      if (slot === 'trade') closedActive = true;
     }
+    return closedActive;
   }
 
   private async closeTrade(
@@ -423,178 +516,183 @@ export class BrktWatcher {
     if (slot === 'trade') addAlert(brktClosedAlert(closed, settings, now));
   }
 
-  private checkEntries(
+  private checkBarEntry(
     coin: BrktCoin,
     listed: boolean,
     closed: Candle[],
-    live: Candle | null,
-    market: SavedScan['scan']['market'],
+    index: number,
+    atr: number[],
+    scan: SavedScan['scan'],
     settings: BrktSettings,
     openCount: number,
     now: number,
     changed: Map<string, BrktTradeRecord>,
     addAlert: (draft: BrktAlertDraft | null) => void,
   ): boolean {
-    if (closed.length === 0) return false;
-    const latestClosed = closed[closed.length - 1];
+    if (coin.memory.trade || !listed || !settings.enabled) return false;
+    // Gate maxOpen BEFORE confidence scoring so full slots never over-sample LOW shadow trades into byTier.
+    if (settings.maxOpen > 0 && openCount >= settings.maxOpen) return false;
 
-    // On first check of a new coin, baseline to the latest closed 1h bar without retroactive triggers.
-    if (coin.memory.candle === 0) {
-      coin.memory.candle = latestClosed.openTime;
-      return false;
-    }
+    const barDay = startOfDay(closed[index].openTime);
+    const levels = this.dailyLevelsFor(coin, barDay, scan.day);
+    if (!levels) return false;
 
-    let openedNow = false;
-    const atr = smaAtr(closed, settings.atrLen);
-    for (let i = 15; i < closed.length; i++) {
-      const bar = closed[i];
-      if (bar.openTime <= coin.memory.candle) continue;
-      coin.memory.candle = bar.openTime;
+    const signal = evaluateBrktBar({
+      candles: closed,
+      index,
+      prevHigh: levels.prevHigh,
+      prevLow: levels.prevLow,
+      market: this.marketFor(barDay, scan),
+      settings,
+      rules: coin.rules,
+      atr,
+    });
+    if (!signal) return false;
 
-      if (coin.memory.trade || !listed || !settings.enabled) continue;
-      // Gate maxOpen BEFORE confidence scoring so full slots never over-sample LOW shadow trades into byTier.
-      if (settings.maxOpen > 0 && openCount >= settings.maxOpen) continue;
-      if (coin.prevHigh <= 0 || coin.prevLow <= 0) continue;
+    const confidence = scoreBrktConfidence({
+      side: signal.side,
+      barOpen: signal.bar.open,
+      barHigh: signal.bar.high,
+      barLow: signal.bar.low,
+      barClose: signal.bar.close,
+      level: signal.level,
+      atr: signal.atrValue,
+      atrMult: settings.atrMult,
+      maxSl: settings.maxSl,
+      yestQuoteVolume: levels.yestVolume,
+      rank: coin.pick.rank,
+    });
 
-      const signal = evaluateBrktBar({
-        candles: closed,
-        index: i,
-        prevHigh: coin.prevHigh,
-        prevLow: coin.prevLow,
-        market,
-        settings,
-        rules: coin.rules,
-        atr,
-      });
-      if (!signal) continue;
-
-      const confidence = scoreBrktConfidence({
+    if (meetsMinConfidence(confidence.tier, settings.minConfidence)) {
+      const riskMult = riskMultForTier(confidence.tier, settings);
+      const record: BrktTradeRecord = {
+        id: `${coin.symbol}-${signal.candle}`,
+        symbol: coin.symbol,
         side: signal.side,
-        barOpen: signal.bar.open,
-        barHigh: signal.bar.high,
-        barLow: signal.bar.low,
-        barClose: signal.bar.close,
-        level: signal.level,
-        atr: signal.atrValue,
-        atrMult: settings.atrMult,
-        maxSl: settings.maxSl,
-        yestQuoteVolume: coin.yestVolume,
-        rank: coin.pick.rank,
-      });
-
-      if (meetsMinConfidence(confidence.tier, settings.minConfidence)) {
-        const riskMult = riskMultForTier(confidence.tier, settings);
-        const record: BrktTradeRecord = {
-          id: `${coin.symbol}-${signal.candle}`,
-          symbol: coin.symbol,
-          side: signal.side,
-          pick: coin.pick,
-          candle: signal.candle,
-          openedAt: signal.openedAt,
-          closedAt: null,
-          won: null,
-          entry: signal.prices.entry,
-          stopLoss: signal.prices.stopLoss,
-          takeProfit: signal.prices.takeProfit,
-          slPct: signal.slPct,
-          tpPct: signal.tpPct,
-          risk: settings.risk * riskMult,
-          riskMult,
-          shadow: false,
-          confidence,
-          r: null,
-          fundingR: 0,
-          decimals: coin.rules.decimals,
-        };
-        coin.memory.trade = record;
-        this.upsertTrade(changed, record);
-        addAlert(brktEntryAlert(record, settings, now));
-        openedNow = true;
-        openCount++;
-      } else if (!coin.memory.shadowTrade) {
-        // Log filtered-out tiers unconditionally for live audit without blocking active slots or sending a push.
-        const shadowRecord: BrktTradeRecord = {
-          id: `${coin.symbol}-${signal.candle}`,
-          symbol: coin.symbol,
-          side: signal.side,
-          pick: coin.pick,
-          candle: signal.candle,
-          openedAt: signal.openedAt,
-          closedAt: null,
-          won: null,
-          entry: signal.prices.entry,
-          stopLoss: signal.prices.stopLoss,
-          takeProfit: signal.prices.takeProfit,
-          slPct: signal.slPct,
-          tpPct: signal.tpPct,
-          risk: settings.risk,
-          riskMult: 1,
-          shadow: true,
-          confidence,
-          r: null,
-          fundingR: 0,
-          decimals: coin.rules.decimals,
-        };
-        coin.memory.shadowTrade = shadowRecord;
-        this.upsertTrade(changed, shadowRecord);
-        addAlert(brktEntryAlert(shadowRecord, settings, now));
-      }
+        pick: coin.pick,
+        candle: signal.candle,
+        openedAt: signal.openedAt,
+        closedAt: null,
+        won: null,
+        entry: signal.prices.entry,
+        stopLoss: signal.prices.stopLoss,
+        takeProfit: signal.prices.takeProfit,
+        slPct: signal.slPct,
+        tpPct: signal.tpPct,
+        risk: settings.risk * riskMult,
+        riskMult,
+        shadow: false,
+        confidence,
+        r: null,
+        fundingR: 0,
+        decimals: coin.rules.decimals,
+      };
+      coin.memory.trade = record;
+      this.upsertTrade(changed, record);
+      addAlert(brktEntryAlert(record, settings, now));
+      return true;
     }
 
+    if (!coin.memory.shadowTrade) {
+      // Log filtered-out tiers unconditionally for live audit without blocking active slots or sending a push.
+      const shadowRecord: BrktTradeRecord = {
+        id: `${coin.symbol}-${signal.candle}`,
+        symbol: coin.symbol,
+        side: signal.side,
+        pick: coin.pick,
+        candle: signal.candle,
+        openedAt: signal.openedAt,
+        closedAt: null,
+        won: null,
+        entry: signal.prices.entry,
+        stopLoss: signal.prices.stopLoss,
+        takeProfit: signal.prices.takeProfit,
+        slPct: signal.slPct,
+        tpPct: signal.tpPct,
+        risk: settings.risk,
+        riskMult: 1,
+        shadow: true,
+        confidence,
+        r: null,
+        fundingR: 0,
+        decimals: coin.rules.decimals,
+      };
+      coin.memory.shadowTrade = shadowRecord;
+      this.upsertTrade(changed, shadowRecord);
+      addAlert(brktEntryAlert(shadowRecord, settings, now));
+    }
+    return false;
+  }
+
+  private checkForming(
+    coin: BrktCoin,
+    listed: boolean,
+    closed: Candle[],
+    live: Candle | null,
+    scan: SavedScan['scan'],
+    settings: BrktSettings,
+    openCount: number,
+    now: number,
+    addAlert: (draft: BrktAlertDraft | null) => void,
+  ): void {
     // Optional heads-up at :50 when a listed coin is breaking out on the live forming 1h candle.
     if (
-      !coin.memory.trade &&
-      listed &&
-      settings.enabled &&
-      settings.alerts.forming &&
-      live &&
-      coin.memory.formingCandle !== live.openTime &&
-      (settings.maxOpen === 0 || openCount < settings.maxOpen)
+      coin.memory.trade ||
+      !listed ||
+      !settings.enabled ||
+      !settings.alerts.forming ||
+      !live ||
+      coin.memory.formingCandle === live.openTime ||
+      (settings.maxOpen > 0 && openCount >= settings.maxOpen)
     ) {
-      const forming = checkFormingBreakout(
-        closed,
-        live,
-        coin.prevHigh,
-        coin.prevLow,
-        market,
-        settings,
-        coin.rules,
-        now,
-      );
-      if (forming) {
-        const confidence = scoreBrktConfidence({
-          side: forming.side,
-          barOpen: forming.bar.open,
-          barHigh: forming.bar.high,
-          barLow: forming.bar.low,
-          barClose: forming.bar.close,
-          level: forming.level,
-          atr: forming.atrValue,
-          atrMult: settings.atrMult,
-          maxSl: settings.maxSl,
-          yestQuoteVolume: coin.yestVolume,
-          rank: coin.pick.rank,
-        });
-        if (meetsMinConfidence(confidence.tier, settings.minConfidence)) {
-          coin.memory.formingCandle = live.openTime;
-          addAlert(
-            brktFormingAlert(
-              coin.symbol,
-              forming.side,
-              forming.prices,
-              forming.slPct,
-              forming.tpPct,
-              coin.rules,
-              settings,
-              now,
-              confidence,
-            ),
-          );
-        }
-      }
+      return;
     }
 
-    return openedNow;
+    const liveDay = startOfDay(live.openTime);
+    const levels = this.dailyLevelsFor(coin, liveDay, scan.day);
+    if (!levels) return;
+
+    const forming = checkFormingBreakout(
+      closed,
+      live,
+      levels.prevHigh,
+      levels.prevLow,
+      this.marketFor(liveDay, scan),
+      settings,
+      coin.rules,
+      now,
+    );
+    if (!forming) return;
+
+    const confidence = scoreBrktConfidence({
+      side: forming.side,
+      barOpen: forming.bar.open,
+      barHigh: forming.bar.high,
+      barLow: forming.bar.low,
+      barClose: forming.bar.close,
+      level: forming.level,
+      atr: forming.atrValue,
+      atrMult: settings.atrMult,
+      maxSl: settings.maxSl,
+      yestQuoteVolume: levels.yestVolume,
+      rank: coin.pick.rank,
+    });
+    if (!meetsMinConfidence(confidence.tier, settings.minConfidence)) return;
+
+    coin.memory.formingCandle = live.openTime;
+    addAlert(
+      brktFormingAlert(
+        coin.symbol,
+        forming.side,
+        forming.prices,
+        forming.slPct,
+        forming.tpPct,
+        coin.rules,
+        settings,
+        now,
+        confidence,
+      ),
+    );
   }
 
   private upsertTrade(changed: Map<string, BrktTradeRecord>, trade: BrktTradeRecord): void {
@@ -614,13 +712,15 @@ export class BrktWatcher {
 
   private documents(
     visible: Set<string>,
-    market: SavedScan['scan']['market'],
+    scan: SavedScan['scan'],
     settings: BrktSettings,
     openCount: number,
     now: number,
   ) {
     const charts = new Map<number, BrktChartDocument>();
     const views: BrktCoinView[] = [];
+    const today = startOfDay(now);
+    const market = this.marketFor(today, scan);
     const foundBlocks = blocks(market, settings);
     const allBlocked =
       foundBlocks.some(({ sides }) => sides.includes('LONG')) &&
@@ -630,6 +730,7 @@ export class BrktWatcher {
     for (const symbol of visible) {
       const coin = this.coins.get(symbol)!;
       const chart = coin.pick.kind === 'watched' ? 2 + Math.floor(watched++ / CHART_COINS) : 1;
+      const levels = this.dailyLevelsFor(coin, today, scan.day);
       views.push(
         brktCoinView({
           symbol,
@@ -638,11 +739,11 @@ export class BrktWatcher {
           rules: coin.rules,
           settings,
           price: coin.last?.price ?? null,
-          prevHigh: coin.prevHigh,
-          prevLow: coin.prevLow,
+          prevHigh: levels?.prevHigh ?? coin.prevHigh,
+          prevLow: levels?.prevLow ?? coin.prevLow,
           atrSlPct: coin.last?.atrSlPct ?? settings.maxSl,
           rawSlPct: coin.last?.rawSlPct ?? settings.maxSl,
-          yestVolume: coin.yestVolume,
+          yestVolume: levels?.yestVolume ?? coin.yestVolume,
           trade: coin.memory.trade,
           shadowTrade: coin.memory.shadowTrade ?? null,
           allBlocked,
