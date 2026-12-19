@@ -246,12 +246,35 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
       fundingR: 0,
       decimals: 4,
     },
+    {
+      id: 'C-old',
+      symbol: 'CUSDT',
+      side: 'SHORT',
+      pick: { kind: 'volatile', rank: 1 },
+      candle: now - 45 * DAY,
+      openedAt: now - 45 * DAY + HOUR,
+      closedAt: now - 44 * DAY,
+      won: true,
+      entry: 1,
+      stopLoss: 1.09,
+      takeProfit: 0.82,
+      slPct: 0.09,
+      tpPct: 0.18,
+      risk: 0.6,
+      r: brktResultOf(true, 0.09, 0.18),
+      fundingR: 0,
+      decimals: 4,
+    },
   ];
   const summary = summarizeBrkt(closed, DEFAULT_BRKT_SETTINGS, now);
   assert.equal(summary.backtest, 0.391);
   assert.equal(summary.minConfidence, 'MED');
   assert.equal(summary.day.trades, 2);
   assert.equal(summary.day.won, 1);
+  assert.equal(summary.month.trades, 2);
+  assert.equal(summary.all.trades, 3);
+  assert.equal(summary.all.won, 2);
+  assert.equal(summary.all.from, now - 44 * DAY);
   assert.ok(Math.abs(summary.day.avgStopPct! - 0.09) < 1e-12);
   // Legacy trades without confidence are skipped by byTier / allByTier rather than binned into LOW.
   assert.equal(summary.allByTier.low.trades, 0);
@@ -476,9 +499,9 @@ test('a failing Brkt store never interrupts V5 checks, saves, or alerts', async 
   assert.ok(log.some((line) => line.includes('Brkt Firebase did not answer')));
 });
 
-test('Brkt history replay reproduces trades cleanly and alerts contain zero forbidden punctuation', () => {
+test('Brkt history replay enforces the 20M volume floor and alerts contain zero forbidden punctuation', () => {
   const h1: Candle[] = [];
-  const d1: Candle[] = [candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY)];
+  const d1: Candle[] = [{ ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 30_000_000 }];
   for (let i = 0; i < 20; i++) {
     const openTime = DAY0 + i * HOUR;
     if (i < 16) h1.push(candle(openTime, 1, 1.02, 0.98, 1));
@@ -490,6 +513,13 @@ test('Brkt history replay reproduces trades cleanly and alerts contain zero forb
   assert.ok(replay);
   assert.equal(replay.closed.length, 1);
   assert.equal(replay.closed[0].won, true);
+
+  // Days below the $20M volume floor are skipped in 1-year coin replay.
+  const thinD1: Candle[] = [{ ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 10_000_000 }];
+  const thinReplay = replayBrktCandles(h1, thinD1, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0);
+  assert.ok(thinReplay);
+  assert.equal(thinReplay.closed.length, 0);
+  assert.equal(thinReplay.open, null);
 
   const hist = new BrktCoinHistory(async () => replay);
   assert.ok(hist);
