@@ -550,6 +550,73 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Day").performClick()
         compose.onNodeWithText("No active trades yet").assertIsDisplayed()
         compose.onNodeWithText("By confidence").assertIsDisplayed()
+
+        // Flip By confidence from Live to Backtest and verify 6-year Binance reference counts appear.
+        compose.onNodeWithContentDescription("Backtest").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("349/838").assertIsDisplayed()
+        compose.onNodeWithText("340/887").assertIsDisplayed()
+        compose.onNodeWithText("127/427").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2021 to 2026 (3+0)").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Flip back to Live and confirm 365d live audit counts return.
+        compose.onNodeWithContentDescription("Live").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("38/88").assertIsDisplayed()
+        compose.onNodeWithText("365d all tiers").assertIsDisplayed()
+    }
+
+    @Test
+    fun `brkt empty results screen shows By confidence defaulted to Backtest with Live toggle`() {
+        val emptyPeriod = BrktPeriod(
+            from = at(2026, 11, 18, 9, 0),
+            won = 0,
+            trades = 0,
+            r = 0.0,
+            dollars = 0.0,
+            risk = 0.60,
+            avgStopPct = null,
+            losingStreak = 0,
+            deepestDrop = 0.0,
+            curve = emptyList(),
+            shorts = Count(0, 0),
+            longs = Count(0, 0),
+            volatile = Count(0, 0),
+            spike = Count(0, 0),
+            watched = Count(0, 0),
+            recent = emptyList(),
+        )
+        val emptyResults = BrktResults(
+            atrMult = 3.0,
+            rr = 2.0,
+            breakEven = 0.34,
+            backtest = 0.391,
+            day = emptyPeriod,
+            week = emptyPeriod,
+            month = emptyPeriod,
+            all = emptyPeriod,
+            minConfidence = BrktConfidenceTier.MED,
+            allByTier = BrktTierBreakdown(),
+        )
+        show {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    BrktResultsScreen(Read(emptyResults), now, onSwitchStrategy = {})
+                }
+                BottomBar(Tab.Results) {}
+            }
+        }
+        compare("brkt-results-empty")
+        assertNoForbiddenPunctuation()
+        compose.onNodeWithText("No trades yet").assertIsDisplayed()
+        compose.onNodeWithText("By confidence").assertIsDisplayed()
+        compose.onNodeWithText("349/838").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2021 to 2026 (3+0)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Live").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("365d all tiers").assertIsDisplayed()
+        compose.onAllNodesWithText("0/0").fetchSemanticsNodes().let { assertEquals(3, it.size) }
     }
 
     @Test

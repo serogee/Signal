@@ -278,7 +278,13 @@ fun wilson95(won: Int, trades: Int): BrktWinRange {
 }
 
 /** Frozen 6-year (2021 to 2026) Binance FULL 3+0 backtest reference per confidence tier. */
-data class BrktBacktestTier(val tier: BrktConfidenceTier, val title: String, val winRate: Double, val trades: Int)
+data class BrktBacktestTier(
+    val tier: BrktConfidenceTier,
+    val title: String,
+    val winRate: Double,
+    val trades: Int,
+    val won: Int = round(winRate * trades).toInt(),
+)
 
 val BRKT_TIER_BACKTEST = listOf(
     BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 0.417, 838),
