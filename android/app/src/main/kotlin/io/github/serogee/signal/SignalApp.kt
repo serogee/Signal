@@ -17,6 +17,7 @@ import io.github.serogee.signal.data.Candles
 import io.github.serogee.signal.data.Database
 import io.github.serogee.signal.data.FirebaseScans
 import io.github.serogee.signal.data.GitHubUpdates
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Rescan
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.Updates
@@ -63,6 +64,14 @@ class SignalApp : Application() {
         screen.edit { putString(STRATEGY_KEY, next.key) }
     }
 
+    /** Open-trade bar and move orientation across both V5 and Brkt, persisted on this phone. */
+    val openDirection by lazy { MutableStateFlow(OpenDirection.of(screen.getString(OPEN_DIRECTION_KEY, null))) }
+
+    fun setOpenDirection(next: OpenDirection) {
+        openDirection.value = next
+        screen.edit { putString(OPEN_DIRECTION_KEY, next.key) }
+    }
+
     private val phone by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -86,6 +95,7 @@ class SignalApp : Application() {
 
     private companion object {
         const val STRATEGY_KEY = "active_strategy"
+        const val OPEN_DIRECTION_KEY = "open_direction"
     }
 }
 

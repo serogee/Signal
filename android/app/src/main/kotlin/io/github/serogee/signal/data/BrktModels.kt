@@ -18,6 +18,18 @@ enum class Strategy(val key: String, val label: String) {
     }
 }
 
+/** How open trade progress bars and move percentages orient for longs and shorts across V5 and Brkt. */
+enum class OpenDirection(val key: String, val label: String, val summary: String) {
+    /** Profit is positive (+) and to the right of entry; loss is negative (-) and to the left. */
+    ENTRY("entry", "Entry", "Track entry, profit right"),
+    /** Upward price movement is positive (+) and to the right; downward is negative (-) and to the left. */
+    PRICE("price", "Price", "Track price, up right");
+
+    companion object {
+        fun of(key: String?) = entries.find { it.key == key } ?: ENTRY
+    }
+}
+
 enum class BrktStatus { LOADING, WAITING, TRIGGERED, BLOCKED, IN_TRADE }
 
 /** Pure 4-point confidence tier: 0-1/4 -> LOW, 2/4 -> MED, 3-4/4 -> HIGH. */
@@ -141,6 +153,13 @@ data class BrktCoin(
     /** Profit of an open Brkt trade without costs, rounded to 0.01%. */
     val profit: Double
         get() = profitAt(price)
+
+    /** Open-trade move percentage according to [direction]: profit-signed for ENTRY, price-signed for PRICE. */
+    fun moveAt(livePrice: Double, direction: OpenDirection = OpenDirection.ENTRY): Double =
+        if (direction == OpenDirection.PRICE) entryMoveAt(livePrice) else profitAt(livePrice)
+
+    /** Open-trade move percentage for the coin's current price according to [direction]. */
+    fun moveFor(direction: OpenDirection = OpenDirection.ENTRY): Double = moveAt(price, direction)
 
     /** Distance from the closest yesterday 24h level; ties prioritize prevHigh. [up] is true when price >= level. */
     val closestLevel: BrktRangeDistance

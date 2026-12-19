@@ -97,6 +97,7 @@ import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktTierStat
 import io.github.serogee.signal.data.Candle
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
@@ -141,6 +142,7 @@ data class BrktCoinView(
     val followed: Boolean = true,
     val yesterday: Yesterday? = null,
     val isFresh: Boolean = true,
+    val openDirection: OpenDirection = OpenDirection.ENTRY,
 ) {
     /** Client-side Enter now recalculated prices, or null when locked or outside the 60-minute window. */
     val lateEntry: BrktCoin?
@@ -510,7 +512,7 @@ private fun BrktPriceBlock(view: BrktCoinView) {
                 Txt("Shadow logged$age", size = 12, color = Colors.Muted)
             }
             coin.isActiveTrade && coin.entry > 0 && view.price > 0 -> {
-                val move = coin.entryMoveAt(view.price)
+                val move = coin.moveAt(view.price, view.openDirection)
                 val pnlColor = profitColor(coin.profitAt(view.price))
                 val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
                 Txt(

@@ -72,6 +72,7 @@ import io.github.serogee.signal.data.BrktLive
 import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.MarketChange
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Stopped
@@ -138,6 +139,7 @@ fun BrktCoinsScreen(
     onAdd: () -> Unit,
     view: BrktRowView = BrktRowView.TpSl,
     onView: () -> Unit = {},
+    openDirection: OpenDirection = OpenDirection.ENTRY,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
@@ -151,7 +153,9 @@ fun BrktCoinsScreen(
     val old = if (offline) Modifier.gray() else Modifier
     if (offline) BrktOfflineBox(data.checkedAt) else BrktMarketBar(data, now)
     LazyColumn(Modifier.fillMaxSize()) {
-        val row: @Composable (BrktCoin) -> Unit = { BrktCoinRow(it, it.symbol in muted, view, old, onTouch, onOpen) }
+        val row: @Composable (BrktCoin) -> Unit = {
+            BrktCoinRow(it, it.symbol in muted, view, openDirection, old, onTouch, onOpen)
+        }
         val groups = listOf(
             "Top volatility" to data.coins.filter { it.kind == Kind.VOLATILE },
             "Top volume spike" to data.coins.filter { it.kind == Kind.SPIKE },
@@ -327,6 +331,7 @@ private fun BrktCoinRow(
     coin: BrktCoin,
     muted: Boolean,
     view: BrktRowView,
+    openDirection: OpenDirection,
     modifier: Modifier,
     onTouch: (BrktCoin?) -> Unit,
     onOpen: (BrktCoin) -> Unit,
@@ -409,7 +414,7 @@ private fun BrktCoinRow(
                     label = "brktRowBar",
                 ) { order ->
                     if (order) {
-                        BrktOrderBar(coin)
+                        BrktOrderBar(coin, openDirection)
                     } else if (coin.prevHigh > 0 && coin.prevLow > 0) {
                         BrktRangeBar(coin)
                     }
@@ -433,7 +438,7 @@ private fun BrktCoinRow(
                         label = "brktRowCurrent",
                     ) { order ->
                         Column(horizontalAlignment = Alignment.End) {
-                            if (order) BrktEntryCurrent(coin) else BrktRangeCurrent(coin)
+                            if (order) BrktEntryCurrent(coin, openDirection) else BrktRangeCurrent(coin)
                         }
                     }
                 } else {
@@ -503,50 +508,58 @@ fun BrktRangeBar(coin: BrktCoin) = Column(Modifier.fillMaxWidth().padding(horizo
     }
 }
 
-/** SL to TP progress bar shown once a Brkt trade is in progress, matching V5 OrderBar. */
+/** SL/TP progress bar shown once a Brkt trade is in progress, matching V5 OrderBar and Open direction. */
 @Composable
-fun BrktOrderBar(coin: BrktCoin) = Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
-    val range = coin.takeProfit - coin.stopLoss
-    fun place(value: Double): Float = if (range == 0.0) 0f else ((value - coin.stopLoss) / range).toFloat().coerceIn(0f, 1f)
-    val fill = profitColor(coin.profit)
-    Canvas(Modifier.fillMaxWidth().height(12.dp)) {
-        val entry = place(coin.entry) * size.width
-        val now = place(coin.price) * size.width
-        val thick = 4.dp.toPx()
-        val top = center.y - thick / 2
-        drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
-        drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
-        val mark = 2.dp.toPx()
-        drawRect(fill, Offset(entry - mark / 2, 0f), Size(mark, size.height))
-        val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
-        drawCircle(Colors.Black, 5.dp.toPx(), dot)
-        drawCircle(Colors.Text, 3.dp.toPx(), dot)
-    }
-    LimitText(1f) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            val stop = price(coin.stopLoss, coin.decimals)
-            val target = price(coin.takeProfit, coin.decimals)
-            val size = if (stop.length + target.length > 18) 11.sp else 12.sp
-            val number = SpanStyle(Colors.Text, size, FontWeight.Medium)
-            Txt(
-                buildAnnotatedString {
-                    withStyle(number) { append(stop) }
-                    append(" SL")
-                },
-                size = 11,
-                color = Colors.Muted,
-            )
-            Txt(
-                buildAnnotatedString {
-                    append("TP ")
-                    withStyle(number) { append(target) }
-                },
-                size = 11,
-                color = Colors.Muted,
-            )
+fun BrktOrderBar(coin: BrktCoin, openDirection: OpenDirection = OpenDirection.ENTRY) =
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
+        val shortPrice = openDirection == OpenDirection.PRICE && coin.side == Side.SHORT
+        val left = if (shortPrice) coin.takeProfit else coin.stopLoss
+        val right = if (shortPrice) coin.stopLoss else coin.takeProfit
+        val range = right - left
+        fun place(value: Double): Float = if (range == 0.0) 0f else ((value - left) / range).toFloat().coerceIn(0f, 1f)
+        val fill = profitColor(coin.profit)
+        Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+            val entry = place(coin.entry) * size.width
+            val now = place(coin.price) * size.width
+            val thick = 4.dp.toPx()
+            val top = center.y - thick / 2
+            drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
+            drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
+            val mark = 2.dp.toPx()
+            drawRect(fill, Offset(entry - mark / 2, 0f), Size(mark, size.height))
+            val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
+            drawCircle(Colors.Black, 5.dp.toPx(), dot)
+            drawCircle(Colors.Text, 3.dp.toPx(), dot)
+        }
+        LimitText(1f) {
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                val stop = price(coin.stopLoss, coin.decimals)
+                val target = price(coin.takeProfit, coin.decimals)
+                val size = if (stop.length + target.length > 18) 11.sp else 12.sp
+                val number = SpanStyle(Colors.Text, size, FontWeight.Medium)
+                val leftPrice = if (shortPrice) target else stop
+                val leftTag = if (shortPrice) " TP" else " SL"
+                val rightTag = if (shortPrice) "SL " else "TP "
+                val rightPrice = if (shortPrice) stop else target
+                Txt(
+                    buildAnnotatedString {
+                        withStyle(number) { append(leftPrice) }
+                        append(leftTag)
+                    },
+                    size = 11,
+                    color = Colors.Muted,
+                )
+                Txt(
+                    buildAnnotatedString {
+                        append(rightTag)
+                        withStyle(number) { append(rightPrice) }
+                    },
+                    size = 11,
+                    color = Colors.Muted,
+                )
+            }
         }
     }
-}
 
 @Composable
 private fun BrktPriceText(value: Double, decimals: Int, size: Int, color: Color, weight: FontWeight) = BasicText(
@@ -556,12 +569,12 @@ private fun BrktPriceText(value: Double, decimals: Int, size: Int, color: Color,
     autoSize = TextAutoSize.StepBased(8.sp, size.sp, 0.5.sp),
 )
 
-/** Active trade price and signed price-vs-entry move, colored green on profit and red on loss. */
+/** Active trade price and move percentage per Open direction, colored green on profit and red on loss. */
 @Composable
-private fun BrktEntryCurrent(coin: BrktCoin) {
+private fun BrktEntryCurrent(coin: BrktCoin, openDirection: OpenDirection) {
     val color = profitColor(coin.profit)
     BrktPriceText(coin.price, coin.decimals, 15, color, FontWeight.SemiBold)
-    Txt(percent(coin.entryMove, 2), size = 12, color = color)
+    Txt(percent(coin.moveFor(openDirection), 2), size = 12, color = color)
 }
 
 /** Price and distance from the closest 24h High/Low level (exact ties prioritize High). */

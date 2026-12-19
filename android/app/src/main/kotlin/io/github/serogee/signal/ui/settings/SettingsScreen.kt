@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktSettings
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.StatusDot
@@ -49,7 +51,7 @@ private fun cents(value: Double): String = BigDecimal.valueOf(value).setScale(2,
 /** $10, or $13.33. */
 fun dollars(value: Double) = "$" + cents(value).removeSuffix(".00")
 
-/** Settings Hub with Strategies (V5, Brkt) and App (Notifications, Phone setup, Server, Version). */
+/** Settings Hub with Strategies (V5, Brkt) and App (Open direction, Notifications, Phone setup, Server, Version). */
 @Composable
 fun SettingsScreen(
     settings: Settings?,
@@ -62,6 +64,8 @@ fun SettingsScreen(
     onNotifications: () -> Unit,
     onPhoneSetup: () -> Unit,
     onUpdate: () -> Unit,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
+    onOpenDirection: (OpenDirection) -> Unit = {},
 ) = Column(Modifier.fillMaxSize()) {
     TitleBar("Settings")
     if (settings == null) return@Column
@@ -98,6 +102,7 @@ fun SettingsScreen(
             )
         }
         Group("App") {
+            OpenDirectionLine(openDirection, onOpenDirection)
             Line("Notifications", onClick = onNotifications) { Arrow() }
             Line("Phone setup", onClick = onPhoneSetup) { Arrow() }
             Line("Server") {
@@ -108,6 +113,47 @@ fun SettingsScreen(
                 }
             }
             VersionLine(version, update, onUpdate)
+        }
+    }
+}
+
+@Composable
+private fun OpenDirectionLine(current: OpenDirection, onPick: (OpenDirection) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(57.dp).lineBelow(),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Txt("Open direction")
+            Txt(current.summary, size = 12, color = Colors.Muted)
+        }
+        Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            for (option in OpenDirection.entries) {
+                val on = option == current
+                Box(
+                    Modifier
+                        .height(44.dp)
+                        .semantics { selected = on }
+                        .press("Open direction ${option.label}") { onPick(option) },
+                    Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .width(54.dp)
+                            .height(30.dp)
+                            .background(if (on) Colors.Text else Colors.Raised, RoundedCornerShape(6.dp)),
+                        Alignment.Center,
+                    ) {
+                        Txt(
+                            option.label,
+                            size = 13,
+                            color = if (on) Colors.Black else Colors.Text,
+                            weight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
         }
     }
 }
