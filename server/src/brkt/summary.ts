@@ -5,6 +5,7 @@ import type { BrktSettings } from './settings.ts';
 import { brktBreakEven, brktNetR, brktScaledR, type BrktTradeRecord } from './trades.ts';
 
 const DAY = 86_400_000;
+const YEAR = 365 * DAY;
 const RECENT = 50;
 
 /**
@@ -73,6 +74,8 @@ export interface BrktSummary {
   day: BrktPeriod;
   week: BrktPeriod;
   month: BrktPeriod;
+  /** All retained closed trades (up to 365 days), used for true win-rate range and cumulative audit. */
+  all: BrktPeriod;
 }
 
 const isFrozenBacktest = (s: BrktSettings): boolean =>
@@ -92,6 +95,8 @@ const isFrozenBacktest = (s: BrktSettings): boolean =>
 export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings, now: number): BrktSummary {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const allClosed = trades.filter((t) => t.closedAt !== null);
+  const earliest = allClosed.reduce((min, t) => Math.min(min, t.closedAt!), Infinity);
+  const allFrom = Number.isFinite(earliest) ? earliest : now - YEAR;
   const period = (from: number) => periodOf(allClosed, from);
   return {
     atrMult: settings.atrMult,
@@ -103,6 +108,7 @@ export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings,
     day: period(midnight),
     week: period(now - 7 * DAY),
     month: period(now - 30 * DAY),
+    all: period(allFrom),
   };
 }
 

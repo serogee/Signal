@@ -1,9 +1,9 @@
 package io.github.serogee.signal.ui.brkt
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -54,9 +54,13 @@ fun BrktTierBadge(tier: BrktConfidenceTier, score: Int, compact: Boolean = false
     }
 }
 
-/** Option B compact 4-pill check strip shown directly below Entry / Stop / Target in Preview and Expanded. */
+/** Soft Tinted borderless 4-pill check strip shown directly below Entry / Stop / Target in Preview and Expanded. */
 @Composable
-fun BrktCheckStrip(confidence: BrktConfidence?, maxSl: Double) {
+fun BrktCheckStrip(
+    confidence: BrktConfidence?,
+    maxSl: Double,
+    pendingSurface: Color = Colors.Surface,
+) {
     val checks = confidence?.checks ?: return
     val items = listOf(
         "Short" to checks.isShort,
@@ -71,44 +75,38 @@ fun BrktCheckStrip(confidence: BrktConfidence?, maxSl: Double) {
         ) {
             for ((label, passed) in items) {
                 val bg = when (passed) {
-                    true -> Colors.GreenBack
-                    false -> Colors.RedBack
-                    null -> Colors.Raised
-                }
-                val borderColor = when (passed) {
-                    true -> Colors.Green.copy(alpha = 0.32f)
-                    false -> Colors.Red.copy(alpha = 0.45f)
-                    null -> Colors.Line
+                    true -> SoftGreenBack
+                    false -> SoftRedBack
+                    null -> pendingSurface
                 }
                 val textColor = when (passed) {
-                    true -> Colors.Text
+                    true -> Colors.Green
                     false -> Colors.Red
                     null -> Colors.Muted
                 }
-                Row(
+                Column(
                     Modifier
                         .weight(1f)
-                        .height(26.dp)
-                        .background(bg, RoundedCornerShape(7.dp))
-                        .border(1.dp, borderColor, RoundedCornerShape(7.dp))
-                        .padding(horizontal = 3.dp),
-                    Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
-                    Alignment.CenterVertically,
+                        .height(38.dp)
+                        .background(bg, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    Alignment.CenterHorizontally,
                 ) {
                     when (passed) {
                         true -> IconView(Icon.Check, 11, Colors.Green, 2.7)
                         false -> IconView(Icon.Cross, 11, Colors.Red, 2.6)
-                        null -> Txt("-", size = 10, color = Colors.Muted, weight = FontWeight.Medium)
+                        null -> Txt("-", size = 10.5, color = Colors.Muted, weight = FontWeight.Bold)
                     }
                     BasicText(
                         label,
                         style = textStyle(
-                            size = 10,
+                            size = 9.5,
                             color = textColor,
-                            weight = if (passed == true) FontWeight.SemiBold else FontWeight.Medium,
+                            weight = FontWeight.Medium,
                         ),
                         maxLines = 1,
-                        autoSize = TextAutoSize.StepBased(7.5.sp, 10.sp, 0.5.sp),
+                        autoSize = TextAutoSize.StepBased(7.5.sp, 9.5.sp, 0.5.sp),
                     )
                 }
             }

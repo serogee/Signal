@@ -49,9 +49,11 @@ import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktTierBreakdown
+import io.github.serogee.signal.data.BrktWinRange
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.wilson95
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.StrategyTitleBar
@@ -75,10 +77,31 @@ enum class BrktSpan(val of: (BrktResults) -> BrktPeriod) {
     Day({ it.day }),
     Week({ it.week }),
     Month({ it.month }),
+    All({ it.all }),
 }
 
 private const val FEW_TRADES = 20
+private const val MIN_RANGE_TRADES = 5
 private const val CURVE_ROOM = 0.375f
+
+private data class WinVerdict(
+    val badge: String,
+    val detail: String,
+    val fg: Color,
+    val bg: Color,
+)
+
+private fun winVerdictOf(won: Int, trades: Int, breakEven: Double): Pair<BrktWinRange, WinVerdict> {
+    val range = wilson95(won, trades)
+    val beLabel = wholePct(breakEven)
+    val verdict = when {
+        trades < FEW_TRADES -> WinVerdict("Too few", "Need more trades", Colors.Muted, Colors.Raised)
+        range.low >= breakEven -> WinVerdict("Above $beLabel", "Confirmed above BE", Colors.Green, Colors.GreenBack)
+        range.high < breakEven -> WinVerdict("Below $beLabel", "Confirmed below BE", Colors.Red, Colors.RedBack)
+        else -> WinVerdict("Settling", "Still crosses $beLabel", Colors.Yellow, Colors.YellowBack)
+    }
+    return range to verdict
+}
 
 private val Count.rate get() = if (trades == 0) 0.0 else won.toDouble() / trades
 private val BrktPeriod.total get() = Count(won, trades)
@@ -135,7 +158,7 @@ fun BrktResultsScreen(
         }
         item {
             Column(Modifier.padding(top = 12.dp, bottom = 14.dp), Arrangement.spacedBy(14.dp)) {
-                BrktTotals(period)
+                BrktTotals(period, value.breakEven)
                 BrktBreakEven(value, period)
                 BrktCurve(period, span, now)
                 Row(Modifier, Arrangement.spacedBy(8.dp)) {
@@ -182,20 +205,30 @@ private fun BrktSpanPicker(current: BrktSpan, onPick: (BrktSpan) -> Unit) {
 }
 
 @Composable
-private fun BrktTotals(period: BrktPeriod) = Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
-    Column {
-        Txt("Win rate", size = 12, color = Colors.Muted)
-        BigText(wholePct(period.total.rate), Colors.Text)
-        val hint = if (period.trades < FEW_TRADES) ", too few to judge" else ""
-        Txt("${period.won} of ${period.trades} won$hint", size = 12, color = Colors.Muted)
+private fun BrktTotals(period: BrktPeriod, breakEven: Double) =
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+        val (_, verdict) = winVerdictOf(period.won, period.trades, breakEven)
+        Column {
+            Txt("Win rate", size = 12, color = Colors.Muted)
+            Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                BigText(wholePct(period.total.rate), Colors.Text)
+                Box(
+                    Modifier
+                        .background(verdict.bg, RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    Alignment.Center,
+                ) { Txt(verdict.badge, size = 11, color = verdict.fg, weight = FontWeight.SemiBold) }
+            }
+            val hint = if (period.trades < FEW_TRADES) ", too few to judge" else ""
+            Txt("${period.won} of ${period.trades} won$hint", size = 12, color = Colors.Muted)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Txt("After fees", size = 12, color = Colors.Muted)
+            BigText(inR(period.r), signColor(period.r))
+            val risk = period.risk?.let { " (1R = ${money(it, plus = false)})" }.orEmpty()
+            Txt(money(period.dollars) + risk, size = 12, color = Colors.Muted)
+        }
     }
-    Column(horizontalAlignment = Alignment.End) {
-        Txt("After fees", size = 12, color = Colors.Muted)
-        BigText(inR(period.r), signColor(period.r))
-        val risk = period.risk?.let { " (1R = ${money(it, plus = false)})" }.orEmpty()
-        Txt(money(period.dollars) + risk, size = 12, color = Colors.Muted)
-    }
-}
 
 @Composable
 private fun BigText(text: String, color: Color) =
@@ -203,8 +236,30 @@ private fun BigText(text: String, color: Color) =
 
 @Composable
 private fun BrktBreakEven(results: BrktResults, period: BrktPeriod) = Column {
-    RateBar(period.total, results.breakEven, Modifier.fillMaxWidth().height(8.dp), mark = true)
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween) {
+    val (range, verdict) = winVerdictOf(period.won, period.trades, results.breakEven)
+    val showRange = period.trades >= MIN_RANGE_TRADES
+    RateBar(
+        count = period.total,
+        breakEven = results.breakEven,
+        modifier = Modifier.fillMaxWidth().height(8.dp),
+        mark = true,
+        range = range.takeIf { showRange },
+        rangeColor = verdict.fg,
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Txt(
+            buildAnnotatedString {
+                append("True range (95%) ")
+                withStyle(SpanStyle(verdict.fg, fontWeight = FontWeight.SemiBold)) {
+                    append(if (showRange) "${wholePct(range.low)} to ${wholePct(range.high)}" else "not enough trades")
+                }
+            },
+            size = 12,
+            color = Colors.Muted,
+        )
+        Txt(verdict.detail, size = 11.5, color = verdict.fg, weight = FontWeight.Medium)
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween) {
         Txt(namedValue("Break-even", wholePct(results.breakEven)), size = 12, color = Colors.Muted)
         if (results.backtest != null) {
             Txt(namedValue("Backtest", wholePct(results.backtest)), size = 12, color = Colors.Muted)
@@ -218,7 +273,14 @@ private fun namedValue(name: String, value: String): AnnotatedString = buildAnno
 }
 
 @Composable
-private fun RateBar(count: Count, breakEven: Double, modifier: Modifier, mark: Boolean = false) {
+private fun RateBar(
+    count: Count,
+    breakEven: Double,
+    modifier: Modifier,
+    mark: Boolean = false,
+    range: BrktWinRange? = null,
+    rangeColor: Color = Colors.Muted,
+) {
     Box(
         modifier.drawBehind {
             val round = CornerRadius(size.height / 2)
@@ -226,9 +288,25 @@ private fun RateBar(count: Count, breakEven: Double, modifier: Modifier, mark: B
             val color = if (count.rate >= breakEven) Colors.Green else Colors.Red
             val width = size.width * count.rate.toFloat()
             if (width > 0) drawRoundRect(color, size = Size(width, size.height), cornerRadius = round)
+            if (range != null) {
+                val loX = size.width * range.low.toFloat()
+                val hiX = size.width * range.high.toFloat()
+                val capW = 2.dp.toPx()
+                val bandW = (hiX - loX).coerceAtLeast(capW * 1.5f)
+                val bandTop = -3.dp.toPx()
+                val bandH = size.height + 6.dp.toPx()
+                drawRoundRect(
+                    rangeColor.copy(alpha = 0.24f),
+                    Offset(loX, bandTop),
+                    Size(bandW, bandH),
+                    CornerRadius(3.dp.toPx()),
+                )
+                drawRect(rangeColor, Offset(loX, bandTop), Size(capW, bandH))
+                drawRect(rangeColor, Offset((loX + bandW - capW).coerceAtLeast(loX), bandTop), Size(capW, bandH))
+            }
             if (mark) {
                 val x = size.width * breakEven.toFloat()
-                drawRect(Colors.Text, Offset(x, -4.dp.toPx()), Size(2.dp.toPx(), size.height + 8.dp.toPx()))
+                drawRect(Colors.Text, Offset(x, -5.dp.toPx()), Size(2.dp.toPx(), size.height + 10.dp.toPx()))
             }
         },
     )
@@ -309,12 +387,12 @@ private fun BrktConfidenceAudit(tiers: BrktTierBreakdown, minConfidence: BrktCon
 
 @Composable
 private fun BrktSplit(name: String, count: Count, breakEven: Double, nameColor: Color = Colors.Text) {
-    Row(Modifier.fillMaxWidth().height(30.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Txt(name, Modifier.width(112.dp), 13, color = nameColor)
+    Row(Modifier.fillMaxWidth().height(30.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Txt(name, Modifier.width(108.dp), 13, color = nameColor)
         RateBar(count, breakEven, Modifier.weight(1f).height(6.dp))
-        Txt("${count.won}/${count.trades}", Modifier.width(44.dp), 13, Colors.Muted, align = TextAlign.End)
+        Txt("${count.won}/${count.trades}", Modifier.width(58.dp), 13, Colors.Muted, align = TextAlign.End)
         val rate = if (count.trades == 0) "-" else wholePct(count.rate)
-        Txt(rate, Modifier.width(40.dp), 13, weight = FontWeight.SemiBold, align = TextAlign.End)
+        Txt(rate, Modifier.width(38.dp), 13, weight = FontWeight.SemiBold, align = TextAlign.End)
     }
 }
 

@@ -248,6 +248,9 @@ private fun rememberBrktCoinView(
     val history = if (yesterday != null) null else {
         remember { app.database.brktHistory(coin.symbol) }.collectAsStateWithLifecycle(null).value
     }
+    val results = if (yesterday != null) null else {
+        remember { app.database.brktResults }.collectAsStateWithLifecycle(null).value?.value
+    }
     val liveH1 = rememberBrktCandles(app, coin.symbol, "1h")
     val liveD1 = rememberBrktCandles(app, coin.symbol, "1d")
     val h1Candles = remember(liveH1, storedCharts) {
@@ -274,6 +277,7 @@ private fun rememberBrktCoinView(
         h1Candles = h1Candles,
         d1Candles = d1Candles,
         history = history,
+        results = results,
         now = now,
         settings = settings,
         yesterday = yesterday,

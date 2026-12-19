@@ -14,6 +14,7 @@ const DAY = 86_400_000;
 const YEAR = 365 * DAY;
 const WARMUP_HOURS = 48 * 3_600_000;
 const TRY_AGAIN = 10 * 60_000;
+const MIN_HISTORY_VOLUME = 20_000_000;
 
 export interface BrktPastTrade {
   side: Side;
@@ -113,7 +114,7 @@ export function replayBrktCandles(
     if (!open) {
       const day = startOfDay(bar.openTime);
       const yest = dayByStart.get(day - DAY);
-      if (!yest) continue;
+      if (!yest || yest.quoteVolume < MIN_HISTORY_VOLUME) continue;
       const market = marketByDay.get(day) ?? neutralMarket;
       const signal = evaluateBrktBar({
         candles: candles1h,
@@ -270,7 +271,7 @@ export class BrktCoinHistory {
           changed = true;
         }
       }
-      if (!state.replay.open && prevHigh > 0 && prevLow > 0) {
+      if (!state.replay.open && prevHigh > 0 && prevLow > 0 && yestVolume >= MIN_HISTORY_VOLUME) {
         const signal = evaluateBrktBar({
           candles: closed1h,
           index: i,
