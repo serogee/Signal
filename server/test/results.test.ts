@@ -47,10 +47,21 @@ test('counts the same trades by day, week, and month', () => {
   ];
   const order = { time: NOW - HOUR, watched: false, bigger: '15m' } as const;
   const orders = [order, order, order, { ...order, watched: true }, { ...order, bigger: '1h' as const }];
-  const { day, week, month, backtest, breakEven } = summarize(trades, orders, DEFAULT_SETTINGS, NOW);
+  const { day, week, month, all, backtest, breakEven } = summarize(trades, orders, DEFAULT_SETTINGS, NOW);
   assert.deepEqual([day.won, day.trades, round(day.r), round(day.dollars)], [1, 2, 0.92, 0.37]);
   assert.deepEqual([week.won, week.trades], [1, 4]);
   assert.deepEqual([month.won, month.trades], [2, 5]);
+  assert.deepEqual([all.won, all.trades], [3, 6], 'all includes trades older than 30 days');
+  assert.deepEqual(
+    day.daily.map((b) => ({ ...b, r: round(b.r) })),
+    [{ day: '2026-12-16', r: 0.92, won: 1, lost: 1 }],
+    'daily buckets aggregate listed trades per local day and exclude watched trades',
+  );
+  assert.equal(
+    all.daily.reduce((sum, b) => sum + b.won + b.lost, 0),
+    all.trades,
+  );
+  assert.equal(round(all.daily.reduce((sum, b) => sum + b.r, 0)), round(all.r));
   assert.deepEqual([day.orders, day.triggered], [3, 3], 'the open trade was triggered too');
   assert.deepEqual(
     [day.shorts, day.longs],

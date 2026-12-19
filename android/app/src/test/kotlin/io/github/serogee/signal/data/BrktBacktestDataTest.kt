@@ -48,11 +48,14 @@ class BrktBacktestDataTest {
     }
 
     @Test
-    fun `quarterly month blocks preserve exact yearly totals newest first`() {
+    fun `quarterly month blocks preserve exact yearly totals newest first with Q4 on top`() {
         val bundle = loadBundled()
         val blocks = brktGroupByYearQuarters(bundle.med.days, BRKT_BACKTEST_YEARS, includeEmptyQuarters = true)
         assertEquals(listOf(2026, 2025, 2024, 2023, 2022, 2021), blocks.map { it.year })
-        assertTrue(blocks.all { it.quarters.size == 4 })
+        assertTrue(blocks.all { it.quarters.map(BrktQuarterRow::quarter) == listOf(4, 3, 2, 1) })
+        // Within each quarter row, months remain chronological left-to-right (Oct, Nov, Dec for Q4).
+        val q4 = blocks.first().quarters.first()
+        assertEquals(listOf(10, 11, 12), q4.months.map { it?.yearMonth?.monthValue })
         for (block in blocks) {
             val quarterSum = block.quarters.sumOf { it.r }
             assertEquals(block.r, quarterSum, 1e-6)
@@ -62,12 +65,12 @@ class BrktBacktestDataTest {
     }
 
     @Test
-    fun `sunday-start calendar aligns Sunday to col 0 and sums week rows exactly`() {
+    fun `sunday-start calendar places latest week on top, aligns Sunday to col 0, and sums week rows exactly`() {
         val liveDaily = listOf(
-            BrktDailyStat("2025-12-01", 1.98, 1, 0), // Monday -> col 1
-            BrktDailyStat("2025-12-06", -1.02, 0, 1), // Saturday -> col 6 (same week row 0)
-            BrktDailyStat("2025-12-07", 2.01, 1, 0), // Sunday -> col 0 (new week row 1)
-            BrktDailyStat("2025-12-13", 1.95, 1, 0), // Saturday -> col 6 (same week row 1)
+            BrktDailyStat("2025-12-01", 1.98, 1, 0), // Monday -> col 1 (older week)
+            BrktDailyStat("2025-12-06", -1.02, 0, 1), // Saturday -> col 6 (older week)
+            BrktDailyStat("2025-12-07", 2.01, 1, 0), // Sunday -> col 0 (latest week)
+            BrktDailyStat("2025-12-13", 1.95, 1, 0), // Saturday -> col 6 (latest week)
         )
         val buckets = brktLiveDayBuckets(liveDaily)
         val blocks = brktGroupBySundayCalendar(buckets, maxDate = LocalDate.of(2025, 12, 13))
@@ -76,23 +79,25 @@ class BrktBacktestDataTest {
         assertEquals(YearMonth.of(2025, 12), dec.yearMonth)
         assertEquals(2, dec.weeks.size)
 
-        // Row 0: Dec 1 (Mon) .. Dec 6 (Sat), col 0 is empty Sunday slot.
-        val row0 = dec.weeks[0]
-        assertNull(row0.days[0])
-        assertEquals(LocalDate.of(2025, 12, 1), row0.days[1]?.date)
-        assertEquals(DayOfWeek.MONDAY, row0.days[1]?.date?.dayOfWeek)
-        assertEquals(LocalDate.of(2025, 12, 6), row0.days[6]?.date)
-        assertEquals(0.96, row0.r, 1e-6)
-        assertEquals(1, row0.won)
-        assertEquals(1, row0.lost)
+        // Top row: latest week Dec 7 (Sun) .. Dec 13 (Sat).
+        val topWeek = dec.weeks[0]
+        assertEquals(LocalDate.of(2025, 12, 7), topWeek.days[0]?.date)
+        assertEquals(DayOfWeek.SUNDAY, topWeek.days[0]?.date?.dayOfWeek)
+        assertEquals(LocalDate.of(2025, 12, 13), topWeek.days[6]?.date)
+        assertEquals(3.96, topWeek.r, 1e-6)
+        assertEquals(2, topWeek.won)
+        assertEquals(0, topWeek.lost)
 
-        // Row 1: Dec 7 (Sun) .. Dec 13 (Sat).
-        val row1 = dec.weeks[1]
-        assertEquals(LocalDate.of(2025, 12, 7), row1.days[0]?.date)
-        assertEquals(DayOfWeek.SUNDAY, row1.days[0]?.date?.dayOfWeek)
-        assertEquals(3.96, row1.r, 1e-6)
-        assertEquals(2, row1.won)
-        assertEquals(0, row1.lost)
+        // Bottom row: earlier week Dec 1 (Mon) .. Dec 6 (Sat), col 0 is empty Sunday slot.
+        val earlierWeek = dec.weeks[1]
+        assertNull(earlierWeek.days[0])
+        assertEquals(LocalDate.of(2025, 12, 1), earlierWeek.days[1]?.date)
+        assertEquals(DayOfWeek.MONDAY, earlierWeek.days[1]?.date?.dayOfWeek)
+        assertEquals(LocalDate.of(2025, 12, 6), earlierWeek.days[6]?.date)
+        assertEquals(0.96, earlierWeek.r, 1e-6)
+        assertEquals(1, earlierWeek.won)
+        assertEquals(1, earlierWeek.lost)
+
         assertEquals(dec.r, dec.weeks.sumOf { it.r }, 1e-6)
         assertEquals(3, dec.greenDays)
         assertEquals(4, dec.activeDays)

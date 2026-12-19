@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -449,38 +450,57 @@ private fun BrktCoinRow(
     }
 }
 
+internal fun brktRangeBarColor(coin: BrktCoin, beyondHigh: Boolean, beyondLow: Boolean): Color {
+    val breakUp = coin.status == BrktStatus.TRIGGERED && coin.side == Side.LONG && !coin.filtered
+    val breakDown = coin.status == BrktStatus.TRIGGERED && coin.side == Side.SHORT && !coin.filtered
+    return when {
+        breakUp && beyondHigh -> Colors.Green
+        breakDown && beyondLow -> Colors.Red
+        coin.filtered -> Colors.Muted
+        else -> Colors.Text
+    }
+}
+
+private fun DrawScope.drawLevelDot(x: Float) {
+    val dot = Offset(x.coerceIn(5.dp.toPx(), size.width - 5.dp.toPx()), center.y)
+    drawCircle(Colors.Black, 5.dp.toPx(), dot)
+    drawCircle(Colors.Muted, 3.dp.toPx(), dot)
+}
+
+private fun DrawScope.drawPriceBar(x: Float, color: Color) {
+    val nowX = x.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx())
+    val haloW = 6.dp.toPx()
+    val barW = 2.5.dp.toPx()
+    drawRoundRect(Colors.Black, Offset(nowX - haloW / 2, 0f), Size(haloW, size.height), CornerRadius(2.dp.toPx()))
+    drawRoundRect(color, Offset(nowX - barW / 2, 0f), Size(barW, size.height), CornerRadius(1.dp.toPx()))
+}
+
 /**
  * Horizontal 24h Low to High range bar.
- * Neutral uncolored gray L and H ticks when no trade is armed or when filtered; L sits on the right of the low price.
+ * Neutral uncolored gray dots mark L and H while the live price bar carries breakout color; L sits on the right of the low price.
  */
 @Composable
 fun BrktRangeBar(coin: BrktCoin) = Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
     val breakUp = coin.status == BrktStatus.TRIGGERED && coin.side == Side.LONG && !coin.filtered
     val breakDown = coin.status == BrktStatus.TRIGGERED && coin.side == Side.SHORT && !coin.filtered
-    val loTickColor = if (breakDown) Colors.Red else Colors.Muted
-    val hiTickColor = if (breakUp) Colors.Green else Colors.Muted
-    val dotColor = if (coin.filtered) Colors.Muted else Colors.Text
     Canvas(Modifier.fillMaxWidth().height(12.dp)) {
         val loX = size.width * 0.14f
         val hiX = size.width * 0.86f
-        val dotX = (loX + coin.rangePos * (hiX - loX)).coerceIn(3.dp.toPx(), size.width - 3.dp.toPx())
+        val nowX = (loX + coin.rangePos * (hiX - loX)).coerceIn(3.dp.toPx(), size.width - 3.dp.toPx())
         val thick = 4.dp.toPx()
         val top = center.y - thick / 2
         drawRoundRect(Colors.Raised, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
         drawRect(Colors.Selected, Offset(loX, top), Size(hiX - loX, thick))
-        if (breakUp && dotX > hiX) {
-            drawRect(Colors.Green, Offset(hiX, top), Size(dotX - hiX, thick))
-        } else if (breakDown && dotX < loX) {
-            drawRect(Colors.Red, Offset(dotX, top), Size(loX - dotX, thick))
+        val beyondHigh = nowX > hiX
+        val beyondLow = nowX < loX
+        if (breakUp && beyondHigh) {
+            drawRect(Colors.Green, Offset(hiX, top), Size(nowX - hiX, thick))
+        } else if (breakDown && beyondLow) {
+            drawRect(Colors.Red, Offset(nowX, top), Size(loX - nowX, thick))
         }
-        val tickW = 2.dp.toPx()
-        val tickH = 10.dp.toPx()
-        val tickTop = center.y - tickH / 2
-        drawRect(loTickColor, Offset(loX - tickW / 2, tickTop), Size(tickW, tickH))
-        drawRect(hiTickColor, Offset(hiX - tickW / 2, tickTop), Size(tickW, tickH))
-        val dot = Offset(dotX, center.y)
-        drawCircle(Colors.Black, 5.dp.toPx(), dot)
-        drawCircle(dotColor, 3.dp.toPx(), dot)
+        drawLevelDot(loX)
+        drawLevelDot(hiX)
+        drawPriceBar(nowX, brktRangeBarColor(coin, beyondHigh, beyondLow))
     }
     LimitText(1f) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -525,11 +545,8 @@ fun BrktOrderBar(coin: BrktCoin, openDirection: OpenDirection = OpenDirection.EN
             val top = center.y - thick / 2
             drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
             drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
-            val mark = 2.dp.toPx()
-            drawRect(fill, Offset(entry - mark / 2, 0f), Size(mark, size.height))
-            val dot = Offset(now.coerceIn(3.dp.toPx(), size.width - 3.dp.toPx()), center.y)
-            drawCircle(Colors.Black, 5.dp.toPx(), dot)
-            drawCircle(Colors.Text, 3.dp.toPx(), dot)
+            drawLevelDot(entry)
+            drawPriceBar(now, fill)
         }
         LimitText(1f) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {

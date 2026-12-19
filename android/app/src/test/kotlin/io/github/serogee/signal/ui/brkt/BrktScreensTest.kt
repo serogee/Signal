@@ -63,6 +63,7 @@ import io.github.serogee.signal.ui.coins.CoinActions
 import io.github.serogee.signal.ui.coins.PanelState
 import io.github.serogee.signal.ui.coins.Place
 import io.github.serogee.signal.ui.scan.forStrategy
+import io.github.serogee.signal.ui.theme.Colors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -359,6 +360,14 @@ class BrktScreensTest : Screenshots() {
         val brokeLow = siren.copy(prevLow = 0.01540, prevHigh = 0.02022, price = 0.01472).closestLevel
         assertFalse(brokeLow.toHigh)
         assertFalse(brokeLow.up)
+
+        // Range price bar carries breakout color only on active triggered breaks and stays muted when filtered.
+        assertEquals(Colors.Red, brktRangeBarColor(bulla, beyondHigh = false, beyondLow = true))
+        assertEquals(Colors.Text, brktRangeBarColor(bulla, beyondHigh = false, beyondLow = false))
+        assertEquals(Colors.Green, brktRangeBarColor(bulla.copy(side = Side.LONG), beyondHigh = true, beyondLow = false))
+        assertEquals(Colors.Muted, brktRangeBarColor(capFiltered, beyondHigh = true, beyondLow = false))
+        assertEquals(Colors.Text, brktRangeBarColor(siren, beyondHigh = true, beyondLow = false))
+        assertEquals(Colors.Text, brktRangeBarColor(ena, beyondHigh = false, beyondLow = true))
     }
 
     @Test
@@ -679,25 +688,37 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-results-all")
         assertNoForbiddenPunctuation()
 
-        // Switch Live Performance card to Heatmap (Sunday-start Day + Wk) and test tap-to-filter closed trades.
+        // Switch Live Performance card to Heatmap (Sunday-start Day + Wk, latest week on top) and test tap-to-filter closed trades.
         compose.onNodeWithContentDescription("Heatmap").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Sunday start + Wk").assertIsDisplayed()
+        compose.onNodeWithText("Latest week on top + Wk").assertIsDisplayed()
         compose.onNodeWithText("Wk").assertIsDisplayed()
         compare("brkt-results-live-heatmap")
         assertNoForbiddenPunctuation()
 
-        // Tap Dec 18 tile to filter closed trades to 1, then clear filter back to 4.
+        // Expand Live Heatmap full-screen and inspect matching closed trade in the inline tray.
+        compose.onNodeWithContentDescription("Expand visuals").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Live Heatmap").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("2026-12-18").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("BULLAUSDT.P").let { it[it.fetchSemanticsNodes().lastIndex] }.assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Clear filter").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Close expanded view").performClick()
+        compose.waitForIdle()
+
+        // Tap Dec 18 tile inline to filter closed trades to 1, then clear filter back to 4.
         compose.onNodeWithContentDescription("2026-12-18").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("2026-12-18").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear filter").performClick()
         compose.waitForIdle()
 
-        // Switch Live Heatmap to Quarterly Month view (Q3 & Q4 rows).
+        // Switch Live Heatmap to Quarterly Month view (Q4 down to Q1, newest first).
         compose.onNodeWithContentDescription("Month").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Quarterly Q1 to Q4").assertIsDisplayed()
+        compose.onNodeWithText("Q4 to Q1, newest first").assertIsDisplayed()
         compose.onNodeWithText("Q4").assertIsDisplayed()
 
         // Switch Live Performance card to Bars and verify zoom controls.
@@ -761,12 +782,12 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("No trades yet").assertIsDisplayed()
         compose.onNodeWithContentDescription("View 6y Backtest").performClick()
         compose.waitForIdle()
-        // Backtest Month Quarterly Heatmap (Med+ default: 47 / 72 green months).
+        // Backtest Month Quarterly Heatmap (Med+ default: 47 / 72 green months, Q4 on top).
         compose.onNodeWithText("Green months").assertIsDisplayed()
         compose.onNodeWithText("47 / 72").assertIsDisplayed()
         compose.onNodeWithText("6 / 6").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Q1 2026 (Jan to Mar)").assertIsDisplayed()
-        compose.onAllNodesWithText("Q1").fetchSemanticsNodes().let { assertEquals(6, it.size) }
+        compose.onNodeWithContentDescription("Q4 2026 (Oct to Dec)").assertIsDisplayed()
+        compose.onAllNodesWithText("Q4").fetchSemanticsNodes().let { assertEquals(6, it.size) }
         compare("brkt-results-backtest-month")
         assertNoForbiddenPunctuation()
 
@@ -780,13 +801,22 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Med+").performClick()
         compose.waitForIdle()
 
-        // Switch Backtest Heatmap to Sunday-start Day Calendar with unboxed Wk totals.
+        // Switch Backtest Heatmap to Sunday-start Day Calendar (defaults to 2026, latest week on top).
         compose.onNodeWithContentDescription("Day").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Wk").assertIsDisplayed()
-        compose.onNodeWithText("Dec 2025").assertIsDisplayed()
+        compose.onNodeWithText("Dec 2026").assertIsDisplayed()
         compare("brkt-results-backtest-day")
         assertNoForbiddenPunctuation()
+
+        // Expand Backtest Day Heatmap full-screen and verify synced state, then collapse.
+        compose.onNodeWithContentDescription("Expand visuals").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Brkt Heatmap").assertIsDisplayed()
+        compare("brkt-results-backtest-expanded")
+        assertNoForbiddenPunctuation()
+        compose.onNodeWithContentDescription("Close expanded view").performClick()
+        compose.waitForIdle()
 
         // Switch Backtest to dense zoomable R Bars and verify zoom step.
         compose.onNodeWithContentDescription("Bars").performClick()

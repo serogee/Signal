@@ -1,5 +1,12 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -42,20 +51,31 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktCalendarWeekRow
 import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.BrktMonthBucket
 import io.github.serogee.signal.data.BrktMonthCalendarBlock
 import io.github.serogee.signal.data.BrktQuarterRow
+import io.github.serogee.signal.data.BrktWinRange
 import io.github.serogee.signal.data.BrktYearQuarterBlock
+import io.github.serogee.signal.data.Count
+import io.github.serogee.signal.data.wilson95
+import io.github.serogee.signal.ui.lineBelow
+import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.theme.textStyle
 import java.time.LocalDate
@@ -186,7 +206,7 @@ internal data class BrktBarItem(
 }
 
 /**
- * Vertical Year-Month heatmap grouped in Quarterly rows (Jan Feb Mar | Q1 .. Oct Nov Dec | Q4)
+ * Vertical Year-Month heatmap grouped in Quarterly rows (Q4 Oct-Dec down to Q1 Jan-Mar)
  * with clean unboxed right-aligned Q1-Q4 totals and zero dividing lines.
  */
 @Composable
@@ -776,4 +796,304 @@ internal fun BrktHeatmapFooter(
 @Composable
 private fun LegendDot(color: Color) {
     Box(Modifier.size(8.dp).background(color, RoundedCornerShape(2.dp)))
+}
+
+internal const val RESULTS_FEW_TRADES = 20
+internal const val RESULTS_MIN_RANGE_TRADES = 5
+
+internal data class BrktWinVerdict(
+    val badge: String,
+    val detail: String,
+    val fg: Color,
+    val bg: Color,
+)
+
+private fun wholePercent(share: Double) = percent(share, 0, plus = false)
+
+private fun namedLabel(name: String, value: String): AnnotatedString = buildAnnotatedString {
+    append("$name ")
+    withStyle(SpanStyle(Colors.Text)) { append(value) }
+}
+
+internal fun brktWinVerdictOf(won: Int, trades: Int, breakEven: Double): Pair<BrktWinRange, BrktWinVerdict> {
+    val range = wilson95(won, trades)
+    val beLabel = wholePercent(breakEven)
+    val verdict = when {
+        trades < RESULTS_FEW_TRADES -> BrktWinVerdict("Too few", "Need more trades", Colors.Muted, Colors.Raised)
+        range.low >= breakEven -> BrktWinVerdict("Above $beLabel", "Confirmed above BE", Colors.Green, Colors.GreenBack)
+        range.high < breakEven -> BrktWinVerdict("Below $beLabel", "Confirmed below BE", Colors.Red, Colors.RedBack)
+        else -> BrktWinVerdict("Settling", "Still crosses $beLabel", Colors.Yellow, Colors.YellowBack)
+    }
+    return range to verdict
+}
+
+@Composable
+internal fun BrktRateBar(
+    count: Count,
+    breakEven: Double,
+    modifier: Modifier,
+    mark: Boolean = false,
+    range: BrktWinRange? = null,
+    rangeColor: Color = Colors.Muted,
+) {
+    val rate = if (count.trades == 0) 0.0 else count.won.toDouble() / count.trades
+    Box(
+        modifier.drawBehind {
+            val round = CornerRadius(size.height / 2)
+            drawRoundRect(Colors.Raised, cornerRadius = round)
+            val color = if (rate >= breakEven) Colors.Green else Colors.Red
+            val width = size.width * rate.toFloat()
+            if (width > 0) drawRoundRect(color, size = Size(width, size.height), cornerRadius = round)
+            if (range != null) {
+                val loX = size.width * range.low.toFloat()
+                val hiX = size.width * range.high.toFloat()
+                val capW = 2.dp.toPx()
+                val bandW = (hiX - loX).coerceAtLeast(capW * 1.5f)
+                val bandTop = -3.dp.toPx()
+                val bandH = size.height + 6.dp.toPx()
+                drawRoundRect(
+                    rangeColor.copy(alpha = 0.24f),
+                    Offset(loX, bandTop),
+                    Size(bandW, bandH),
+                    CornerRadius(3.dp.toPx()),
+                )
+                drawRect(rangeColor, Offset(loX, bandTop), Size(capW, bandH))
+                drawRect(rangeColor, Offset((loX + bandW - capW).coerceAtLeast(loX), bandTop), Size(capW, bandH))
+            }
+            if (mark) {
+                val x = size.width * breakEven.toFloat()
+                drawRect(Colors.Text, Offset(x, -5.dp.toPx()), Size(2.dp.toPx(), size.height + 10.dp.toPx()))
+            }
+        },
+    )
+}
+
+/** Shared win-rate bar with 95% Wilson true range band, break-even tick, and optional backtest reference. */
+@Composable
+internal fun BrktWinRangeSection(
+    won: Int,
+    trades: Int,
+    breakEven: Double,
+    backtest: Double?,
+) = Column {
+    val (range, verdict) = brktWinVerdictOf(won, trades, breakEven)
+    val showRange = trades >= RESULTS_MIN_RANGE_TRADES
+    BrktRateBar(
+        count = Count(won, trades),
+        breakEven = breakEven,
+        modifier = Modifier.fillMaxWidth().height(8.dp),
+        mark = true,
+        range = range.takeIf { showRange },
+        rangeColor = verdict.fg,
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Txt(
+            buildAnnotatedString {
+                append("True range (95%) ")
+                withStyle(SpanStyle(verdict.fg, fontWeight = FontWeight.SemiBold)) {
+                    append(if (showRange) "${wholePercent(range.low)} to ${wholePercent(range.high)}" else "not enough trades")
+                }
+            },
+            size = 12,
+            color = Colors.Muted,
+        )
+        Txt(verdict.detail, size = 11.5, color = verdict.fg, weight = FontWeight.Medium)
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp), Arrangement.SpaceBetween) {
+        Txt(namedLabel("Break-even", wholePercent(breakEven)), size = 12, color = Colors.Muted)
+        if (backtest != null) {
+            Txt(namedLabel("Backtest", wholePercent(backtest)), size = 12, color = Colors.Muted)
+        }
+    }
+}
+
+@Composable
+internal fun BrktExpandButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .size(26.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(VizSurface2)
+            .press("Expand visuals", onClick = onClick),
+        Alignment.Center,
+    ) {
+        IconView(Icon.Expand, 13, Colors.Muted, 2.0)
+    }
+}
+
+@Composable
+internal fun BrktCloseButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Colors.Surface)
+            .press("Close expanded view", onClick = onClick),
+        Alignment.Center,
+    ) {
+        IconView(Icon.Cross, 15, Colors.Text, 2.2)
+    }
+}
+
+/**
+ * Animated full-screen overlay for both Heatmap and R Bars shared across V5 and Brkt (Live and Backtest).
+ * Preserves synced granularity, year, zoom, variant selector, and active selection, and supports an
+ * optional scrollable inline trade tray beneath the readout bar in Live mode.
+ */
+@Composable
+internal fun BrktExpandedVisualsOverlay(
+    visible: Boolean,
+    title: String,
+    badgeText: String? = null,
+    statText: String? = null,
+    isHeatmap: Boolean,
+    onToggleHeatmap: (Boolean) -> Unit,
+    isDayGranularity: Boolean,
+    onToggleDay: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    variantSelector: (@Composable () -> Unit)? = null,
+    metaRow: (@Composable () -> Unit)? = null,
+    yearChoices: List<Int?>? = null,
+    selectedYear: Int? = null,
+    onSelectYear: ((Int?) -> Unit)? = null,
+    zoom: Float = 1.0f,
+    onZoomChange: ((Float) -> Unit)? = null,
+    selection: BrktVisualSelection?,
+    emptyReadoutLabel: String,
+    emptyReadoutTrailing: String,
+    showClearFilter: Boolean = false,
+    onClearFilter: (() -> Unit)? = null,
+    footerHint: String,
+    barSource: String = "Binance FULL",
+    tradeTray: (@Composable () -> Unit)? = null,
+    viewportContent: @Composable (Modifier) -> Unit,
+) {
+    BackHandler(enabled = visible, onBack = onClose)
+    AnimatedVisibility(
+        visible = visible,
+        modifier = Modifier.fillMaxSize(),
+        enter = fadeIn(tween(200)) + slideInVertically(tween(220, easing = BrktEase)) { it / 18 },
+        exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 22 },
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Colors.Black)
+                .pointerInput(Unit) {},
+        ) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .lineBelow()
+                    .padding(horizontal = 14.dp),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f).padding(end = 6.dp),
+                    Arrangement.spacedBy(6.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Txt(title, size = 15, weight = FontWeight.Bold)
+                    if (badgeText != null) {
+                        Box(
+                            Modifier
+                                .background(VizSurface2, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            Alignment.Center,
+                        ) {
+                            Txt(badgeText, size = 10.5, color = Colors.Muted, weight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (statText != null) {
+                        Txt(statText, size = 11, color = Colors.Green, weight = FontWeight.SemiBold)
+                    }
+                }
+                Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    BrktSlidingSwitch(
+                        firstLabel = "Bars",
+                        secondLabel = "Heatmap",
+                        selectedSecond = isHeatmap,
+                        palette = BrktPanelPalette(surface = VizSurface2, control = VizPill, divider = Colors.Line),
+                        compact = true,
+                        tapAnywhereFlips = true,
+                        modifier = Modifier.width(126.dp),
+                        onSelectSecond = onToggleHeatmap,
+                    )
+                    BrktCloseButton(onClick = onClose)
+                }
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                variantSelector?.invoke()
+                BrktSegmentSwitch(
+                    labels = listOf("Month", "Day"),
+                    selectedIndex = if (isDayGranularity) 1 else 0,
+                    trackColor = VizSurface2,
+                    thumbColor = VizPill,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    onSelect = { onToggleDay(it == 1) },
+                )
+                metaRow?.invoke()
+                val showYears = yearChoices != null && onSelectYear != null
+                val showZoom = !isHeatmap && onZoomChange != null
+                if (showYears || showZoom) {
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                        if (yearChoices != null && onSelectYear != null) {
+                            BrktYearStrip(
+                                choices = yearChoices,
+                                selected = selectedYear,
+                                onSelect = onSelectYear,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Txt("Left axis = R", Modifier.weight(1f), size = 10.5, color = Colors.Muted)
+                        }
+                        if (!isHeatmap && onZoomChange != null) {
+                            BrktZoomControls(zoom = zoom, onZoomChange = onZoomChange)
+                        }
+                    }
+                }
+                viewportContent(Modifier.weight(1f).fillMaxWidth())
+                BrktReadoutBar(
+                    selection = selection,
+                    emptyLabel = emptyReadoutLabel,
+                    emptyTrailing = emptyReadoutTrailing,
+                    showClear = showClearFilter,
+                    onClear = onClearFilter,
+                )
+                if (tradeTray != null) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 156.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Colors.Surface)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        tradeTray()
+                    }
+                }
+                BrktHeatmapFooter(
+                    hint = footerHint,
+                    isHeatmap = isHeatmap,
+                    barSource = barSource,
+                )
+            }
+        }
+    }
 }

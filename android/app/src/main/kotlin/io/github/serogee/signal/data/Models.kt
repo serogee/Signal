@@ -149,6 +149,7 @@ data class Period(
     val spike: Count,
     val watched: Count,
     val recent: List<ClosedTrade>,
+    val daily: List<BrktDailyStat> = emptyList(),
 )
 
 data class ClosedTrade(val symbol: String, val side: Side, val won: Boolean, val r: Double, val time: Long)
@@ -161,6 +162,7 @@ data class Results(
     val day: Period,
     val week: Period,
     val month: Period,
+    val all: Period = month,
 )
 
 enum class AlertType { PLACE, MOVE, REMOVE, TRIGGERED, ALMOST, NEW_LIST, TEST }
