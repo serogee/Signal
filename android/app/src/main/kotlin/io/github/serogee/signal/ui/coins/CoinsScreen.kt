@@ -48,6 +48,7 @@ import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Live
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.LimitText
 import io.github.serogee.signal.ui.Message
@@ -81,6 +82,7 @@ fun CoinsScreen(
     onTouch: (Coin?) -> Unit,
     onOpen: (Coin) -> Unit,
     onAdd: () -> Unit,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
@@ -95,7 +97,7 @@ fun CoinsScreen(
     val old = if (offline) Modifier.gray() else Modifier
     if (offline) OfflineBox(data.checkedAt) else MarketBar(data)
     LazyColumn(Modifier.fillMaxSize()) {
-        val row: @Composable (Coin) -> Unit = { CoinRow(it, data, it.symbol in muted, view, old, onTouch, onOpen) }
+        val row: @Composable (Coin) -> Unit = { CoinRow(it, data, it.symbol in muted, view, openDirection, old, onTouch, onOpen) }
         val groups = listOf(
             "Top volatility" to data.coins.filter { it.kind == Kind.VOLATILE },
             "Top volume spike" to data.coins.filter { it.kind == Kind.SPIKE },
@@ -154,6 +156,7 @@ private fun CoinRow(
     live: Live,
     muted: Boolean,
     view: RowView,
+    openDirection: OpenDirection,
     modifier: Modifier,
     onTouch: (Coin?) -> Unit,
     onOpen: (Coin) -> Unit,
@@ -197,11 +200,11 @@ private fun CoinRow(
         Crossfade(coin.showsOrder(view), Modifier.padding(start = 8.dp).width(MIDDLE), tween(FADE), "middle") { order ->
             // As large as the column, because a fade cuts off what sticks out.
             Box(Modifier.fillMaxHeight().width(MIDDLE).padding(end = 4.dp), Alignment.CenterStart) {
-                if (order) OrderBar(coin) else Checks(coin, live)
+                if (order) OrderBar(coin, openDirection) else Checks(coin, live)
             }
         }
         Column(Modifier.padding(start = 4.dp).width(CURRENT), horizontalAlignment = Alignment.End) {
-            if (coin.side != null) Current(coin)
+            if (coin.side != null) Current(coin, openDirection)
         }
     }
 }
@@ -227,14 +230,14 @@ private fun Checks(coin: Coin, live: Live) {
     }
 }
 
-/** The price now, and below it the profit of an open trade or the way to the entry. */
+/** The price now, and below it the open-trade move or the way to the entry. */
 @Composable
-private fun Current(coin: Coin) {
+private fun Current(coin: Coin, openDirection: OpenDirection) {
     val inTrade = coin.status == CoinStatus.IN_TRADE
     val color = if (inTrade) profitColor(coin.profit) else Colors.Text
     Price(coin.price, coin, 15, color, FontWeight.SemiBold)
     if (inTrade) {
-        Txt(percent(coin.profit, 2), size = 12, color = color)
+        Txt(percent(coin.moveFor(openDirection), 2), size = 12, color = color)
         return
     }
     Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {

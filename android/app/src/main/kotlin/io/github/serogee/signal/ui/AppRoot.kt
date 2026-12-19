@@ -125,6 +125,7 @@ private fun MainScreens(app: SignalApp) {
     var timeFramesOpen by rememberSaveable { mutableStateOf(false) }
     var flipAt by remember { mutableLongStateOf(0L) }
     val strategy by app.strategy.collectAsStateWithLifecycle()
+    val openDirection by app.openDirection.collectAsStateWithLifecycle()
     val now by rememberNow()
     val settings = rememberSettings(app)
     val brktSettings = rememberBrktSettings(app)
@@ -166,6 +167,7 @@ private fun MainScreens(app: SignalApp) {
                             state = coins,
                             now = now,
                             onAdd = { page = Page.AddCoin },
+                            openDirection = openDirection,
                             strategyActive = v5Value.enabled,
                             onSwitchStrategy = toggleStrategy,
                         )
@@ -173,6 +175,7 @@ private fun MainScreens(app: SignalApp) {
                             state = brktCoins,
                             now = now,
                             onAdd = { page = Page.AddCoin },
+                            openDirection = openDirection,
                             strategyActive = brktValue.enabled,
                             onSwitchStrategy = toggleStrategy,
                         )
@@ -233,13 +236,15 @@ private fun MainScreens(app: SignalApp) {
                             onNotifications = { page = Page.Notifications },
                             onPhoneSetup = { page = Page.PhoneSetup },
                             onUpdate = { context.nextUpdateStep(app.updates) },
+                            openDirection = openDirection,
+                            onOpenDirection = app::setOpenDirection,
                         )
                     }
                 }
             }
             BottomBar(tab) { tab = it }
         }
-        if (strategy == Strategy.BRKT) BrktCoinPanelHost(brktCoins, now) else CoinPanelHost(coins, now)
+        if (strategy == Strategy.BRKT) BrktCoinPanelHost(brktCoins, now, openDirection) else CoinPanelHost(coins, now)
         val closePage = {
             timeFramesOpen = false
             page = null

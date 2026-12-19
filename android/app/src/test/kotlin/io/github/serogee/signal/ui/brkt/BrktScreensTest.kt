@@ -46,6 +46,7 @@ import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.MarketChange
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.PickedCoin
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Scan
@@ -284,11 +285,11 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Med 2/4").assertIsDisplayed()
         compose.onNodeWithText("Low 1/4").assertIsDisplayed()
         compose.onNodeWithText("Filtered").assertIsDisplayed()
-        // Active TRIGGERED BULLA switches straight to SL/TP and shows negative price move on winning short.
+        // Active TRIGGERED BULLA switches straight to SL/TP and shows positive profit move in Track entry default.
         compose.onNodeWithText("0.02623 SL").assertIsDisplayed()
         compose.onNodeWithText("TP 0.02013").assertIsDisplayed()
-        compose.onNodeWithText("−0.41%").assertIsDisplayed()
-        compose.onNodeWithText("−3.91%").assertIsDisplayed()
+        compose.onNodeWithText("+0.41%").assertIsDisplayed()
+        compose.onNodeWithText("+3.91%").assertIsDisplayed()
         // Waiting SIREN keeps neutral 24h range bar and distance from closer Low.
         compose.onNodeWithText("0.00925 L").assertIsDisplayed()
         compose.onNodeWithText("H 0.02022").assertIsDisplayed()
@@ -317,22 +318,30 @@ class BrktScreensTest : Screenshots() {
 
     @Test
     fun `brkt entry move sign follows price vs entry while profit tracks trade side, and closest level ties prioritize high`() {
-        // Winning SHORT (price below entry): negative move, positive profit.
+        // Winning SHORT (price below entry): negative move in Track price, positive profit in Track entry.
         val winShort = bulla.copy(side = Side.SHORT, entry = 0.01520, price = 0.01472)
         assertEquals(-0.0316, winShort.entryMove)
         assertEquals(0.0316, winShort.profit)
-        // Losing SHORT (price above entry): positive move, negative profit.
+        assertEquals(0.0316, winShort.moveFor(OpenDirection.ENTRY))
+        assertEquals(-0.0316, winShort.moveFor(OpenDirection.PRICE))
+        // Losing SHORT (price above entry): positive move in Track price, negative profit in Track entry.
         val loseShort = bulla.copy(side = Side.SHORT, entry = 0.2510, price = 0.2564)
         assertEquals(0.0215, loseShort.entryMove)
         assertEquals(-0.0215, loseShort.profit)
-        // Winning LONG (price above entry): positive move, positive profit.
+        assertEquals(-0.0215, loseShort.moveFor(OpenDirection.ENTRY))
+        assertEquals(0.0215, loseShort.moveFor(OpenDirection.PRICE))
+        // Winning LONG (price above entry): positive in both modes.
         val winLong = bulla.copy(side = Side.LONG, entry = 0.0994, price = 0.1048)
         assertEquals(0.0543, winLong.entryMove)
         assertEquals(0.0543, winLong.profit)
-        // Losing LONG (price below entry): negative move, negative profit.
+        assertEquals(0.0543, winLong.moveFor(OpenDirection.ENTRY))
+        assertEquals(0.0543, winLong.moveFor(OpenDirection.PRICE))
+        // Losing LONG (price below entry): negative in both modes.
         val loseLong = bulla.copy(side = Side.LONG, entry = 0.1000, price = 0.0975)
         assertEquals(-0.025, loseLong.entryMove)
         assertEquals(-0.025, loseLong.profit)
+        assertEquals(-0.025, loseLong.moveFor(OpenDirection.ENTRY))
+        assertEquals(-0.025, loseLong.moveFor(OpenDirection.PRICE))
 
         // Closer to Low while inside range -> up arrow (price above Low).
         val nearLow = siren.copy(prevLow = 0.0556, prevHigh = 0.0684, price = 0.0568).closestLevel
@@ -350,6 +359,36 @@ class BrktScreensTest : Screenshots() {
         val brokeLow = siren.copy(prevLow = 0.01540, prevHigh = 0.02022, price = 0.01472).closestLevel
         assertFalse(brokeLow.toHigh)
         assertFalse(brokeLow.up)
+    }
+
+    @Test
+    fun `brkt Track price puts TP left on shorts and shows signed negative price moves`() {
+        show {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    BrktCoinsScreen(
+                        live = Read(live),
+                        now = now,
+                        watched = listOf("CAPUSDT"),
+                        muted = emptySet(),
+                        onTouch = {},
+                        onOpen = {},
+                        onAdd = {},
+                        openDirection = OpenDirection.PRICE,
+                        onSwitchStrategy = {},
+                    )
+                }
+                BottomBar(Tab.Coins) {}
+            }
+        }
+        compare("brkt-coins-track-price")
+        assertNoForbiddenPunctuation()
+        compose.onNodeWithText("0.02013 TP").assertIsDisplayed()
+        compose.onNodeWithText("SL 0.02623").assertIsDisplayed()
+        compose.onNodeWithText("0.2472 TP").assertIsDisplayed()
+        compose.onNodeWithText("SL 0.3026").assertIsDisplayed()
+        compose.onNodeWithText("−0.41%").assertIsDisplayed()
+        compose.onNodeWithText("−3.91%").assertIsDisplayed()
     }
 
     @Test
@@ -445,7 +484,7 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-panel")
         assertNoForbiddenPunctuation()
         // Locked riskUsd ($0.60 at entry, 1x) does NOT jump to $0.90 when confidenceSizing is toggled later.
-        compose.onNodeWithText("−0.41% from entry, 14m ago").assertIsDisplayed()
+        compose.onNodeWithText("+0.41% from entry, 14m ago").assertIsDisplayed()
         compose.onNodeWithText("Stop 8.4%").assertIsDisplayed()
         compose.onNodeWithText("Target 16.8%").assertIsDisplayed()
         compose.onAllNodesWithText("Short").fetchSemanticsNodes().let { kotlin.test.assertTrue(it.size >= 2) }

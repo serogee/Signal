@@ -34,6 +34,7 @@ import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.MAX_WATCHED
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.followPrices
 import io.github.serogee.signal.data.with
@@ -170,6 +171,7 @@ fun BrktCoinsTab(
     state: BrktCoinsState,
     now: Long,
     onAdd: () -> Unit,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) {
@@ -189,24 +191,32 @@ fun BrktCoinsTab(
         onAdd = onAdd,
         view = state.view,
         onView = state::toggleView,
+        openDirection = openDirection,
         strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )
 }
 
 @Composable
-fun BrktCoinPanelHost(state: BrktCoinsState, now: Long) {
+fun BrktCoinPanelHost(state: BrktCoinsState, now: Long, openDirection: OpenDirection = OpenDirection.ENTRY) {
     val density = LocalDensity.current.density
     var height by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height / density })
     LaunchedEffect(Unit) { if (state.opened != null) state.panel.go(Place.PREVIEW) }
     val symbol = state.opened ?: state.touched ?: return
     val live = state.live?.value ?: return
-    key(symbol) { OpenBrktCoin(state, symbol, live, now, height) }
+    key(symbol) { OpenBrktCoin(state, symbol, live, now, height, openDirection) }
 }
 
 @Composable
-private fun OpenBrktCoin(state: BrktCoinsState, symbol: String, live: BrktLive, now: Long, height: Float) {
+private fun OpenBrktCoin(
+    state: BrktCoinsState,
+    symbol: String,
+    live: BrktLive,
+    now: Long,
+    height: Float,
+    openDirection: OpenDirection,
+) {
     val context = LocalContext.current
     val panel = state.panel
     val yesterday = state.yesterday.takeIf { state.opened != null }
@@ -224,6 +234,7 @@ private fun OpenBrktCoin(state: BrktCoinsState, symbol: String, live: BrktLive, 
     ).copy(
         followed = yesterday == null || found != null || yesterday.picked,
         isFresh = found != null && !isOffline(live.checkedAt, now),
+        openDirection = openDirection,
     )
     if (state.opened == null || height == 0f) return
     SideEffect { panel.resize(height, view.previewHeight) }
