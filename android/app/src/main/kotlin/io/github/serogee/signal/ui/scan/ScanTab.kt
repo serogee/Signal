@@ -2,7 +2,6 @@ package io.github.serogee.signal.ui.scan
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
@@ -34,7 +33,7 @@ fun ScanTab(
     coins: CoinsState,
     brktCoins: BrktCoinsState,
     onAdd: () -> Unit,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) {
     val scan by app.database.scan.collectAsStateWithLifecycle(null)
@@ -49,7 +48,7 @@ fun ScanTab(
             else coins.open(it.coin.symbol, it)
         },
         strategy = strategy,
-        otherActivity = otherActivity,
+        strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )
 }

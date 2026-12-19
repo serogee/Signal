@@ -79,11 +79,11 @@ fun ScanScreen(
     onScan: () -> Unit,
     onOpen: (Yesterday) -> Unit,
     strategy: Strategy? = null,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) =
     Column(Modifier.fillMaxSize()) {
-        StrategyTitleBar("Scan", strategy, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
+        StrategyTitleBar("Scan", strategy, active = strategyActive, onSwitch = onSwitchStrategy) {
             Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ScanButton(rescan, onScan)
                 IconButton(Icon.Plus, "Add coin", onAdd, stroke = 1.9)

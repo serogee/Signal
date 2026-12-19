@@ -96,12 +96,12 @@ fun BrktResultsScreen(
     results: Read<BrktResults>?,
     now: Long,
     start: BrktSpan = BrktSpan.Month,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
     var span by rememberSaveable { mutableStateOf(start) }
     val value = results?.value
-    StrategyTitleBar("Results", Strategy.BRKT, otherActivity = otherActivity, onSwitch = onSwitchStrategy) {
+    StrategyTitleBar("Results", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
         if (value != null) {
             Txt(
                 "1h, ${short(value.atrMult)}x ATR (${value.minConfidence.filterLabel})",

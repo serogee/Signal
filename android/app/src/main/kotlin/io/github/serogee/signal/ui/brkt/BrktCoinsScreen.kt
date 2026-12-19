@@ -109,11 +109,11 @@ fun BrktCoinsScreen(
     onTouch: (BrktCoin?) -> Unit,
     onOpen: (BrktCoin) -> Unit,
     onAdd: () -> Unit,
-    otherActivity: Color? = null,
+    strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
     val data = live?.value
-    BrktHomeBar(data, now, otherActivity, onSwitchStrategy)
+    BrktHomeBar(data, now, strategyActive, onSwitchStrategy)
     if (data == null) {
         if (live != null) Message("No Brkt coins yet", "Start the server")
         return@Column
@@ -148,14 +148,14 @@ fun BrktCoinsScreen(
 private fun BrktHomeBar(
     live: BrktLive?,
     now: Long,
-    otherActivity: Color?,
+    strategyActive: Boolean,
     onSwitchStrategy: (() -> Unit)?,
 ) = Row(
     Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Box(Modifier.weight(1f), Alignment.CenterStart) {
-        StrategyBrand(Strategy.BRKT, otherActivity = otherActivity, onSwitch = onSwitchStrategy)
+        StrategyBrand(Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy)
     }
     if (live != null) {
         Row(Modifier, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
