@@ -33,6 +33,7 @@ import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.Tab
+import io.github.serogee.signal.ui.theme.Colors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import org.robolectric.RuntimeEnvironment
@@ -143,6 +144,15 @@ class CoinsScreenTest : Screenshots() {
         assertEquals(-0.02, long.profit)
         assertEquals(0.03, short.copy(price = 97.0).profit)
         assertEquals(0.0, long.copy(price = 100.001).profit)
+    }
+
+    @Test
+    fun `the price bar color follows profit on open trades and neutral states otherwise`() {
+        assertEquals(Colors.Green, orderPriceBarColor(short.copy(status = CoinStatus.IN_TRADE, price = 96.0)))
+        assertEquals(Colors.Red, orderPriceBarColor(short.copy(status = CoinStatus.IN_TRADE, price = 102.0)))
+        assertEquals(Colors.Text, orderPriceBarColor(short.copy(status = CoinStatus.IN_TRADE, price = 100.0)))
+        assertEquals(Colors.Text, orderPriceBarColor(long.copy(status = CoinStatus.READY)))
+        assertEquals(Colors.Faint, orderPriceBarColor(long.copy(status = CoinStatus.NOT_READY)))
     }
 
     @Test
