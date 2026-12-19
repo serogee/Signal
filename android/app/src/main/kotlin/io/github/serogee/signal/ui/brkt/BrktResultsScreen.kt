@@ -456,7 +456,8 @@ private fun BrktLivePerformanceCard(
                 } else {
                     val today = remember(now) { localDateOf(now) }
                     val blocks = remember(liveDays, today) {
-                        brktGroupBySundayCalendar(liveDays, maxDate = today)
+                        val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
+                        brktGroupBySundayCalendar(liveDays, maxDate = cap)
                     }
                     val activeDays = liveDays.filter { it.trades > 0 }
                     val greenDays = activeDays.count { it.r > 1e-6 }

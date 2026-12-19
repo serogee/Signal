@@ -3,8 +3,10 @@ package io.github.serogee.signal.ui.brkt
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,8 +36,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
@@ -484,7 +490,13 @@ internal fun BrktZoomableBarChart(
     }
     val showBarValues = stepDp >= 28f
 
-    LaunchedEffect(bars.size, isMonthGranularity) {
+    val currentZoom by rememberUpdatedState(zoom)
+    val currentOnZoom by rememberUpdatedState(onZoomChange)
+    val currentBars by rememberUpdatedState(bars)
+    val currentStepDp by rememberUpdatedState(stepDp)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+
+    LaunchedEffect(bars.lastOrNull()?.key, bars.size, isMonthGranularity) {
         scroll.scrollTo(scroll.maxValue)
     }
 
@@ -519,25 +531,41 @@ internal fun BrktZoomableBarChart(
                 .weight(1f)
                 .fillMaxHeight()
                 .clipToBounds()
-                .horizontalScroll(scroll)
-                .pointerInput(bars, zoom) {
-                    detectTransformGestures { _, _, gestureZoom, _ ->
-                        if (abs(gestureZoom - 1f) > 0.015f) {
-                            onZoomChange((zoom * gestureZoom).coerceIn(0.5f, 3.0f))
+                .semantics { contentDescription = "R bars chart" }
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
+                            if (pressed.size >= 2) {
+                                val gestureZoom = event.calculateZoom()
+                                if (abs(gestureZoom - 1f) > 0.005f) {
+                                    currentOnZoom((currentZoom * gestureZoom).coerceIn(0.5f, 3.0f))
+                                }
+                                event.changes.forEach { it.consume() }
+                            }
                         }
                     }
                 }
-                .pointerInput(bars, stepDp) {
-                    detectTapGestures { offset ->
-                        if (bars.isEmpty()) return@detectTapGestures
-                        val leftPx = with(density) { leftPadDp.dp.toPx() }
-                        val stepPx = with(density) { stepDp.dp.toPx() }
-                        val idx = ((offset.x - leftPx) / stepPx).toInt().coerceIn(0, bars.lastIndex)
-                        onSelect(bars[idx].selection)
-                    }
-                },
+                .horizontalScroll(scroll),
         ) {
-            Canvas(Modifier.width(contentWidthDp.dp).fillMaxHeight()) {
+            Canvas(
+                Modifier
+                    .width(contentWidthDp.dp)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val list = currentBars
+                            if (list.isEmpty()) return@detectTapGestures
+                            val leftPx = with(density) { leftPadDp.dp.toPx() }
+                            val stepPx = with(density) { currentStepDp.dp.toPx() }
+                            val idx = ((offset.x - leftPx) / stepPx).toInt().coerceIn(0, list.lastIndex)
+                            currentOnSelect(list[idx].selection)
+                        }
+                    },
+            ) {
                 val padTop = 16.dp.toPx()
                 val padBot = 22.dp.toPx()
                 val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
@@ -547,6 +575,8 @@ internal fun BrktZoomableBarChart(
                 val barWPx = barWDp.dp.toPx()
                 val radius = CornerRadius(if (barWDp >= 10f) 2.dp.toPx() else 1.dp.toPx())
                 val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                val edgePad = 2.dp.toPx()
+                val xAxisTop = size.height - 17.dp.toPx()
                 drawLine(VizZeroDash, Offset(0f, zeroY), Offset(size.width, zeroY), 1.dp.toPx(), pathEffect = dashes)
 
                 bars.forEachIndexed { idx, bar ->
@@ -574,9 +604,14 @@ internal fun BrktZoomableBarChart(
                     if (showBarValues && abs(bar.r) >= 0.05) {
                         val txt = formatCellR(bar.r, decimal = !isMonthGranularity)
                         val layout = measurer.measure(txt, textStyle(8.5, Colors.Text, FontWeight.SemiBold))
-                        val ty = if (bar.r >= 0) (y - layout.size.height - 2.dp.toPx()).coerceAtLeast(0f)
-                        else (y + h + 2.dp.toPx()).coerceAtMost(size.height - padBot)
-                        drawText(layout, topLeft = Offset(x + (barWPx - layout.size.width) / 2f, ty))
+                        val maxTx = (size.width - layout.size.width - edgePad).coerceAtLeast(edgePad)
+                        val tx = (x + (barWPx - layout.size.width) / 2f).coerceIn(edgePad, maxTx)
+                        val ty = if (bar.r >= 0) {
+                            (y - layout.size.height - 2.dp.toPx()).coerceAtLeast(1.dp.toPx())
+                        } else {
+                            (y + h + 2.dp.toPx()).coerceAtMost((xAxisTop - layout.size.height).coerceAtLeast(zeroY))
+                        }
+                        drawText(layout, topLeft = Offset(tx, ty))
                     }
                     val showLbl = if (isMonthGranularity) {
                         bars.size <= 12 || bar.emphasizeLabel || (idx % labelEvery == 0)
@@ -586,10 +621,12 @@ internal fun BrktZoomableBarChart(
                     if (showLbl) {
                         val lblColor = if (bar.emphasizeLabel && isMonthGranularity) Colors.Text else Colors.Muted
                         val layout = measurer.measure(bar.shortLabel, textStyle(9.0, lblColor, FontWeight.Normal))
+                        val maxTx = (size.width - layout.size.width - edgePad).coerceAtLeast(edgePad)
+                        val tx = (x + (barWPx - layout.size.width) / 2f).coerceIn(edgePad, maxTx)
                         drawText(
                             layout,
                             topLeft = Offset(
-                                x + (barWPx - layout.size.width) / 2f,
+                                tx,
                                 size.height - layout.size.height - 4.dp.toPx(),
                             ),
                         )
