@@ -198,6 +198,7 @@ private fun MainScreens(app: SignalApp) {
                             strategy = Strategy.V5,
                             strategyActive = v5Value.enabled,
                             onSwitchStrategy = toggleStrategy,
+                            settings = v5Value,
                         )
                         Strategy.BRKT -> BrktResultsScreen(
                             results = app.database.brktResults.collectAsStateWithLifecycle(null).value,

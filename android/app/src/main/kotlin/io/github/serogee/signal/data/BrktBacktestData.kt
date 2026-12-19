@@ -235,7 +235,8 @@ fun brktGroupByMonthBars(days: List<BrktDayBucket>, fillGaps: Boolean = false): 
 }
 
 /**
- * Groups daily buckets into newest-first Year blocks containing 4 Quarterly rows (Jan-Mar | Q1 .. Oct-Dec | Q4).
+ * Groups daily buckets into newest-first Year blocks containing Quarterly rows ordered Q4 (Oct-Dec)
+ * down to Q1 (Jan-Mar), while keeping months left-to-right within each row.
  * When [includeEmptyQuarters] is false (Live mode), quarters with zero activity are omitted to keep the card compact.
  */
 fun brktGroupByYearQuarters(
@@ -248,7 +249,7 @@ fun brktGroupByYearQuarters(
     return yearList.mapNotNull { year ->
         val monthsOfYear = (1..12).map { m -> byYm[YearMonth.of(year, m)] }
         val activeMonths = monthsOfYear.filterNotNull().filter { it.trades > 0 }
-        val quarters = (0..3).mapNotNull { qi ->
+        val quarters = (3 downTo 0).mapNotNull { qi ->
             val slice = (0..2).map { off -> monthsOfYear[qi * 3 + off] }
             val won = slice.sumOf { it?.won ?: 0 }
             val lost = slice.sumOf { it?.lost ?: 0 }
@@ -274,8 +275,8 @@ fun brktGroupByYearQuarters(
 }
 
 /**
- * Groups daily buckets into newest-first monthly calendar blocks whose rows start on Sunday (index 0 = Sunday .. 6 = Saturday)
- * and carry an unboxed weekly row total (R, won, lost).
+ * Groups daily buckets into newest-first monthly calendar blocks with the latest week at the top,
+ * Sunday-start columns (index 0 = Sunday .. 6 = Saturday), and unboxed weekly row totals (R, won, lost).
  */
 fun brktGroupBySundayCalendar(
     days: List<BrktDayBucket>,
@@ -322,7 +323,7 @@ fun brktGroupBySundayCalendar(
             r = monthDays.sumOf { it.r },
             greenDays = active.count { it.r > GREEN_EPS },
             activeDays = active.size,
-            weeks = rows,
+            weeks = rows.reversed(),
         )
     }
 }
