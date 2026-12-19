@@ -29,6 +29,7 @@ import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktConfidence
 import io.github.serogee.signal.data.BrktConfidenceChecks
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktDailyStat
 import io.github.serogee.signal.data.BrktHistory
 import io.github.serogee.signal.data.BrktLive
 import io.github.serogee.signal.data.BrktPastSignal
@@ -519,13 +520,33 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt results screen shows All tab, 95 percent true win rate range, and 365d confidence audit`() {
+    fun `brkt results screen shows Live Curve Bars Heatmap with tap filter and All tab`() {
         val trades = listOf(
             BrktClosedTrade("BULLAUSDT", Side.SHORT, true, 1.98, 0.084, at(2026, 12, 18, 8, 0), 3, BrktConfidenceTier.HIGH),
             BrktClosedTrade("SIRENUSDT", Side.LONG, false, -1.03, 0.120, at(2026, 12, 17, 15, 0), 2, BrktConfidenceTier.MED),
             BrktClosedTrade("PIPPINUSDT", Side.SHORT, true, 1.96, 0.072, at(2026, 12, 16, 21, 0), 3, BrktConfidenceTier.HIGH),
             BrktClosedTrade("ENAUSDT", Side.SHORT, false, -1.02, 0.065, at(2026, 12, 15, 11, 0), 2, BrktConfidenceTier.MED),
         )
+        val monthDaily = listOf(
+            BrktDailyStat("2026-12-02", -1.02, 0, 1),
+            BrktDailyStat("2026-12-04", 1.95, 1, 0),
+            BrktDailyStat("2026-12-06", -1.02, 0, 1),
+            BrktDailyStat("2026-12-08", 1.99, 1, 0),
+            BrktDailyStat("2026-12-10", -1.01, 0, 1),
+            BrktDailyStat("2026-12-12", 2.01, 1, 0),
+            BrktDailyStat("2026-12-15", -1.02, 0, 1),
+            BrktDailyStat("2026-12-16", 1.96, 1, 0),
+            BrktDailyStat("2026-12-17", -1.03, 0, 1),
+            BrktDailyStat("2026-12-18", 1.98, 1, 0),
+        )
+        val allDaily = listOf(
+            BrktDailyStat("2026-09-18", 1.94, 1, 0),
+            BrktDailyStat("2026-09-25", 1.98, 1, 0),
+            BrktDailyStat("2026-10-14", -1.01, 0, 1),
+            BrktDailyStat("2026-10-21", -1.02, 0, 1),
+            BrktDailyStat("2026-11-05", 1.95, 1, 0),
+            BrktDailyStat("2026-11-20", 1.96, 1, 0),
+        ) + monthDaily
         val tiers = BrktTierBreakdown(
             high = BrktTierStat(won = 38, trades = 88, r = 29.4, rPerTrade = 0.33),
             med = BrktTierStat(won = 34, trades = 87, r = 13.8, rPerTrade = 0.16),
@@ -549,6 +570,7 @@ class BrktScreensTest : Screenshots() {
             watched = Count(2, 5),
             recent = trades,
             byTier = tiers,
+            daily = monthDaily,
         )
         val allPeriod = monthPeriod.copy(
             from = at(2026, 5, 18, 9, 0),
@@ -563,8 +585,17 @@ class BrktScreensTest : Screenshots() {
             shorts = Count(45, 102),
             longs = Count(27, 73),
             volatile = Count(72, 175),
+            daily = allDaily,
         )
-        val emptyDay = monthPeriod.copy(won = 0, trades = 0, r = 0.0, dollars = 0.0, curve = emptyList(), recent = emptyList())
+        val emptyDay = monthPeriod.copy(
+            won = 0,
+            trades = 0,
+            r = 0.0,
+            dollars = 0.0,
+            curve = emptyList(),
+            recent = emptyList(),
+            daily = emptyList(),
+        )
         val results = BrktResults(
             atrMult = 3.0,
             rr = 2.0,
@@ -590,50 +621,60 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("1h, 3x ATR (Med+)").assertIsDisplayed()
         compose.onNodeWithText("Settling").assertIsDisplayed()
         compose.onNodeWithText("Still crosses 34%").assertIsDisplayed()
+        compose.onNodeWithText("Performance").assertIsDisplayed()
         compose.onNodeWithText("By confidence").assertIsDisplayed()
         compose.onNodeWithText("365d all tiers").assertIsDisplayed()
-        compose.onNodeWithText("High (3-4/4)").assertIsDisplayed()
-        compose.onNodeWithText("Med (2/4)").assertIsDisplayed()
-        compose.onNodeWithText("Low (0-1/4)").assertIsDisplayed()
         compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
 
-        // All tab (72 of 175 = 41%, Wilson 95% 34% to 49%) confirms above 34% break-even.
+        // All tab (72 of 175 = 41%, Wilson 95% 34% to 49%) confirms above 34% and shows Green months fraction.
         compose.onNodeWithText("All").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Above 34%").assertIsDisplayed()
         compose.onNodeWithText("True range (95%) 34% to 49%").assertIsDisplayed()
-        compose.onNodeWithText("Confirmed above BE").assertIsDisplayed()
+        compose.onNodeWithText("Green months").assertIsDisplayed()
+        compose.onNodeWithText("3 / 4").assertIsDisplayed()
         compare("brkt-results-all")
         assertNoForbiddenPunctuation()
+
+        // Switch Live Performance card to Heatmap (Sunday-start Day + Wk) and test tap-to-filter closed trades.
+        compose.onNodeWithContentDescription("Heatmap").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Sunday start + Wk").assertIsDisplayed()
+        compose.onNodeWithText("Wk").assertIsDisplayed()
+        compare("brkt-results-live-heatmap")
+        assertNoForbiddenPunctuation()
+
+        // Tap Dec 18 tile to filter closed trades to 1, then clear filter back to 4.
+        compose.onNodeWithContentDescription("2026-12-18").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("2026-12-18").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear filter").performClick()
+        compose.waitForIdle()
+
+        // Switch Live Heatmap to Quarterly Month view (Q3 & Q4 rows).
+        compose.onNodeWithContentDescription("Month").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Quarterly Q1 to Q4").assertIsDisplayed()
+        compose.onNodeWithText("Q4").assertIsDisplayed()
+
+        // Switch Live Performance card to Bars and verify zoom controls.
+        compose.onNodeWithContentDescription("Bars").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("100%").assertIsDisplayed()
 
         // Week tab (9 trades < 20) shows Too few badge.
         compose.onNodeWithText("Week").performClick()
         compose.onNodeWithText("Too few").assertIsDisplayed()
-        compose.onNodeWithText("Need more trades").assertIsDisplayed()
 
-        // Switching to Day (0 active trades) still keeps the 365d By confidence audit visible!
-        compose.onNodeWithText("Day").performClick()
+        // Switching to Day (0 active trades) shows View 6y Backtest CTA and keeps 365d By confidence visible.
+        compose.onAllNodesWithText("Day")[0].performClick()
         compose.onNodeWithText("No active trades yet").assertIsDisplayed()
+        compose.onNodeWithText("View 6y Backtest").assertIsDisplayed()
         compose.onNodeWithText("By confidence").assertIsDisplayed()
-
-        // Flip By confidence from Live to Backtest and verify 6-year Binance reference counts appear.
-        compose.onNodeWithContentDescription("Backtest").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("349/838").assertIsDisplayed()
-        compose.onNodeWithText("340/887").assertIsDisplayed()
-        compose.onNodeWithText("127/427").assertIsDisplayed()
-        compose.onNodeWithText("Binance 2021 to 2026 (3+0)").assertIsDisplayed()
-        assertNoForbiddenPunctuation()
-
-        // Flip back to Live and confirm 365d live audit counts return.
-        compose.onNodeWithContentDescription("Live").performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("38/88").assertIsDisplayed()
-        compose.onNodeWithText("365d all tiers").assertIsDisplayed()
     }
 
     @Test
-    fun `brkt empty results screen shows By confidence defaulted to Backtest with Live toggle`() {
+    fun `brkt empty results screen offers one-tap switch into offline 6y Backtest visuals`() {
         val emptyPeriod = BrktPeriod(
             from = at(2026, 11, 18, 9, 0),
             won = 0,
@@ -675,13 +716,50 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-results-empty")
         assertNoForbiddenPunctuation()
         compose.onNodeWithText("No trades yet").assertIsDisplayed()
-        compose.onNodeWithText("By confidence").assertIsDisplayed()
-        compose.onNodeWithText("349/838").assertIsDisplayed()
-        compose.onNodeWithText("Binance 2021 to 2026 (3+0)").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Live").performClick()
+        compose.onNodeWithContentDescription("View 6y Backtest").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("365d all tiers").assertIsDisplayed()
-        compose.onAllNodesWithText("0/0").fetchSemanticsNodes().let { assertEquals(3, it.size) }
+        // Backtest Month Quarterly Heatmap (Med+ default: 47 / 72 green months).
+        compose.onNodeWithText("Green months").assertIsDisplayed()
+        compose.onNodeWithText("47 / 72").assertIsDisplayed()
+        compose.onNodeWithText("6 / 6").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Q1 2026 (Jan to Mar)").assertIsDisplayed()
+        compose.onAllNodesWithText("Q1").fetchSemanticsNodes().let { assertEquals(6, it.size) }
+        compare("brkt-results-backtest-month")
+        assertNoForbiddenPunctuation()
+
+        // Switch Backtest filter to Low+ (48 / 72) and High (46 / 72), then back to Med+.
+        compose.onNodeWithContentDescription("Low+").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("48 / 72").assertIsDisplayed()
+        compose.onNodeWithContentDescription("High").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("46 / 72").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Med+").performClick()
+        compose.waitForIdle()
+
+        // Switch Backtest Heatmap to Sunday-start Day Calendar with unboxed Wk totals.
+        compose.onNodeWithContentDescription("Day").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Wk").assertIsDisplayed()
+        compose.onNodeWithText("Dec 2025").assertIsDisplayed()
+        compare("brkt-results-backtest-day")
+        assertNoForbiddenPunctuation()
+
+        // Switch Backtest to dense zoomable R Bars and verify zoom step.
+        compose.onNodeWithContentDescription("Bars").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("R bars").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Month").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("100%").assertIsDisplayed()
+        compare("brkt-results-backtest-bars")
+        compose.onNodeWithContentDescription("Zoom in").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("150%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reset zoom").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("100%").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
     }
 
     @Test
