@@ -135,6 +135,14 @@ private fun Fields.toBrktPeriod() = BrktPeriod(
         )
     },
     byTier = mapOrNull("byTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
+    daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
+        BrktDailyStat(
+            day = it.string("day"),
+            r = it.double("r"),
+            won = it.int("won"),
+            lost = it.int("lost"),
+        )
+    },
 )
 
 private fun Fields.toBrktTierBreakdown() = BrktTierBreakdown(
