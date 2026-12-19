@@ -1,7 +1,14 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,6 +44,10 @@ private val FULL_HEIGHT = 178.dp
  * Clean 1h / 1d breakout chart with yesterday's High/Low dashed levels and shaded SL/TP risk-reward zones.
  * No MACD sub-chart.
  */
+private data class OrderLevels(val entry: Double, val stopLoss: Double, val takeProfit: Double)
+
+private fun mixDouble(from: Double, to: Double, part: Float): Double = from + (to - from) * part
+
 @Composable
 fun BrktPriceChart(
     candles: List<Candle>,
@@ -46,15 +57,39 @@ fun BrktPriceChart(
     crowded: () -> Float,
     modifier: Modifier,
 ) {
+    val target = OrderLevels(coin.entry, coin.stopLoss, coin.takeProfit)
+    var from by remember(coin.symbol) { mutableStateOf(target) }
+    var last by remember(coin.symbol) { mutableStateOf(target) }
+    val glide = remember(coin.symbol) { Animatable(1f) }
+    LaunchedEffect(coin.symbol, target) {
+        if (showOrder && coin.hasTrade && last.entry > 0 && target != last) {
+            from = OrderLevels(
+                entry = mixDouble(from.entry, last.entry, glide.value),
+                stopLoss = mixDouble(from.stopLoss, last.stopLoss, glide.value),
+                takeProfit = mixDouble(from.takeProfit, last.takeProfit, glide.value),
+            )
+            last = target
+            glide.snapTo(0f)
+            glide.animateTo(1f, tween(240, easing = BrktEase))
+        } else {
+            from = target
+            last = target
+            glide.snapTo(1f)
+        }
+    }
+    val shownEntry = mixDouble(from.entry, target.entry, glide.value)
+    val shownStop = mixDouble(from.stopLoss, target.stopLoss, glide.value)
+    val shownTarget = mixDouble(from.takeProfit, target.takeProfit, glide.value)
+
     val measurer = rememberTextMeasurer()
     Canvas(modifier) {
         if (candles.isEmpty()) return@Canvas
         val hasOrder = showOrder && coin.hasTrade
         val tags = if (hasOrder) {
             listOf(
-                AxisTag(coin.stopLoss, Colors.Red, Colors.Red, Colors.OnRed),
-                AxisTag(coin.entry, Colors.Text, Colors.Text, Colors.Black),
-                AxisTag(coin.takeProfit, Colors.Green, Colors.Green, Colors.OnGreen),
+                AxisTag(shownStop, Colors.Red, Colors.Red, Colors.OnRed),
+                AxisTag(shownEntry, Colors.Text, Colors.Text, Colors.Black),
+                AxisTag(shownTarget, Colors.Green, Colors.Green, Colors.OnGreen),
             )
         } else {
             val latest = candles.last().close
@@ -90,7 +125,7 @@ fun BrktPriceChart(
             val levelEnd = if (hasOrder) end.coerceAtMost(plot) else plot
             if (coin.prevHigh > 0) drawDashes(Colors.Muted.copy(alpha = 0.45f), 0f, levelEnd, y(coin.prevHigh))
             if (coin.prevLow > 0) drawDashes(Colors.Muted.copy(alpha = 0.55f), 0f, levelEnd, y(coin.prevLow))
-            if (hasOrder && end < plot) drawRiskRewardBox(coin, end, plot, y)
+            if (hasOrder && end < plot) drawRiskRewardBox(shownEntry, shownStop, shownTarget, end, plot, y)
             drawCandles(visible, end, step, y)
         }
 
@@ -110,9 +145,16 @@ private fun visibleCandles(candles: List<Candle>, end: Float, step: Float, plot:
     return (from..to).map { it to candles[last - it] }
 }
 
-private fun DrawScope.drawRiskRewardBox(coin: BrktCoin, from: Float, to: Float, y: (Double) -> Float) {
-    for ((price, color) in listOf(coin.stopLoss to Colors.Red, coin.takeProfit to Colors.Green)) {
-        val (top, bottom) = listOf(y(coin.entry), y(price)).sorted()
+private fun DrawScope.drawRiskRewardBox(
+    entry: Double,
+    stopLoss: Double,
+    takeProfit: Double,
+    from: Float,
+    to: Float,
+    y: (Double) -> Float,
+) {
+    for ((price, color) in listOf(stopLoss to Colors.Red, takeProfit to Colors.Green)) {
+        val (top, bottom) = listOf(y(entry), y(price)).sorted()
         drawRect(color, Offset(from, top), Size(to - from, bottom - top), alpha = 0.16f)
     }
 }

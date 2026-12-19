@@ -1,7 +1,22 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -9,17 +24,20 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -28,14 +46,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -63,11 +86,16 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BRKT_TIER_BACKTEST
 import io.github.serogee.signal.data.BrktCoin
+import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktHistory
 import io.github.serogee.signal.data.BrktPastSignal
+import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktStatus
+import io.github.serogee.signal.data.BrktTierBreakdown
+import io.github.serogee.signal.data.BrktTierStat
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.IconButton
@@ -75,13 +103,9 @@ import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.coins.AXIS
 import io.github.serogee.signal.ui.coins.ChartWindow
 import io.github.serogee.signal.ui.coins.CoinActions
-import io.github.serogee.signal.ui.coins.LateEntrySwitch
 import io.github.serogee.signal.ui.coins.PanelState
 import io.github.serogee.signal.ui.coins.Place
-import io.github.serogee.signal.ui.coins.WinRate
 import io.github.serogee.signal.ui.coins.wholePercent
-import io.github.serogee.signal.ui.coins.winRateColor
-import io.github.serogee.signal.ui.coins.winRatePeriods
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.pastTime
 import io.github.serogee.signal.ui.percent
@@ -89,6 +113,7 @@ import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.scan.Yesterday
 import io.github.serogee.signal.ui.scan.YesterdayNumbers
+import io.github.serogee.signal.ui.settings.short
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
@@ -101,6 +126,8 @@ import kotlin.math.roundToInt
 
 val BRKT_LEVERAGE_STEPS = listOf(1, 2, 3, 4, 5, 7, 10, 15, 20)
 
+private const val LIVE_TIER_MIN_TRADES = 20
+
 data class BrktCoinView(
     val coin: BrktCoin,
     val price: Double,
@@ -109,6 +136,7 @@ data class BrktCoinView(
     val history: Read<BrktHistory>?,
     val now: Long,
     val settings: BrktSettings = BrktSettings(),
+    val results: BrktResults? = null,
     val followed: Boolean = true,
     val yesterday: Yesterday? = null,
     val isFresh: Boolean = true,
@@ -120,8 +148,8 @@ data class BrktCoinView(
     val previewHeight: Float
         get() = when {
             yesterday != null -> PanelState.SCANNED
-            coin.isActiveTrade -> 624f
-            else -> 546f
+            coin.isActiveTrade -> 640f
+            else -> 562f
         }
 }
 
@@ -136,9 +164,9 @@ private class HeldBrkt(var view: BrktCoinView)
 
 /**
  * Isolated Brkt coin bottom sheet and full-screen expanded view.
- * Strictly loyal to the approved preview: clean 1h/1d chart, Signal/Enter now switch, 3 copyable boxes
- * (Entry, Stop %, Target %), Leverage margin/order-size calculator, single Risk and Liquidation % row below,
- * and Brkt Coin History on Expanded scroll.
+ * Uses the unified Quiet Single-Surface palette (#0F1115 on Black, #181C23 on Sheet), Single Strip Entry/Stop/Target,
+ * Soft Tinted borderless 4-pill check strip, animated Signal/Enter now, rolling Leverage calculator, floating Copy
+ * Toast Style A, and Setup win rate (Layout A with animated Live | Backtest toggle) above per-coin past signals.
  */
 @Composable
 fun BrktCoinPanel(
@@ -159,6 +187,19 @@ fun BrktCoinPanel(
     val scroll = remember(symbol) { LazyListState() }
     LaunchedEffect(scroll, full) { if (!full) scroll.animateScrollToItem(0) }
     val pull = remember(panel, scroll) { PullFromTop(panel, density) { !scroll.canScrollBackward } }
+    val palette = brktPanelPalette(panel.progress)
+
+    var toast by remember(symbol) { mutableStateOf<BrktToastMessage?>(null) }
+    var toastSeq by remember(symbol) { mutableLongStateOf(0L) }
+    LaunchedEffect(toast?.id) {
+        if (toast == null) return@LaunchedEffect
+        delay(1_600L)
+        toast = null
+    }
+    fun copyWithToast(label: String, displayValue: String, clipValue: String) {
+        actions.onCopy(clipValue)
+        toast = BrktToastMessage(++toastSeq, label, displayValue)
+    }
 
     Box(
         Modifier
@@ -196,15 +237,40 @@ fun BrktCoinPanel(
             scroll,
             userScrollEnabled = full,
         ) {
-            item { Column { BrktBody(panel, shown, leverage, onLeverage, actions) } }
+            item {
+                Column {
+                    BrktBody(
+                        panel = panel,
+                        view = shown,
+                        palette = palette,
+                        leverage = leverage,
+                        onLeverage = onLeverage,
+                        onCopy = ::copyWithToast,
+                    )
+                }
+            }
             if (shown.yesterday == null) {
-                brktHistorySection(shown.history, shown.coin.decimals, shown.now, Modifier.fade { panel.late })
+                brktHistorySection(
+                    coin = shown.coin,
+                    settings = shown.settings,
+                    results = shown.results,
+                    read = shown.history,
+                    palette = palette,
+                    now = shown.now,
+                    modifier = Modifier.fade { panel.late },
+                )
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), Arrangement.spacedBy(8.dp)) {
-            LinkButton("Binance", Modifier.weight(1f), actions.onBinance)
-            LinkButton("TradingView", Modifier.weight(1f), actions.onTradingView)
+            LinkButton("Binance", palette.surface, Modifier.weight(1f), actions.onBinance)
+            LinkButton("TradingView", palette.surface, Modifier.weight(1f), actions.onTradingView)
         }
+    }
+    Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+        BrktCopyToast(
+            toast = toast.takeIf { panel.place != Place.CLOSED },
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 70.dp),
+        )
     }
 }
 
@@ -289,9 +355,10 @@ private fun BrktHead(panel: PanelState, coin: BrktCoin, muted: Boolean?, watched
 private fun BrktBody(
     panel: PanelState,
     view: BrktCoinView,
+    palette: BrktPanelPalette,
     leverage: Int,
     onLeverage: (Int) -> Unit,
-    actions: CoinActions,
+    onCopy: (label: String, displayValue: String, clipValue: String) -> Unit,
 ) {
     val coin = view.coin
     val full = panel.place == Place.FULL
@@ -381,12 +448,23 @@ private fun BrktBody(
 
     if (view.yesterday != null) {
         Spacer(Modifier.height(12.dp))
-        YesterdayNumbers(view.yesterday) { lerp(Colors.SheetRaised, Colors.Surface, panel.progress) }
+        YesterdayNumbers(view.yesterday) { palette.surface }
         return
     }
 
     if (coin.isActiveTrade) {
-        LateEntrySwitch(shownOrder !== coin, late != null) { entersNow = it }
+        BrktSlidingSwitch(
+            firstLabel = "Signal",
+            secondLabel = "Enter now",
+            selectedSecond = shownOrder !== coin,
+            palette = palette,
+            secondLocked = late == null,
+            tapAnywhereFlips = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
+            onSelectSecond = { entersNow = it },
+        )
     } else {
         Spacer(Modifier.height(10.dp))
     }
@@ -397,8 +475,8 @@ private fun BrktBody(
         settings = view.settings,
         leverage = leverage,
         onLeverage = onLeverage,
-        cardBack = lerp(Colors.Tile, Colors.Surface, panel.progress),
-        onCopy = actions.onCopy,
+        palette = palette,
+        onCopy = onCopy,
     )
 }
 
@@ -459,8 +537,8 @@ private fun TimeFrameChoice(text: String, on: Boolean, onClick: () -> Unit) {
 }
 
 /**
- * 3 copyable order boxes (Entry, Stop %, Target %) for active trades, Option B compact 4-pill check strip directly below,
- * Leverage margin/size calculator, and a single clean footer row below with ONLY Risk and Liquidation %.
+ * Single Strip Entry/Stop/Target, Soft Tinted borderless 4-pill check strip, Quiet Single-Surface Leverage calculator
+ * with directional rolling leverage and animated margin/liquidation, plus clean Risk and Liquidation footer.
  */
 @Composable
 private fun BrktOrderAndCalculator(
@@ -469,42 +547,70 @@ private fun BrktOrderAndCalculator(
     settings: BrktSettings,
     leverage: Int,
     onLeverage: (Int) -> Unit,
-    cardBack: Color,
-    onCopy: (String) -> Unit,
+    palette: BrktPanelPalette,
+    onCopy: (label: String, displayValue: String, clipValue: String) -> Unit,
 ) {
-    var copied by remember(coin.symbol) { mutableStateOf<String?>(null) }
-    LaunchedEffect(copied) {
-        if (copied == null) return@LaunchedEffect
-        delay(2_000)
-        copied = null
+    var copiedKey by remember(coin.symbol) { mutableStateOf<String?>(null) }
+    var copiedSeq by remember(coin.symbol) { mutableLongStateOf(0L) }
+    LaunchedEffect(copiedSeq) {
+        if (copiedKey == null) return@LaunchedEffect
+        delay(1_200L)
+        copiedKey = null
     }
-    fun copyItem(key: String, value: String) {
-        onCopy(value)
-        copied = key
+    fun triggerCopy(key: String, toastLabel: String, displayValue: String, clipValue: String) {
+        onCopy(toastLabel, displayValue, clipValue)
+        copiedKey = key
+        copiedSeq++
     }
 
     if (coin.isActiveTrade) {
+        val entryLabel = if (isEnterNow) "Entry now" else "Entry"
+        val entryVal = price(coin.entry, coin.decimals)
+        val stopLabel = "Stop ${formatPctShare(coin.slPct)}"
+        val stopVal = price(coin.stopLoss, coin.decimals)
+        val tpLabel = "Target ${formatPctShare(coin.tpPct)}"
+        val tpVal = price(coin.takeProfit, coin.decimals)
+
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-            Arrangement.spacedBy(8.dp),
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                .height(54.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.surface),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val entryLabel = if (isEnterNow) "Entry now" else "Entry"
-            val boxes = listOf(
-                Triple("entry", entryLabel to price(coin.entry, coin.decimals), Colors.Text),
-                Triple("sl", "Stop ${formatPctShare(coin.slPct)}" to price(coin.stopLoss, coin.decimals), Colors.Red),
-                Triple("tp", "Target ${formatPctShare(coin.tpPct)}" to price(coin.takeProfit, coin.decimals), Colors.Green),
-            )
-            for ((key, pair, color) in boxes) {
-                val (label, value) = pair
-                CopyBox(label, if (copied == key) "Copied" else value, color, Modifier.weight(1f)) {
-                    copyItem(key, value)
-                }
-            }
+            OrderStripCell(
+                label = entryLabel,
+                value = entryVal,
+                valueColor = Colors.Text,
+                isEnterNow = isEnterNow,
+                isCopied = copiedKey == "entry",
+                modifier = Modifier.weight(1f),
+            ) { triggerCopy("entry", entryLabel, entryVal, entryVal) }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
+            OrderStripCell(
+                label = stopLabel,
+                value = stopVal,
+                valueColor = Colors.Red,
+                isEnterNow = isEnterNow,
+                isCopied = copiedKey == "sl",
+                modifier = Modifier.weight(1f),
+            ) { triggerCopy("sl", "Stop", stopVal, stopVal) }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
+            OrderStripCell(
+                label = tpLabel,
+                value = tpVal,
+                valueColor = Colors.Green,
+                isEnterNow = isEnterNow,
+                isCopied = copiedKey == "tp",
+                modifier = Modifier.weight(1f),
+            ) { triggerCopy("tp", "Target", tpVal, tpVal) }
         }
     }
 
-    // Option B: compact 4-pill check strip directly below Entry/Stop/Target (or below chart while waiting/filtered).
-    BrktCheckStrip(coin.confidence, settings.maxSl)
+    // Soft Tinted borderless 4-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
+    BrktCheckStrip(coin.confidence, settings.maxSl, pendingSurface = palette.surface)
 
     val risk = coin.effectiveRisk(settings)
     val mult = coin.effectiveMult(settings)
@@ -515,61 +621,103 @@ private fun BrktOrderAndCalculator(
     val liqDanger = approxLiqPct <= coin.slPct * 100.0 + 1.5
     val minWarn = posUsd < 5.0
 
+    var prevLev by remember(coin.symbol) { mutableIntStateOf(leverage) }
+    val levDir = if (leverage >= prevLev) 1 else -1
+    SideEffect { prevLev = leverage }
+
+    val animatedMargin by animateFloatAsState(
+        targetValue = marginUsd.toFloat(),
+        animationSpec = tween(220, easing = BrktEase),
+        label = "brktMargin",
+    )
+    val animatedLiq by animateFloatAsState(
+        targetValue = approxLiqPct.toFloat(),
+        animationSpec = tween(220, easing = BrktEase),
+        label = "brktLiq",
+    )
+    val dangerValueColor by animateColorAsState(
+        targetValue = if (liqDanger) Colors.Red else Colors.Text,
+        animationSpec = tween(200),
+        label = "brktDangerValue",
+    )
+    val dangerLabelColor by animateColorAsState(
+        targetValue = if (liqDanger) Colors.Red else Colors.Muted,
+        animationSpec = tween(200),
+        label = "brktDangerLabel",
+    )
+    val shakeX = remember(coin.symbol) { Animatable(0f) }
+    var wasDanger by remember(coin.symbol) { mutableStateOf(liqDanger) }
+    LaunchedEffect(liqDanger) {
+        if (liqDanger && !wasDanger) {
+            for (dx in listOf(-3f, 3f, -2f, 1.5f, 0f)) {
+                shakeX.animateTo(dx, tween(55))
+            }
+        }
+        wasDanger = liqDanger
+    }
+
+    // Quiet Single-Surface Leverage Calculator (zero outer border, hairline internal dividers).
     Column(
         Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-            .background(cardBack, RoundedCornerShape(10.dp))
-            .border(1.dp, Colors.Line, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        Arrangement.spacedBy(9.dp),
+            .background(palette.surface, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Txt("Leverage", size = 12, weight = FontWeight.SemiBold)
-            Row(Modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            Txt("Leverage", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
+            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 val idx = BRKT_LEVERAGE_STEPS.indexOf(leverage).let { if (it < 0) 4 else it }
-                LevButton("−", "Lower leverage") {
+                LevButton("−", "Lower leverage", palette.control) {
                     onLeverage(BRKT_LEVERAGE_STEPS[(idx - 1).coerceAtLeast(0)])
                 }
-                Box(
-                    Modifier
-                        .widthIn(min = 40.dp)
-                        .height(28.dp)
-                        .background(Colors.Raised, RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp),
-                    Alignment.Center,
-                ) {
-                    Txt(
-                        "${leverage}x",
-                        size = 13,
-                        color = if (liqDanger) Colors.Red else Colors.Text,
-                        weight = FontWeight.SemiBold,
-                    )
+                Box(Modifier.widthIn(min = 40.dp).height(28.dp).clipToBounds(), Alignment.Center) {
+                    AnimatedContent(
+                        targetState = leverage,
+                        transitionSpec = {
+                            val enter = slideInVertically(tween(210, easing = BrktEase)) { h -> levDir * (h / 2) } +
+                                fadeIn(tween(180))
+                            val exit = slideOutVertically(tween(170)) { h -> -levDir * (h / 2) } +
+                                fadeOut(tween(130))
+                            (enter togetherWith exit).using(SizeTransform(clip = false))
+                        },
+                        label = "brktLevRoll",
+                    ) { shownLev ->
+                        Txt("${shownLev}x", size = 13.5, color = dangerValueColor, weight = FontWeight.SemiBold)
+                    }
                 }
-                LevButton("+", "Raise leverage") {
+                LevButton("+", "Raise leverage", palette.control) {
                     onLeverage(BRKT_LEVERAGE_STEPS[(idx + 1).coerceAtMost(BRKT_LEVERAGE_STEPS.lastIndex)])
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-            val marginText = formatUsd(marginUsd)
+        Box(Modifier.fillMaxWidth().height(1.dp).background(palette.divider))
+        Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+            val exactMargin = formatUsd(marginUsd)
+            val shownMargin = formatUsd(animatedMargin.toDouble())
             val sizeText = formatUsd(posUsd)
-            CalcCopyBox(
+            CalcStripCell(
                 label = "Put in (margin)",
-                value = if (copied == "margin") "Copied" else marginText,
-                color = Colors.Text,
-                modifier = Modifier.weight(1f),
-            ) { copyItem("margin", marginText.removePrefix("$")) }
-            CalcCopyBox(
+                value = shownMargin,
+                semanticsValue = exactMargin,
+                valueColor = Colors.Text,
+                isCopied = copiedKey == "margin",
+                modifier = Modifier.weight(1f).padding(end = 10.dp),
+            ) { triggerCopy("margin", "Margin", exactMargin, exactMargin.removePrefix("$")) }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
+            CalcStripCell(
                 label = "Order size",
-                value = if (copied == "size") "Copied" else sizeText,
-                color = if (minWarn) Colors.Red else Colors.Text,
-                modifier = Modifier.weight(1f),
-            ) { copyItem("size", sizeText.removePrefix("$")) }
+                value = sizeText,
+                semanticsValue = sizeText,
+                valueColor = if (minWarn) Colors.Red else Colors.Text,
+                isCopied = copiedKey == "size",
+                modifier = Modifier.weight(1f).padding(start = 12.dp),
+            ) { triggerCopy("size", "Order size", sizeText, sizeText.removePrefix("$")) }
         }
     }
 
-    // Below calculator: ONLY Risk and Liquidation % (turns red when unsafe).
+    // Below calculator: ONLY Risk and Liquidation % (turns red and shakes subtly when unsafe).
     Row(
         Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
         Arrangement.SpaceBetween,
@@ -581,128 +729,286 @@ private fun BrktOrderAndCalculator(
                 withStyle(SpanStyle(if (minWarn) Colors.Red else Colors.Text, fontWeight = FontWeight.SemiBold)) {
                     append(formatUsd(risk))
                 }
-                if (showMult) append(" (${io.github.serogee.signal.ui.settings.short(mult)}x)")
+                if (showMult) append(" (${short(mult)}x)")
                 if (minWarn) append(" (under $5 min)")
             },
             size = 12,
             color = if (minWarn) Colors.Red else Colors.Muted,
         )
+        val density = LocalDensity.current.density
         Txt(
             buildAnnotatedString {
                 append("Liquidation ")
-                withStyle(SpanStyle(if (liqDanger) Colors.Red else Colors.Text, fontWeight = FontWeight.SemiBold)) {
-                    append("${approxLiqPct.roundToInt()}%")
+                withStyle(SpanStyle(dangerValueColor, fontWeight = FontWeight.SemiBold)) {
+                    append("${animatedLiq.roundToInt()}%")
                 }
             },
+            Modifier.graphicsLayer { translationX = shakeX.value * density },
             size = 12,
-            color = if (liqDanger) Colors.Red else Colors.Muted,
+            color = dangerLabelColor,
             weight = if (liqDanger) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }
 
 @Composable
-private fun CopyBox(label: String, value: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
+private fun OrderStripCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    isEnterNow: Boolean,
+    isCopied: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val touches = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(touches, pressedScale = 0.96f)
     Row(
         modifier
-            .height(52.dp)
-            .background(Colors.SheetRaised, RoundedCornerShape(8.dp))
-            .press("Copy ${label.lowercase()}, $value", onClick = onClick)
+            .fillMaxHeight()
+            .scale(scale)
+            .press("Copy ${label.lowercase()}, $value", touches = touches, onClick = onClick)
             .padding(horizontal = 10.dp),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Txt(label, size = 11, color = Colors.Muted)
-            Txt(value, size = 13.5, color = color, weight = FontWeight.SemiBold)
+            Txt(label, size = 10.5, color = Colors.Muted)
+            AnimatedContent(
+                targetState = isEnterNow to value,
+                transitionSpec = {
+                    val dir = if (targetState.first) 1 else -1
+                    val enter = slideInHorizontally(tween(210, easing = BrktEase)) { w -> dir * (w / 5) } +
+                        fadeIn(tween(180))
+                    val exit = slideOutHorizontally(tween(160)) { w -> -dir * (w / 5) } +
+                        fadeOut(tween(120))
+                    (enter togetherWith exit).using(SizeTransform(clip = false))
+                },
+                label = "orderValueSlide",
+            ) { (_, shown) ->
+                Txt(shown, size = 13, color = valueColor, weight = FontWeight.SemiBold)
+            }
         }
-        IconView(Icon.Copy, 14, Colors.Muted)
+        CopyGlyph(isCopied)
     }
 }
 
 @Composable
-private fun CalcCopyBox(label: String, value: String, color: Color, modifier: Modifier, onClick: () -> Unit) {
+private fun CalcStripCell(
+    label: String,
+    value: String,
+    semanticsValue: String,
+    valueColor: Color,
+    isCopied: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val touches = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(touches, pressedScale = 0.96f)
     Row(
         modifier
-            .height(48.dp)
-            .background(Colors.Raised, RoundedCornerShape(8.dp))
-            .press("Copy ${label.lowercase()}, $value", onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .fillMaxHeight()
+            .scale(scale)
+            .press("Copy ${label.lowercase()}, $semanticsValue", touches = touches, onClick = onClick),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Txt(label, size = 11, color = Colors.Muted)
-            Txt(value, size = 15, color = color, weight = FontWeight.SemiBold)
+            Txt(label, size = 10.5, color = Colors.Muted)
+            Txt(value, size = 15, color = valueColor, weight = FontWeight.SemiBold)
         }
-        IconView(Icon.Copy, 14, Colors.Muted)
+        CopyGlyph(isCopied)
     }
 }
 
 @Composable
-private fun LevButton(symbol: String, label: String, onClick: () -> Unit) {
+private fun CopyGlyph(copied: Boolean) {
+    AnimatedContent(
+        targetState = copied,
+        transitionSpec = {
+            (fadeIn(tween(160)) + scaleIn(spring(dampingRatio = 0.6f, stiffness = 550f), initialScale = 0.6f)) togetherWith
+                (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.7f))
+        },
+        label = "copyGlyph",
+    ) { isCheck ->
+        if (isCheck) {
+            IconView(Icon.Check, 13, Colors.Green, 2.7)
+        } else {
+            IconView(Icon.Copy, 13, Colors.Muted.copy(alpha = 0.65f))
+        }
+    }
+}
+
+@Composable
+private fun LevButton(symbol: String, label: String, back: Color, onClick: () -> Unit) {
+    val touches = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(touches, pressedScale = 0.88f)
     Box(
-        Modifier.size(28.dp).background(Colors.Raised, RoundedCornerShape(6.dp)).press(label, onClick = onClick),
+        Modifier
+            .size(28.dp)
+            .scale(scale)
+            .background(back, RoundedCornerShape(6.dp))
+            .press(label, touches = touches, onClick = onClick),
         Alignment.Center,
     ) { Txt(symbol, size = 16, color = Colors.Muted) }
 }
 
 private fun LazyListScope.brktHistorySection(
+    coin: BrktCoin,
+    settings: BrktSettings,
+    results: BrktResults?,
     read: Read<BrktHistory>?,
-    decimals: Int,
+    palette: BrktPanelPalette,
     now: Long,
     modifier: Modifier,
 ) {
-    if (read == null) return
     item {
-        Box(modifier.padding(horizontal = 16.dp).fillMaxWidth().height(1.dp).background(Colors.Line))
-        BrktWinRates(read.value, now, modifier)
+        Box(modifier.padding(horizontal = 16.dp).fillMaxWidth().height(1.dp).background(palette.divider))
+        BrktSetupWinRate(
+            coin = coin,
+            settings = settings,
+            results = results,
+            history = read?.value,
+            historyLoaded = read != null,
+            palette = palette,
+            modifier = modifier,
+        )
     }
-    items(read.value?.signals.orEmpty()) { BrktSignalRow(it, decimals, now, modifier) }
+    items(read?.value?.signals.orEmpty()) { BrktSignalRow(it, coin.decimals, now, modifier) }
 }
 
-private fun brktWinRate(signals: List<BrktPastSignal>, since: Long): WinRate {
-    val ended = signals.filter { it.won != null && it.time >= since }
-    return WinRate(ended.count { it.won == true }, ended.size)
+private fun liveStatOf(tiers: BrktTierBreakdown, tier: BrktConfidenceTier): BrktTierStat = when (tier) {
+    BrktConfidenceTier.HIGH -> tiers.high
+    BrktConfidenceTier.MED -> tiers.med
+    BrktConfidenceTier.LOW -> tiers.low
 }
 
+/**
+ * Replaces the noisy single-coin 30d/90d/1y win rate with Setup win rate (Layout A):
+ * BE % inline beside the title, animated Live | Backtest sliding switch on top-right, and 3 tier columns
+ * highlighting the active setup tier with a borderless quiet surface.
+ */
 @Composable
-private fun BrktWinRates(history: BrktHistory?, now: Long, modifier: Modifier) {
+private fun BrktSetupWinRate(
+    coin: BrktCoin,
+    settings: BrktSettings,
+    results: BrktResults?,
+    history: BrktHistory?,
+    historyLoaded: Boolean,
+    palette: BrktPanelPalette,
+    modifier: Modifier,
+) {
+    val liveTiers = results?.allByTier ?: BrktTierBreakdown()
+    val hasEnoughLive = BrktConfidenceTier.entries
+        .filter { it.meets(settings.minConfidence) }
+        .all { liveStatOf(liveTiers, it).trades >= LIVE_TIER_MIN_TRADES }
+    var showLive by remember(coin.symbol) { mutableStateOf(hasEnoughLive) }
+    val breakEven = results?.breakEven ?: history?.breakEven ?: 0.34
+    val activeTier = coin.confidence?.tier
+    val customRef = !showLive && results != null && results.backtest == null
+
     Column(modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
-        Row(Modifier.fillMaxWidth().height(20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Txt("Win rate", Modifier.semantics { heading() }, weight = FontWeight.SemiBold)
-            if (history != null) {
+        Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.SpaceBetween,
+            Alignment.CenterVertically,
+        ) {
+            Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                Txt("Setup win rate", Modifier.semantics { heading() }, 14, weight = FontWeight.SemiBold)
                 Txt(
                     buildAnnotatedString {
-                        append("Break-even ")
-                        withStyle(SpanStyle(Colors.Text)) { append("${wholePercent(history.breakEven)}%") }
+                        append("BE ")
+                        withStyle(SpanStyle(Colors.Text, fontWeight = FontWeight.Medium)) {
+                            append("${wholePercent(breakEven)}%")
+                        }
                     },
-                    size = 12,
+                    size = 11.5,
                     color = Colors.Muted,
                 )
             }
+            BrktSlidingSwitch(
+                firstLabel = "Live",
+                secondLabel = "Backtest",
+                selectedSecond = !showLive,
+                palette = palette,
+                compact = true,
+                tapAnywhereFlips = true,
+                modifier = Modifier.width(136.dp),
+                onSelectSecond = { showLive = !it },
+            )
         }
-        if (history == null) {
-            Txt("The server is still counting", Modifier.padding(top = 6.dp), 12, Colors.Muted)
-            return@Column
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            for ((name, since) in winRatePeriods(now)) {
-                val rate = brktWinRate(history.signals, since)
-                val color = winRateColor(rate.percent, wholePercent(history.breakEven))
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                    Txt(name, size = 12, color = Colors.Muted, lineHeight = 15.0 / 12)
-                    val pctText = rate.percent?.let { "$it%" } ?: "-"
-                    Txt(pctText, size = 15, color = color, weight = FontWeight.SemiBold, lineHeight = 19.0 / 15)
-                    Txt("${rate.won} of ${rate.total}", size = 11, color = Colors.Muted, lineHeight = 14.0 / 11)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            Arrangement.spacedBy(8.dp),
+        ) {
+            for (ref in BRKT_TIER_BACKTEST) {
+                val isMatch = activeTier == ref.tier
+                val colAlpha = if (activeTier != null && !isMatch) 0.40f else 1f
+                val stat = liveStatOf(liveTiers, ref.tier)
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .graphicsLayer { alpha = colAlpha }
+                        .background(if (isMatch) palette.surface else Color.Transparent, RoundedCornerShape(9.dp))
+                        .padding(horizontal = if (isMatch) 9.dp else 4.dp, vertical = 8.dp)
+                        .semantics(mergeDescendants = true) {},
+                ) {
+                    Txt(
+                        ref.title,
+                        size = 11,
+                        color = if (isMatch) Colors.Text else Colors.Muted,
+                        weight = if (isMatch) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                    AnimatedContent(
+                        targetState = showLive,
+                        transitionSpec = {
+                            val enter = slideInVertically(tween(200, easing = BrktEase)) { it / 3 } +
+                                fadeIn(tween(180))
+                            val exit = fadeOut(tween(120))
+                            (enter togetherWith exit).using(SizeTransform(clip = false))
+                        },
+                        label = "tierRateSwap",
+                    ) { liveMode ->
+                        val (pctText, pctColor, subText) = if (liveMode) {
+                            if (stat.trades == 0) {
+                                Triple("-", Colors.Muted, "0 of 0")
+                            } else {
+                                val rate = stat.won.toDouble() / stat.trades
+                                val color = when {
+                                    stat.trades < LIVE_TIER_MIN_TRADES -> Colors.Muted
+                                    rate >= breakEven -> Colors.Green
+                                    else -> Colors.Red
+                                }
+                                Triple("${wholePercent(rate)}%", color, "${stat.won} of ${stat.trades}")
+                            }
+                        } else {
+                            val color = if (ref.winRate >= breakEven) Colors.Green else Colors.Red
+                            Triple("${wholePercent(ref.winRate)}%", color, "${ref.trades} trades")
+                        }
+                        Column {
+                            Txt(pctText, size = 16.5, color = pctColor, weight = FontWeight.SemiBold, lineHeight = 20.0 / 16.5)
+                            Txt(subText, size = 10.5, color = Colors.Muted, lineHeight = 14.0 / 10.5)
+                        }
+                    }
                 }
             }
         }
+        if (customRef) {
+            Txt("6y Binance 3+0 reference", Modifier.padding(top = 4.dp), 11, Colors.Muted)
+        }
         Spacer(Modifier.height(14.dp))
         Box(Modifier.height(24.dp)) {
-            Txt("Signals", Modifier.semantics { heading() }, weight = FontWeight.SemiBold)
+            Txt(
+                "Past signals on ${coin.symbol.removeSuffix("USDT")}",
+                Modifier.semantics { heading() },
+                weight = FontWeight.SemiBold,
+            )
         }
-        if (history.signals.isEmpty()) Txt("None in the past year", size = 13, color = Colors.Muted)
+        if (history == null && historyLoaded) {
+            Txt("The server is still counting", Modifier.padding(top = 4.dp), 12, Colors.Muted)
+        } else if (history != null && history.signals.isEmpty()) {
+            Txt("None in the past year", size = 13, color = Colors.Muted)
+        }
     }
 }
 
@@ -735,9 +1041,15 @@ private fun BrktSignalRow(signal: BrktPastSignal, decimals: Int, now: Long, modi
 }
 
 @Composable
-private fun LinkButton(text: String, modifier: Modifier, onClick: () -> Unit) {
+private fun LinkButton(text: String, back: Color, modifier: Modifier, onClick: () -> Unit) {
+    val touches = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(touches, pressedScale = 0.96f)
     Box(
-        modifier.height(44.dp).background(Colors.SheetRaised, RoundedCornerShape(8.dp)).press(onClick = onClick),
+        modifier
+            .height(44.dp)
+            .scale(scale)
+            .background(back, RoundedCornerShape(10.dp))
+            .press(touches = touches, onClick = onClick),
         Alignment.Center,
     ) { Txt(text, weight = FontWeight.Medium) }
 }

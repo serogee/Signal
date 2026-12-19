@@ -304,9 +304,45 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt coin panel shows option B 4-pill check strip in preview and expanded, locked risk, and guards filtered triggers`() {
+    fun `brkt coin panel shows quiet single surface, copy toast, leverage animations, setup win rate, and filtered guard`() {
         lateinit var panel: PanelState
         var leverage by mutableIntStateOf(5)
+        val liveTiers = BrktTierBreakdown(
+            high = BrktTierStat(won = 23, trades = 54, r = 18.2, rPerTrade = 0.34),
+            med = BrktTierStat(won = 22, trades = 56, r = 9.4, rPerTrade = 0.17),
+            low = BrktTierStat(won = 9, trades = 31, r = -4.2, rPerTrade = -0.14),
+        )
+        val emptyPeriod = BrktPeriod(
+            from = now - 30 * 86_400_000L,
+            won = 0,
+            trades = 0,
+            r = 0.0,
+            dollars = 0.0,
+            risk = 0.60,
+            avgStopPct = null,
+            losingStreak = 0,
+            deepestDrop = 0.0,
+            curve = emptyList(),
+            shorts = Count(0, 0),
+            longs = Count(0, 0),
+            volatile = Count(0, 0),
+            spike = Count(0, 0),
+            watched = Count(0, 0),
+            recent = emptyList(),
+            byTier = liveTiers,
+        )
+        val panelResults = BrktResults(
+            atrMult = 3.0,
+            rr = 2.0,
+            breakEven = 0.34,
+            backtest = 0.391,
+            day = emptyPeriod,
+            week = emptyPeriod,
+            month = emptyPeriod,
+            all = emptyPeriod,
+            minConfidence = BrktConfidenceTier.MED,
+            allByTier = liveTiers,
+        )
         var view by mutableStateOf(
             BrktCoinView(
                 coin = bulla,
@@ -316,6 +352,7 @@ class BrktScreensTest : Screenshots() {
                 history = Read(sampleHistory),
                 now = now,
                 settings = BrktSettings(confidenceSizing = true),
+                results = panelResults,
             ),
         )
         val copied = mutableListOf<String>()
@@ -348,21 +385,29 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Risk $0.60").assertIsDisplayed()
         compose.onNodeWithText("Liquidation 18%").assertIsDisplayed()
 
+        // Copying keeps prices visible and raises the Style A floating toast above bottom buttons.
         compose.onNodeWithContentDescription("Copy entry, 0.02420").performClick()
+        compose.onNodeWithText("0.02420").assertIsDisplayed()
+        compose.onNodeWithText("Copied Entry 0.02420").assertIsDisplayed()
+        compare("brkt-panel-toast")
         compose.onNodeWithContentDescription("Copy put in (margin), $1.43").performClick()
+        compose.onNodeWithText("Copied Margin $1.43").assertIsDisplayed()
         compose.onNodeWithContentDescription("Copy order size, $7.14").performClick()
+        compose.onNodeWithText("Copied Order size $7.14").assertIsDisplayed()
         assertEquals(listOf("0.02420", "1.43", "7.14"), copied)
-        compose.mainClock.advanceTimeBy(2_100L)
+        compose.mainClock.advanceTimeBy(2_000L)
         compose.waitForIdle()
 
         // Stepping leverage to 10x drops approx liquidation to 9%, turning danger state red.
         compose.onNodeWithContentDescription("Raise leverage").performClick()
         compose.onNodeWithContentDescription("Raise leverage").performClick()
+        compose.waitForIdle()
         assertEquals(10, leverage)
         compose.onNodeWithText("Liquidation 9%").assertIsDisplayed()
 
         // Toggle Enter now within the 60-minute window.
         compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Copy entry now, 0.02410").assertIsDisplayed()
         compare("brkt-panel-enter-now")
 
@@ -370,7 +415,7 @@ class BrktScreensTest : Screenshots() {
         compose.runOnIdle { view = view.copy(now = now + 65 * 60_000L) }
         compose.onNodeWithContentDescription("Enter now, locked").assertIsNotEnabled()
 
-        // Expand into full screen and verify 1d toggle + Coin History.
+        // Expand into full screen and verify 1d toggle + Setup win rate (Live | Backtest) + per-coin signals.
         compose.runOnIdle {
             view = view.copy(now = now)
             leverage = 5
@@ -382,10 +427,20 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("1h").performClick()
         compose.onRoot().performTouchInput { swipe(Offset(195f, 700f) * density, Offset(195f, 100f) * density, 400) }
         compose.waitForIdle()
-        compare("brkt-full-history")
-        compose.onNodeWithText("Win rate").assertIsDisplayed()
-        compose.onNodeWithText("Break-even 34%").assertIsDisplayed()
+        // All active tiers have >= 20 live trades so Live mode is selected by default.
+        compose.onNodeWithText("Setup win rate").assertIsDisplayed()
+        compose.onNodeWithText("BE 34%").assertIsDisplayed()
+        compose.onNodeWithText("43%").assertIsDisplayed()
+        compose.onNodeWithText("23 of 54").assertIsDisplayed()
+        compose.onNodeWithText("Past signals on BULLA").assertIsDisplayed()
         compose.onNodeWithText("8.4% SL").assertIsDisplayed()
+        // Tap Backtest to flip Setup win rate to 6y verified figures.
+        compose.onNodeWithContentDescription("Backtest").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("42%").assertIsDisplayed()
+        compose.onNodeWithText("838 trades").assertIsDisplayed()
+        compare("brkt-full-history")
+        assertNoForbiddenPunctuation()
 
         // Filtered LOW trigger hides Enter now and live order boxes while displaying the 4-pill check strip.
         compose.runOnIdle {
@@ -399,7 +454,7 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt results screen shows 365d confidence audit even when active period is empty`() {
+    fun `brkt results screen shows All tab, 95 percent true win rate range, and 365d confidence audit`() {
         val trades = listOf(
             BrktClosedTrade("BULLAUSDT", Side.SHORT, true, 1.98, 0.084, at(2026, 12, 18, 8, 0), 3, BrktConfidenceTier.HIGH),
             BrktClosedTrade("SIRENUSDT", Side.LONG, false, -1.03, 0.120, at(2026, 12, 17, 15, 0), 2, BrktConfidenceTier.MED),
@@ -407,11 +462,11 @@ class BrktScreensTest : Screenshots() {
             BrktClosedTrade("ENAUSDT", Side.SHORT, false, -1.02, 0.065, at(2026, 12, 15, 11, 0), 2, BrktConfidenceTier.MED),
         )
         val tiers = BrktTierBreakdown(
-            high = BrktTierStat(won = 4, trades = 9, r = 4.9, rPerTrade = 0.54),
-            med = BrktTierStat(won = 5, trades = 13, r = 3.6, rPerTrade = 0.28),
-            low = BrktTierStat(won = 2, trades = 7, r = -1.1, rPerTrade = -0.16),
+            high = BrktTierStat(won = 38, trades = 88, r = 29.4, rPerTrade = 0.33),
+            med = BrktTierStat(won = 34, trades = 87, r = 13.8, rPerTrade = 0.16),
+            low = BrktTierStat(won = 14, trades = 49, r = -6.9, rPerTrade = -0.14),
         )
-        val period = BrktPeriod(
+        val monthPeriod = BrktPeriod(
             from = at(2026, 11, 18, 9, 0),
             won = 9,
             trades = 22,
@@ -430,15 +485,30 @@ class BrktScreensTest : Screenshots() {
             recent = trades,
             byTier = tiers,
         )
-        val emptyDay = period.copy(won = 0, trades = 0, r = 0.0, dollars = 0.0, curve = emptyList(), recent = emptyList())
+        val allPeriod = monthPeriod.copy(
+            from = at(2026, 5, 18, 9, 0),
+            won = 72,
+            trades = 175,
+            r = 38.1,
+            dollars = 22.86,
+            avgStopPct = 0.094,
+            losingStreak = 7,
+            deepestDrop = -11.4,
+            curve = listOf(-2.0f, 1.5f, 6.0f, 3.2f, 11.8f, 9.0f, 18.4f, 15.1f, 24.6f, 29.5f, 38.1f),
+            shorts = Count(45, 102),
+            longs = Count(27, 73),
+            volatile = Count(72, 175),
+        )
+        val emptyDay = monthPeriod.copy(won = 0, trades = 0, r = 0.0, dollars = 0.0, curve = emptyList(), recent = emptyList())
         val results = BrktResults(
             atrMult = 3.0,
             rr = 2.0,
-            breakEven = 0.342,
+            breakEven = 0.34,
             backtest = 0.391,
             day = emptyDay,
-            week = period.copy(won = 4, trades = 9, r = 2.8, dollars = 1.68, recent = trades),
-            month = period,
+            week = monthPeriod.copy(won = 4, trades = 9, r = 2.8, dollars = 1.68, recent = trades),
+            month = monthPeriod,
+            all = allPeriod,
             minConfidence = BrktConfidenceTier.MED,
             allByTier = tiers,
         )
@@ -453,12 +523,28 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-results")
         assertNoForbiddenPunctuation()
         compose.onNodeWithText("1h, 3x ATR (Med+)").assertIsDisplayed()
+        compose.onNodeWithText("Settling").assertIsDisplayed()
+        compose.onNodeWithText("Still crosses 34%").assertIsDisplayed()
         compose.onNodeWithText("By confidence").assertIsDisplayed()
         compose.onNodeWithText("365d all tiers").assertIsDisplayed()
         compose.onNodeWithText("High (3-4/4)").assertIsDisplayed()
         compose.onNodeWithText("Med (2/4)").assertIsDisplayed()
         compose.onNodeWithText("Low (0-1/4)").assertIsDisplayed()
         compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
+
+        // All tab (72 of 175 = 41%, Wilson 95% 34% to 49%) confirms above 34% break-even.
+        compose.onNodeWithText("All").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Above 34%").assertIsDisplayed()
+        compose.onNodeWithText("True range (95%) 34% to 49%").assertIsDisplayed()
+        compose.onNodeWithText("Confirmed above BE").assertIsDisplayed()
+        compare("brkt-results-all")
+        assertNoForbiddenPunctuation()
+
+        // Week tab (9 trades < 20) shows Too few badge.
+        compose.onNodeWithText("Week").performClick()
+        compose.onNodeWithText("Too few").assertIsDisplayed()
+        compose.onNodeWithText("Need more trades").assertIsDisplayed()
 
         // Switching to Day (0 active trades) still keeps the 365d By confidence audit visible!
         compose.onNodeWithText("Day").performClick()
