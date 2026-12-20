@@ -13,6 +13,8 @@ import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktLevelHints
+import io.github.serogee.signal.data.BrktSweep
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Contract
 import io.github.serogee.signal.data.Side
@@ -186,6 +188,14 @@ class NotifierTest {
         assertEquals("Entry 0.04940, SL 0.05355 (8.4%)\nTP 0.04110 (16.8%), Risk $0.90, Size $10.71", brktNotif.text())
         assertEquals(listOf("Copy entry", "Copy SL", "Copy TP"), brktNotif.actions.map { it.title.toString() })
         assertEquals(Strategy.BRKT.key, shadowOf(brktNotif.contentIntent).savedIntent.getStringExtra(MainActivity.STRATEGY))
+
+        // Phone-local level hint toggles append 90d Low / Low 30d to Brkt entry titles only when enabled.
+        val sweepEntry = brktEntry.copy(levelSweep = BrktSweep.LOW_90D)
+        assertEquals("Brkt: KAIAUSDT.P short (High 3/4, 90d Low)", textOf(sweepEntry, BrktLevelHints(showSweep = true)).title)
+        assertEquals("Brkt: KAIAUSDT.P short (High 3/4)", textOf(sweepEntry, BrktLevelHints(showSweep = false)).title)
+        val low30Long = brktEntry.copy(side = Side.LONG, lower30dLong = true)
+        assertEquals("Brkt: KAIAUSDT.P long (High 3/4)", textOf(low30Long, BrktLevelHints(showLower30d = false)).title)
+        assertEquals("Brkt: KAIAUSDT.P long (High 3/4, Low 30d)", textOf(low30Long, BrktLevelHints(showLower30d = true)).title)
 
         val brktTexts = Contract.list("brkt-alerts").map { it.toBrktAlert() }
             .filter { it.type != BrktAlertType.NEW_LIST }

@@ -86,6 +86,46 @@ private const val MINUTE = 60_000L
 private const val BRKT_LATE_WINDOW = 60 * MINUTE
 private const val TINY = 1e-9
 
+/** Phone-local visibility toggles for Brkt 30d and 90d level hints. Never alters strategy rules. */
+data class BrktLevelHints(
+    val showSweep: Boolean = true,
+    val showLower30d: Boolean = false,
+) {
+    val anyEnabled get() = showSweep || showLower30d
+    val isDefault get() = showSweep && !showLower30d
+}
+
+/** Multi-week low level swept between a short trade's entry and take profit. */
+enum class BrktSweep(val wire: String, val chipLabel: String, val alertLabel: String, val lineLabel: String) {
+    LOW_90D("90d", "\u25B2 90d Low", "90d Low", "90d L"),
+    LOW_30D("30d", "\u25B2 30d Low", "30d Low", "30d L");
+
+    companion object {
+        fun of(wire: String?): BrktSweep? = entries.find { it.wire == wire }
+    }
+}
+
+/** Prior closed-UTC-day 30d and 90d levels shipped on Brkt coins. */
+data class BrktLevels(
+    val low30: Double?,
+    val high30: Double?,
+    val low90: Double?,
+    val days: Int,
+)
+
+/** Evaluated multi-week level context for a coin or active order (recalculates dynamically on Enter now). */
+data class BrktLevelEval(
+    val sweep: BrktSweep? = null,
+    val pos30d: Double? = null,
+    val lower30dLong: Boolean = false,
+)
+
+fun brktAlertHintTag(sweep: BrktSweep?, lower30dLong: Boolean, hints: BrktLevelHints): String? = when {
+    sweep != null && hints.showSweep -> sweep.alertLabel
+    lower30dLong && hints.showLower30d -> "Low 30d"
+    else -> null
+}
+
 /** Distance from the closest yesterday 24h level; exact ties prioritize prevHigh. */
 data class BrktRangeDistance(
     val distance: Double,
@@ -116,12 +156,35 @@ data class BrktCoin(
     val riskMult: Double = 1.0,
     val belowMinNotional: Boolean = false,
     val confidence: BrktConfidence? = null,
+    val levels: BrktLevels? = null,
     val filtered: Boolean = false,
 ) {
     val hasTrade get() = (status == BrktStatus.TRIGGERED || status == BrktStatus.IN_TRADE) && side != null && entry > 0
 
     /** True only for real active trades, never for shadow-logged filtered LOW breakouts. */
     val isActiveTrade get() = hasTrade && !filtered
+
+    /** Evaluates 30d/90d sweep and 30d range position from this coin's active order (or current price when waiting). */
+    fun evaluateLevels(): BrktLevelEval {
+        val lvl = levels ?: return BrktLevelEval()
+        val ref = if (hasTrade) entry else price
+        val sweep = if (hasTrade && side == Side.SHORT && entry > 0 && takeProfit > 0) {
+            when {
+                lvl.low90 != null && entry > lvl.low90 && takeProfit < lvl.low90 -> BrktSweep.LOW_90D
+                lvl.low30 != null && entry > lvl.low30 && takeProfit < lvl.low30 -> BrktSweep.LOW_30D
+                else -> null
+            }
+        } else {
+            null
+        }
+        val pos30d = if (lvl.low30 != null && lvl.high30 != null && lvl.high30 > lvl.low30 && ref > 0) {
+            (ref - lvl.low30) / (lvl.high30 - lvl.low30)
+        } else {
+            null
+        }
+        val lower30dLong = hasTrade && side == Side.LONG && pos30d != null && pos30d < 0.5
+        return BrktLevelEval(sweep = sweep, pos30d = pos30d, lower30dLong = lower30dLong)
+    }
 
     /** Effective dollar risk: locked at entry for open active trades, reactive to Settings otherwise. */
     fun effectiveRisk(settings: BrktSettings): Double {
@@ -391,6 +454,8 @@ data class BrktAlert(
     val riskUsd: Double? = null,
     val confidenceScore: Int? = null,
     val confidenceTier: BrktConfidenceTier? = null,
+    val levelSweep: BrktSweep? = null,
+    val lower30dLong: Boolean = false,
     val filtered: Boolean = false,
 )
 

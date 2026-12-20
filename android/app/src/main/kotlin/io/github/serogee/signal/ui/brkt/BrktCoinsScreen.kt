@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.serogee.signal.data.BrktCoin
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktLive
 import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.Kind
@@ -107,6 +108,8 @@ private val CURRENT = 62.dp
 private const val HOUR_MS = 3_600_000L
 internal const val BRKT_VIEW_FADE = 240
 private val SwapEase = CubicBezierEasing(0.34f, 1.4f, 0.64f, 1f)
+private val SweepRowTint = Color(0xFF081510)
+private val Lower30RowTint = Color(0xFF171308)
 
 /** What active Brkt trade rows show in the middle bar and right distance column. */
 enum class BrktRowView(val label: String) {
@@ -141,6 +144,7 @@ fun BrktCoinsScreen(
     view: BrktRowView = BrktRowView.TpSl,
     onView: () -> Unit = {},
     openDirection: OpenDirection = OpenDirection.ENTRY,
+    levelHints: BrktLevelHints = BrktLevelHints(),
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
@@ -155,7 +159,7 @@ fun BrktCoinsScreen(
     if (offline) BrktOfflineBox(data.checkedAt) else BrktMarketBar(data, now)
     LazyColumn(Modifier.fillMaxSize()) {
         val row: @Composable (BrktCoin) -> Unit = {
-            BrktCoinRow(it, it.symbol in muted, view, openDirection, old, onTouch, onOpen)
+            BrktCoinRow(it, it.symbol in muted, view, openDirection, levelHints, old, onTouch, onOpen)
         }
         val groups = listOf(
             "Top volatility" to data.coins.filter { it.kind == Kind.VOLATILE },
@@ -333,6 +337,7 @@ private fun BrktCoinRow(
     muted: Boolean,
     view: BrktRowView,
     openDirection: OpenDirection,
+    levelHints: BrktLevelHints,
     modifier: Modifier,
     onTouch: (BrktCoin?) -> Unit,
     onOpen: (BrktCoin) -> Unit,
@@ -346,10 +351,40 @@ private fun BrktCoinRow(
         coin.filtered -> Colors.Muted
         else -> Colors.Text
     }
+    val eval = if (coin.isActiveTrade) coin.evaluateLevels() else null
+    val stripeColor = when {
+        eval?.sweep != null && levelHints.showSweep -> Colors.Green
+        eval?.lower30dLong == true && levelHints.showLower30d -> Colors.Yellow
+        else -> null
+    }
+    val rowTint = when (stripeColor) {
+        Colors.Green -> SweepRowTint
+        Colors.Yellow -> Lower30RowTint
+        else -> Color.Transparent
+    }
+    val stripeMod = if (stripeColor != null) {
+        Modifier
+            .background(rowTint)
+            .drawWithContent {
+                drawContent()
+                val w = 2.5.dp.toPx()
+                val inset = 8.dp.toPx()
+                val h = (size.height - inset * 2).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = stripeColor,
+                    topLeft = Offset(0f, inset),
+                    size = Size(w, h),
+                    cornerRadius = CornerRadius(w, w),
+                )
+            }
+    } else {
+        Modifier
+    }
     Row(
         modifier
             .fillMaxWidth()
             .height(66.dp)
+            .then(stripeMod)
             .graphicsLayer { alpha = if (coin.filtered) 0.62f else 1f }
             .pointerInput(Unit) {
                 awaitEachGesture {

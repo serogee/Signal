@@ -13,6 +13,7 @@ import io.github.serogee.signal.alerts.OfflineAlert
 import io.github.serogee.signal.alerts.OfflineCheck
 import io.github.serogee.signal.data.Account
 import io.github.serogee.signal.data.AccountState
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.Candles
 import io.github.serogee.signal.data.Database
 import io.github.serogee.signal.data.FirebaseScans
@@ -37,7 +38,9 @@ class SignalApp : Application() {
     val database by lazy {
         Database(FirebaseFirestore.getInstance(), onRefused = { scope.launch { account.checkAccess() } })
     }
-    val notifier by lazy { Notifier(this, getSharedPreferences("alerts", MODE_PRIVATE)) }
+    val notifier by lazy {
+        Notifier(this, getSharedPreferences("alerts", MODE_PRIVATE)) { brktLevelHints.value }
+    }
     val offlineAlert by lazy { OfflineAlert(notifier, phone) }
 
     val updates by lazy {
@@ -72,6 +75,24 @@ class SignalApp : Application() {
         screen.edit { putString(OPEN_DIRECTION_KEY, next.key) }
     }
 
+    /** Phone-local Brkt 30d/90d level hint visibility toggles. */
+    val brktLevelHints by lazy {
+        MutableStateFlow(
+            BrktLevelHints(
+                showSweep = screen.getBoolean(BRKT_HINT_SWEEP_KEY, true),
+                showLower30d = screen.getBoolean(BRKT_HINT_LOW30_KEY, false),
+            ),
+        )
+    }
+
+    fun setBrktLevelHints(next: BrktLevelHints) {
+        brktLevelHints.value = next
+        screen.edit {
+            putBoolean(BRKT_HINT_SWEEP_KEY, next.showSweep)
+            putBoolean(BRKT_HINT_LOW30_KEY, next.showLower30d)
+        }
+    }
+
     private val phone by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -96,6 +117,8 @@ class SignalApp : Application() {
     private companion object {
         const val STRATEGY_KEY = "active_strategy"
         const val OPEN_DIRECTION_KEY = "open_direction"
+        const val BRKT_HINT_SWEEP_KEY = "brkt_hint_sweep"
+        const val BRKT_HINT_LOW30_KEY = "brkt_hint_low30"
     }
 }
 

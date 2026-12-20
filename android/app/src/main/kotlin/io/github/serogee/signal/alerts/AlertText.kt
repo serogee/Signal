@@ -4,7 +4,9 @@ import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.data.brktAlertHintTag
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.signed
@@ -86,7 +88,7 @@ private fun usdText(amount: Double?, plus: Boolean = false): String {
 }
 
 /** Notification copy for isolated Brkt alerts. Uses Copy entry, Copy SL, Copy TP and zero middle dots or em dashes. */
-fun textOf(alert: BrktAlert): AlertText {
+fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertText {
     if (alert.type == BrktAlertType.TEST) return AlertText("Brkt: Test alert", listOf("Brkt alerts reach this phone"))
     val side = if (alert.side == Side.LONG) "long" else "short"
     val sym = symbolText(alert.symbol.orEmpty()).toString()
@@ -96,11 +98,14 @@ fun textOf(alert: BrktAlert): AlertText {
     val target = text(alert.takeProfit)
     val slPct = cleanPct(alert.slPct)
     val tpPct = cleanPct(alert.tpPct)
-    val tierSuffix = if (alert.confidenceTier != null && alert.confidenceScore != null) {
-        " (${alert.confidenceTier.label} ${alert.confidenceScore}/4)"
-    } else {
-        ""
+    val hintTag = if (alert.filtered) null else brktAlertHintTag(alert.levelSweep, alert.lower30dLong, hints)
+    val metaParts = buildList {
+        if (alert.confidenceTier != null && alert.confidenceScore != null) {
+            add("${alert.confidenceTier.label} ${alert.confidenceScore}/4")
+        }
+        if (hintTag != null) add(hintTag)
     }
+    val tierSuffix = if (metaParts.isNotEmpty()) " (${metaParts.joinToString(", ")})" else ""
     val riskPart = alert.riskUsd?.let { ", Risk ${usdText(it)}" }.orEmpty()
     val copyAll = listOf(CopyButton("Copy entry", entry), CopyButton("Copy SL", stop), CopyButton("Copy TP", target))
     return when (alert.type) {

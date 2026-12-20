@@ -126,6 +126,7 @@ private fun MainScreens(app: SignalApp) {
     var flipAt by remember { mutableLongStateOf(0L) }
     val strategy by app.strategy.collectAsStateWithLifecycle()
     val openDirection by app.openDirection.collectAsStateWithLifecycle()
+    val brktLevelHints by app.brktLevelHints.collectAsStateWithLifecycle()
     val now by rememberNow()
     val settings = rememberSettings(app)
     val brktSettings = rememberBrktSettings(app)
@@ -176,6 +177,7 @@ private fun MainScreens(app: SignalApp) {
                             now = now,
                             onAdd = { page = Page.AddCoin },
                             openDirection = openDirection,
+                            levelHints = brktLevelHints,
                             strategyActive = brktValue.enabled,
                             onSwitchStrategy = toggleStrategy,
                         )
@@ -219,6 +221,7 @@ private fun MainScreens(app: SignalApp) {
                             alerts = app.database.brktAlerts.collectAsStateWithLifecycle(null).value,
                             now = now,
                             minConfidence = brktValue.minConfidence,
+                            levelHints = brktLevelHints,
                             strategyActive = brktValue.enabled,
                             onSwitchStrategy = toggleStrategy,
                         )
@@ -245,7 +248,11 @@ private fun MainScreens(app: SignalApp) {
             }
             BottomBar(tab) { tab = it }
         }
-        if (strategy == Strategy.BRKT) BrktCoinPanelHost(brktCoins, now, openDirection) else CoinPanelHost(coins, now)
+        if (strategy == Strategy.BRKT) {
+            BrktCoinPanelHost(brktCoins, now, openDirection, brktLevelHints)
+        } else {
+            CoinPanelHost(coins, now)
+        }
         val closePage = {
             timeFramesOpen = false
             page = null
@@ -281,6 +288,8 @@ private fun MainScreens(app: SignalApp) {
                     stopped = brktCoins.live?.value?.stopped.takeIf { serverIsOn == true }.orEmpty(),
                     onChange = brktSettings::change,
                     onBack = closePage,
+                    levelHints = brktLevelHints,
+                    onLevelHints = app::setBrktLevelHints,
                 )
             }
             Page.Notifications -> FullPage { NotificationsPage(app, settings, brktSettings, closePage) }

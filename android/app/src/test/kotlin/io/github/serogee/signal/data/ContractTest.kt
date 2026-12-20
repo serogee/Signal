@@ -175,6 +175,8 @@ class ContractTest {
         assertEquals(0.168, arc.tpPct, 0.0001)
         assertEquals(3, arc.confidence?.score)
         assertEquals(BrktConfidenceTier.HIGH, arc.confidence?.tier)
+        assertEquals(BrktLevels(low30 = 0.0472, high30 = 0.0685, low90 = 0.0452, days = 90), arc.levels)
+        assertEquals(BrktSweep.LOW_90D, arc.evaluateLevels().sweep)
         assertFalse(arc.filtered)
         assertTrue(arc.canEnterNow(arc.price, live.checkedAt))
         val late = arc.enteredAt(arc.price, BrktSettings())
@@ -238,9 +240,13 @@ class ContractTest {
         assertEquals(0.6, entry.riskUsd)
         assertEquals(3, entry.confidenceScore)
         assertEquals(BrktConfidenceTier.HIGH, entry.confidenceTier)
+        assertEquals(BrktSweep.LOW_90D, entry.levelSweep)
+        assertFalse(entry.lower30dLong)
         val filtered = alerts.first { it.type == BrktAlertType.ENTRY && it.filtered }
         assertEquals("WIFUSDT", filtered.symbol)
         assertEquals(BrktConfidenceTier.LOW, filtered.confidenceTier)
+        assertEquals(null, filtered.levelSweep)
+        assertTrue(filtered.lower30dLong)
     }
 
     @Test

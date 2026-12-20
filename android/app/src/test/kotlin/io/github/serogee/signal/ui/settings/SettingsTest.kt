@@ -20,6 +20,7 @@ import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTierMult
 import io.github.serogee.signal.data.MarketChange
@@ -38,6 +39,7 @@ import kotlin.test.assertEquals
 class SettingsTest : Screenshots() {
     private var settings by mutableStateOf(Settings())
     private var brktSettings by mutableStateOf(BrktSettings())
+    private var brktLevelHints by mutableStateOf(BrktLevelHints())
     private var openDirection by mutableStateOf(OpenDirection.ENTRY)
     private val pressed = mutableListOf<String>()
 
@@ -83,6 +85,8 @@ class SettingsTest : Screenshots() {
         stopped = stopped,
         onChange = { brktSettings = it(brktSettings) },
         onBack = { pressed += "back" },
+        levelHints = brktLevelHints,
+        onLevelHints = { brktLevelHints = it },
     )
 
     @Test
@@ -232,6 +236,12 @@ class SettingsTest : Screenshots() {
         assertEquals(BrktConfidenceTier.MED, brktSettings.minConfidence)
         assertEquals(false, brktSettings.confidenceSizing)
         assertEquals(BrktTierMult(), brktSettings.tierMult)
+
+        compose.onNodeWithContentDescription("30d / 90d Low sweep").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Lower 30d long").performScrollTo().performClick()
+        assertEquals(BrktLevelHints(showSweep = false, showLower30d = true), brktLevelHints)
+        compose.onNodeWithContentDescription("Reset Level hints to default").performScrollTo().performClick()
+        assertEquals(BrktLevelHints(showSweep = true, showLower30d = false), brktLevelHints)
 
         compose.onNodeWithContentDescription("Max stop loss 8%").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Max open cap 3").performScrollTo().performClick()

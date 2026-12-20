@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Stopped
@@ -62,6 +63,8 @@ fun BrktSettingsPage(
     stopped: Map<MarketChange, Stopped>,
     onChange: ((BrktSettings) -> BrktSettings) -> Unit,
     onBack: () -> Unit,
+    levelHints: BrktLevelHints = BrktLevelHints(),
+    onLevelHints: (BrktLevelHints) -> Unit = {},
 ) = Column(Modifier.fillMaxSize()) {
     BackBar("Brkt", onBack)
     val defaults = BrktSettings()
@@ -171,6 +174,39 @@ fun BrktSettingsPage(
                             onChange { it.copy(tierMult = it.tierMult.copy(high = stepMultiplier(it.tierMult.high, d))) }
                         },
                     )
+                }
+            }
+        }
+
+        Group(
+            "Level hints",
+            onReset = { onLevelHints(BrktLevelHints()) },
+            resetActive = !levelHints.isDefault,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().height(50.dp).lineBelow(),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Txt("30d / 90d Low sweep")
+                    Txt("Green stripe and header chip", size = 11, color = Colors.Muted)
+                }
+                Toggle(levelHints.showSweep, "30d / 90d Low sweep") { on ->
+                    onLevelHints(levelHints.copy(showSweep = on))
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().height(50.dp),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Lower 30d long")
+                    Txt("Amber caution below 50%", size = 11, color = Colors.Muted)
+                }
+                Toggle(levelHints.showLower30d, "Lower 30d long") { on ->
+                    onLevelHints(levelHints.copy(showLower30d = on))
                 }
             }
         }
