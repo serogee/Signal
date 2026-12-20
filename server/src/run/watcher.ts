@@ -191,6 +191,7 @@ export class Watcher {
       } else if (event.type === 'CLOSED') {
         const { trade, time, won } = event;
         this.addTrade(changed, { ...this.recordOf(symbol, coin, trade), closedAt: time, won });
+        addAlert(alertOf(event, symbol, coin.rules, settings, now));
       } else {
         addAlert(alertOf(event, symbol, coin.rules, settings, now));
       }

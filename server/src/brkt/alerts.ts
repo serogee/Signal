@@ -109,7 +109,7 @@ export function brktClosedAlert(trade: BrktTradeRecord, settings: BrktSettings, 
     notify:
       settings.enabled &&
       settings.alerts.enabled &&
-      settings.alerts.closed &&
+      (trade.won ? settings.alerts.takeProfit : settings.alerts.stopLoss) &&
       !settings.muted.includes(trade.symbol) &&
       keepUntil > now,
     symbol: trade.symbol,
@@ -218,6 +218,24 @@ const BRKT_SAMPLES: Record<string, Partial<BrktAlert>> = {
     won: true,
     text: 'Target hit',
     decimals: 5,
+  },
+  stopLoss: {
+    type: 'CLOSED',
+    symbol: 'ENAUSDT',
+    side: 'SHORT',
+    entry: 0.2841,
+    stopLoss: 0.3026,
+    takeProfit: 0.2472,
+    slPct: 0.065,
+    tpPct: 0.13,
+    riskUsd: 0.6,
+    confidenceScore: 2,
+    confidenceTier: 'MED',
+    r: -1.03,
+    dollars: -0.62,
+    won: false,
+    text: 'Stop hit',
+    decimals: 4,
   },
   forming: {
     type: 'FORMING',

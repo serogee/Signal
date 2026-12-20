@@ -11,6 +11,8 @@ val AlertType.icon: Icon
         AlertType.MOVE -> Icon.Move
         AlertType.REMOVE -> Icon.Cross
         AlertType.TRIGGERED -> Icon.Check
+        AlertType.TAKE_PROFIT -> Icon.ArrowUpRight
+        AlertType.STOP_LOSS -> Icon.ArrowDownRight
         AlertType.ALMOST -> Icon.Clock
         AlertType.NEW_LIST -> Icon.List
         AlertType.TEST -> Icon.Bell
@@ -18,8 +20,10 @@ val AlertType.icon: Icon
 
 val AlertType.color: Color
     get() = when (this) {
-        AlertType.REMOVE -> Colors.Red
-        AlertType.TRIGGERED -> Colors.Green
-        AlertType.NEW_LIST -> Colors.Muted
+        AlertType.PLACE, AlertType.TRIGGERED -> Colors.Blue
+        AlertType.REMOVE -> Colors.Orange
+        AlertType.TAKE_PROFIT -> Colors.Green
+        AlertType.STOP_LOSS -> Colors.Red
+        AlertType.ALMOST, AlertType.NEW_LIST -> Colors.Muted
         else -> Colors.Text
     }

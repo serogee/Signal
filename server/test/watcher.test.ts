@@ -222,3 +222,52 @@ test('checks that could not be saved are saved with the next one', async (t) => 
   assert.equal(joined.scan, first.scan);
   assert.deepEqual(joined.alerts, [...first.alerts, ...second.alerts]);
 });
+
+test('closed trades emit takeProfit and stopLoss alerts gated by their switches', async (t) => {
+  const binance = start(t);
+  const run = async (alertsPatch: Partial<Settings['alerts']>) => {
+    binance.now = NOW;
+    const watcher = new Watcher(EMPTY);
+    const inputs: Inputs = {
+      ...INPUTS,
+      watchlist: COINS,
+      settings: {
+        ...SETTINGS,
+        stopLoss: 0.01,
+        takeProfit: 0.01,
+        alerts: { ...SETTINGS.alerts, ...alertsPatch },
+      },
+    };
+    const closed = [];
+    for (let minute = 0; minute <= 240; minute++) {
+      binance.now = NOW + minute * MINUTE;
+      const out = await watcher.check(inputs, binance.now);
+      closed.push(...out.alerts.filter((a) => a.type === 'TAKE_PROFIT' || a.type === 'STOP_LOSS'));
+    }
+    return closed;
+  };
+  const bothOn = await run({});
+  assert.ok(
+    bothOn.some((a) => a.type === 'TAKE_PROFIT'),
+    'expected at least one takeProfit alert',
+  );
+  assert.ok(
+    bothOn.some((a) => a.type === 'STOP_LOSS'),
+    'expected at least one stopLoss alert',
+  );
+  assert.ok(
+    bothOn.every(
+      (a) =>
+        a.notify &&
+        typeof a.r === 'number' &&
+        typeof a.dollars === 'number' &&
+        a.won === (a.type === 'TAKE_PROFIT'),
+    ),
+  );
+  const noTp = await run({ takeProfit: false });
+  assert.equal(noTp.length, bothOn.length);
+  for (const a of noTp) assert.equal(a.notify, a.type !== 'TAKE_PROFIT');
+  const noSl = await run({ stopLoss: false });
+  assert.equal(noSl.length, bothOn.length);
+  for (const a of noSl) assert.equal(a.notify, a.type !== 'STOP_LOSS');
+});

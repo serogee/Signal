@@ -288,17 +288,23 @@ class SettingsTest : Screenshots() {
         settings = Settings(muted = setOf("WIFUSDT"))
         show { Notifications() }
         compare("notifications")
-        compose.onNodeWithContentDescription("Forming at :50").performClick()
+        compose.onNodeWithContentDescription("Brkt almost ready").performClick()
         assertEquals(emptySet(), brktSettings.alertsOff)
+        compose.onNodeWithContentDescription("Brkt stop loss hit").performClick()
+        assertEquals(setOf(BrktAlertType.STOP_LOSS), brktSettings.alertsOff)
         compose.onNodeWithContentDescription("Reset Brkt (1h breakout) to default").performClick()
         assertEquals(setOf(BrktAlertType.FORMING), brktSettings.alertsOff)
         compose.onNodeWithContentDescription("Triggered").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("V5 take profit hit").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Server offline").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Play move order Pulse").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Change the remove order sound, Drop").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Longer").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Unmute WIF").performScrollTo().performClick()
-        assertEquals(Settings(alertsOff = setOf(AlertType.TRIGGERED), expiryMinutes = 5), settings)
+        assertEquals(
+            Settings(alertsOff = setOf(AlertType.TRIGGERED, AlertType.TAKE_PROFIT), expiryMinutes = 5),
+            settings,
+        )
         assertEquals(listOf("offline false", "play Move order Pulse", "sound Remove order Drop"), pressed)
         compose.onAllNodesWithText("Muted coins").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }

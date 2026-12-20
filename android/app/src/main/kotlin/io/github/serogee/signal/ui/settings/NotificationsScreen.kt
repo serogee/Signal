@@ -50,6 +50,8 @@ private val AlertChannel.v5Type
         AlertChannel.Move -> AlertType.MOVE
         AlertChannel.Remove -> AlertType.REMOVE
         AlertChannel.Triggered -> AlertType.TRIGGERED
+        AlertChannel.V5TakeProfit -> AlertType.TAKE_PROFIT
+        AlertChannel.V5StopLoss -> AlertType.STOP_LOSS
         AlertChannel.Almost -> AlertType.ALMOST
         else -> null
     }
@@ -57,17 +59,29 @@ private val AlertChannel.v5Type
 private val AlertChannel.brktType
     get() = when (this) {
         AlertChannel.BrktEntry -> BrktAlertType.ENTRY
-        AlertChannel.BrktClosed -> BrktAlertType.CLOSED
+        AlertChannel.BrktTakeProfit -> BrktAlertType.TAKE_PROFIT
+        AlertChannel.BrktStopLoss -> BrktAlertType.STOP_LOSS
         AlertChannel.BrktForming -> BrktAlertType.FORMING
         else -> null
     }
 
 private fun AlertChannel.iconLook(): Pair<Icon, Color> = when (this) {
-    AlertChannel.BrktEntry -> Icon.Plus to Colors.Text
-    AlertChannel.BrktClosed -> Icon.Check to Colors.Muted
-    AlertChannel.BrktForming -> Icon.Clock to Colors.Muted
+    AlertChannel.BrktEntry -> Icon.Plus to Colors.Blue
+    AlertChannel.BrktTakeProfit, AlertChannel.V5TakeProfit -> Icon.ArrowUpRight to Colors.Green
+    AlertChannel.BrktStopLoss, AlertChannel.V5StopLoss -> Icon.ArrowDownRight to Colors.Red
+    AlertChannel.BrktForming, AlertChannel.Almost -> Icon.Clock to Colors.Muted
     AlertChannel.Offline -> Icon.ServerOff to Colors.Red
     else -> (v5Type?.icon ?: Icon.Bell) to (v5Type?.color ?: Colors.Text)
+}
+
+private fun AlertChannel.toggleLabel(): String = when (this) {
+    AlertChannel.BrktTakeProfit -> "Brkt take profit hit"
+    AlertChannel.BrktStopLoss -> "Brkt stop loss hit"
+    AlertChannel.BrktForming -> "Brkt almost ready"
+    AlertChannel.V5TakeProfit -> "V5 take profit hit"
+    AlertChannel.V5StopLoss -> "V5 stop loss hit"
+    AlertChannel.Almost -> "V5 almost ready"
+    else -> title
 }
 
 /**
@@ -246,6 +260,8 @@ private fun ChannelRow(
     onToggle: (Boolean) -> Unit,
 ) {
     val (icon, color) = channel.iconLook()
+    val a11yName = channel.toggleLabel()
+    val detail = if (channel.subtitle != null) "${channel.subtitle}, $sound" else sound
     Row(
         Modifier
             .fillMaxWidth()
@@ -260,26 +276,26 @@ private fun ChannelRow(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .press("Change the ${channel.title.lowercase()} sound, $sound", onClick = onSound),
+                .press("Change the ${a11yName.lowercase()} sound, $sound", onClick = onSound),
             Arrangement.Center,
         ) {
             Txt(channel.title, size = 15, weight = FontWeight.Medium)
             Row(Modifier, Arrangement.spacedBy(2.dp), Alignment.CenterVertically) {
-                Txt(sound, Modifier.weight(1f, fill = false), 12, Colors.Muted)
+                Txt(detail, Modifier.weight(1f, fill = false), 12, Colors.Muted)
                 IconView(Icon.Next, 12, Colors.Muted, 2)
             }
         }
         if (channel.tone == null) {
             Box(Modifier.width(44.dp), Alignment.Center) { IconView(Icon.Silent, 18, Color(0xFF6D7482)) }
         } else {
-            Box(Modifier.size(44.dp).press("Play ${channel.title.lowercase()} $sound", onClick = onPlay), Alignment.Center) {
+            Box(Modifier.size(44.dp).press("Play ${a11yName.lowercase()} $sound", onClick = onPlay), Alignment.Center) {
                 Box(
                     Modifier.size(32.dp).background(if (isPlaying) Colors.Green else Color(0xFF23272F), CircleShape),
                     Alignment.Center,
                 ) { IconView(Icon.Play, 16, if (isPlaying) Colors.OnGreen else Colors.Text, 2) }
             }
         }
-        Toggle(isOn, channel.title, onToggle)
+        Toggle(isOn, a11yName, onToggle)
     }
 }
 

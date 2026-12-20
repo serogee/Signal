@@ -81,12 +81,14 @@ service cloud.firestore {
     }
     function areAlerts(a) {
       return a is map
-        && a.keys().hasOnly(['enabled', 'place', 'move', 'remove', 'triggered', 'almost'])
+        && a.keys().hasOnly(['enabled', 'place', 'move', 'remove', 'triggered', 'takeProfit', 'stopLoss', 'almost'])
         && a.get('enabled', true) is bool
         && a.get('place', true) is bool
         && a.get('move', true) is bool
         && a.get('remove', true) is bool
         && a.get('triggered', true) is bool
+        && a.get('takeProfit', true) is bool
+        && a.get('stopLoss', true) is bool
         && a.get('almost', true) is bool;
     }
     // The same limits as readBrktSettings in the server.
@@ -127,10 +129,12 @@ service cloud.firestore {
     }
     function areBrktAlerts(a) {
       return a is map
-        && a.keys().hasOnly(['enabled', 'entry', 'closed', 'forming'])
+        && a.keys().hasOnly(['enabled', 'entry', 'closed', 'takeProfit', 'stopLoss', 'forming'])
         && a.get('enabled', true) is bool
         && a.get('entry', true) is bool
         && a.get('closed', true) is bool
+        && a.get('takeProfit', true) is bool
+        && a.get('stopLoss', true) is bool
         && a.get('forming', false) is bool;
     }
   }

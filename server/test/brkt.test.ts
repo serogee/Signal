@@ -70,11 +70,25 @@ test('Brkt defaults match the frozen 3+0 handoff and validate bounds', () => {
     [3, 0, 0, false, 0.6, 0.02, 0.12],
   );
 
-  const custom = readBrktSettings({ maxSl: 8, minSl: 3, maxOpen: 5, alerts: { forming: true } });
+  const custom = readBrktSettings({
+    maxSl: 8,
+    minSl: 3,
+    maxOpen: 5,
+    alerts: { forming: true, stopLoss: false },
+  });
   assert.deepEqual(
-    [custom.minSl, custom.maxSl, custom.maxOpen, custom.alerts.forming],
-    [0.03, 0.08, 5, true],
+    [
+      custom.minSl,
+      custom.maxSl,
+      custom.maxOpen,
+      custom.alerts.forming,
+      custom.alerts.takeProfit,
+      custom.alerts.stopLoss,
+    ],
+    [0.03, 0.08, 5, true, true, false],
   );
+  const legacyClosed = readBrktSettings({ alerts: { closed: false } });
+  assert.deepEqual([legacyClosed.alerts.takeProfit, legacyClosed.alerts.stopLoss], [false, false]);
 
   for (const raw of [
     { enabled: 'yes' },

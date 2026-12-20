@@ -11,6 +11,8 @@ export interface AlertSwitches {
   move: boolean;
   remove: boolean;
   triggered: boolean;
+  takeProfit: boolean;
+  stopLoss: boolean;
   almost: boolean;
 }
 
@@ -48,7 +50,16 @@ export const DEFAULT_SETTINGS: Settings = {
   btcRiseFilter: true,
   volCoins: 2,
   spikeCoins: 2,
-  alerts: { enabled: true, place: true, move: true, remove: true, triggered: true, almost: true },
+  alerts: {
+    enabled: true,
+    place: true,
+    move: true,
+    remove: true,
+    triggered: true,
+    takeProfit: true,
+    stopLoss: true,
+    almost: true,
+  },
   expiryMinutes: 2,
   muted: [],
 };
@@ -93,6 +104,8 @@ export function readSettings(raw: Raw | undefined): Settings {
       move: flag('move', true, alerts),
       remove: flag('remove', true, alerts),
       triggered: flag('triggered', true, alerts),
+      takeProfit: flag('takeProfit', true, alerts),
+      stopLoss: flag('stopLoss', true, alerts),
       almost: flag('almost', true, alerts),
     },
     expiryMinutes: oneOf<number>('expiryMinutes', d.expiryMinutes, EXPIRY_MINUTES),

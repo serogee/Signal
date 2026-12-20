@@ -146,11 +146,13 @@ class ContractTest {
             volCoins = 3,
             spikeCoins = 0,
             alertsEnabled = false,
-            alertsOff = setOf(AlertType.ALMOST),
+            alertsOff = setOf(AlertType.TAKE_PROFIT, AlertType.ALMOST),
             expiryMinutes = 5,
             muted = setOf("WIFUSDT"),
         )
         assertEquals(changed, settingsOf(changed.toMap()))
+        assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["takeProfit"])
+        assertEquals(true, (changed.toMap()["alerts"] as Map<*, *>)["stopLoss"])
         assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["almost"])
         assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["enabled"])
         assertEquals(10.0, Settings().position)
@@ -257,10 +259,16 @@ class ContractTest {
             spikeCoins = 1,
             btcRiseFilter = true,
             alertsEnabled = false,
-            alertsOff = setOf(BrktAlertType.CLOSED),
+            alertsOff = setOf(BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS),
             muted = setOf("ARCUSDT"),
         )
         assertEquals(changed, brktSettingsOf(changed.toMap()))
+        // Legacy Firestore docs with "closed: false" still turn both TP and SL switches off.
+        val legacyClosedOff = brktSettingsOf(mapOf("alerts" to mapOf("closed" to false)))
+        assertEquals(
+            setOf(BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS, BrktAlertType.FORMING),
+            legacyClosedOff.alertsOff,
+        )
         assertEquals(5.0, BrktSettings().smallestSize, 0.001)
         assertEquals(2.5, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
         assertEquals(5.0, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)

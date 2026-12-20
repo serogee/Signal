@@ -188,7 +188,8 @@ fun Fields.toBrktAlert() = BrktAlert(
 
 private val BRKT_SWITCHES = mapOf(
     BrktAlertType.ENTRY to "entry",
-    BrktAlertType.CLOSED to "closed",
+    BrktAlertType.TAKE_PROFIT to "takeProfit",
+    BrktAlertType.STOP_LOSS to "stopLoss",
     BrktAlertType.FORMING to "forming",
 )
 
@@ -197,8 +198,10 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
     if (values == null) return default
     val fields = Fields(values)
     val alerts = values["alerts"] as? Map<*, *>
+    val legacyClosed = alerts?.get("closed") as? Boolean
     val alertsOff = BRKT_SWITCHES.filter { (type, key) ->
-        val raw = alerts?.get(key) as? Boolean
+        val raw = (alerts?.get(key) as? Boolean)
+            ?: if (type == BrktAlertType.TAKE_PROFIT || type == BrktAlertType.STOP_LOSS) legacyClosed else null
         if (raw != null) !raw else type in default.alertsOff
     }.keys
     val rawMult = fields.mapOrNull("tierMult")

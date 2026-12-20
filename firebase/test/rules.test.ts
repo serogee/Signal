@@ -93,7 +93,7 @@ test('only valid settings are accepted', async () => {
         spikeCoins: 1,
         expiryMinutes: 10,
         muted: ['KAIAUSDT'],
-        alerts: { place: true, almost: false },
+        alerts: { place: true, takeProfit: true, stopLoss: false, almost: false },
       },
     }),
   );
@@ -109,6 +109,8 @@ test('only valid settings are accepted', async () => {
     { expiryMinutes: 3 },
     { muted: 'KAIAUSDT' },
     { alerts: { place: 'yes' } },
+    { alerts: { takeProfit: 'yes' } },
+    { alerts: { stopLoss: 0 } },
     { alerts: { other: true } },
     { other: true },
   ]) {
@@ -137,7 +139,7 @@ test('only valid Brkt settings are accepted', async () => {
       btcFilter: true,
       btcRiseFilter: false,
       muted: ['ARCUSDT'],
-      alerts: { enabled: true, entry: true, closed: true, forming: false },
+      alerts: { enabled: true, entry: true, takeProfit: true, stopLoss: false, forming: false },
     }),
   );
   for (const wrong of [
@@ -160,6 +162,8 @@ test('only valid Brkt settings are accepted', async () => {
     { btcRiseFilter: 'no' },
     { muted: 'ARCUSDT' },
     { alerts: { entry: 'yes' } },
+    { alerts: { takeProfit: 'yes' } },
+    { alerts: { stopLoss: 1 } },
     { alerts: { other: true } },
     { other: true },
   ]) {
