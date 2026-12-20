@@ -28,6 +28,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.data.BrktCoin
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktLive
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktStatus
@@ -172,6 +173,7 @@ fun BrktCoinsTab(
     now: Long,
     onAdd: () -> Unit,
     openDirection: OpenDirection = OpenDirection.ENTRY,
+    levelHints: BrktLevelHints = BrktLevelHints(),
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) {
@@ -192,20 +194,26 @@ fun BrktCoinsTab(
         view = state.view,
         onView = state::toggleView,
         openDirection = openDirection,
+        levelHints = levelHints,
         strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
     )
 }
 
 @Composable
-fun BrktCoinPanelHost(state: BrktCoinsState, now: Long, openDirection: OpenDirection = OpenDirection.ENTRY) {
+fun BrktCoinPanelHost(
+    state: BrktCoinsState,
+    now: Long,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
+    levelHints: BrktLevelHints = BrktLevelHints(),
+) {
     val density = LocalDensity.current.density
     var height by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height / density })
     LaunchedEffect(Unit) { if (state.opened != null) state.panel.go(Place.PREVIEW) }
     val symbol = state.opened ?: state.touched ?: return
     val live = state.live?.value ?: return
-    key(symbol) { OpenBrktCoin(state, symbol, live, now, height, openDirection) }
+    key(symbol) { OpenBrktCoin(state, symbol, live, now, height, openDirection, levelHints) }
 }
 
 @Composable
@@ -216,6 +224,7 @@ private fun OpenBrktCoin(
     now: Long,
     height: Float,
     openDirection: OpenDirection,
+    levelHints: BrktLevelHints,
 ) {
     val context = LocalContext.current
     val panel = state.panel
@@ -235,6 +244,7 @@ private fun OpenBrktCoin(
         followed = yesterday == null || found != null || yesterday.picked,
         isFresh = found != null && !isOffline(live.checkedAt, now),
         openDirection = openDirection,
+        levelHints = levelHints,
     )
     if (state.opened == null || height == 0f) return
     SideEffect { panel.resize(height, view.previewHeight) }

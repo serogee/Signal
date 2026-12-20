@@ -34,12 +34,15 @@ import io.github.serogee.signal.data.BrktConfidenceChecks
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktDailyStat
 import io.github.serogee.signal.data.BrktHistory
+import io.github.serogee.signal.data.BrktLevelHints
+import io.github.serogee.signal.data.BrktLevels
 import io.github.serogee.signal.data.BrktLive
 import io.github.serogee.signal.data.BrktPastSignal
 import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktStatus
+import io.github.serogee.signal.data.BrktSweep
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktTierStat
 import io.github.serogee.signal.data.Candle
@@ -121,6 +124,7 @@ class BrktScreensTest : Screenshots() {
         chart = 1,
         riskUsd = 0.6,
         confidence = waitingConf,
+        levels = BrktLevels(low30 = 0.00850, high30 = 0.02450, low90 = 0.00720, days = 90),
     )
 
     private val bulla = BrktCoin(
@@ -145,6 +149,7 @@ class BrktScreensTest : Screenshots() {
         riskUsd = 0.6,
         riskMult = 1.0,
         confidence = highConf,
+        levels = BrktLevels(low30 = 0.02310, high30 = 0.03840, low90 = 0.02210, days = 90),
     )
 
     private val capFiltered = BrktCoin(
@@ -194,6 +199,7 @@ class BrktScreensTest : Screenshots() {
         riskUsd = 0.6,
         riskMult = 1.0,
         confidence = medConf,
+        levels = BrktLevels(low30 = 0.2680, high30 = 0.3650, low90 = null, days = 45),
     )
 
     private val live = BrktLive(
@@ -493,6 +499,8 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-panel")
         assertNoForbiddenPunctuation()
         // Locked riskUsd ($0.60 at entry, 1x) does NOT jump to $0.90 when confidenceSizing is toggled later.
+        compose.onNodeWithText("\u25B2 90d Low").assertIsDisplayed()
+        compose.onNodeWithText("TP crosses 90d L (58% hist WR)").assertIsDisplayed()
         compose.onNodeWithText("+0.41% from entry, 14m ago").assertIsDisplayed()
         compose.onNodeWithText("Stop 8.4%").assertIsDisplayed()
         compose.onNodeWithText("Target 16.8%").assertIsDisplayed()
@@ -950,6 +958,7 @@ class BrktScreensTest : Screenshots() {
                 riskUsd = 0.6,
                 confidenceScore = 3,
                 confidenceTier = BrktConfidenceTier.HIGH,
+                levelSweep = BrktSweep.LOW_90D,
                 filtered = false,
             ),
             BrktAlert(
@@ -1036,8 +1045,64 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("High 3/4").assertIsDisplayed()
         compose.onNodeWithText("Low 1/4").assertIsDisplayed()
         compose.onNodeWithText("Shadow logged (filtered)").assertIsDisplayed()
-        compose.onNodeWithText("Breakout entry, SL 8.4%, $7.14").assertIsDisplayed()
+        compose.onNodeWithText("Breakout entry, SL 8.4%, $7.14, 90d Low").assertIsDisplayed()
         compose.onNodeWithText("+1.98R").assertIsDisplayed()
+    }
+
+    @Test
+    fun `brkt level hints show lower 30d caution, young coin notice, and hide when toggles off`() {
+        val low30Coin = bulla.copy(
+            symbol = "INITUSDT",
+            side = Side.LONG,
+            price = 0.2952,
+            entry = 0.2930,
+            stopLoss = 0.2666,
+            takeProfit = 0.3458,
+            decimals = 4,
+            tick = 0.0001,
+            levels = BrktLevels(low30 = 0.2210, high30 = 0.5030, low90 = 0.1940, days = 120),
+        )
+        val youngCoin = bulla.copy(
+            symbol = "FRESHUSDT",
+            levels = BrktLevels(low30 = null, high30 = null, low90 = null, days = 15),
+        )
+        lateinit var panel: PanelState
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = low30Coin,
+                price = low30Coin.price,
+                h1Candles = sampleCandles(low30Coin.price),
+                d1Candles = sampleCandles(low30Coin.price, 86_400_000L),
+                history = Read(sampleHistory),
+                now = now,
+                levelHints = BrktLevelHints(showSweep = true, showLower30d = true),
+            ),
+        )
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(panel, view, muted = false, watched = false, leverage = 5, onLeverage = {}, actions = CoinActions({}, {}, {}, {}, {}))
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("\u25BC Low 30d").assertIsDisplayed()
+        compose.onNodeWithText("26% of 30d range (31% hist WR)").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Young coin (< 30d listed) shows history notice and dashes with no header chip.
+        compose.runOnIdle { view = view.copy(coin = youngCoin, price = youngCoin.price) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Needs 30d history (15d listed)").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("\u25B2 90d Low").fetchSemanticsNodes().size)
+
+        // Both toggles OFF hides the Level Strip completely.
+        compose.runOnIdle { view = view.copy(coin = bulla, price = bulla.price, levelHints = BrktLevelHints(false, false)) }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("30d / 90d levels").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("\u25B2 90d Low").fetchSemanticsNodes().size)
     }
 
     @Test

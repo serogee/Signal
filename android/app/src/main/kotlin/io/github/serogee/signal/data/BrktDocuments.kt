@@ -40,7 +40,15 @@ private fun Fields.toBrktCoin() = BrktCoin(
     riskMult = doubleOrNull("riskMult") ?: 1.0,
     belowMinNotional = booleanOrNull("belowMinNotional") ?: false,
     confidence = mapOrNull("confidence")?.toBrktConfidence(),
+    levels = mapOrNull("levels")?.toBrktLevels(),
     filtered = booleanOrNull("filtered") ?: false,
+)
+
+private fun Fields.toBrktLevels() = BrktLevels(
+    low30 = doubleOrNull("low30"),
+    high30 = doubleOrNull("high30"),
+    low90 = doubleOrNull("low90"),
+    days = doubleOrNull("days")?.toInt() ?: 0,
 )
 
 private fun Fields.toBrktConfidence(): BrktConfidence {
@@ -183,6 +191,8 @@ fun Fields.toBrktAlert() = BrktAlert(
     riskUsd = doubleOrNull("riskUsd"),
     confidenceScore = doubleOrNull("confidenceScore")?.toInt(),
     confidenceTier = enumOrNull<BrktConfidenceTier>("confidenceTier"),
+    levelSweep = BrktSweep.of(stringOrNull("levelSweep")),
+    lower30dLong = booleanOrNull("lower30dLong") ?: false,
     filtered = booleanOrNull("filtered") ?: false,
 )
 

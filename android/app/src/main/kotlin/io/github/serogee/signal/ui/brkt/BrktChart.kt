@@ -56,6 +56,7 @@ fun BrktPriceChart(
     showOrder: Boolean,
     crowded: () -> Float,
     modifier: Modifier,
+    sweepLevel: Pair<String, Double>? = null,
 ) {
     val target = OrderLevels(coin.entry, coin.stopLoss, coin.takeProfit)
     var from by remember(coin.symbol) { mutableStateOf(target) }
@@ -104,6 +105,7 @@ fun BrktPriceChart(
         val extras = buildList {
             if (coin.prevHigh > 0) add(coin.prevHigh)
             if (coin.prevLow > 0) add(coin.prevLow)
+            if (sweepLevel != null && sweepLevel.second > 0) add(sweepLevel.second)
             tags.forEach { add(it.price) }
         }
         val values = visible.flatMap { (_, c) -> listOf(c.low, c.high) } + extras
@@ -126,6 +128,14 @@ fun BrktPriceChart(
             if (coin.prevHigh > 0) drawDashes(Colors.Muted.copy(alpha = 0.45f), 0f, levelEnd, y(coin.prevHigh))
             if (coin.prevLow > 0) drawDashes(Colors.Muted.copy(alpha = 0.55f), 0f, levelEnd, y(coin.prevLow))
             if (hasOrder && end < plot) drawRiskRewardBox(shownEntry, shownStop, shownTarget, end, plot, y)
+            if (sweepLevel != null && sweepLevel.second > 0) {
+                val sy = y(sweepLevel.second)
+                drawDashes(Colors.Green.copy(alpha = 0.65f), 0f, plot, sy)
+                val label = "${sweepLevel.first} ${price(sweepLevel.second, coin.decimals)}"
+                val layout = measurer.measure(label, textStyle(9.5, Colors.Green.copy(alpha = 0.9f), FontWeight.SemiBold), maxLines = 1)
+                val top = (sy - layout.size.height - 2.dp.toPx()).coerceAtLeast(2.dp.toPx())
+                drawText(layout, topLeft = Offset(4.dp.toPx(), top))
+            }
             drawCandles(visible, end, step, y)
         }
 

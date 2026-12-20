@@ -37,6 +37,7 @@ import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.Strategy
@@ -46,7 +47,11 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.pathOf
 
 /** Shows alerts as notifications. Each coin has one, which its newer alerts replace. */
-class Notifier(private val context: Context, private val saved: SharedPreferences) {
+class Notifier(
+    private val context: Context,
+    private val saved: SharedPreferences,
+    private val brktLevelHints: () -> BrktLevelHints = { BrktLevelHints() },
+) {
     /** Returns false for an alert that is of no more use. */
     fun show(alert: Alert, now: Long = System.currentTimeMillis()): Boolean {
         val channel = AlertChannel.of(alert.type) ?: return false
@@ -69,7 +74,7 @@ class Notifier(private val context: Context, private val saved: SharedPreference
     fun showBrkt(alert: BrktAlert, now: Long = System.currentTimeMillis()): Boolean {
         val channel = AlertChannel.of(alert.type, alert.won) ?: return false
         if (now > alert.expiresAt || !isNewestBrkt(alert)) return false
-        val text = textOf(alert)
+        val text = textOf(alert, brktLevelHints())
         val tag = "brkt:${alert.symbol ?: alert.type.name}"
         val builder = builder(channel, text.title, alert.time, lookBrkt(alert))
             .setContentText(text.lines[0])
