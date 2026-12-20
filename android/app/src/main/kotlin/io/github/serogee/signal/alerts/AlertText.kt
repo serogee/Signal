@@ -24,6 +24,8 @@ val AlertType.label
         AlertType.MOVE -> "Move order"
         AlertType.REMOVE -> "Remove order"
         AlertType.TRIGGERED -> "Triggered"
+        AlertType.TAKE_PROFIT -> "Take profit hit"
+        AlertType.STOP_LOSS -> "Stop loss hit"
         AlertType.ALMOST -> "Almost ready"
         AlertType.NEW_LIST -> "New list"
         AlertType.TEST -> "Test alert"
@@ -33,15 +35,17 @@ val BrktAlertType.label
     get() = when (this) {
         BrktAlertType.ENTRY -> "Breakout entry"
         BrktAlertType.CLOSED -> "Trade closed"
-        BrktAlertType.FORMING -> "Forming at :50"
+        BrktAlertType.TAKE_PROFIT -> "Take profit hit"
+        BrktAlertType.STOP_LOSS -> "Stop loss hit"
+        BrktAlertType.FORMING -> "Almost ready"
         BrktAlertType.NEW_LIST -> "New list"
         BrktAlertType.TEST -> "Test alert"
     }
 
 fun textOf(alert: Alert): AlertText {
-    if (alert.type == AlertType.TEST) return AlertText("Test alert", listOf("Alerts reach this phone"))
+    if (alert.type == AlertType.TEST) return AlertText("V5: Test alert", listOf("V5 alerts reach this phone"))
     val side = if (alert.side == Side.LONG) "long" else "short"
-    val title = "${symbolText(alert.symbol.orEmpty())} $side: ${alert.type.label.lowercase()}"
+    val title = "V5: ${symbolText(alert.symbol.orEmpty())} $side, ${alert.type.label.lowercase()}"
     fun text(price: Double?) = price?.let { price(it, alert.decimals) }.orEmpty()
     val entry = text(alert.entry)
     val stop = text(alert.stopLoss)
@@ -53,6 +57,17 @@ fun textOf(alert: Alert): AlertText {
         AlertType.MOVE -> AlertText(title, listOf("Entry ${text(alert.from)} -> $entry", "SL $stop, TP $target"), copyAll)
         // The order is filled, so its entry is of no more use.
         AlertType.TRIGGERED -> AlertText(title, listOf("Entry $entry, SL $stop", "TP $target"), copyOrder)
+        AlertType.TAKE_PROFIT, AlertType.STOP_LOSS -> {
+            val outcome = alert.text ?: if (alert.type == AlertType.TAKE_PROFIT) "Target hit" else "Stop hit"
+            val line = if (alert.r != null) {
+                val rText = "${signed(alert.r, 2)}R"
+                val usdPart = alert.dollars?.let { ", ${usdText(it, plus = true)}" }.orEmpty()
+                "$outcome ($rText$usdPart)"
+            } else {
+                outcome
+            }
+            AlertText(title, listOf(line))
+        }
         AlertType.ALMOST -> AlertText(title, listOf("Entry $entry, ${alert.text.orEmpty()}"))
         else -> AlertText(title, listOf(alert.text.orEmpty()))
     }
@@ -94,11 +109,13 @@ fun textOf(alert: BrktAlert): AlertText {
             listOf("Entry $entry, SL $stop ($slPct)", "TP $target ($tpPct)$riskPart, Size ${usdText(alert.sizeUsd)}"),
             copyAll,
         )
-        BrktAlertType.CLOSED -> {
-            val outcome = alert.text ?: if (alert.won == true) "Target hit" else "Stop hit"
+        BrktAlertType.CLOSED, BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS -> {
+            val won = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
+            val outcome = alert.text ?: if (won) "Target hit" else "Stop hit"
+            val hitLabel = if (won) "take profit hit" else "stop loss hit"
             val rText = "${signed(alert.r ?: 0.0, 2)}R"
             AlertText(
-                "Brkt: $sym $side closed",
+                "Brkt: $sym $side, $hitLabel",
                 listOf("$outcome ($rText, ${usdText(alert.dollars, plus = true)})"),
             )
         }

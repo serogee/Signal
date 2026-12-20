@@ -63,7 +63,7 @@ class NotifierTest {
         assertTrue(notifier.show(place, now))
         val notification = assertNotNull(shown("KAIAUSDT"))
         assertEquals(AlertChannel.Place.id, notification.channelId)
-        assertEquals("KAIAUSDT.P short: place order", notification.title())
+        assertEquals("V5: KAIAUSDT.P short, place order", notification.title())
         assertEquals("Entry 0.02517, SL 0.02617\nTP 0.02316", notification.text())
         assertEquals(listOf("Copy entry", "Copy SL", "Copy TP"), notification.actions.map { it.title.toString() })
     }
@@ -135,7 +135,7 @@ class NotifierTest {
         repeat(2) { assertTrue(notifier.show(place.copy(number = 0), now)) }
         val test = Alert("t", 0, AlertType.TEST, now, now + 1000, null, null, null, null, null, null, null, 5)
         assertTrue(notifier.show(test, now))
-        assertEquals("Test alert", shown("TEST")?.title())
+        assertEquals("V5: Test alert", shown("TEST")?.title())
     }
 
     @Test
@@ -196,14 +196,39 @@ class NotifierTest {
             assertFalse(joined.contains('\u00b7'), "No middle dot allowed: $joined")
             assertFalse(joined.contains('\u2014'), "No em dash allowed: $joined")
         }
+
+        // Closed trades route to dedicated Take profit hit (Sparkle) and Stop loss hit (Sink) channels.
+        val brktTp = brktEntry.copy(id = "b2", number = 11, type = BrktAlertType.CLOSED, won = true, r = 1.98, dollars = 1.19, text = "Target hit")
+        assertTrue(notifier.showBrkt(brktTp, now))
+        assertEquals(AlertChannel.BrktTakeProfit.id, shown("brkt:KAIAUSDT")?.channelId)
+        assertEquals("Brkt: KAIAUSDT.P short, take profit hit", shown("brkt:KAIAUSDT")?.title())
+        val brktSl = brktTp.copy(id = "b3", number = 12, won = false, r = -1.03, dollars = -0.62, text = "Stop hit")
+        assertTrue(notifier.showBrkt(brktSl, now))
+        assertEquals(AlertChannel.BrktStopLoss.id, shown("brkt:KAIAUSDT")?.channelId)
+        assertEquals("Brkt: KAIAUSDT.P short, stop loss hit", shown("brkt:KAIAUSDT")?.title())
+
+        val v5Tp = place.copy(id = "v2", number = 11, type = AlertType.TAKE_PROFIT, r = 1.97, dollars = 0.79, won = true, text = "Target hit")
+        assertTrue(notifier.show(v5Tp, now))
+        assertEquals(AlertChannel.V5TakeProfit.id, shown("KAIAUSDT")?.channelId)
+        assertEquals("V5: KAIAUSDT.P short, take profit hit", shown("KAIAUSDT")?.title())
+        assertEquals("Target hit (+1.97R, +$0.79)", shown("KAIAUSDT")?.text())
+        val v5Sl = v5Tp.copy(id = "v3", number = 12, type = AlertType.STOP_LOSS, r = -1.05, dollars = -0.42, won = false, text = "Stop hit")
+        assertTrue(notifier.show(v5Sl, now))
+        assertEquals(AlertChannel.V5StopLoss.id, shown("KAIAUSDT")?.channelId)
+        assertEquals("V5: KAIAUSDT.P short, stop loss hit", shown("KAIAUSDT")?.title())
+        assertEquals("Stop hit (\u22121.05R, \u2212$0.42)", shown("KAIAUSDT")?.text())
     }
 
     @Test
-    fun `each channel has its configured tone, including Move Pulse and Brkt channels`() {
+    fun `each channel has its configured tone, including Move Pulse, TP Sparkle, SL Sink, and Brkt channels`() {
         val sounds = AlertChannel.entries.map { context.notifications.getNotificationChannel(it.id).sound }
         assertEquals("android.resource://${context.packageName}/raw/tone_pulse", sounds[AlertChannel.Move.ordinal].toString())
         assertEquals("android.resource://${context.packageName}/raw/tone_rise", sounds[AlertChannel.BrktEntry.ordinal].toString())
-        assertEquals(6, sounds.filterNotNull().toSet().size)
+        assertEquals("android.resource://${context.packageName}/raw/tone_sparkle", sounds[AlertChannel.BrktTakeProfit.ordinal].toString())
+        assertEquals("android.resource://${context.packageName}/raw/tone_sink", sounds[AlertChannel.BrktStopLoss.ordinal].toString())
+        assertEquals("android.resource://${context.packageName}/raw/tone_sparkle", sounds[AlertChannel.V5TakeProfit.ordinal].toString())
+        assertEquals("android.resource://${context.packageName}/raw/tone_sink", sounds[AlertChannel.V5StopLoss.ordinal].toString())
+        assertEquals(8, sounds.filterNotNull().toSet().size)
         assertEquals(
             NotificationManager.IMPORTANCE_DEFAULT,
             context.notifications.getNotificationChannel("move-pulse").importance,
@@ -213,6 +238,7 @@ class NotifierTest {
             context.notifications.getNotificationChannel("brkt-entry").importance,
         )
         assertNull(context.notifications.getNotificationChannel("move"))
+        assertNull(context.notifications.getNotificationChannel("brkt-closed"))
         assertEquals(AlertChannel.entries.map { it.sound }, AlertChannel.entries.map { it.soundName(context) })
     }
 

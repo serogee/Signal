@@ -366,7 +366,7 @@ data class BrktResults(
     val allByTier: BrktTierBreakdown = BrktTierBreakdown(),
 )
 
-enum class BrktAlertType { ENTRY, CLOSED, FORMING, NEW_LIST, TEST }
+enum class BrktAlertType { ENTRY, CLOSED, TAKE_PROFIT, STOP_LOSS, FORMING, NEW_LIST, TEST }
 
 data class BrktAlert(
     val id: String,

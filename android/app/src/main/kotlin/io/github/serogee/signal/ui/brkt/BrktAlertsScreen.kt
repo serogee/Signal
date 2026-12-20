@@ -66,11 +66,15 @@ fun BrktAlertsScreen(
 
 @Composable
 private fun BrktAlertRow(alert: BrktAlert) {
+    val isClosed = alert.type == BrktAlertType.CLOSED ||
+        alert.type == BrktAlertType.TAKE_PROFIT ||
+        alert.type == BrktAlertType.STOP_LOSS
+    val wonClosed = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
     val (icon, tint) = when {
         alert.filtered -> Icon.Lock to Colors.Muted
-        alert.type == BrktAlertType.ENTRY -> Icon.Plus to Colors.Text
-        alert.type == BrktAlertType.CLOSED -> if (alert.won == true) Icon.Check to Colors.Green else Icon.Cross to Colors.Red
-        alert.type == BrktAlertType.FORMING -> Icon.Clock to Colors.Text
+        alert.type == BrktAlertType.ENTRY -> Icon.Plus to Colors.Blue
+        isClosed -> if (wonClosed) Icon.ArrowUpRight to Colors.Green else Icon.ArrowDownRight to Colors.Red
+        alert.type == BrktAlertType.FORMING -> Icon.Clock to Colors.Muted
         alert.type == BrktAlertType.NEW_LIST -> Icon.List to Colors.Muted
         else -> Icon.Bell to Colors.Text
     }
@@ -101,8 +105,8 @@ private fun BrktAlertRow(alert: BrktAlert) {
         }
         Column(horizontalAlignment = Alignment.End) {
             when {
-                alert.type == BrktAlertType.CLOSED && alert.r != null -> {
-                    val color = if (alert.won == true) Colors.Green else Colors.Red
+                isClosed && alert.r != null -> {
+                    val color = if (wonClosed) Colors.Green else Colors.Red
                     Txt("${signed(alert.r, 2)}R", color = color, weight = FontWeight.SemiBold)
                 }
                 alert.entry != null -> Txt(price(alert.entry, alert.decimals), weight = FontWeight.Medium)
@@ -121,10 +125,13 @@ private fun subtitleOf(alert: BrktAlert): String? = when {
         }
         if (details.isEmpty()) alert.type.label else "${alert.type.label}, ${details.joinToString(", ")}"
     }
-    alert.type == BrktAlertType.CLOSED -> alert.text ?: if (alert.won == true) "Target hit" else "Stop hit"
+    alert.type == BrktAlertType.CLOSED || alert.type == BrktAlertType.TAKE_PROFIT || alert.type == BrktAlertType.STOP_LOSS -> {
+        val won = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
+        alert.text ?: if (won) "Target hit" else "Stop hit"
+    }
     alert.type == BrktAlertType.FORMING -> {
         val sl = alert.slPct?.let { ", SL ${formatPctShare(it)}" }.orEmpty()
-        "${alert.type.label}$sl"
+        "Forming at :50$sl"
     }
     else -> alert.text
 }

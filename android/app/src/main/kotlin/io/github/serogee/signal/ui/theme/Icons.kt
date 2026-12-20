@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.dp
 enum class Icon(val data: String) {
     Check("M6 12.5l4 4 8-9"),
     Cross("M7 7l10 10M17 7L7 17"),
+    ArrowUpRight("M7 17L17 7M9 7h8v8"),
+    ArrowDownRight("M7 7L17 17M17 9v8H9"),
     Lock("M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3"),
     Copy("M9 9h10v10H9zM5 15V5h10"),
     Back("M15 5l-7 7 7 7"),

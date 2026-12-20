@@ -22,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.alerts.label
 import io.github.serogee.signal.data.Alert
+import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.StrategyTitleBar
@@ -29,6 +30,7 @@ import io.github.serogee.signal.ui.color
 import io.github.serogee.signal.ui.dayOf
 import io.github.serogee.signal.ui.icon
 import io.github.serogee.signal.ui.price
+import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.IconView
@@ -66,11 +68,21 @@ private fun AlertRow(alert: Alert) {
         Column(Modifier.weight(1f)) {
             if (symbol == null) Txt(alert.type.label, weight = FontWeight.SemiBold)
             else Txt(symbolText(symbol), weight = FontWeight.SemiBold)
-            val below = if (symbol == null) alert.text else alert.type.label
+            val below = when {
+                symbol == null -> alert.text
+                alert.type == AlertType.TAKE_PROFIT || alert.type == AlertType.STOP_LOSS -> alert.text ?: alert.type.label
+                else -> alert.type.label
+            }
             if (below != null) Txt(below, size = 12, color = Colors.Muted)
         }
         Column(horizontalAlignment = Alignment.End) {
-            if (alert.entry != null) Txt(price(alert.entry, alert.decimals), weight = FontWeight.Medium)
+            when {
+                (alert.type == AlertType.TAKE_PROFIT || alert.type == AlertType.STOP_LOSS) && alert.r != null -> {
+                    val color = if (alert.type == AlertType.TAKE_PROFIT) Colors.Green else Colors.Red
+                    Txt("${signed(alert.r, 2)}R", color = color, weight = FontWeight.SemiBold)
+                }
+                alert.entry != null -> Txt(price(alert.entry, alert.decimals), weight = FontWeight.Medium)
+            }
             Txt(timeOf(alert.time), size = 12, color = Colors.Muted)
         }
     }

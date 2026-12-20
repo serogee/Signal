@@ -25,15 +25,34 @@ enum class AlertChannel(
     val sound: String,
     @RawRes val tone: Int?,
     private val importance: Int,
+    /** Optional short clarifier shown before the tone name in Notifications settings. */
+    val subtitle: String? = null,
 ) {
     BrktEntry("brkt-entry", "Breakout entry", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
-    BrktClosed("brkt-closed", "Trade closed", "Drop", R.raw.tone_drop, NotificationManager.IMPORTANCE_DEFAULT),
-    BrktForming("brkt-forming", "Forming at :50", "Tap", R.raw.tone_tap, NotificationManager.IMPORTANCE_DEFAULT),
+    BrktTakeProfit("brkt-tp-sparkle", "Take profit hit", "Sparkle", R.raw.tone_sparkle, NotificationManager.IMPORTANCE_DEFAULT),
+    BrktStopLoss("brkt-sl-sink", "Stop loss hit", "Sink", R.raw.tone_sink, NotificationManager.IMPORTANCE_DEFAULT),
+    BrktForming(
+        "brkt-forming",
+        "Almost ready",
+        "Tap",
+        R.raw.tone_tap,
+        NotificationManager.IMPORTANCE_DEFAULT,
+        subtitle = "Forming at :50",
+    ),
     Place("place-rise", "Place order", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
     Move("move-pulse", "Move order", "Pulse", R.raw.tone_pulse, NotificationManager.IMPORTANCE_DEFAULT),
     Remove("remove", "Remove order", "Drop", R.raw.tone_drop, NotificationManager.IMPORTANCE_DEFAULT),
     Triggered("triggered", "Triggered", "Chime", R.raw.tone_chime, NotificationManager.IMPORTANCE_HIGH),
-    Almost("almost", "Almost ready", "Tap", R.raw.tone_tap, NotificationManager.IMPORTANCE_DEFAULT),
+    V5TakeProfit("v5-tp-sparkle", "Take profit hit", "Sparkle", R.raw.tone_sparkle, NotificationManager.IMPORTANCE_DEFAULT),
+    V5StopLoss("v5-sl-sink", "Stop loss hit", "Sink", R.raw.tone_sink, NotificationManager.IMPORTANCE_DEFAULT),
+    Almost(
+        "almost",
+        "Almost ready",
+        "Tap",
+        R.raw.tone_tap,
+        NotificationManager.IMPORTANCE_DEFAULT,
+        subtitle = "One more check",
+    ),
     Offline("offline", "Server offline", "Low", R.raw.tone_low, NotificationManager.IMPORTANCE_DEFAULT);
 
     private fun create(context: Context) = NotificationChannel(id, title, importance).apply {
@@ -69,11 +88,11 @@ enum class AlertChannel(
         .putExtra(Settings.EXTRA_CHANNEL_ID, id)
 
     companion object {
-        /** Channels of earlier versions, with a tone that the app no longer has. */
-        private val OLD = listOf("place", "move")
+        /** Channels of earlier versions, with a tone or split that the app no longer uses. */
+        private val OLD = listOf("place", "move", "brkt-closed")
 
-        val BRKT = listOf(BrktEntry, BrktClosed, BrktForming)
-        val V5 = listOf(Place, Move, Remove, Triggered, Almost)
+        val BRKT = listOf(BrktEntry, BrktTakeProfit, BrktStopLoss, BrktForming)
+        val V5 = listOf(Place, Move, Remove, Triggered, V5TakeProfit, V5StopLoss, Almost)
 
         fun createAll(context: Context) {
             OLD.forEach(context.notifications::deleteNotificationChannel)
@@ -86,13 +105,17 @@ enum class AlertChannel(
             AlertType.MOVE -> Move
             AlertType.REMOVE -> Remove
             AlertType.TRIGGERED -> Triggered
+            AlertType.TAKE_PROFIT -> V5TakeProfit
+            AlertType.STOP_LOSS -> V5StopLoss
             AlertType.ALMOST -> Almost
             AlertType.NEW_LIST -> null
         }
 
-        fun of(type: BrktAlertType) = when (type) {
+        fun of(type: BrktAlertType, won: Boolean? = null) = when (type) {
             BrktAlertType.ENTRY, BrktAlertType.TEST -> BrktEntry
-            BrktAlertType.CLOSED -> BrktClosed
+            BrktAlertType.TAKE_PROFIT -> BrktTakeProfit
+            BrktAlertType.STOP_LOSS -> BrktStopLoss
+            BrktAlertType.CLOSED -> if (won == true) BrktTakeProfit else BrktStopLoss
             BrktAlertType.FORMING -> BrktForming
             BrktAlertType.NEW_LIST -> null
         }
