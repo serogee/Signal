@@ -1,6 +1,7 @@
 import type { Picked } from '../results/trades.ts';
 import type { Side } from '../strategy/setup.ts';
 import type { BrktConfidenceResult } from './confidence.ts';
+import type { BrktLevelContext, BrktLevels } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
 
 /** Deterministic :00 UTC candle-close Brkt trade record (server-only collection brktTrades/{id}). */
@@ -29,6 +30,10 @@ export interface BrktTradeRecord {
   shadow?: boolean;
   /** Pure 4-point confidence score and inputs captured at trigger close. */
   confidence?: BrktConfidenceResult;
+  /** Passive prior-day 30d and 90d levels captured at trigger close. */
+  levels?: BrktLevels;
+  /** Passive multi-week level context evaluated at trigger close. */
+  levelContext?: BrktLevelContext;
   /** Result in unscaled 1x R after fees and slippage (before funding), or null while open. */
   r: number | null;
   /** Settled Binance funding in unscaled 1x R while open (0 while open). */

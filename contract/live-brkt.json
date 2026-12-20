@@ -42,6 +42,12 @@
           "highLiquidity": false
         }
       },
+      "levels": {
+        "low30": 0.0472,
+        "high30": 0.0685,
+        "low90": 0.0452,
+        "days": 90
+      },
       "filtered": false,
       "entry": 0.0494,
       "stopLoss": 0.05355,
@@ -76,6 +82,12 @@
           "slUncapped": true,
           "highLiquidity": false
         }
+      },
+      "levels": {
+        "low30": 0.0238,
+        "high30": 0.036,
+        "low90": null,
+        "days": 45
       },
       "filtered": false,
       "entry": 0.02517,
@@ -112,6 +124,12 @@
           "highLiquidity": false
         }
       },
+      "levels": {
+        "low30": 0.009,
+        "high30": 0.024,
+        "low90": 0.0072,
+        "days": 90
+      },
       "filtered": false,
       "entry": 0,
       "stopLoss": 0,
@@ -146,6 +164,12 @@
           "slUncapped": true,
           "highLiquidity": false
         }
+      },
+      "levels": {
+        "low30": 1.25,
+        "high30": 2.1,
+        "low90": 0.98,
+        "days": 90
       },
       "filtered": true,
       "entry": 1.551,

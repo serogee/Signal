@@ -1,6 +1,7 @@
 import type { PriceRules } from '../price.ts';
 import type { Side } from '../strategy/setup.ts';
 import { riskUsdForTier, type BrktConfidenceResult, type BrktConfidenceTier } from './confidence.ts';
+import type { BrktLevelContext, BrktSweepKind } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
 import { brktNetR, brktScaledR, type BrktTradeRecord } from './trades.ts';
 
@@ -25,6 +26,8 @@ export interface BrktAlert {
   riskUsd: number | null;
   confidenceScore: number | null;
   confidenceTier: BrktConfidenceTier | null;
+  levelSweep: BrktSweepKind | null;
+  lower30dLong: boolean;
   filtered: boolean;
   r: number | null;
   dollars: number | null;
@@ -53,6 +56,8 @@ const EMPTY = {
   riskUsd: null,
   confidenceScore: null,
   confidenceTier: null,
+  levelSweep: null,
+  lower30dLong: false,
   filtered: false,
   r: null,
   dollars: null,
@@ -90,6 +95,8 @@ export function brktEntryAlert(trade: BrktTradeRecord, settings: BrktSettings, n
     riskUsd,
     confidenceScore: trade.confidence?.score ?? null,
     confidenceTier: trade.confidence?.tier ?? null,
+    levelSweep: trade.levelContext?.sweep ?? null,
+    lower30dLong: trade.levelContext?.lower30dLong ?? false,
     filtered,
     decimals: trade.decimals,
   };
@@ -140,6 +147,7 @@ export function brktFormingAlert(
   settings: BrktSettings,
   now: number,
   confidence?: BrktConfidenceResult,
+  levelContext?: BrktLevelContext,
 ): BrktAlertDraft {
   const expiresAt = now + FORMING_WINDOW;
   const rawRisk = confidence ? riskUsdForTier(confidence.tier, settings) : settings.risk;
@@ -168,6 +176,8 @@ export function brktFormingAlert(
     riskUsd,
     confidenceScore: confidence?.score ?? null,
     confidenceTier: confidence?.tier ?? null,
+    levelSweep: levelContext?.sweep ?? null,
+    lower30dLong: levelContext?.lower30dLong ?? false,
     text: '10 minutes to 1h close',
     decimals: rules.decimals,
   };
@@ -198,6 +208,8 @@ const BRKT_SAMPLES: Record<string, Partial<BrktAlert>> = {
     riskUsd: 0.6,
     confidenceScore: 3,
     confidenceTier: 'HIGH',
+    levelSweep: '90d',
+    lower30dLong: false,
     filtered: false,
     decimals: 5,
   },
