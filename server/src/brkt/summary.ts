@@ -2,20 +2,35 @@ import type { Count } from '../results/summary.ts';
 import type { Side } from '../strategy/setup.ts';
 import type { BrktConfidenceTier, BrktMinConfidence } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
-import { brktBreakEven, brktNetR, brktScaledR, type BrktTradeRecord } from './trades.ts';
+import {
+  brktBreakEven,
+  brktNetR,
+  brktScaledR,
+  brktTradeMatchesPreset,
+  type BrktTradeRecord,
+} from './trades.ts';
 
 const DAY = 86_400_000;
 const YEAR = 365 * DAY;
 const RECENT = 50;
 
+export type BrktPresetKey = '3_2' | '3_175' | '35_15';
+
+export function brktPresetKey(atrMult: number, rr: number): BrktPresetKey | null {
+  if (Math.abs(atrMult - 3) < 1e-6 && Math.abs(rr - 2) < 1e-6) return '3_2';
+  if (Math.abs(atrMult - 3) < 1e-6 && Math.abs(rr - 1.75) < 1e-6) return '3_175';
+  if (Math.abs(atrMult - 3.5) < 1e-6 && Math.abs(rr - 1.5) < 1e-6) return '35_15';
+  return null;
+}
+
 /**
  * Verified 2021 to 2026 Binance FULL win rates for frozen Brkt defaults
- * (3+0, btc30 OFF, Unlimited, 3x ATR, 2R, 2-12%, pure 4-point confidence).
+ * (3+0, btc30 OFF, Unlimited, 2-12%, pure 4-point confidence) keyed by Stop / Target preset.
  */
-const BACKTEST_WIN_RATE: Record<BrktMinConfidence, number> = {
-  LOW: 0.374,
-  MED: 0.391,
-  HIGH: 0.416,
+const BACKTEST_WIN_RATE: Record<BrktPresetKey, Record<BrktMinConfidence, number>> = {
+  '3_2': { LOW: 0.374, MED: 0.391, HIGH: 0.416 },
+  '3_175': { LOW: 0.401, MED: 0.418, HIGH: 0.453 },
+  '35_15': { LOW: 0.443, MED: 0.456, HIGH: 0.482 },
 };
 
 export interface BrktTierStat {
@@ -86,10 +101,8 @@ export interface BrktSummary {
   all: BrktPeriod;
 }
 
-const isFrozenBacktest = (s: BrktSettings): boolean =>
+const frozenPresetKey = (s: BrktSettings): BrktPresetKey | null =>
   s.atrLen === 14 &&
-  s.atrMult === 3 &&
-  s.rr === 2 &&
   s.minSl === 0.02 &&
   s.maxSl === 0.12 &&
   s.maxOpen === 0 &&
@@ -97,21 +110,24 @@ const isFrozenBacktest = (s: BrktSettings): boolean =>
   s.spikeCoins === 0 &&
   s.altFilter &&
   s.btcFilter &&
-  !s.btcRiseFilter;
+  !s.btcRiseFilter
+    ? brktPresetKey(s.atrMult, s.rr)
+    : null;
 
-/** Builds brktResults/summary from closed Brkt trades. Strictly separate from V5 results/summary. */
+/** Builds brktResults/summary from closed Brkt trades for the active preset. Strictly separate from V5 results/summary. */
 export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings, now: number): BrktSummary {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
-  const allClosed = trades.filter((t) => t.closedAt !== null);
+  const allClosed = trades.filter((t) => t.closedAt !== null && brktTradeMatchesPreset(t, settings));
   const earliest = allClosed.reduce((min, t) => Math.min(min, t.closedAt!), Infinity);
   const allFrom = Number.isFinite(earliest) ? earliest : now - YEAR;
   const period = (from: number) => periodOf(allClosed, from);
+  const preset = frozenPresetKey(settings);
   return {
     atrMult: settings.atrMult,
     rr: settings.rr,
     breakEven: brktBreakEven(settings),
     minConfidence: settings.minConfidence,
-    backtest: isFrozenBacktest(settings) ? BACKTEST_WIN_RATE[settings.minConfidence] : null,
+    backtest: preset ? BACKTEST_WIN_RATE[preset][settings.minConfidence] : null,
     allByTier: tierBreakdownOf(allClosed),
     day: period(midnight),
     week: period(now - 7 * DAY),
