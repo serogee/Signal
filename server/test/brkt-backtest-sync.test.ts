@@ -197,4 +197,10 @@ test('BrktBacktestSync multi-day catch-up matches day-by-day stepping across 23:
   );
   assert.ok(catchUp.delta.presets['3_2'].med.maxDd > 1.0, 'running maxDd updated after stop loss');
   assert.equal(BACKTEST_STATIC_END_DAY, Date.UTC(2026, 11, 17));
+
+  // Legacy memory saved without the current seed version re-seeds cleanly to 2026-12-17.
+  const legacy: BrktBacktestMemory = { ...d2.memory };
+  delete legacy.version;
+  const reseeded = new BrktBacktestSync(legacy, source);
+  assert.equal(reseeded.lastDay, BACKTEST_STATIC_END_DAY);
 });

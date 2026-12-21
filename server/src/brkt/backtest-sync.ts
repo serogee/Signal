@@ -26,6 +26,9 @@ const FINE = priceRules('0.00000001');
 /** Last completed UTC day baked into the static 2021 to 2026 bundled binaries (2026-12-17). */
 export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 17);
 
+/** Bumped whenever the bundled static 2021 to 2026 baseline changes so older checkpoints re-seed cleanly. */
+export const BACKTEST_SEED_VERSION = 2;
+
 const PRESET_SPECS: readonly { key: BrktPresetKey; atrMult: number; rr: number }[] = [
   { key: '3_2', atrMult: 3, rr: 2 },
   { key: '3_175', atrMult: 3, rr: 1.75 },
@@ -65,6 +68,8 @@ export interface BrktBacktestBookMemory {
 
 /** Server-only checkpoint persisted in memory/brktBacktest. */
 export interface BrktBacktestMemory {
+  /** Seed schema version so refreshing the bundled baseline cleanly re-seeds older checkpoints. */
+  version?: number;
   /** Start-of-day UTC ms of the latest completed UTC day stepped into this state. */
   lastDay: number;
   books: Record<BrktPresetKey, Record<BrktMinConfidence, BrktBacktestBookMemory>>;
@@ -153,25 +158,26 @@ const makeBook = (
   days: [],
 });
 
-/** Exact verified end-of-day 2026-12-17 state matching the bundled 2021 to 2026 binaries. */
+/** Exact verified end-of-day 2026-12-17 state matching the full 686-symbol 2021 to 2026 binaries. */
 export function initialBrktBacktestMemory(): BrktBacktestMemory {
   return {
+    version: BACKTEST_SEED_VERSION,
     lastDay: BACKTEST_STATIC_END_DAY,
     books: {
       '3_2': {
-        LOW: makeBook(219.7098, 219.7523, 38.25, ATUSDT_CARRY_3_2),
-        MED: makeBook(261.7239, 261.7664, 24.85, ATUSDT_CARRY_3_2),
-        HIGH: makeBook(181.8199, 186.6018, 23.87, ATUSDT_CARRY_3_2),
+        LOW: makeBook(211.9972, 212.0397, 48.99, ATUSDT_CARRY_3_2),
+        MED: makeBook(256.7357, 256.7782, 29.26, ATUSDT_CARRY_3_2),
+        HIGH: makeBook(188.1518, 192.9338, 24.18, ATUSDT_CARRY_3_2),
       },
       '3_175': {
-        LOW: makeBook(188.2188, 188.5113, 30.97, ATUSDT_CARRY_3_175),
-        MED: makeBook(224.6577, 224.9502, 21.94, ATUSDT_CARRY_3_175),
-        HIGH: makeBook(182.5254, 189.1391, 16.26, ATUSDT_CARRY_3_175),
+        LOW: makeBook(169.9094, 170.2019, 43.71, ATUSDT_CARRY_3_175),
+        MED: makeBook(208.6673, 208.9598, 25.94, ATUSDT_CARRY_3_175),
+        HIGH: makeBook(177.1178, 183.7314, 19.2, ATUSDT_CARRY_3_175),
       },
       '35_15': {
-        LOW: makeBook(202.9922, 202.9922, 32.34, null),
-        MED: makeBook(207.2515, 207.2515, 19.59, null),
-        HIGH: makeBook(129.1145, 137.134, 14.32, null),
+        LOW: makeBook(188.35, 188.35, 36.58, null),
+        MED: makeBook(196.6435, 196.6435, 26.17, null),
+        HIGH: makeBook(132.7558, 140.7752, 19.24, null),
       },
     },
   };
@@ -229,7 +235,8 @@ export class BrktBacktestSync {
   private readonly source: BacktestDataSource;
 
   constructor(saved: BrktBacktestMemory | null = null, source: BacktestDataSource = DEFAULT_SOURCE) {
-    this.memory = saved ? cloneMemory(saved) : initialBrktBacktestMemory();
+    this.memory =
+      saved && saved.version === BACKTEST_SEED_VERSION ? cloneMemory(saved) : initialBrktBacktestMemory();
     this.source = source;
   }
 

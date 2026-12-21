@@ -281,7 +281,7 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
     },
   ];
   const summary = summarizeBrkt(closed, DEFAULT_BRKT_SETTINGS, now);
-  assert.equal(summary.backtest, 0.391);
+  assert.equal(summary.backtest, 0.39);
   assert.equal(summary.minConfidence, 'MED');
   assert.equal(summary.day.trades, 2);
   assert.equal(summary.day.won, 1);
@@ -307,11 +307,11 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
   assert.equal(summary.allByTier.high.trades, 0);
   assert.equal(
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'LOW' }, now).backtest,
-    0.374,
+    0.372,
   );
   assert.equal(
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'HIGH' }, now).backtest,
-    0.416,
+    0.42,
   );
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 }, now).backtest, null);
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true }, now).backtest, null);
@@ -1325,13 +1325,13 @@ test('BrktWatcher skips delisted zero-volume catch-up bars and isolates live sum
 
   assert.equal(s32.all.trades, 1);
   assert.equal(s32.allByTier.high.trades, 1);
-  assert.equal(s32.backtest, 0.391);
+  assert.equal(s32.backtest, 0.39);
   assert.equal(s175.all.trades, 1);
   assert.equal(s175.all.won, 1);
-  assert.equal(s175.backtest, 0.418);
+  assert.equal(s175.backtest, 0.414);
   assert.equal(s3515.all.trades, 1);
   assert.equal(s3515.all.won, 0);
-  assert.equal(s3515.backtest, 0.456);
+  assert.equal(s3515.backtest, 0.454);
   assert.equal(sCustom.all.trades, 0);
   assert.equal(sCustom.backtest, null);
 });

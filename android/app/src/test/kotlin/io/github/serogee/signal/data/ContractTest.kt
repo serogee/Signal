@@ -204,7 +204,7 @@ class ContractTest {
         assertEquals(3.0, results.atrMult)
         assertEquals(2.0, results.rr)
         assertEquals(BrktConfidenceTier.MED, results.minConfidence)
-        assertEquals(0.391, results.backtest)
+        assertEquals(0.39, results.backtest)
         assertTrue(results.month.trades >= results.week.trades)
         assertTrue(results.all.trades > results.month.trades)
         assertEquals(5, results.allByTier.totalTrades)

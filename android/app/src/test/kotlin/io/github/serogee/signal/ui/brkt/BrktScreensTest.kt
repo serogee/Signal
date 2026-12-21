@@ -458,7 +458,7 @@ class BrktScreensTest : Screenshots() {
             atrMult = 3.0,
             rr = 2.0,
             breakEven = 0.34,
-            backtest = 0.391,
+            backtest = 0.39,
             day = emptyPeriod,
             week = emptyPeriod,
             month = emptyPeriod,
@@ -564,7 +564,7 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Backtest").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("42%").assertIsDisplayed()
-        compose.onNodeWithText("838 trades").assertIsDisplayed()
+        compose.onNodeWithText("834 trades").assertIsDisplayed()
         compare("brkt-full-history")
         assertNoForbiddenPunctuation()
 
@@ -660,7 +660,7 @@ class BrktScreensTest : Screenshots() {
             atrMult = 3.0,
             rr = 2.0,
             breakEven = 0.34,
-            backtest = 0.391,
+            backtest = 0.39,
             day = emptyDay,
             week = monthPeriod.copy(won = 4, trades = 9, r = 2.8, dollars = 1.68, recent = trades),
             month = monthPeriod,
@@ -769,7 +769,7 @@ class BrktScreensTest : Screenshots() {
             atrMult = 3.0,
             rr = 2.0,
             breakEven = 0.34,
-            backtest = 0.391,
+            backtest = 0.39,
             day = emptyPeriod,
             week = emptyPeriod,
             month = emptyPeriod,
@@ -790,19 +790,19 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("No trades yet").assertIsDisplayed()
         compose.onNodeWithContentDescription("View 6y Backtest").performClick()
         compose.waitForIdle()
-        // Backtest Month Quarterly Heatmap (Med+ default: 47 / 72 green months, Q4 on top).
+        // Backtest Month Quarterly Heatmap (Med+ default: 50 / 72 green months, Q4 on top).
         compose.onNodeWithText("Green months").assertIsDisplayed()
-        compose.onNodeWithText("47 / 72").assertIsDisplayed()
+        compose.onNodeWithText("50 / 72").assertIsDisplayed()
         compose.onNodeWithText("6 / 6").assertIsDisplayed()
         compose.onNodeWithContentDescription("Q4 2026 (Oct to Dec)").assertIsDisplayed()
         compose.onAllNodesWithText("Q4").fetchSemanticsNodes().let { assertEquals(6, it.size) }
         compare("brkt-results-backtest-month")
         assertNoForbiddenPunctuation()
 
-        // Switch Backtest filter to Low+ (48 / 72) and High (46 / 72), then back to Med+.
+        // Switch Backtest filter to Low+ (47 / 72) and High (46 / 72), then back to Med+.
         compose.onNodeWithContentDescription("Low+").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("48 / 72").assertIsDisplayed()
+        compose.onNodeWithText("47 / 72").assertIsDisplayed()
         compose.onNodeWithContentDescription("High").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("46 / 72").assertIsDisplayed()
@@ -916,7 +916,7 @@ class BrktScreensTest : Screenshots() {
             atrMult = 3.0,
             rr = 2.0,
             breakEven = 0.34,
-            backtest = 0.391,
+            backtest = 0.39,
             day = period,
             week = period,
             month = period,
@@ -1197,7 +1197,7 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithText("Binance 2021 to 2026, 3+0, 3.5x / 1.5R").assertIsDisplayed()
         compose.onNodeWithText("Above 41%").assertIsDisplayed()
-        compose.onNodeWithText("52 / 72").assertIsDisplayed()
+        compose.onNodeWithText("50 / 72").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 
@@ -1208,12 +1208,12 @@ class BrktScreensTest : Screenshots() {
             updatedAt = now,
             presets = mapOf(
                 io.github.serogee.signal.data.BrktPreset.ATR3_RR2 to io.github.serogee.signal.data.BrktBacktestPresetDelta(
-                    low = io.github.serogee.signal.data.BrktBacktestTierDelta(38.2, emptyList()),
+                    low = io.github.serogee.signal.data.BrktBacktestTierDelta(49.0, emptyList()),
                     med = io.github.serogee.signal.data.BrktBacktestTierDelta(
-                        maxDd = 24.9,
+                        maxDd = 29.3,
                         days = listOf(io.github.serogee.signal.data.BrktDayBucket(java.time.LocalDate.of(2026, 12, 20), 2.00, 1, 0)),
                     ),
-                    high = io.github.serogee.signal.data.BrktBacktestTierDelta(23.9, emptyList()),
+                    high = io.github.serogee.signal.data.BrktBacktestTierDelta(24.2, emptyList()),
                 ),
             ),
         )
@@ -1228,7 +1228,7 @@ class BrktScreensTest : Screenshots() {
             )
         }
         compose.onNodeWithText("Binance 2021 to Dec 20, 3+0, 3x / 2R").assertIsDisplayed()
-        compose.onNodeWithText("+263.8R").assertIsDisplayed()
+        compose.onNodeWithText("+258.8R").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 }
