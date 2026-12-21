@@ -432,9 +432,9 @@ enum class BrktPreset(
         breakEvenPct = 34,
         medWrPct = 39,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 349.0 / 838.0, 838, 349),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 325.0 / 887.0, 887, 325),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 130.0 / 427.0, 427, 130),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 350.0 / 834.0, 834, 350),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 322.0 / 889.0, 889, 322),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 128.0 / 426.0, 426, 128),
         ),
     ),
     ATR3_RR175(
@@ -445,11 +445,11 @@ enum class BrktPreset(
         shortLabel = "3x / 1.75R",
         tag = "Balanced",
         breakEvenPct = 37,
-        medWrPct = 42,
+        medWrPct = 41,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 382.0 / 844.0, 844, 382),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 344.0 / 895.0, 895, 344),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 145.0 / 433.0, 433, 145),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 378.0 / 838.0, 838, 378),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 341.0 / 897.0, 897, 341),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 143.0 / 432.0, 432, 143),
         ),
     ),
     ATR35_RR15(
@@ -460,11 +460,11 @@ enum class BrktPreset(
         shortLabel = "3.5x / 1.5R",
         tag = "Highest WR",
         breakEvenPct = 41,
-        medWrPct = 46,
+        medWrPct = 45,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 343.0 / 711.0, 711, 343),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 419.0 / 959.0, 959, 419),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 203.0 / 509.0, 509, 203),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 343.0 / 707.0, 707, 343),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 413.0 / 958.0, 958, 413),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 199.0 / 505.0, 505, 199),
         ),
     );
 
