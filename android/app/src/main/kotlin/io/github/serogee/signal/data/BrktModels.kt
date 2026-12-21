@@ -410,11 +410,71 @@ data class BrktBacktestTier(
     val won: Int = round(winRate * trades).toInt(),
 )
 
-val BRKT_TIER_BACKTEST = listOf(
-    BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 0.417, 838),
-    BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 0.383, 887),
-    BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 0.297, 427),
-)
+/** Verified 6-year Stop / Target presets selectable in Settings -> Brkt -> Strategy. */
+enum class BrktPreset(
+    val key: String,
+    val atrMult: Double,
+    val rr: Double,
+    val label: String,
+    val shortLabel: String,
+    val tag: String,
+    val breakEvenPct: Int,
+    val medWrPct: Int,
+    val tierBacktest: List<BrktBacktestTier>,
+) {
+    ATR3_RR2(
+        key = "3_2",
+        atrMult = 3.0,
+        rr = 2.0,
+        label = "3x ATR / 2R",
+        shortLabel = "3x / 2R",
+        tag = "Default",
+        breakEvenPct = 34,
+        medWrPct = 39,
+        tierBacktest = listOf(
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 349.0 / 838.0, 838, 349),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 325.0 / 887.0, 887, 325),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 130.0 / 427.0, 427, 130),
+        ),
+    ),
+    ATR3_RR175(
+        key = "3_175",
+        atrMult = 3.0,
+        rr = 1.75,
+        label = "3x ATR / 1.75R",
+        shortLabel = "3x / 1.75R",
+        tag = "Balanced",
+        breakEvenPct = 37,
+        medWrPct = 42,
+        tierBacktest = listOf(
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 382.0 / 844.0, 844, 382),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 344.0 / 895.0, 895, 344),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 145.0 / 433.0, 433, 145),
+        ),
+    ),
+    ATR35_RR15(
+        key = "35_15",
+        atrMult = 3.5,
+        rr = 1.5,
+        label = "3.5x ATR / 1.5R",
+        shortLabel = "3.5x / 1.5R",
+        tag = "Highest WR",
+        breakEvenPct = 41,
+        medWrPct = 46,
+        tierBacktest = listOf(
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 343.0 / 711.0, 711, 343),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 419.0 / 959.0, 959, 419),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 203.0 / 509.0, 509, 203),
+        ),
+    );
+
+    companion object {
+        fun of(atrMult: Double, rr: Double): BrktPreset =
+            entries.find { abs(it.atrMult - atrMult) < 1e-6 && abs(it.rr - rr) < 1e-6 } ?: ATR3_RR2
+    }
+}
+
+val BRKT_TIER_BACKTEST = BrktPreset.ATR3_RR2.tierBacktest
 
 data class BrktResults(
     val atrMult: Double,
@@ -481,6 +541,8 @@ data class BrktSettings(
     val alertsOff: Set<BrktAlertType> = setOf(BrktAlertType.FORMING),
     val muted: Set<String> = emptySet(),
 ) {
+    val preset: BrktPreset get() = BrktPreset.of(atrMult, rr)
+
     /** Lowest multiplier among tiers that pass minConfidence (1.0 when flat). */
     val lowestActiveMult: Double
         get() = if (!confidenceSizing) {

@@ -1,6 +1,7 @@
 package io.github.serogee.signal.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,21 +12,33 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktLevelHints
+import io.github.serogee.signal.data.BrktPreset
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Stopped
@@ -34,6 +47,8 @@ import io.github.serogee.signal.ui.coins.color
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Icon
+import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -76,17 +91,24 @@ fun BrktSettingsPage(
             .padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 14.dp),
         Arrangement.spacedBy(12.dp),
     ) {
+        val strategyDirty = settings.enabled != defaults.enabled ||
+            settings.atrMult != defaults.atrMult ||
+            settings.rr != defaults.rr
         Group(
             "Strategy",
-            onReset = { onChange { it.copy(enabled = defaults.enabled) } },
-            resetActive = settings.enabled != defaults.enabled,
+            onReset = {
+                onChange {
+                    it.copy(enabled = defaults.enabled, atrMult = defaults.atrMult, rr = defaults.rr)
+                }
+            },
+            resetActive = strategyDirty,
         ) {
             Line("Active") {
                 Toggle(settings.enabled, "Brkt active") { on -> onChange { it.copy(enabled = on) } }
             }
             Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
-            Line("Stop / Target", last = true) {
-                Txt("${short(settings.atrMult)}x ATR / ${short(settings.rr)}R", weight = FontWeight.SemiBold)
+            StopTargetDropdownRow(settings.preset) { picked ->
+                onChange { it.copy(atrMult = picked.atrMult, rr = picked.rr) }
             }
         }
 
@@ -354,6 +376,104 @@ private fun TierMultTile(
             MultButton("−", "Lower ${tier.label.lowercase()} multiplier") { onStep(-MULT_STEP) }
             Txt("${short(value)}x", size = 12.5, weight = FontWeight.SemiBold)
             MultButton("+", "Raise ${tier.label.lowercase()} multiplier") { onStep(MULT_STEP) }
+        }
+    }
+}
+
+private val TriggerBg = Color(0xFF1B1F28)
+private val TriggerBorder = Color(0xFF2A303D)
+private val MenuBg = Color(0xFF1A1E26)
+private val MenuBorder = Color(0xFF2E3442)
+private val MenuActiveBg = Color(0xFF232935)
+private val MenuInactiveText = Color(0xFFC5CBD6)
+
+@Composable
+private fun StopTargetDropdownRow(
+    preset: BrktPreset,
+    onSelect: (BrktPreset) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val menuOffsetPx = with(LocalDensity.current) { 36.dp.roundToPx() }
+    Row(
+        Modifier.fillMaxWidth().height(50.dp),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Txt("Stop / Target")
+            Txt("${preset.tag}, BE ${preset.breakEvenPct}%", size = 11, color = Colors.Muted)
+        }
+        Box {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(TriggerBg)
+                    .border(1.dp, TriggerBorder, RoundedCornerShape(7.dp))
+                    .press("Stop / Target, ${preset.label}") { open = !open }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterVertically,
+            ) {
+                Txt(preset.label, size = 12, weight = FontWeight.SemiBold)
+                IconView(
+                    Icon.Down,
+                    12,
+                    Colors.Muted,
+                    2.2,
+                    Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f },
+                )
+            }
+            if (open) {
+                Popup(
+                    alignment = Alignment.TopEnd,
+                    offset = IntOffset(0, menuOffsetPx),
+                    onDismissRequest = { open = false },
+                    properties = PopupProperties(focusable = true),
+                ) {
+                    Column(
+                        Modifier
+                            .width(232.dp)
+                            .shadow(14.dp, RoundedCornerShape(11.dp))
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(MenuBg)
+                            .border(1.dp, MenuBorder, RoundedCornerShape(11.dp))
+                            .padding(4.dp),
+                        Arrangement.spacedBy(2.dp),
+                    ) {
+                        for (option in BrktPreset.entries) {
+                            val active = option == preset
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (active) MenuActiveBg else Color.Transparent)
+                                    .press("Select ${option.label}") {
+                                        open = false
+                                        onSelect(option)
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                                Arrangement.SpaceBetween,
+                                Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Txt(
+                                        option.label,
+                                        size = 12.5,
+                                        color = if (active) Colors.Text else MenuInactiveText,
+                                        weight = FontWeight.SemiBold,
+                                    )
+                                    Txt(
+                                        "${option.tag}, BE ${option.breakEvenPct}% (Med+ ${option.medWrPct}%)",
+                                        size = 10.5,
+                                        color = Colors.Muted,
+                                    )
+                                }
+                                if (active) IconView(Icon.Check, 14, Colors.Green, 2.5)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

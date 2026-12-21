@@ -87,7 +87,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import io.github.serogee.signal.data.BRKT_TIER_BACKTEST
 import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktHistory
@@ -1032,14 +1031,18 @@ private fun BrktSetupWinRate(
     palette: BrktPanelPalette,
     modifier: Modifier,
 ) {
-    val liveTiers = results?.allByTier ?: BrktTierBreakdown()
+    val preset = settings.preset
+    val matchingResults = results?.takeIf {
+        abs(it.atrMult - settings.atrMult) < 1e-6 && abs(it.rr - settings.rr) < 1e-6
+    }
+    val liveTiers = matchingResults?.allByTier ?: BrktTierBreakdown()
     val hasEnoughLive = BrktConfidenceTier.entries
         .filter { it.meets(settings.minConfidence) }
         .all { liveStatOf(liveTiers, it).trades >= LIVE_TIER_MIN_TRADES }
-    var showLive by remember(coin.symbol) { mutableStateOf(hasEnoughLive) }
-    val breakEven = results?.breakEven ?: history?.breakEven ?: 0.34
+    var showLive by remember(coin.symbol, preset) { mutableStateOf(hasEnoughLive) }
+    val breakEven = matchingResults?.breakEven ?: (preset.breakEvenPct / 100.0)
     val activeTier = coin.confidence?.tier
-    val customRef = !showLive && results != null && results.backtest == null
+    val customRef = !showLive && matchingResults != null && matchingResults.backtest == null
 
     Column(modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
         Row(
@@ -1075,7 +1078,7 @@ private fun BrktSetupWinRate(
             Modifier.fillMaxWidth().padding(top = 10.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            for (ref in BRKT_TIER_BACKTEST) {
+            for (ref in preset.tierBacktest) {
                 val isMatch = activeTier == ref.tier
                 val colAlpha = if (activeTier != null && !isMatch) 0.40f else 1f
                 val stat = liveStatOf(liveTiers, ref.tier)
