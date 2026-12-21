@@ -1,5 +1,7 @@
 package io.github.serogee.signal.data
 
+import java.time.LocalDate
+
 fun Fields.toBrktLive() = BrktLive(
     checkedAt = long("checkedAt"),
     enabled = booleanOrNull("enabled") ?: true,
@@ -167,6 +169,40 @@ private fun Fields.toBrktTierStat() = BrktTierStat(
 )
 
 private fun Fields.toBrktCount() = Count(int("won"), int("trades"))
+
+fun Fields.toBrktBacktestDelta(): BrktBacktestDelta {
+    val throughDate = LocalDate.parse(string("throughDate"))
+    val updatedAt = long("updatedAt")
+    val presetsMap = map("presets")
+    val presets = buildMap {
+        for (preset in BrktPreset.entries) {
+            val raw = presetsMap.mapOrNull(preset.key) ?: continue
+            put(
+                preset,
+                BrktBacktestPresetDelta(
+                    low = raw.map("low").toBrktBacktestTierDelta(),
+                    med = raw.map("med").toBrktBacktestTierDelta(),
+                    high = raw.map("high").toBrktBacktestTierDelta(),
+                ),
+            )
+        }
+    }
+    return BrktBacktestDelta(throughDate = throughDate, updatedAt = updatedAt, presets = presets)
+}
+
+private fun Fields.toBrktBacktestTierDelta() = BrktBacktestTierDelta(
+    maxDd = double("maxDd"),
+    days = runCatching { maps("days") }.getOrDefault(emptyList()).mapNotNull { row ->
+        runCatching { LocalDate.parse(row.string("day")) }.getOrNull()?.let { date ->
+            BrktDayBucket(
+                date = date,
+                r = row.double("r"),
+                won = row.int("won"),
+                lost = row.int("lost"),
+            )
+        }
+    },
+)
 
 fun Fields.toBrktAlert() = BrktAlert(
     id = string("id"),

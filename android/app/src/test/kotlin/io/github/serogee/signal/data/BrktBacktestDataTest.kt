@@ -163,4 +163,51 @@ class BrktBacktestDataTest {
         assertEquals(4, blocks.single().quarters.single().quarter)
         assertEquals(2.91, blocks.single().r, 1e-6)
     }
+
+    @Test
+    fun `mergeBrktBacktest appends post-2026-12-17 days, deduplicates, handles 2027 rollover, and falls back when null`() {
+        val base = loadBundled(BrktPreset.ATR3_RR2)
+        // Null or stale delta returns static bundle unchanged.
+        assertEquals(base, mergeBrktBacktest(base, null, BrktPreset.ATR3_RR2))
+        val stale = BrktBacktestDelta(
+            throughDate = LocalDate.of(2026, 12, 17),
+            updatedAt = 1L,
+            presets = emptyMap(),
+        )
+        assertEquals(base, mergeBrktBacktest(base, stale, BrktPreset.ATR3_RR2))
+
+        // Delta crossing into January 2027 adds new trades, ignores <= 2026-12-17 duplicates, and rolls years to 7.
+        val delta = BrktBacktestDelta(
+            throughDate = LocalDate.of(2027, 1, 5),
+            updatedAt = 2L,
+            presets = mapOf(
+                BrktPreset.ATR3_RR2 to BrktBacktestPresetDelta(
+                    low = BrktBacktestTierDelta(38.2, emptyList()),
+                    med = BrktBacktestTierDelta(
+                        maxDd = 26.4,
+                        days = listOf(
+                            // Stale date <= 2026-12-17 must be ignored to prevent double counting.
+                            BrktDayBucket(LocalDate.of(2026, 12, 17), 9.99, 5, 0),
+                            BrktDayBucket(LocalDate.of(2026, 12, 19), 1.98, 1, 0),
+                            BrktDayBucket(LocalDate.of(2027, 1, 3), 1.96, 1, 0),
+                            // Duplicate date overrides cleanly without double counting.
+                            BrktDayBucket(LocalDate.of(2027, 1, 3), 2.02, 1, 0),
+                        ),
+                    ),
+                    high = BrktBacktestTierDelta(23.9, emptyList()),
+                ),
+            ),
+        )
+        val merged = mergeBrktBacktest(base, delta, BrktPreset.ATR3_RR2)
+        assertEquals(LocalDate.of(2027, 1, 5), merged.endDate)
+        assertEquals((2021..2027).toList(), merged.years)
+        assertEquals(base.med.trades + 2, merged.med.trades)
+        assertEquals(base.med.wins + 2, merged.med.wins)
+        assertEquals(base.med.totalR + 4.00, merged.med.totalR, 0.01)
+        assertEquals(26.4, merged.med.maxDd, 0.01)
+        assertEquals(73, merged.med.totalMonths)
+        assertEquals(base.med.greenMonths + 1, merged.med.greenMonths)
+        assertEquals(7, merged.med.totalYears)
+        assertEquals(7, merged.med.greenYears)
+    }
 }
