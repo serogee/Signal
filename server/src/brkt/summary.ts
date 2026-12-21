@@ -28,9 +28,9 @@ export function brktPresetKey(atrMult: number, rr: number): BrktPresetKey | null
  * (3+0, btc30 OFF, Unlimited, 2-12%, pure 4-point confidence) keyed by Stop / Target preset.
  */
 const BACKTEST_WIN_RATE: Record<BrktPresetKey, Record<BrktMinConfidence, number>> = {
-  '3_2': { LOW: 0.374, MED: 0.391, HIGH: 0.416 },
-  '3_175': { LOW: 0.401, MED: 0.418, HIGH: 0.453 },
-  '35_15': { LOW: 0.443, MED: 0.456, HIGH: 0.482 },
+  '3_2': { LOW: 0.372, MED: 0.39, HIGH: 0.42 },
+  '3_175': { LOW: 0.398, MED: 0.414, HIGH: 0.451 },
+  '35_15': { LOW: 0.44, MED: 0.454, HIGH: 0.485 },
 };
 
 export interface BrktTierStat {

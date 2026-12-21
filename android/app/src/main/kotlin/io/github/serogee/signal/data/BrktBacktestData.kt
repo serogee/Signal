@@ -142,22 +142,22 @@ private const val DAYS_PER_MONTH = 30.4375
 private const val DAYS_PER_YEAR = 365.25
 private const val GREEN_EPS = 1e-6
 
-// Trade-level max drawdown verified on Binance FULL 3+0, btc30 off, 2-12% SL, after funding & fees.
+// Trade-level max drawdown verified on full 686-symbol Binance 3+0, btc30 off, 2-12% SL, after funding & fees.
 private val BACKTEST_MAX_DD = mapOf(
     BrktPreset.ATR3_RR2 to mapOf(
-        BrktConfidenceTier.LOW to 38.2,
-        BrktConfidenceTier.MED to 24.9,
-        BrktConfidenceTier.HIGH to 23.9,
+        BrktConfidenceTier.LOW to 49.0,
+        BrktConfidenceTier.MED to 29.3,
+        BrktConfidenceTier.HIGH to 24.2,
     ),
     BrktPreset.ATR3_RR175 to mapOf(
-        BrktConfidenceTier.LOW to 31.0,
-        BrktConfidenceTier.MED to 21.9,
-        BrktConfidenceTier.HIGH to 16.3,
+        BrktConfidenceTier.LOW to 43.7,
+        BrktConfidenceTier.MED to 25.9,
+        BrktConfidenceTier.HIGH to 19.2,
     ),
     BrktPreset.ATR35_RR15 to mapOf(
-        BrktConfidenceTier.LOW to 32.3,
-        BrktConfidenceTier.MED to 19.6,
-        BrktConfidenceTier.HIGH to 14.3,
+        BrktConfidenceTier.LOW to 36.6,
+        BrktConfidenceTier.MED to 26.2,
+        BrktConfidenceTier.HIGH to 19.2,
     ),
 )
 

@@ -4,11 +4,11 @@
   "presets": {
     "3_2": {
       "low": {
-        "maxDd": 38.25,
+        "maxDd": 48.99,
         "days": []
       },
       "med": {
-        "maxDd": 24.85,
+        "maxDd": 29.26,
         "days": [
           {
             "day": "2026-12-18",
@@ -25,17 +25,17 @@
         ]
       },
       "high": {
-        "maxDd": 23.87,
+        "maxDd": 24.18,
         "days": []
       }
     },
     "3_175": {
       "low": {
-        "maxDd": 30.97,
+        "maxDd": 43.71,
         "days": []
       },
       "med": {
-        "maxDd": 21.94,
+        "maxDd": 25.94,
         "days": [
           {
             "day": "2026-12-18",
@@ -46,21 +46,21 @@
         ]
       },
       "high": {
-        "maxDd": 16.26,
+        "maxDd": 19.2,
         "days": []
       }
     },
     "35_15": {
       "low": {
-        "maxDd": 32.34,
+        "maxDd": 36.58,
         "days": []
       },
       "med": {
-        "maxDd": 19.59,
+        "maxDd": 26.17,
         "days": []
       },
       "high": {
-        "maxDd": 14.32,
+        "maxDd": 19.24,
         "days": []
       }
     }
