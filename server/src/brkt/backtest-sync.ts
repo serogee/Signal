@@ -1,0 +1,535 @@
+import { fetchRange } from '../binance/candle-cache.ts';
+import { fetchCandles, fetchFundingRates, pool, waitForRoom, type FundingRate } from '../binance/client.ts';
+import { priceRules } from '../price.ts';
+import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.ts';
+import { COIN_DAYS, pickCoins, scanCoin, startOfDay, type ScannedCoin } from '../scan/pick-coins.ts';
+import type { Candle } from '../strategy/candles.ts';
+import type { Side } from '../strategy/setup.ts';
+import {
+  meetsMinConfidence,
+  scoreBrktConfidence,
+  type BrktConfidenceTier,
+  type BrktMinConfidence,
+} from './confidence.ts';
+import { DEFAULT_BRKT_SETTINGS, type BrktSettings } from './settings.ts';
+import { checkOpenTradeExit, evaluateBrktBar, smaAtr } from './strategy.ts';
+import type { BrktDailyStat, BrktPresetKey } from './summary.ts';
+import { brktFundingR, brktResultOf } from './trades.ts';
+
+const HOUR = 3_600_000;
+const DAY = 86_400_000;
+const DAILY_SETTLE_DELAY = 30_000;
+const WARMUP_HOURS = 48 * HOUR;
+const MAX_DAYS_PER_PASS = 90;
+const FINE = priceRules('0.00000001');
+
+/** Last completed UTC day baked into the static 2021 to 2026 bundled binaries (2026-12-17). */
+export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 17);
+
+const PRESET_SPECS: readonly { key: BrktPresetKey; atrMult: number; rr: number }[] = [
+  { key: '3_2', atrMult: 3, rr: 2 },
+  { key: '3_175', atrMult: 3, rr: 1.75 },
+  { key: '35_15', atrMult: 3.5, rr: 1.5 },
+];
+
+const TIERS: readonly BrktMinConfidence[] = ['LOW', 'MED', 'HIGH'];
+
+export interface BrktBacktestOpenTrade {
+  symbol: string;
+  side: Side;
+  openedAt: number;
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  slPct: number;
+  tpPct: number;
+  tier: BrktConfidenceTier;
+}
+
+export interface BrktBacktestPending {
+  symbol: string;
+  side: Side;
+  slPct: number;
+  tpPct: number;
+  tier: BrktConfidenceTier;
+}
+
+export interface BrktBacktestBookMemory {
+  equity: number;
+  peak: number;
+  maxDd: number;
+  open: Record<string, BrktBacktestOpenTrade>;
+  pending: BrktBacktestPending[];
+  days: BrktDailyStat[];
+}
+
+/** Server-only checkpoint persisted in memory/brktBacktest. */
+export interface BrktBacktestMemory {
+  /** Start-of-day UTC ms of the latest completed UTC day stepped into this state. */
+  lastDay: number;
+  books: Record<BrktPresetKey, Record<BrktMinConfidence, BrktBacktestBookMemory>>;
+}
+
+export interface BrktBacktestTierDelta {
+  maxDd: number;
+  days: BrktDailyStat[];
+}
+
+export interface BrktBacktestPresetDelta {
+  low: BrktBacktestTierDelta;
+  med: BrktBacktestTierDelta;
+  high: BrktBacktestTierDelta;
+}
+
+/** Compact delta document written to brktResults/backtestDelta and merged by the Android app. */
+export interface BrktBacktestDeltaDocument {
+  /** YYYY-MM-DD UTC date of the latest completed day included in this delta. */
+  throughDate: string;
+  updatedAt: number;
+  presets: Record<BrktPresetKey, BrktBacktestPresetDelta>;
+}
+
+export interface BacktestDataSource {
+  fetchDaily(symbol: string, limit: number): Promise<Candle[]>;
+  fetchHourly(symbol: string, startTime: number, endTime: number): Promise<Candle[]>;
+  fetchFunding(symbol: string, startTime: number, endTime: number): Promise<FundingRate[]>;
+}
+
+const DEFAULT_SOURCE: BacktestDataSource = {
+  async fetchDaily(symbol, limit) {
+    await waitForRoom();
+    return fetchCandles({ symbol, interval: '1d', limit });
+  },
+  async fetchHourly(symbol, startTime, endTime) {
+    await waitForRoom();
+    return fetchRange(symbol, '1h', startTime, endTime);
+  },
+  async fetchFunding(symbol, startTime, endTime) {
+    await waitForRoom();
+    return fetchFundingRates(symbol, startTime, endTime);
+  },
+};
+
+export const utcDayKey = (time: number): string => new Date(time).toISOString().slice(0, 10);
+
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
+
+const ATUSDT_CARRY_3_2: BrktBacktestOpenTrade = {
+  symbol: 'ATUSDT',
+  side: 'SHORT',
+  openedAt: 1_797_235_200_000,
+  entry: 0.05764,
+  stopLoss: 0.0645568,
+  takeProfit: 0.0438064,
+  slPct: 0.12,
+  tpPct: 0.24,
+  tier: 'HIGH',
+};
+
+const ATUSDT_CARRY_3_175: BrktBacktestOpenTrade = {
+  symbol: 'ATUSDT',
+  side: 'SHORT',
+  openedAt: 1_797_235_200_000,
+  entry: 0.05764,
+  stopLoss: 0.0645568,
+  takeProfit: 0.0455356,
+  slPct: 0.12,
+  tpPct: 0.21,
+  tier: 'HIGH',
+};
+
+const makeBook = (
+  equity: number,
+  peak: number,
+  maxDd: number,
+  carry: BrktBacktestOpenTrade | null,
+): BrktBacktestBookMemory => ({
+  equity,
+  peak,
+  maxDd,
+  open: carry ? { [carry.symbol]: { ...carry } } : {},
+  pending: [],
+  days: [],
+});
+
+/** Exact verified end-of-day 2026-12-17 state matching the bundled 2021 to 2026 binaries. */
+export function initialBrktBacktestMemory(): BrktBacktestMemory {
+  return {
+    lastDay: BACKTEST_STATIC_END_DAY,
+    books: {
+      '3_2': {
+        LOW: makeBook(219.7098, 219.7523, 38.25, ATUSDT_CARRY_3_2),
+        MED: makeBook(261.7239, 261.7664, 24.85, ATUSDT_CARRY_3_2),
+        HIGH: makeBook(181.8199, 186.6018, 23.87, ATUSDT_CARRY_3_2),
+      },
+      '3_175': {
+        LOW: makeBook(188.2188, 188.5113, 30.97, ATUSDT_CARRY_3_175),
+        MED: makeBook(224.6577, 224.9502, 21.94, ATUSDT_CARRY_3_175),
+        HIGH: makeBook(182.5254, 189.1391, 16.26, ATUSDT_CARRY_3_175),
+      },
+      '35_15': {
+        LOW: makeBook(202.9922, 202.9922, 32.34, null),
+        MED: makeBook(207.2515, 207.2515, 19.59, null),
+        HIGH: makeBook(129.1145, 137.134, 14.32, null),
+      },
+    },
+  };
+}
+
+const cloneMemory = (memory: BrktBacktestMemory): BrktBacktestMemory =>
+  JSON.parse(JSON.stringify(memory)) as BrktBacktestMemory;
+
+export function buildBacktestDelta(memory: BrktBacktestMemory, updatedAt: number): BrktBacktestDeltaDocument {
+  const tierDelta = (book: BrktBacktestBookMemory): BrktBacktestTierDelta => ({
+    maxDd: round2(book.maxDd),
+    days: book.days.map((d) => ({ day: d.day, r: round2(d.r), won: d.won, lost: d.lost })),
+  });
+  return {
+    throughDate: utcDayKey(memory.lastDay),
+    updatedAt,
+    presets: {
+      '3_2': {
+        low: tierDelta(memory.books['3_2'].LOW),
+        med: tierDelta(memory.books['3_2'].MED),
+        high: tierDelta(memory.books['3_2'].HIGH),
+      },
+      '3_175': {
+        low: tierDelta(memory.books['3_175'].LOW),
+        med: tierDelta(memory.books['3_175'].MED),
+        high: tierDelta(memory.books['3_175'].HIGH),
+      },
+      '35_15': {
+        low: tierDelta(memory.books['35_15'].LOW),
+        med: tierDelta(memory.books['35_15'].MED),
+        high: tierDelta(memory.books['35_15'].HIGH),
+      },
+    },
+  };
+}
+
+interface DayPlan {
+  day: number;
+  market: Market;
+  picks: { symbol: string; rank: number; volume: number; prevHigh: number; prevLow: number }[];
+}
+
+interface HourlySeries {
+  candles: Candle[];
+  atr: number[];
+  indexByTime: Map<number, number>;
+}
+
+/**
+ * Steps 9 flat-1x default (3+0, btc30 OFF) shadow backtest books (3 presets x Low+/Med+/High)
+ * through completed UTC days after 2026-12-17 using the exact shared Brkt strategy modules.
+ */
+export class BrktBacktestSync {
+  private memory: BrktBacktestMemory;
+  private readonly source: BacktestDataSource;
+
+  constructor(saved: BrktBacktestMemory | null = null, source: BacktestDataSource = DEFAULT_SOURCE) {
+    this.memory = saved ? cloneMemory(saved) : initialBrktBacktestMemory();
+    this.source = source;
+  }
+
+  get lastDay(): number {
+    return this.memory.lastDay;
+  }
+
+  /** Returns the latest completed UTC day eligible to step at [now]. */
+  static targetDayFor(now: number): number {
+    const today = startOfDay(now);
+    return now - today >= DAILY_SETTLE_DELAY ? today - DAY : today - 2 * DAY;
+  }
+
+  /**
+   * Advances all 9 virtual books through every newly completed UTC day up to [now].
+   * Returns null when already up to date (zero network requests).
+   */
+  async sync(
+    symbols: string[],
+    now: number,
+  ): Promise<{ memory: BrktBacktestMemory; delta: BrktBacktestDeltaDocument } | null> {
+    const targetDay = BrktBacktestSync.targetDayFor(now);
+    if (targetDay <= this.memory.lastDay) return null;
+
+    const firstDay = this.memory.lastDay + DAY;
+    const totalPending = Math.floor((targetDay - firstDay) / DAY) + 1;
+    const daysToStep: number[] = [];
+    for (let i = 0; i < Math.min(totalPending, MAX_DAYS_PER_PASS); i++) {
+      daysToStep.push(firstDay + i * DAY);
+    }
+    const finalStepDay = daysToStep[daysToStep.length - 1];
+    const spanDays = Math.max(1, Math.floor((startOfDay(now) - firstDay) / DAY) + 2);
+
+    // Work on a cloned copy so a mid-pass network error never corrupts in-memory state.
+    const next = cloneMemory(this.memory);
+
+    const plans = await this.buildDailyPlans(symbols, daysToStep, spanDays);
+    const neededSymbols = new Set<string>();
+    for (const plan of plans) {
+      for (const pick of plan.picks) neededSymbols.add(pick.symbol);
+    }
+    for (const { key } of PRESET_SPECS) {
+      for (const tier of TIERS) {
+        const book = next.books[key][tier];
+        for (const sym of Object.keys(book.open)) neededSymbols.add(sym);
+        for (const p of book.pending) neededSymbols.add(p.symbol);
+      }
+    }
+
+    const hourlyBySymbol = await this.loadHourly(
+      [...neededSymbols],
+      firstDay - WARMUP_HOURS,
+      finalStepDay + DAY - 1,
+    );
+    const fundingCache = new Map<string, Promise<number[]>>();
+
+    for (const plan of plans) {
+      await this.stepDay(next, plan, hourlyBySymbol, fundingCache);
+      next.lastDay = plan.day;
+    }
+
+    this.memory = next;
+    return { memory: cloneMemory(next), delta: buildBacktestDelta(next, now) };
+  }
+
+  private async buildDailyPlans(
+    symbols: string[],
+    daysToStep: number[],
+    spanDays: number,
+  ): Promise<DayPlan[]> {
+    const marketLimit = Math.min(1000, spanDays + MARKET_DAYS + 5);
+    const coinLimit = Math.min(1000, spanDays + COIN_DAYS + 5);
+
+    const marketSymbols = ['BTCUSDT', ...ALTCOINS];
+    const marketDaily = new Map<string, { candles: Candle[]; byDay: Map<number, number> }>();
+    await pool(marketSymbols, 8, async (sym) => {
+      const candles = await this.source.fetchDaily(sym, marketLimit);
+      const byDay = new Map<number, number>();
+      candles.forEach((c, idx) => byDay.set(startOfDay(c.openTime), idx));
+      marketDaily.set(sym, { candles, byDay });
+    });
+
+    const coinDaily = new Map<string, { candles: Candle[]; byDay: Map<number, number> }>();
+    const uniqueSymbols = [...new Set(symbols)];
+    await pool(uniqueSymbols, 8, async (sym) => {
+      const existing = marketDaily.get(sym);
+      if (existing) {
+        coinDaily.set(sym, existing);
+        return;
+      }
+      try {
+        const candles = await this.source.fetchDaily(sym, coinLimit);
+        const byDay = new Map<number, number>();
+        candles.forEach((c, idx) => byDay.set(startOfDay(c.openTime), idx));
+        coinDaily.set(sym, { candles, byDay });
+      } catch {
+        // Ignore a single unavailable symbol so daily sync never stalls on delisted tickers.
+      }
+    });
+
+    return daysToStep.map((day) => {
+      const yest = day - DAY;
+      const market = this.marketForDay(marketDaily, yest);
+      const scanned: ScannedCoin[] = [];
+      for (const sym of uniqueSymbols) {
+        const entry = coinDaily.get(sym);
+        if (!entry) continue;
+        const idx = entry.byDay.get(yest);
+        if (idx === undefined || idx < 7) continue;
+        const res = scanCoin(sym, entry.candles.slice(Math.max(0, idx - 20), idx + 1), day);
+        if (res) scanned.push(res);
+      }
+      const picked = pickCoins(scanned, 0, 3);
+      const bySymbol = new Map(scanned.map((c) => [c.symbol, c]));
+      return {
+        day,
+        market,
+        picks: picked.map((p) => {
+          const info = bySymbol.get(p.symbol)!;
+          return {
+            symbol: p.symbol,
+            rank: p.rank,
+            volume: info.volume,
+            prevHigh: info.prevHigh!,
+            prevLow: info.prevLow!,
+          };
+        }),
+      };
+    });
+  }
+
+  private marketForDay(
+    marketDaily: Map<string, { candles: Candle[]; byDay: Map<number, number> }>,
+    yest: number,
+  ): Market {
+    const btc = marketDaily.get('BTCUSDT');
+    const bi = btc?.byDay.get(yest);
+    if (!btc || bi === undefined || bi < MARKET_DAYS) return { alt14: 0, btc7: 0, btc30: 0 };
+    const altSlices: Candle[][] = [];
+    for (const alt of ALTCOINS) {
+      const entry = marketDaily.get(alt);
+      const ai = entry?.byDay.get(yest);
+      if (entry && ai !== undefined && ai >= 14) {
+        altSlices.push(entry.candles.slice(Math.max(0, ai - MARKET_DAYS), ai + 1));
+      }
+    }
+    if (altSlices.length === 0) return { alt14: 0, btc7: 0, btc30: 0 };
+    return readMarket(btc.candles.slice(bi - MARKET_DAYS, bi + 1), altSlices);
+  }
+
+  private async loadHourly(
+    symbols: string[],
+    startTime: number,
+    endTime: number,
+  ): Promise<Map<string, HourlySeries>> {
+    const out = new Map<string, HourlySeries>();
+    await pool(symbols, 6, async (sym) => {
+      try {
+        const candles = await this.source.fetchHourly(sym, startTime, endTime);
+        const indexByTime = new Map<number, number>();
+        candles.forEach((c, idx) => indexByTime.set(c.openTime, idx));
+        out.set(sym, { candles, atr: smaAtr(candles, DEFAULT_BRKT_SETTINGS.atrLen), indexByTime });
+      } catch {
+        // Missing or delisted coin: keep out without aborting the daily sync.
+      }
+    });
+    return out;
+  }
+
+  private fundingRatesFor(
+    cache: Map<string, Promise<number[]>>,
+    symbol: string,
+    openedAt: number,
+    exitBarOpen: number,
+  ): Promise<number[]> {
+    const startTime = openedAt + 60_000;
+    const endTime = exitBarOpen + 60_000;
+    const key = `${symbol}:${startTime}:${endTime}`;
+    let pending = cache.get(key);
+    if (!pending) {
+      pending = this.source
+        .fetchFunding(symbol, startTime, endTime)
+        .then((rows) => rows.map((r) => r.fundingRate))
+        .catch(() => []);
+      cache.set(key, pending);
+    }
+    return pending;
+  }
+
+  private async stepDay(
+    memory: BrktBacktestMemory,
+    plan: DayPlan,
+    hourlyBySymbol: Map<string, HourlySeries>,
+    fundingCache: Map<string, Promise<number[]>>,
+  ): Promise<void> {
+    const dayStr = utcDayKey(plan.day);
+    const dayEnd = plan.day + DAY;
+
+    for (const { key, atrMult, rr } of PRESET_SPECS) {
+      for (const minConf of TIERS) {
+        const settings: BrktSettings = { ...DEFAULT_BRKT_SETTINGS, atrMult, rr, minConfidence: minConf };
+        const book = memory.books[key][minConf];
+        let dayR = 0;
+        let dayWon = 0;
+        let dayLost = 0;
+
+        for (let t = plan.day; t < dayEnd; t += HOUR) {
+          // 1. Fill pending entries from the prior closed bar at this bar's open (skip missing/zero-volume bars).
+          if (book.pending.length > 0) {
+            for (const p of book.pending) {
+              if (book.open[p.symbol]) continue;
+              const series = hourlyBySymbol.get(p.symbol);
+              const ix = series?.indexByTime.get(t);
+              if (!series || ix === undefined) continue;
+              const nextBar = series.candles[ix];
+              if (nextBar.quoteVolume <= 0) continue;
+              const dir = p.side === 'LONG' ? 1 : -1;
+              const entry = nextBar.open;
+              book.open[p.symbol] = {
+                ...p,
+                openedAt: t,
+                entry,
+                stopLoss: entry * (1 - dir * p.slPct),
+                takeProfit: entry * (1 + dir * p.tpPct),
+              };
+            }
+            book.pending = [];
+          }
+
+          // 2. Check stop-first exits for open trades on bar t.
+          for (const symbol of Object.keys(book.open)) {
+            const trade = book.open[symbol];
+            const series = hourlyBySymbol.get(symbol);
+            const ix = series?.indexByTime.get(t);
+            if (!series || ix === undefined) continue;
+            const exit = checkOpenTradeExit(trade, series.candles[ix]);
+            if (!exit) continue;
+            const rates = await this.fundingRatesFor(fundingCache, symbol, trade.openedAt, t);
+            const netR =
+              brktResultOf(exit.won, trade.slPct, trade.tpPct) + brktFundingR(trade.side, rates, trade.slPct);
+            book.equity = round4(book.equity + netR);
+            if (book.equity > book.peak) book.peak = book.equity;
+            if (book.peak - book.equity > book.maxDd) book.maxDd = round4(book.peak - book.equity);
+            dayR += netR;
+            if (netR > 0) dayWon++;
+            else dayLost++;
+            delete book.open[symbol];
+          }
+
+          // 3. Evaluate new signals on bar t to fill at t + 1h open (persisted in book.pending across midnight).
+          const nextPending: BrktBacktestPending[] = [];
+          for (const pick of plan.picks) {
+            if (book.open[pick.symbol]) continue;
+            const series = hourlyBySymbol.get(pick.symbol);
+            const ix = series?.indexByTime.get(t);
+            if (!series || ix === undefined) continue;
+            const signal = evaluateBrktBar({
+              candles: series.candles,
+              index: ix,
+              prevHigh: pick.prevHigh,
+              prevLow: pick.prevLow,
+              market: plan.market,
+              settings,
+              rules: FINE,
+              atr: series.atr,
+            });
+            if (!signal) continue;
+            const conf = scoreBrktConfidence({
+              side: signal.side,
+              barOpen: signal.bar.open,
+              barHigh: signal.bar.high,
+              barLow: signal.bar.low,
+              barClose: signal.bar.close,
+              level: signal.level,
+              atr: signal.atrValue,
+              atrMult,
+              maxSl: settings.maxSl,
+              yestQuoteVolume: pick.volume,
+              rank: pick.rank,
+            });
+            if (!meetsMinConfidence(conf.tier, minConf)) continue;
+            nextPending.push({
+              symbol: pick.symbol,
+              side: signal.side,
+              slPct: signal.slPct,
+              tpPct: signal.tpPct,
+              tier: conf.tier,
+            });
+          }
+          if (nextPending.length > 0) book.pending = nextPending;
+        }
+
+        if (dayWon + dayLost > 0) {
+          const existingIdx = book.days.findIndex((d) => d.day === dayStr);
+          const bucket: BrktDailyStat = { day: dayStr, r: round2(dayR), won: dayWon, lost: dayLost };
+          if (existingIdx >= 0) book.days[existingIdx] = bucket;
+          else book.days.push(bucket);
+          book.days.sort((a, b) => a.day.localeCompare(b.day));
+        }
+      }
+    }
+  }
+}

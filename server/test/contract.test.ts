@@ -45,13 +45,14 @@ test('the documents for the app match contract/', async (t) => {
 
 test('the Brkt documents for the app match contract/', () => {
   process.env.TZ = 'UTC';
-  const { live, chart1, history, results, alerts } = sampleBrktDocuments();
+  const { live, chart1, history, results, alerts, backtestDelta } = sampleBrktDocuments();
   const documents = {
     'live-brkt': live,
     'brkt-charts-1': chart1,
     'brkt-history': history,
     'brkt-results-summary': results,
     'brkt-alerts': alerts,
+    'brkt-backtest-delta': backtestDelta,
   };
   for (const [name, document] of Object.entries(documents)) {
     const file = join(FOLDER, `${name}.json`);
