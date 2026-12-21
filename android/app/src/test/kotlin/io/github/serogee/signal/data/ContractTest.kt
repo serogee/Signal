@@ -247,6 +247,11 @@ class ContractTest {
         assertEquals(BrktConfidenceTier.LOW, filtered.confidenceTier)
         assertEquals(null, filtered.levelSweep)
         assertTrue(filtered.lower30dLong)
+
+        val delta = Contract.fields("brkt-backtest-delta").toBrktBacktestDelta()
+        assertEquals(java.time.LocalDate.of(2026, 12, 20), delta.throughDate)
+        assertEquals(2, delta.presets.getValue(BrktPreset.ATR3_RR2).med.days.size)
+        assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.days.size)
     }
 
     @Test

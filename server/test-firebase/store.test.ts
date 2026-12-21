@@ -3,6 +3,7 @@ import { after, beforeEach, test } from 'node:test';
 import { initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { sampleBrktAlert } from '../src/brkt/alerts.ts';
+import { initialBrktBacktestMemory } from '../src/brkt/backtest-sync.ts';
 import type { BrktChanges, BrktInputs } from '../src/brkt/watcher.ts';
 import { brktPhoneSender, phoneSender } from '../src/firebase/send.ts';
 import { FirestoreStore } from '../src/firebase/store.ts';
@@ -272,4 +273,12 @@ test('Brkt persistence, alerts, and settings stay completely isolated from V5 co
   await open().brkt.deleteOld(SAMPLE_TIME);
   assert.equal((await db.doc('brktAlerts/old').get()).exists, false);
   assert.equal((await db.doc('brktAlerts/00000002').get()).exists, true);
+
+  // Confirm Brkt backtest sync checkpoint and public delta persist cleanly in memory/brktBacktest and brktResults/backtestDelta.
+  assert.equal(await open().brkt.loadBacktest!(), null);
+  const btMem = initialBrktBacktestMemory();
+  btMem.lastDay = Date.UTC(2026, 11, 20);
+  await open().brkt.saveBacktest!(btMem, sample.backtestDelta);
+  assert.deepEqual(await open().brkt.loadBacktest!(), btMem);
+  assert.deepEqual((await db.doc('brktResults/backtestDelta').get()).data(), sample.backtestDelta);
 });

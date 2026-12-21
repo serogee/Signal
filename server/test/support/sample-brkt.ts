@@ -1,4 +1,9 @@
 import { sampleBrktAlert, type BrktAlert } from '../../src/brkt/alerts.ts';
+import {
+  buildBacktestDelta,
+  initialBrktBacktestMemory,
+  type BrktBacktestDeltaDocument,
+} from '../../src/brkt/backtest-sync.ts';
 import { scoreBrktConfidence } from '../../src/brkt/confidence.ts';
 import {
   brktCoinChart,
@@ -24,6 +29,7 @@ export interface SampleBrktDocuments {
   history: BrktHistoryDocument;
   results: BrktSummary;
   alerts: BrktAlert[];
+  backtestDelta: BrktBacktestDeltaDocument;
 }
 
 /** Deterministic Brkt documents matching the app contract in contract/brkt-*.json. */
@@ -471,5 +477,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     },
   ];
 
-  return { live, chart1, history, results, alerts };
+  const btMem = initialBrktBacktestMemory();
+  btMem.lastDay = Date.UTC(2026, 11, 20);
+  btMem.books['3_2'].MED.days.push(
+    { day: '2026-12-18', r: 1.97, won: 1, lost: 0 },
+    { day: '2026-12-20', r: -1.02, won: 0, lost: 1 },
+  );
+  btMem.books['3_175'].MED.days.push({ day: '2026-12-18', r: 1.72, won: 1, lost: 0 });
+  const backtestDelta = buildBacktestDelta(btMem, now);
+
+  return { live, chart1, history, results, alerts, backtestDelta };
 }

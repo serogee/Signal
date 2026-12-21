@@ -1,4 +1,5 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import type { BrktBacktestDeltaDocument, BrktBacktestMemory } from '../brkt/backtest-sync.ts';
 import { DEFAULT_BRKT_SETTINGS, readBrktSettings, type BrktSettings } from '../brkt/settings.ts';
 import type { BrktTradeRecord } from '../brkt/trades.ts';
 import { BRKT_KEEP_TRADES, type BrktChanges, type BrktInputs, type BrktSaved } from '../brkt/watcher.ts';
@@ -183,6 +184,18 @@ export class FirestoreStore implements Store {
         if (!first) asked();
         first = false;
       });
+    },
+
+    loadBacktest: async (): Promise<BrktBacktestMemory | null> => {
+      const doc = await inTime(this.db.doc('memory/brktBacktest').get());
+      return (read(doc) as BrktBacktestMemory | null) ?? null;
+    },
+
+    saveBacktest: async (memory: BrktBacktestMemory, delta: BrktBacktestDeltaDocument): Promise<void> => {
+      const batch = this.db.batch();
+      batch.set(this.db.doc('memory/brktBacktest'), { json: JSON.stringify(memory) });
+      batch.set(this.db.doc('brktResults/backtestDelta'), delta);
+      await inTime(batch.commit());
     },
   };
 

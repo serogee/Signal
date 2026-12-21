@@ -206,6 +206,7 @@ private fun MainScreens(app: SignalApp) {
                             results = app.database.brktResults.collectAsStateWithLifecycle(null).value,
                             now = now,
                             settings = brktValue,
+                            backtestDelta = app.database.brktBacktestDelta.collectAsStateWithLifecycle(null).value?.value,
                             strategyActive = brktValue.enabled,
                             onSwitchStrategy = toggleStrategy,
                         )

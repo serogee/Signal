@@ -1,6 +1,11 @@
 import type { CandleStream } from '../binance/candle-stream.ts';
 import { fetchTime } from '../binance/client.ts';
 import type { BrktAlert } from '../brkt/alerts.ts';
+import {
+  BrktBacktestSync,
+  type BrktBacktestDeltaDocument,
+  type BrktBacktestMemory,
+} from '../brkt/backtest-sync.ts';
 import type { BrktCoinHistory } from '../brkt/history.ts';
 import {
   BrktWatcher,
@@ -34,6 +39,8 @@ export interface BrktStore {
   save(changes: BrktChanges): Promise<void>;
   deleteOld(now: number): Promise<void>;
   watchTests?(asked: () => void): void;
+  loadBacktest?(): Promise<BrktBacktestMemory | null>;
+  saveBacktest?(memory: BrktBacktestMemory, delta: BrktBacktestDeltaDocument): Promise<void>;
 }
 
 /** Where everything is saved. Firestore in real use, and memory in tests. */
@@ -69,6 +76,7 @@ export class Server {
   private readonly brktHistory: BrktCoinHistory | null;
   private watcher: Watcher | null = null;
   private brktWatcher: BrktWatcher | null = null;
+  private brktBacktestSync: BrktBacktestSync | null = null;
   private inputs: LiveInputs | null = null;
   private brktInputs: BrktInputs | null = null;
   private scannedFor = 0;
@@ -84,6 +92,7 @@ export class Server {
   private waiting: Alert[] = [];
   private brktWaiting: BrktAlert[] = [];
   private brktCleanedDay = 0;
+  private brktBacktestRetryAt = 0;
   /** How far Binance's clock is ahead of ours. */
   private offset = 0;
   private clockReadAt = 0;
@@ -123,6 +132,13 @@ export class Server {
         const brktSaved = await this.store.brkt.load(this.now());
         this.brktWatcher = new BrktWatcher(brktSaved, this.stream, this.log, this.brktHistory);
         this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
+        if (this.store.brkt.loadBacktest && this.store.brkt.saveBacktest) {
+          const btMemory = await this.store.brkt.loadBacktest().catch((error) => {
+            this.log(`Brkt backtest memory could not be loaded: ${messageOf(error)}`);
+            return null;
+          });
+          this.brktBacktestSync = new BrktBacktestSync(btMemory);
+        }
         this.store.brkt.watch((inputs) => {
           this.brktInputs = inputs;
           this.checkNow();
@@ -230,11 +246,31 @@ export class Server {
         }
       }
       this.brktWaiting = this.brktWaiting.filter((a) => a.keepUntil > this.now());
-      if (this.brktWaiting.length === 0 || !this.sendBrkt) return;
-      await this.sendBrkt(this.brktWaiting);
-      this.brktWaiting = [];
+      if (this.brktWaiting.length > 0 && this.sendBrkt) {
+        await this.sendBrkt(this.brktWaiting);
+        this.brktWaiting = [];
+      }
     } catch (error) {
       this.log(`Brkt Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
+    }
+    await this.runBrktBacktestSync(scan.scan.symbols);
+  }
+
+  /** Steps the 9 shadow backtest books once per completed UTC day, isolated from V5 and live Brkt. */
+  private async runBrktBacktestSync(symbols: string[]): Promise<void> {
+    const brktStore = this.store.brkt;
+    if (!brktStore?.saveBacktest || !this.brktBacktestSync) return;
+    const now = this.now();
+    if (now < this.brktBacktestRetryAt) return;
+    if (BrktBacktestSync.targetDayFor(now) <= this.brktBacktestSync.lastDay) return;
+    try {
+      const result = await this.brktBacktestSync.sync(symbols, now);
+      if (!result) return;
+      await brktStore.saveBacktest(result.memory, result.delta);
+      this.log(`Brkt backtest synced through ${result.delta.throughDate}`);
+    } catch (error) {
+      this.brktBacktestRetryAt = now + 10 * MINUTE;
+      this.log(`Brkt backtest sync failed: ${messageOf(error)}`);
     }
   }
 

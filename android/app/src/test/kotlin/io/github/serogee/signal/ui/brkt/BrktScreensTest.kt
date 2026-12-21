@@ -1200,4 +1200,35 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("52 / 72").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
+
+    @Test
+    fun `brkt backtest results display synced server delta date and merged totals`() {
+        val delta = io.github.serogee.signal.data.BrktBacktestDelta(
+            throughDate = java.time.LocalDate.of(2026, 12, 20),
+            updatedAt = now,
+            presets = mapOf(
+                io.github.serogee.signal.data.BrktPreset.ATR3_RR2 to io.github.serogee.signal.data.BrktBacktestPresetDelta(
+                    low = io.github.serogee.signal.data.BrktBacktestTierDelta(38.2, emptyList()),
+                    med = io.github.serogee.signal.data.BrktBacktestTierDelta(
+                        maxDd = 24.9,
+                        days = listOf(io.github.serogee.signal.data.BrktDayBucket(java.time.LocalDate.of(2026, 12, 20), 2.00, 1, 0)),
+                    ),
+                    high = io.github.serogee.signal.data.BrktBacktestTierDelta(23.9, emptyList()),
+                ),
+            ),
+        )
+        show {
+            BrktResultsScreen(
+                results = null,
+                now = now,
+                settings = BrktSettings(),
+                backtestDelta = delta,
+                onSwitchStrategy = {},
+                initialBacktest = true,
+            )
+        }
+        compose.onNodeWithText("Binance 2021 to Dec 20, 3+0, 3x / 2R").assertIsDisplayed()
+        compose.onNodeWithText("+263.8R").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+    }
 }

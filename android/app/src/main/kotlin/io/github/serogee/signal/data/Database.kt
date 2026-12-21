@@ -28,6 +28,7 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
     val scanProgress = document(SCAN_PROGRESS) { Fields(it).toScanProgress() }.mapNotNull { it.value }
     val results = document("results/summary") { Fields(it).toResults() }
     val brktResults = document("brktResults/summary") { Fields(it).toBrktResults() }
+    val brktBacktestDelta = document("brktResults/backtestDelta") { Fields(it).toBrktBacktestDelta() }
     val settings = document("config/settings") { settingsOf(it) }
     val brktSettings = document("config/brktSettings") { brktSettingsOf(it) }
     val watched = document("config/watchlist") { Fields(it).strings("symbols") }
