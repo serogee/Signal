@@ -20,6 +20,7 @@ import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTierMult
 import io.github.serogee.signal.data.MarketChange
@@ -38,6 +39,7 @@ import kotlin.test.assertEquals
 class SettingsTest : Screenshots() {
     private var settings by mutableStateOf(Settings())
     private var brktSettings by mutableStateOf(BrktSettings())
+    private var brktLevelHints by mutableStateOf(BrktLevelHints())
     private var openDirection by mutableStateOf(OpenDirection.ENTRY)
     private val pressed = mutableListOf<String>()
 
@@ -83,6 +85,8 @@ class SettingsTest : Screenshots() {
         stopped = stopped,
         onChange = { brktSettings = it(brktSettings) },
         onBack = { pressed += "back" },
+        levelHints = brktLevelHints,
+        onLevelHints = { brktLevelHints = it },
     )
 
     @Test
@@ -220,6 +224,19 @@ class SettingsTest : Screenshots() {
     fun `brkt settings page defaults, confidence controls, choices, and group resets`() {
         show { BrktPage() }
         compare("settings-brkt")
+        compose.onNodeWithContentDescription("Stop / Target, 3x ATR / 2R").performClick()
+        compose.onNodeWithContentDescription("Select 3x ATR / 1.75R").performClick()
+        assertEquals(3.0, brktSettings.atrMult)
+        assertEquals(1.75, brktSettings.rr)
+        compose.onNodeWithText("Balanced, BE 37%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Stop / Target, 3x ATR / 1.75R").performClick()
+        compose.onNodeWithContentDescription("Select 3.5x ATR / 1.5R").performClick()
+        assertEquals(3.5, brktSettings.atrMult)
+        assertEquals(1.5, brktSettings.rr)
+        compose.onNodeWithText("Highest WR, BE 41%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reset Strategy to default").performClick()
+        assertEquals(3.0, brktSettings.atrMult)
+        assertEquals(2.0, brktSettings.rr)
         compose.onNodeWithContentDescription("Variable risk").performClick()
         assertEquals(true, brktSettings.confidenceSizing)
         compare("settings-brkt-scaled")
@@ -232,6 +249,12 @@ class SettingsTest : Screenshots() {
         assertEquals(BrktConfidenceTier.MED, brktSettings.minConfidence)
         assertEquals(false, brktSettings.confidenceSizing)
         assertEquals(BrktTierMult(), brktSettings.tierMult)
+
+        compose.onNodeWithContentDescription("30d / 90d Low sweep").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Lower 30d long").performScrollTo().performClick()
+        assertEquals(BrktLevelHints(showSweep = false, showLower30d = true), brktLevelHints)
+        compose.onNodeWithContentDescription("Reset Level hints to default").performScrollTo().performClick()
+        assertEquals(BrktLevelHints(showSweep = true, showLower30d = false), brktLevelHints)
 
         compose.onNodeWithContentDescription("Max stop loss 8%").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Max open cap 3").performScrollTo().performClick()
@@ -288,17 +311,23 @@ class SettingsTest : Screenshots() {
         settings = Settings(muted = setOf("WIFUSDT"))
         show { Notifications() }
         compare("notifications")
-        compose.onNodeWithContentDescription("Forming at :50").performClick()
+        compose.onNodeWithContentDescription("Brkt almost ready").performClick()
         assertEquals(emptySet(), brktSettings.alertsOff)
+        compose.onNodeWithContentDescription("Brkt stop loss hit").performClick()
+        assertEquals(setOf(BrktAlertType.STOP_LOSS), brktSettings.alertsOff)
         compose.onNodeWithContentDescription("Reset Brkt (1h breakout) to default").performClick()
         assertEquals(setOf(BrktAlertType.FORMING), brktSettings.alertsOff)
         compose.onNodeWithContentDescription("Triggered").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("V5 take profit hit").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Server offline").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Play move order Pulse").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Change the remove order sound, Drop").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Longer").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Unmute WIF").performScrollTo().performClick()
-        assertEquals(Settings(alertsOff = setOf(AlertType.TRIGGERED), expiryMinutes = 5), settings)
+        assertEquals(
+            Settings(alertsOff = setOf(AlertType.TRIGGERED, AlertType.TAKE_PROFIT), expiryMinutes = 5),
+            settings,
+        )
         assertEquals(listOf("offline false", "play Move order Pulse", "sound Remove order Drop"), pressed)
         compose.onAllNodesWithText("Muted coins").fetchSemanticsNodes().let { assertEquals(0, it.size) }
     }

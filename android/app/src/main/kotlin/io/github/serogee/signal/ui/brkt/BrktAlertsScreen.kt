@@ -25,7 +25,9 @@ import io.github.serogee.signal.alerts.label
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.brktAlertHintTag
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.StrategyTitleBar
@@ -45,6 +47,7 @@ fun BrktAlertsScreen(
     alerts: List<BrktAlert>?,
     now: Long,
     minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
+    levelHints: BrktLevelHints = BrktLevelHints(),
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
@@ -59,18 +62,22 @@ fun BrktAlertsScreen(
             item(day) {
                 Txt(day, Modifier.padding(vertical = 4.dp).semantics { heading() }, 12, Colors.Muted)
             }
-            items(list, { it.id }) { BrktAlertRow(it) }
+            items(list, { it.id }) { BrktAlertRow(it, levelHints) }
         }
     }
 }
 
 @Composable
-private fun BrktAlertRow(alert: BrktAlert) {
+private fun BrktAlertRow(alert: BrktAlert, levelHints: BrktLevelHints) {
+    val isClosed = alert.type == BrktAlertType.CLOSED ||
+        alert.type == BrktAlertType.TAKE_PROFIT ||
+        alert.type == BrktAlertType.STOP_LOSS
+    val wonClosed = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
     val (icon, tint) = when {
         alert.filtered -> Icon.Lock to Colors.Muted
-        alert.type == BrktAlertType.ENTRY -> Icon.Plus to Colors.Text
-        alert.type == BrktAlertType.CLOSED -> if (alert.won == true) Icon.Check to Colors.Green else Icon.Cross to Colors.Red
-        alert.type == BrktAlertType.FORMING -> Icon.Clock to Colors.Text
+        alert.type == BrktAlertType.ENTRY -> Icon.Plus to Colors.Blue
+        isClosed -> if (wonClosed) Icon.ArrowUpRight to Colors.Green else Icon.ArrowDownRight to Colors.Red
+        alert.type == BrktAlertType.FORMING -> Icon.Clock to Colors.Muted
         alert.type == BrktAlertType.NEW_LIST -> Icon.List to Colors.Muted
         else -> Icon.Bell to Colors.Text
     }
@@ -96,13 +103,13 @@ private fun BrktAlertRow(alert: BrktAlert) {
                     }
                 }
             }
-            val below = subtitleOf(alert)
+            val below = subtitleOf(alert, levelHints)
             if (below != null) Txt(below, size = 12, color = Colors.Muted)
         }
         Column(horizontalAlignment = Alignment.End) {
             when {
-                alert.type == BrktAlertType.CLOSED && alert.r != null -> {
-                    val color = if (alert.won == true) Colors.Green else Colors.Red
+                isClosed && alert.r != null -> {
+                    val color = if (wonClosed) Colors.Green else Colors.Red
                     Txt("${signed(alert.r, 2)}R", color = color, weight = FontWeight.SemiBold)
                 }
                 alert.entry != null -> Txt(price(alert.entry, alert.decimals), weight = FontWeight.Medium)
@@ -112,19 +119,27 @@ private fun BrktAlertRow(alert: BrktAlert) {
     }
 }
 
-private fun subtitleOf(alert: BrktAlert): String? = when {
-    alert.filtered -> "Shadow logged (filtered)"
-    alert.type == BrktAlertType.ENTRY -> {
-        val details = buildList {
-            if (alert.slPct != null) add("SL ${formatPctShare(alert.slPct)}")
-            if (alert.sizeUsd != null) add(formatUsd(alert.sizeUsd))
+private fun subtitleOf(alert: BrktAlert, levelHints: BrktLevelHints): String? {
+    val hint = if (alert.filtered) null else brktAlertHintTag(alert.levelSweep, alert.lower30dLong, levelHints)
+    val hintPart = hint?.let { ", $it" }.orEmpty()
+    return when {
+        alert.filtered -> "Shadow logged (filtered)"
+        alert.type == BrktAlertType.ENTRY -> {
+            val details = buildList {
+                if (alert.slPct != null) add("SL ${formatPctShare(alert.slPct)}")
+                if (alert.sizeUsd != null) add(formatUsd(alert.sizeUsd))
+                if (hint != null) add(hint)
+            }
+            if (details.isEmpty()) alert.type.label else "${alert.type.label}, ${details.joinToString(", ")}"
         }
-        if (details.isEmpty()) alert.type.label else "${alert.type.label}, ${details.joinToString(", ")}"
+        alert.type == BrktAlertType.CLOSED || alert.type == BrktAlertType.TAKE_PROFIT || alert.type == BrktAlertType.STOP_LOSS -> {
+            val won = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
+            alert.text ?: if (won) "Target hit" else "Stop hit"
+        }
+        alert.type == BrktAlertType.FORMING -> {
+            val sl = alert.slPct?.let { ", SL ${formatPctShare(it)}" }.orEmpty()
+            "Forming at :50$sl$hintPart"
+        }
+        else -> alert.text
     }
-    alert.type == BrktAlertType.CLOSED -> alert.text ?: if (alert.won == true) "Target hit" else "Stop hit"
-    alert.type == BrktAlertType.FORMING -> {
-        val sl = alert.slPct?.let { ", SL ${formatPctShare(it)}" }.orEmpty()
-        "${alert.type.label}$sl"
-    }
-    else -> alert.text
 }

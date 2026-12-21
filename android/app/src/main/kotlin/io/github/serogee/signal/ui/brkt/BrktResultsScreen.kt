@@ -43,14 +43,16 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
-import io.github.serogee.signal.data.BRKT_BACKTEST_YEARS
 import io.github.serogee.signal.data.BrktBacktestData
+import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBacktestStats
 import io.github.serogee.signal.data.BrktClosedTrade
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.BrktPeriod
+import io.github.serogee.signal.data.BrktPreset
 import io.github.serogee.signal.data.BrktResults
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Read
@@ -60,6 +62,7 @@ import io.github.serogee.signal.data.brktGroupByMonthBars
 import io.github.serogee.signal.data.brktGroupBySundayCalendar
 import io.github.serogee.signal.data.brktGroupByYearQuarters
 import io.github.serogee.signal.data.brktLiveDayBuckets
+import io.github.serogee.signal.data.mergeBrktBacktest
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.StrategyTitleBar
@@ -165,12 +168,15 @@ fun BrktResultsScreen(
     results: Read<BrktResults>?,
     now: Long,
     start: BrktSpan = BrktSpan.Month,
+    settings: BrktSettings = BrktSettings(),
+    backtestDelta: BrktBacktestDelta? = null,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
     initialBacktest: Boolean = false,
 ) {
     var showBacktest by rememberSaveable { mutableStateOf(initialBacktest) }
     val value = results?.value
+    val preset = settings.preset
     val titleBar: @Composable () -> Unit = {
         StrategyTitleBar("Results", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
             BrktSlidingSwitch(
@@ -188,7 +194,9 @@ fun BrktResultsScreen(
     if (showBacktest) {
         BrktBacktestResultsSection(
             titleBar = titleBar,
-            defaultTier = value?.minConfidence ?: BrktConfidenceTier.MED,
+            preset = preset,
+            backtestDelta = backtestDelta,
+            defaultTier = value?.minConfidence ?: settings.minConfidence,
             customRef = value != null && value.backtest == null,
         )
         return
@@ -286,7 +294,7 @@ private fun BrktLiveResultsSection(
                 item {
                     Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                            Txt("1h, ${short(value.atrMult)}x ATR (${value.minConfidence.filterLabel})", size = 11.5, color = Colors.Muted)
+                            Txt("1h, ${short(value.atrMult)}x ATR / ${short(value.rr)}R (${value.minConfidence.filterLabel})", size = 11.5, color = Colors.Muted)
                             if (value.backtest != null) {
                                 Txt("Default 3+0", size = 11.5, color = Colors.Muted)
                             }
@@ -598,34 +606,38 @@ private fun BrktLivePerformanceCard(
 @Composable
 private fun BrktBacktestResultsSection(
     titleBar: @Composable () -> Unit,
+    preset: BrktPreset,
+    backtestDelta: BrktBacktestDelta?,
     defaultTier: BrktConfidenceTier,
     customRef: Boolean,
 ) {
     val context = LocalContext.current
-    val bundle = remember(context) { BrktBacktestData.load(context) }
-    val descYears = remember { BRKT_BACKTEST_YEARS.reversed() }
+    val staticBundle = remember(context, preset) { BrktBacktestData.load(context, preset) }
+    val bundle = remember(staticBundle, backtestDelta, preset) { mergeBrktBacktest(staticBundle, backtestDelta, preset) }
+    val descYears = remember(bundle.years) { bundle.years.reversed() }
     var tier by rememberSaveable(defaultTier) { mutableStateOf(defaultTier) }
     var visual by rememberSaveable { mutableStateOf(BacktestVisualMode.Heatmap) }
     var gran by rememberSaveable { mutableStateOf(VisualGranularity.Month) }
-    var selectedYear by rememberSaveable { mutableStateOf<Int?>(BRKT_BACKTEST_END.year) }
+    var selectedYear by rememberSaveable(bundle.endDate.year) { mutableStateOf<Int?>(bundle.endDate.year) }
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var picked by remember(tier, visual, gran, selectedYear) { mutableStateOf<BrktVisualSelection?>(null) }
+    var picked by remember(preset, bundle.endDate, tier, visual, gran, selectedYear) { mutableStateOf<BrktVisualSelection?>(null) }
 
     val stats: BrktBacktestStats = bundle.of(tier)
     val isHeatmap = visual == BacktestVisualMode.Heatmap
-    val activeDayYear = selectedYear ?: BRKT_BACKTEST_END.year
+    val activeDayYear = selectedYear ?: bundle.endDate.year
 
-    val monthBlocks = remember(stats) {
-        brktGroupByYearQuarters(stats.days, years = BRKT_BACKTEST_YEARS, includeEmptyQuarters = true)
+    val monthBlocks = remember(stats, bundle.years) {
+        brktGroupByYearQuarters(stats.days, years = bundle.years, includeEmptyQuarters = true)
     }
-    val dayBlocks = remember(stats, activeDayYear) {
+    val dayBlocks = remember(stats, activeDayYear, bundle.endDate) {
         val yearDays = stats.days.filter { it.date.year == activeDayYear }
-        val allMonths = (1..12).map { YearMonth.of(activeDayYear, it) }
+        val maxMonth = if (activeDayYear == bundle.endDate.year) bundle.endDate.monthValue else 12
+        val allMonths = (1..maxMonth).map { YearMonth.of(activeDayYear, it) }
         brktGroupBySundayCalendar(
             days = yearDays,
             months = allMonths,
-            maxDate = if (activeDayYear == BRKT_BACKTEST_END.year) BRKT_BACKTEST_END else null,
+            maxDate = if (activeDayYear == bundle.endDate.year) bundle.endDate else null,
         )
     }
     val bars = remember(stats, gran, selectedYear) {
@@ -706,8 +718,15 @@ private fun BrktBacktestResultsSection(
                     modifier = Modifier.fillMaxWidth(),
                     onSelect = { tier = BrktConfidenceTier.entries[it] },
                 )
+                val rangeLabel = when {
+                    bundle.endDate == BRKT_BACKTEST_END -> "2021 to 2026"
+                    bundle.endDate.year == BRKT_BACKTEST_END.year ->
+                        "2021 to ${monthShort(bundle.endDate.monthValue)} ${bundle.endDate.dayOfMonth}"
+                    else ->
+                        "2021 to ${monthShort(bundle.endDate.monthValue)} ${bundle.endDate.dayOfMonth}, ${bundle.endDate.year}"
+                }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Txt("Binance 2021 to 2026, 3+0, 3x ATR, 2R", size = 11, color = Colors.Muted)
+                    Txt("Binance $rangeLabel, 3+0, ${preset.shortLabel}", size = 11, color = Colors.Muted)
                     Txt(if (customRef) "Default ref" else "Flat 1x", size = 11, color = Colors.Text, weight = FontWeight.SemiBold)
                 }
                 // Hero totals (R-only, zero simulated dollars).
@@ -721,12 +740,12 @@ private fun BrktBacktestResultsSection(
                                     .background(Colors.GreenBack, RoundedCornerShape(5.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                 Alignment.Center,
-                            ) { Txt("Above 34%", size = 10.5, color = Colors.Green, weight = FontWeight.SemiBold) }
+                            ) { Txt("Above ${preset.breakEvenPct}%", size = 10.5, color = Colors.Green, weight = FontWeight.SemiBold) }
                         }
                         Txt("${formatCount(stats.wins)} of ${formatCount(stats.trades)} won", size = 11, color = Colors.Muted)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Txt("After fees (6y)", size = 11, color = Colors.Muted)
+                        Txt("After fees (${bundle.years.size}y)", size = 11, color = Colors.Muted)
                         BigText(inR(stats.totalR, 1), Colors.Green)
                         Txt(
                             "${inR(stats.rPerMonth, 1)}/mo, ${inR(stats.rPerYear, 1)}/yr",

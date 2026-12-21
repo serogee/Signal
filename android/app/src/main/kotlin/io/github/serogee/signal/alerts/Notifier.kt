@@ -37,6 +37,7 @@ import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.Strategy
@@ -46,7 +47,11 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.pathOf
 
 /** Shows alerts as notifications. Each coin has one, which its newer alerts replace. */
-class Notifier(private val context: Context, private val saved: SharedPreferences) {
+class Notifier(
+    private val context: Context,
+    private val saved: SharedPreferences,
+    private val brktLevelHints: () -> BrktLevelHints = { BrktLevelHints() },
+) {
     /** Returns false for an alert that is of no more use. */
     fun show(alert: Alert, now: Long = System.currentTimeMillis()): Boolean {
         val channel = AlertChannel.of(alert.type) ?: return false
@@ -67,9 +72,9 @@ class Notifier(private val context: Context, private val saved: SharedPreference
 
     /** Shows an isolated Brkt notification under its own brkt: tag and dedup key so it never overwrites V5. */
     fun showBrkt(alert: BrktAlert, now: Long = System.currentTimeMillis()): Boolean {
-        val channel = AlertChannel.of(alert.type) ?: return false
+        val channel = AlertChannel.of(alert.type, alert.won) ?: return false
         if (now > alert.expiresAt || !isNewestBrkt(alert)) return false
-        val text = textOf(alert)
+        val text = textOf(alert, brktLevelHints())
         val tag = "brkt:${alert.symbol ?: alert.type.name}"
         val builder = builder(channel, text.title, alert.time, lookBrkt(alert))
             .setContentText(text.lines[0])
@@ -171,19 +176,25 @@ class Notifier(private val context: Context, private val saved: SharedPreference
     private class Look(val icon: Icon, val color: Color, val back: Color)
 
     private fun look(type: AlertType) = when (type) {
+        AlertType.PLACE -> Look(Icon.Plus, Colors.Blue, Colors.BlueBack)
         AlertType.MOVE -> Look(Icon.Move, Colors.Text, Colors.Tag)
-        AlertType.REMOVE -> Look(Icon.Cross, Colors.Red, Colors.RedBack)
-        AlertType.TRIGGERED, AlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
+        AlertType.REMOVE -> Look(Icon.Cross, Colors.Orange, Colors.OrangeBack)
+        AlertType.TRIGGERED -> Look(Icon.Check, Colors.Blue, Colors.BlueBack)
+        AlertType.TAKE_PROFIT -> Look(Icon.ArrowUpRight, Colors.Green, Colors.GreenBack)
+        AlertType.STOP_LOSS -> Look(Icon.ArrowDownRight, Colors.Red, Colors.RedBack)
+        AlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
         AlertType.ALMOST -> Look(Icon.Clock, Colors.Text, Colors.Tag)
-        else -> Look(Icon.Plus, Colors.Text, Colors.Tag)
+        AlertType.NEW_LIST -> Look(Icon.List, Colors.Text, Colors.Tag)
     }
 
-    /** Breakout entry matches V5 Place order (+ icon); Trade closed reflects win/loss; Forming uses clock. */
+    /** Entries and fills use blue; Take profit hit uses green diagonal up-right; Stop loss hit uses red down-right. */
     private fun lookBrkt(alert: BrktAlert) = when (alert.type) {
-        BrktAlertType.ENTRY -> Look(Icon.Plus, Colors.Text, Colors.Tag)
-        BrktAlertType.CLOSED ->
-            if (alert.won == true) Look(Icon.Check, Colors.Green, Colors.GreenBack)
-            else Look(Icon.Cross, Colors.Red, Colors.RedBack)
+        BrktAlertType.ENTRY -> Look(Icon.Plus, Colors.Blue, Colors.BlueBack)
+        BrktAlertType.CLOSED, BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS -> {
+            val won = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
+            if (won) Look(Icon.ArrowUpRight, Colors.Green, Colors.GreenBack)
+            else Look(Icon.ArrowDownRight, Colors.Red, Colors.RedBack)
+        }
         BrktAlertType.FORMING -> Look(Icon.Clock, Colors.Text, Colors.Tag)
         BrktAlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
         BrktAlertType.NEW_LIST -> Look(Icon.List, Colors.Text, Colors.Tag)

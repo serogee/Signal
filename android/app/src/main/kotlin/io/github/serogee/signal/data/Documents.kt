@@ -171,6 +171,9 @@ fun Fields.toAlert() = Alert(
     decimals = int("decimals"),
     // Alerts from before this field are still in the list.
     keepUntil = doubleOrNull("keepUntil")?.toLong() ?: long("expiresAt"),
+    r = doubleOrNull("r"),
+    dollars = doubleOrNull("dollars"),
+    won = booleanOrNull("won"),
 )
 
 private val SWITCHES = mapOf(
@@ -178,6 +181,8 @@ private val SWITCHES = mapOf(
     AlertType.MOVE to "move",
     AlertType.REMOVE to "remove",
     AlertType.TRIGGERED to "triggered",
+    AlertType.TAKE_PROFIT to "takeProfit",
+    AlertType.STOP_LOSS to "stopLoss",
     AlertType.ALMOST to "almost",
 )
 

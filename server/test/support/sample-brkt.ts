@@ -1,4 +1,9 @@
 import { sampleBrktAlert, type BrktAlert } from '../../src/brkt/alerts.ts';
+import {
+  buildBacktestDelta,
+  initialBrktBacktestMemory,
+  type BrktBacktestDeltaDocument,
+} from '../../src/brkt/backtest-sync.ts';
 import { scoreBrktConfidence } from '../../src/brkt/confidence.ts';
 import {
   brktCoinChart,
@@ -24,6 +29,7 @@ export interface SampleBrktDocuments {
   history: BrktHistoryDocument;
   results: BrktSummary;
   alerts: BrktAlert[];
+  backtestDelta: BrktBacktestDeltaDocument;
 }
 
 /** Deterministic Brkt documents matching the app contract in contract/brkt-*.json. */
@@ -78,6 +84,11 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     rank: 0,
   });
 
+  const arcLevels = { low30: 0.0472, high30: 0.0685, low90: 0.0452, days: 90 };
+  const pippinLevels = { low30: 0.0238, high30: 0.036, low90: null, days: 45 };
+  const sirenLevels = { low30: 0.009, high30: 0.024, low90: 0.0072, days: 90 };
+  const wifLevels = { low30: 1.25, high30: 2.1, low90: 0.98, days: 90 };
+
   const arcOpen: BrktTradeRecord = {
     id: `ARCUSDT-${now - HOUR}`,
     symbol: 'ARCUSDT',
@@ -96,6 +107,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     riskMult: 1,
     shadow: false,
     confidence: arcConf,
+    levels: arcLevels,
+    levelContext: { sweep: '90d', pos30d: 0.1033, lower30dLong: false },
     r: null,
     fundingR: 0,
     decimals: 5,
@@ -119,6 +132,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     riskMult: 1,
     shadow: false,
     confidence: pippinConf,
+    levels: pippinLevels,
+    levelContext: { sweep: '30d', pos30d: 0.1123, lower30dLong: false },
     r: null,
     fundingR: 0,
     decimals: 5,
@@ -142,6 +157,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     riskMult: 1,
     shadow: true,
     confidence: wifLowConf,
+    levels: wifLevels,
+    levelContext: { sweep: null, pos30d: 0.3541, lower30dLong: true },
     r: null,
     fundingR: 0,
     decimals: 4,
@@ -161,6 +178,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       rawSlPct: 0.084,
       yestVolume: 68_000_000,
       trade: arcOpen,
+      levels: arcLevels,
       allBlocked: false,
       now,
     }),
@@ -177,6 +195,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       rawSlPct: 0.1,
       yestVolume: 82_000_000,
       trade: pippinOpen,
+      levels: pippinLevels,
       allBlocked: false,
       now,
     }),
@@ -193,6 +212,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       rawSlPct: 0.145,
       yestVolume: 61_000_000,
       trade: null,
+      levels: sirenLevels,
       allBlocked: false,
       now,
     }),
@@ -210,6 +230,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       yestVolume: 64_000_000,
       trade: null,
       shadowTrade: wifShadow,
+      levels: wifLevels,
       allBlocked: false,
       now,
     }),
@@ -434,6 +455,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       riskUsd: 0.6,
       confidenceScore: 1,
       confidenceTier: 'LOW',
+      levelSweep: null,
+      lower30dLong: true,
       filtered: true,
       decimals: 4,
     },
@@ -454,5 +477,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     },
   ];
 
-  return { live, chart1, history, results, alerts };
+  const btMem = initialBrktBacktestMemory();
+  btMem.lastDay = Date.UTC(2026, 11, 20);
+  btMem.books['3_2'].MED.days.push(
+    { day: '2026-12-18', r: 1.97, won: 1, lost: 0 },
+    { day: '2026-12-20', r: -1.02, won: 0, lost: 1 },
+  );
+  btMem.books['3_175'].MED.days.push({ day: '2026-12-18', r: 1.72, won: 1, lost: 0 });
+  const backtestDelta = buildBacktestDelta(btMem, now);
+
+  return { live, chart1, history, results, alerts, backtestDelta };
 }

@@ -1,5 +1,7 @@
 package io.github.serogee.signal.data
 
+import java.time.LocalDate
+
 fun Fields.toBrktLive() = BrktLive(
     checkedAt = long("checkedAt"),
     enabled = booleanOrNull("enabled") ?: true,
@@ -40,7 +42,15 @@ private fun Fields.toBrktCoin() = BrktCoin(
     riskMult = doubleOrNull("riskMult") ?: 1.0,
     belowMinNotional = booleanOrNull("belowMinNotional") ?: false,
     confidence = mapOrNull("confidence")?.toBrktConfidence(),
+    levels = mapOrNull("levels")?.toBrktLevels(),
     filtered = booleanOrNull("filtered") ?: false,
+)
+
+private fun Fields.toBrktLevels() = BrktLevels(
+    low30 = doubleOrNull("low30"),
+    high30 = doubleOrNull("high30"),
+    low90 = doubleOrNull("low90"),
+    days = doubleOrNull("days")?.toInt() ?: 0,
 )
 
 private fun Fields.toBrktConfidence(): BrktConfidence {
@@ -160,6 +170,40 @@ private fun Fields.toBrktTierStat() = BrktTierStat(
 
 private fun Fields.toBrktCount() = Count(int("won"), int("trades"))
 
+fun Fields.toBrktBacktestDelta(): BrktBacktestDelta {
+    val throughDate = LocalDate.parse(string("throughDate"))
+    val updatedAt = long("updatedAt")
+    val presetsMap = map("presets")
+    val presets = buildMap {
+        for (preset in BrktPreset.entries) {
+            val raw = presetsMap.mapOrNull(preset.key) ?: continue
+            put(
+                preset,
+                BrktBacktestPresetDelta(
+                    low = raw.map("low").toBrktBacktestTierDelta(),
+                    med = raw.map("med").toBrktBacktestTierDelta(),
+                    high = raw.map("high").toBrktBacktestTierDelta(),
+                ),
+            )
+        }
+    }
+    return BrktBacktestDelta(throughDate = throughDate, updatedAt = updatedAt, presets = presets)
+}
+
+private fun Fields.toBrktBacktestTierDelta() = BrktBacktestTierDelta(
+    maxDd = double("maxDd"),
+    days = runCatching { maps("days") }.getOrDefault(emptyList()).mapNotNull { row ->
+        runCatching { LocalDate.parse(row.string("day")) }.getOrNull()?.let { date ->
+            BrktDayBucket(
+                date = date,
+                r = row.double("r"),
+                won = row.int("won"),
+                lost = row.int("lost"),
+            )
+        }
+    },
+)
+
 fun Fields.toBrktAlert() = BrktAlert(
     id = string("id"),
     number = long("number"),
@@ -183,12 +227,15 @@ fun Fields.toBrktAlert() = BrktAlert(
     riskUsd = doubleOrNull("riskUsd"),
     confidenceScore = doubleOrNull("confidenceScore")?.toInt(),
     confidenceTier = enumOrNull<BrktConfidenceTier>("confidenceTier"),
+    levelSweep = BrktSweep.of(stringOrNull("levelSweep")),
+    lower30dLong = booleanOrNull("lower30dLong") ?: false,
     filtered = booleanOrNull("filtered") ?: false,
 )
 
 private val BRKT_SWITCHES = mapOf(
     BrktAlertType.ENTRY to "entry",
-    BrktAlertType.CLOSED to "closed",
+    BrktAlertType.TAKE_PROFIT to "takeProfit",
+    BrktAlertType.STOP_LOSS to "stopLoss",
     BrktAlertType.FORMING to "forming",
 )
 
@@ -197,8 +244,10 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
     if (values == null) return default
     val fields = Fields(values)
     val alerts = values["alerts"] as? Map<*, *>
+    val legacyClosed = alerts?.get("closed") as? Boolean
     val alertsOff = BRKT_SWITCHES.filter { (type, key) ->
-        val raw = alerts?.get(key) as? Boolean
+        val raw = (alerts?.get(key) as? Boolean)
+            ?: if (type == BrktAlertType.TAKE_PROFIT || type == BrktAlertType.STOP_LOSS) legacyClosed else null
         if (raw != null) !raw else type in default.alertsOff
     }.keys
     val rawMult = fields.mapOrNull("tierMult")

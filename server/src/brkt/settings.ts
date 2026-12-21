@@ -3,7 +3,8 @@ import { DEFAULT_TIER_MULT, type BrktMinConfidence, type BrktTierMult } from './
 export interface BrktAlertSwitches {
   enabled: boolean;
   entry: boolean;
-  closed: boolean;
+  takeProfit: boolean;
+  stopLoss: boolean;
   forming: boolean;
 }
 
@@ -56,7 +57,7 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   altFilter: true,
   btcFilter: true,
   btcRiseFilter: false,
-  alerts: { enabled: true, entry: true, closed: true, forming: false },
+  alerts: { enabled: true, entry: true, takeProfit: true, stopLoss: true, forming: false },
   muted: [],
 };
 
@@ -126,7 +127,8 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
     alerts: {
       enabled: flag('enabled', true, alerts),
       entry: flag('entry', true, alerts),
-      closed: flag('closed', true, alerts),
+      takeProfit: flag('takeProfit', flag('closed', true, alerts), alerts),
+      stopLoss: flag('stopLoss', flag('closed', true, alerts), alerts),
       forming: flag('forming', false, alerts),
     },
     muted: Array.isArray(muted) ? muted.filter((s) => typeof s === 'string') : fail('muted'),

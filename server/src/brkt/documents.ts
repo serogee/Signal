@@ -10,6 +10,7 @@ import {
   type BrktLiveConfidence,
   type BrktMinConfidence,
 } from './confidence.ts';
+import { roundBrktLevels, type BrktLevels } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
 import type { BrktTradeRecord } from './trades.ts';
 
@@ -41,6 +42,8 @@ export interface BrktCoinView {
   belowMinNotional: boolean;
   /** Pure 4-point confidence state (null only while loading). */
   confidence: BrktLiveConfidence | null;
+  /** Prior closed-UTC-day 30d and 90d price levels (null while loading or unavailable). */
+  levels: BrktLevels | null;
   /** True when showing a recent below-minConfidence shadow breakout. */
   filtered: boolean;
   entry: number;
@@ -137,6 +140,7 @@ export interface BrktCoinViewInput {
   yestVolume?: number;
   trade: BrktTradeRecord | null;
   shadowTrade?: BrktTradeRecord | null;
+  levels?: BrktLevels | null;
   allBlocked: boolean;
   now: number;
 }
@@ -155,9 +159,11 @@ export function brktCoinView({
   yestVolume = 0,
   trade,
   shadowTrade = null,
+  levels = null,
   allBlocked,
   now,
 }: BrktCoinViewInput): BrktCoinView {
+  const roundedLevels = levels ? roundBrktLevels(levels, rules) : null;
   const base = {
     symbol,
     kind,
@@ -185,6 +191,7 @@ export function brktCoinView({
       posUsd,
       belowMinNotional: posUsd < MIN_NOTIONAL_USD,
       confidence: null,
+      levels: null,
       filtered: false,
       entry: 0,
       stopLoss: 0,
@@ -210,6 +217,7 @@ export function brktCoinView({
       posUsd,
       belowMinNotional: posUsd < MIN_NOTIONAL_USD,
       confidence: trade.confidence ? liveConfidenceFromResult(trade.confidence) : null,
+      levels: trade.levels ? roundBrktLevels(trade.levels, rules) : roundedLevels,
       filtered: false,
       entry: trade.entry,
       stopLoss: trade.stopLoss,
@@ -236,6 +244,7 @@ export function brktCoinView({
       posUsd,
       belowMinNotional: posUsd < MIN_NOTIONAL_USD,
       confidence: shadowTrade.confidence ? liveConfidenceFromResult(shadowTrade.confidence) : null,
+      levels: shadowTrade.levels ? roundBrktLevels(shadowTrade.levels, rules) : roundedLevels,
       filtered: true,
       entry: shadowTrade.entry,
       stopLoss: shadowTrade.stopLoss,
@@ -261,6 +270,7 @@ export function brktCoinView({
     posUsd,
     belowMinNotional: posUsd < MIN_NOTIONAL_USD,
     confidence: waitingConfidence(rawSlPct, settings.maxSl, yestVolume),
+    levels: roundedLevels,
     filtered: false,
     entry: 0,
     stopLoss: 0,

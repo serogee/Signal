@@ -165,7 +165,7 @@ data class Results(
     val all: Period = month,
 )
 
-enum class AlertType { PLACE, MOVE, REMOVE, TRIGGERED, ALMOST, NEW_LIST, TEST }
+enum class AlertType { PLACE, MOVE, REMOVE, TRIGGERED, TAKE_PROFIT, STOP_LOSS, ALMOST, NEW_LIST, TEST }
 
 data class Alert(
     val id: String,
@@ -185,6 +185,9 @@ data class Alert(
     val decimals: Int,
     /** A Place order that comes after [expiresAt] is shown until this time, when the order still waits. */
     val keepUntil: Long = expiresAt,
+    val r: Double? = null,
+    val dollars: Double? = null,
+    val won: Boolean? = null,
 )
 
 /** The same settings as in the server. Percentages are 4 for 4%. */

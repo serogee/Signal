@@ -70,11 +70,25 @@ test('Brkt defaults match the frozen 3+0 handoff and validate bounds', () => {
     [3, 0, 0, false, 0.6, 0.02, 0.12],
   );
 
-  const custom = readBrktSettings({ maxSl: 8, minSl: 3, maxOpen: 5, alerts: { forming: true } });
+  const custom = readBrktSettings({
+    maxSl: 8,
+    minSl: 3,
+    maxOpen: 5,
+    alerts: { forming: true, stopLoss: false },
+  });
   assert.deepEqual(
-    [custom.minSl, custom.maxSl, custom.maxOpen, custom.alerts.forming],
-    [0.03, 0.08, 5, true],
+    [
+      custom.minSl,
+      custom.maxSl,
+      custom.maxOpen,
+      custom.alerts.forming,
+      custom.alerts.takeProfit,
+      custom.alerts.stopLoss,
+    ],
+    [0.03, 0.08, 5, true, true, false],
   );
+  const legacyClosed = readBrktSettings({ alerts: { closed: false } });
+  assert.deepEqual([legacyClosed.alerts.takeProfit, legacyClosed.alerts.stopLoss], [false, false]);
 
   for (const raw of [
     { enabled: 'yes' },
@@ -1173,4 +1187,151 @@ test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatche
   assert.equal(staleDoc, null);
   await history.idle();
   assert.equal(replayCalls, 2, 'multi-day outage triggers a clean full history replay');
+});
+
+test('smaAtr and evaluateBrktBar reset across >6h exchange outages and skip gap crosses', () => {
+  const bars: Candle[] = [];
+  for (let i = 0; i < 16; i++) {
+    bars.push(candle(DAY0 + i * HOUR, 1.01, 1.03, 1.0, 1.01));
+  }
+  // 8-hour exchange halt followed by a breakout bar above prevHigh (1.05): must reset ATR and reject cross.
+  bars.push(candle(DAY0 + 24 * HOUR, 1.01, 1.08, 1.01, 1.06));
+  const atr = smaAtr(bars, 14);
+  assert.ok(Number.isFinite(atr[15]));
+  assert.ok(Number.isNaN(atr[16]), 'ATR resets after >6h gap until 14 fresh bars form');
+  assert.equal(
+    evaluateBrktBar({
+      candles: bars,
+      prevHigh: 1.05,
+      prevLow: 0.95,
+      market: NEUTRAL,
+      settings: DEFAULT_BRKT_SETTINGS,
+      rules: RULES,
+    }),
+    null,
+  );
+
+  // Even with a precomputed finite ATR, a >6h gap between prev and bar must never trigger a breakout.
+  const forcedAtr = bars.map(() => 0.03);
+  assert.equal(
+    evaluateBrktBar({
+      candles: bars,
+      prevHigh: 1.05,
+      prevLow: 0.95,
+      market: NEUTRAL,
+      settings: DEFAULT_BRKT_SETTINGS,
+      rules: RULES,
+      atr: forcedAtr,
+    }),
+    null,
+  );
+});
+
+test('BrktWatcher skips delisted zero-volume catch-up bars and isolates live summary by Stop / Target preset', async (t) => {
+  const h1: Candle[] = [];
+  for (let i = 0; i <= 22; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i === 20) h1.push(candle(openTime, 100, 100, 91.5, 92));
+    else if (i === 21) h1.push({ ...candle(openTime, 92, 92, 92, 92), quoteVolume: 0 });
+    else h1.push(candle(openTime, 100, 101, 99, 100));
+  }
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 100, 105, 95, 100, DAY), quoteVolume: 50_000_000 },
+    { ...candle(DAY0, 100, 105, 91, 92, DAY), quoteVolume: 50_000_000 },
+  ];
+
+  let now = DAY0 + 19 * HOUR + 30 * 60_000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1 : h1;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['DELISTUSDT'],
+      coins: [{ symbol: 'DELISTUSDT', volume: 50_000_000, volumeRatio: 1.5, change: 0.05, swing: 0.25 }],
+    },
+    rules: { DELISTUSDT: RULES },
+  };
+  const watcher = new BrktWatcher({ memory: null, trades: [] });
+  const preset175 = { ...DEFAULT_BRKT_SETTINGS, atrMult: 3, rr: 1.75 };
+  await watcher.check(scan, { settings: preset175, watchlist: [] }, now);
+
+  // Catch-up past bar 20 (whose next bar 21 has quoteVolume === 0): delisting guard skips bar 20 entry.
+  now = DAY0 + 22 * HOUR + 30 * 60_000;
+  const skipped = await watcher.check(scan, { settings: preset175, watchlist: [] }, now);
+  assert.equal(skipped.trades.length, 0);
+
+  // Verify preset trade isolation and backtest win-rate marks across all 3 presets.
+  const tradeTime = DAY0 + 10 * HOUR;
+  const baseTrade: BrktTradeRecord = {
+    id: 'legacy-3-2',
+    symbol: 'AUSDT',
+    side: 'SHORT',
+    pick: { kind: 'volatile', rank: 1 },
+    candle: tradeTime - 3 * HOUR,
+    openedAt: tradeTime - 2 * HOUR,
+    closedAt: tradeTime,
+    won: true,
+    entry: 1,
+    stopLoss: 1.08,
+    takeProfit: 0.84,
+    slPct: 0.08,
+    tpPct: 0.16,
+    risk: 0.6,
+    r: brktResultOf(true, 0.08, 0.16),
+    fundingR: 0,
+    decimals: 4,
+    confidence: {
+      score: 3,
+      tier: 'HIGH',
+      pct: 75,
+      checks: { isShort: true, decisiveBreak: true, slUncapped: true, highLiquidity: false },
+      inputs: {
+        isShort: true,
+        overshootAtr: 0.8,
+        rawSlPct: 0.08,
+        yestQuoteVolume: 5e7,
+        bodyRatio: 0.7,
+        rank: 1,
+      },
+    },
+  };
+  const mixed: BrktTradeRecord[] = [
+    baseTrade, // Legacy trade without atrMult/rr -> belongs to 3x / 2R
+    { ...baseTrade, id: 'p-175', atrMult: 3, rr: 1.75, tpPct: 0.14, r: brktResultOf(true, 0.08, 0.14) },
+    {
+      ...baseTrade,
+      id: 'p-35-15',
+      atrMult: 3.5,
+      rr: 1.5,
+      won: false,
+      tpPct: 0.12,
+      r: brktResultOf(false, 0.08, 0.12),
+    },
+  ];
+  const s32 = summarizeBrkt(mixed, DEFAULT_BRKT_SETTINGS, tradeTime + HOUR);
+  const s175 = summarizeBrkt(mixed, preset175, tradeTime + HOUR);
+  const s3515 = summarizeBrkt(mixed, { ...DEFAULT_BRKT_SETTINGS, atrMult: 3.5, rr: 1.5 }, tradeTime + HOUR);
+  const sCustom = summarizeBrkt(mixed, { ...DEFAULT_BRKT_SETTINGS, atrMult: 4, rr: 2.5 }, tradeTime + HOUR);
+
+  assert.equal(s32.all.trades, 1);
+  assert.equal(s32.allByTier.high.trades, 1);
+  assert.equal(s32.backtest, 0.391);
+  assert.equal(s175.all.trades, 1);
+  assert.equal(s175.all.won, 1);
+  assert.equal(s175.backtest, 0.418);
+  assert.equal(s3515.all.trades, 1);
+  assert.equal(s3515.all.won, 0);
+  assert.equal(s3515.backtest, 0.456);
+  assert.equal(sCustom.all.trades, 0);
+  assert.equal(sCustom.backtest, null);
 });

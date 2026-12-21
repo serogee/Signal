@@ -25,6 +25,7 @@ import {
   type BrktLiveDocument,
 } from './documents.ts';
 import type { BrktCoinHistory, BrktHistoryDocument } from './history.ts';
+import { computeBrktLevels, evaluateBrktLevelContext, roundBrktLevels, type BrktLevels } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
 import {
   adaptiveSlPct,
@@ -38,6 +39,7 @@ import { brktFundingR, brktResultOf, type BrktTradeRecord } from './trades.ts';
 
 const MAX_WATCHED = 20;
 const CHART_COINS = 4;
+const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const DAILY_SETTLE_DELAY = 30_000;
 export const BRKT_KEEP_TRADES = 365 * DAY;
@@ -415,7 +417,7 @@ export class BrktWatcher {
     coin.prevHigh = scanned?.prevHigh ?? 0;
     coin.prevLow = scanned?.prevLow ?? 0;
     coin.yestVolume = scanned?.volume ?? 0;
-    const rawDaily = await fetchCandles({ symbol: coin.symbol, interval: '1d', limit: 60 });
+    const rawDaily = await fetchCandles({ symbol: coin.symbol, interval: '1d', limit: 100 });
     const closedDays = splitLive(rawDaily, now).closed;
     coin.d1 = rawDaily;
     coin.d1Day = scanDay;
@@ -445,6 +447,13 @@ export class BrktWatcher {
     );
     if (!prevDay || prevDay.high <= 0 || prevDay.low <= 0) return null;
     return { prevHigh: prevDay.high, prevLow: prevDay.low, yestVolume: prevDay.quoteVolume };
+  }
+
+  /** Computes prior closed-UTC-day 30d and 90d price levels strictly before [barDay]. */
+  private periodLevelsFor(coin: BrktCoin, barDay: number): BrktLevels | null {
+    const closed = coin.d1.filter((c) => c.closeTime < coin.d1FetchedAt);
+    if (closed.length === 0) return null;
+    return roundBrktLevels(computeBrktLevels(closed, barDay), coin.rules);
   }
 
   private marketFor(barDay: number, scan: SavedScan['scan']): SavedScan['scan']['market'] {
@@ -532,6 +541,11 @@ export class BrktWatcher {
     if (coin.memory.trade || !listed || !settings.enabled) return false;
     // Gate maxOpen BEFORE confidence scoring so full slots never over-sample LOW shadow trades into byTier.
     if (settings.maxOpen > 0 && openCount >= settings.maxOpen) return false;
+    // On historical catch-up bars, skip entries whose next 1h bar is missing or zero-volume (delisted or halted).
+    if (index < closed.length - 1) {
+      const nextBar = closed[index + 1];
+      if (nextBar.openTime !== closed[index].openTime + HOUR || nextBar.quoteVolume <= 0) return false;
+    }
 
     const barDay = startOfDay(closed[index].openTime);
     const levels = this.dailyLevelsFor(coin, barDay, scan.day);
@@ -562,6 +576,10 @@ export class BrktWatcher {
       yestQuoteVolume: levels.yestVolume,
       rank: coin.pick.rank,
     });
+    const periodLevels = this.periodLevelsFor(coin, barDay);
+    const levelContext = periodLevels
+      ? evaluateBrktLevelContext(signal.side, signal.prices.entry, signal.prices.takeProfit, periodLevels)
+      : undefined;
 
     if (meetsMinConfidence(confidence.tier, settings.minConfidence)) {
       const riskMult = riskMultForTier(confidence.tier, settings);
@@ -579,10 +597,13 @@ export class BrktWatcher {
         takeProfit: signal.prices.takeProfit,
         slPct: signal.slPct,
         tpPct: signal.tpPct,
+        atrMult: settings.atrMult,
+        rr: settings.rr,
         risk: settings.risk * riskMult,
         riskMult,
         shadow: false,
         confidence,
+        ...(periodLevels ? { levels: periodLevels, levelContext } : {}),
         r: null,
         fundingR: 0,
         decimals: coin.rules.decimals,
@@ -609,10 +630,13 @@ export class BrktWatcher {
         takeProfit: signal.prices.takeProfit,
         slPct: signal.slPct,
         tpPct: signal.tpPct,
+        atrMult: settings.atrMult,
+        rr: settings.rr,
         risk: settings.risk,
         riskMult: 1,
         shadow: true,
         confidence,
+        ...(periodLevels ? { levels: periodLevels, levelContext } : {}),
         r: null,
         fundingR: 0,
         decimals: coin.rules.decimals,
@@ -679,6 +703,11 @@ export class BrktWatcher {
     });
     if (!meetsMinConfidence(confidence.tier, settings.minConfidence)) return;
 
+    const periodLevels = this.periodLevelsFor(coin, liveDay);
+    const levelContext = periodLevels
+      ? evaluateBrktLevelContext(forming.side, forming.prices.entry, forming.prices.takeProfit, periodLevels)
+      : undefined;
+
     coin.memory.formingCandle = live.openTime;
     addAlert(
       brktFormingAlert(
@@ -691,6 +720,7 @@ export class BrktWatcher {
         settings,
         now,
         confidence,
+        levelContext,
       ),
     );
   }
@@ -746,6 +776,7 @@ export class BrktWatcher {
           yestVolume: levels?.yestVolume ?? coin.yestVolume,
           trade: coin.memory.trade,
           shadowTrade: coin.memory.shadowTrade ?? null,
+          levels: this.periodLevelsFor(coin, today),
           allBlocked,
           now,
         }),

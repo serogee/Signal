@@ -17,6 +17,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -86,14 +87,15 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import io.github.serogee.signal.data.BRKT_TIER_BACKTEST
 import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktHistory
+import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktPastSignal
 import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktStatus
+import io.github.serogee.signal.data.BrktSweep
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktTierStat
 import io.github.serogee.signal.data.Candle
@@ -143,16 +145,20 @@ data class BrktCoinView(
     val yesterday: Yesterday? = null,
     val isFresh: Boolean = true,
     val openDirection: OpenDirection = OpenDirection.ENTRY,
+    val levelHints: BrktLevelHints = BrktLevelHints(),
 ) {
     /** Client-side Enter now recalculated prices, or null when locked or outside the 60-minute window. */
     val lateEntry: BrktCoin?
         get() = coin.takeIf { isFresh && it.canEnterNow(price, now) }?.enteredAt(price, settings)
 
+    val showsLevelStrip: Boolean
+        get() = yesterday == null && coin.levels != null && levelHints.anyEnabled
+
     val previewHeight: Float
         get() = when {
             yesterday != null -> PanelState.SCANNED
-            coin.isActiveTrade -> 640f
-            else -> 562f
+            coin.isActiveTrade -> 640f + if (showsLevelStrip) 58f else 0f
+            else -> 562f + if (showsLevelStrip) 58f else 0f
         }
 }
 
@@ -192,6 +198,11 @@ fun BrktCoinPanel(
     val pull = remember(panel, scroll) { PullFromTop(panel, density) { !scroll.canScrollBackward } }
     val palette = brktPanelPalette(panel.progress)
 
+    var entersNow by remember(symbol) { mutableStateOf(false) }
+    val late = shown.lateEntry
+    LaunchedEffect(late == null) { if (late == null) entersNow = false }
+    val shownOrder = late?.takeIf { entersNow } ?: shown.coin
+
     var toast by remember(symbol) { mutableStateOf<BrktToastMessage?>(null) }
     var toastSeq by remember(symbol) { mutableLongStateOf(0L) }
     LaunchedEffect(toast?.id) {
@@ -230,7 +241,7 @@ fun BrktCoinPanel(
         Box(Modifier.fillMaxWidth().part({ mix(20f, 0f, panel.progress) }) { panel.early }.height(20.dp), Alignment.Center) {
             Box(Modifier.size(36.dp, 4.dp).background(Handle, RoundedCornerShape(2.dp)))
         }
-        BrktHead(panel, shown.coin, muted.takeIf { shown.followed }, watched, actions)
+        BrktHead(panel, shownOrder, shown.levelHints, muted.takeIf { shown.followed }, watched, actions)
         LazyColumn(
             Modifier
                 .fillMaxWidth()
@@ -245,6 +256,9 @@ fun BrktCoinPanel(
                     BrktBody(
                         panel = panel,
                         view = shown,
+                        shownOrder = shownOrder,
+                        late = late,
+                        onEntersNow = { entersNow = it },
                         palette = palette,
                         leverage = leverage,
                         onLeverage = onLeverage,
@@ -309,7 +323,20 @@ private fun Modifier.wide(width: () -> Float, alpha: () -> Float) = clipToBounds
 }
 
 @Composable
-private fun BrktHead(panel: PanelState, coin: BrktCoin, muted: Boolean?, watched: Boolean, actions: CoinActions) {
+private fun BrktHead(
+    panel: PanelState,
+    coin: BrktCoin,
+    levelHints: BrktLevelHints,
+    muted: Boolean?,
+    watched: Boolean,
+    actions: CoinActions,
+) {
+    val levelEval = if (coin.isActiveTrade) coin.evaluateLevels() else null
+    val levelChip: Triple<String, Color, Color>? = when {
+        levelEval?.sweep != null && levelHints.showSweep -> Triple(levelEval.sweep.chipLabel, Colors.Green, Colors.GreenBack)
+        levelEval?.lower30dLong == true && levelHints.showLower30d -> Triple("\u25BC Low 30d", Colors.Yellow, Colors.YellowBack)
+        else -> null
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -326,12 +353,31 @@ private fun BrktHead(panel: PanelState, coin: BrktCoin, muted: Boolean?, watched
         Box(Modifier.wide({ mix(0f, 44f, panel.progress) }) { panel.late }) {
             IconButton(Icon.Back, "Back to preview", { panel.go(Place.PREVIEW) }, stroke = 2)
         }
-        Row(Modifier.weight(1f), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
-            Txt(symbolText(coin.symbol, 12), Modifier.weight(1f, fill = false), 17, weight = FontWeight.SemiBold)
+        Row(
+            Modifier.weight(1f),
+            Arrangement.spacedBy(if (levelChip != null) 4.dp else 7.dp),
+            Alignment.CenterVertically,
+        ) {
+            Txt(
+                symbolText(coin.symbol, if (levelChip != null) 10 else 12),
+                Modifier.weight(1f, fill = false),
+                if (levelChip != null) 15.5 else 17.0,
+                weight = FontWeight.SemiBold,
+            )
             if (coin.hasTrade && coin.side != null) SideTag(coin.side, active = !coin.filtered)
             val tier = coin.confidence?.tier
             val score = coin.confidence?.score
-            if (tier != null && score != null) BrktTierBadge(tier, score)
+            if (tier != null && score != null) BrktTierBadge(tier, score, compact = levelChip != null)
+            if (levelChip != null) {
+                Box(
+                    Modifier
+                        .height(16.dp)
+                        .background(levelChip.third, RoundedCornerShape(4.dp))
+                        .border(0.75.dp, levelChip.second.copy(alpha = 0.35f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 4.5.dp),
+                    Alignment.Center,
+                ) { Txt(levelChip.first, size = 9.5, color = levelChip.second, weight = FontWeight.SemiBold) }
+            }
         }
         if (muted != null) {
             IconButton(
@@ -358,6 +404,9 @@ private fun BrktHead(panel: PanelState, coin: BrktCoin, muted: Boolean?, watched
 private fun BrktBody(
     panel: PanelState,
     view: BrktCoinView,
+    shownOrder: BrktCoin,
+    late: BrktCoin?,
+    onEntersNow: (Boolean) -> Unit,
     palette: BrktPanelPalette,
     leverage: Int,
     onLeverage: (Int) -> Unit,
@@ -373,11 +422,17 @@ private fun BrktBody(
             window.reset()
         }
     }
-    var entersNow by remember(coin.symbol) { mutableStateOf(false) }
-    val late = view.lateEntry
-    LaunchedEffect(late == null) { if (late == null) entersNow = false }
-    val shownOrder = late?.takeIf { entersNow } ?: coin
     val candles = if (isDaily) view.d1Candles else view.h1Candles
+    val shownEval = shownOrder.evaluateLevels()
+    val chartSweep = if (!isDaily && shownOrder.isActiveTrade && view.levelHints.showSweep) {
+        when (shownEval.sweep) {
+            BrktSweep.LOW_90D -> shownOrder.levels?.low90?.let { BrktSweep.LOW_90D.lineLabel to it }
+            BrktSweep.LOW_30D -> shownOrder.levels?.low30?.let { BrktSweep.LOW_30D.lineLabel to it }
+            null -> null
+        }
+    } else {
+        null
+    }
 
     Row(
         Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp),
@@ -445,6 +500,7 @@ private fun BrktBody(
                 showOrder = !isDaily && coin.isActiveTrade,
                 crowded = { panel.late },
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = label },
+                sweepLevel = chartSweep,
             )
         }
     }
@@ -466,7 +522,7 @@ private fun BrktBody(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
-            onSelectSecond = { entersNow = it },
+            onSelectSecond = onEntersNow,
         )
     } else {
         Spacer(Modifier.height(10.dp))
@@ -476,6 +532,7 @@ private fun BrktBody(
         coin = shownOrder,
         isEnterNow = shownOrder !== coin,
         settings = view.settings,
+        levelHints = view.levelHints,
         leverage = leverage,
         onLeverage = onLeverage,
         palette = palette,
@@ -557,6 +614,7 @@ private fun BrktOrderAndCalculator(
     coin: BrktCoin,
     isEnterNow: Boolean,
     settings: BrktSettings,
+    levelHints: BrktLevelHints,
     leverage: Int,
     onLeverage: (Int) -> Unit,
     palette: BrktPanelPalette,
@@ -623,6 +681,9 @@ private fun BrktOrderAndCalculator(
 
     // Soft Tinted borderless 4-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
     BrktCheckStrip(coin.confidence, settings.maxSl, pendingSurface = palette.surface)
+    if (coin.levels != null && levelHints.anyEnabled) {
+        BrktLevelStrip(coin, levelHints, palette)
+    }
 
     val risk = coin.effectiveRisk(settings)
     val mult = coin.effectiveMult(settings)
@@ -760,6 +821,66 @@ private fun BrktOrderAndCalculator(
             color = dangerLabelColor,
             weight = if (liqDanger) FontWeight.SemiBold else FontWeight.Normal,
         )
+    }
+}
+
+@Composable
+private fun BrktLevelStrip(
+    coin: BrktCoin,
+    levelHints: BrktLevelHints,
+    palette: BrktPanelPalette,
+) {
+    val levels = coin.levels ?: return
+    val eval = coin.evaluateLevels()
+    val sweep90 = coin.isActiveTrade && eval.sweep == BrktSweep.LOW_90D && levelHints.showSweep
+    val sweep30 = coin.isActiveTrade && eval.sweep == BrktSweep.LOW_30D && levelHints.showSweep
+    val low30Long = coin.isActiveTrade && eval.lower30dLong && levelHints.showLower30d
+    val pctText = eval.pos30d?.let { "${(it * 100.0).roundToInt().coerceIn(0, 100)}% of 30d range" }
+
+    val (rightText, rightColor, rightWeight) = when {
+        sweep90 -> Triple("TP crosses 90d L (58% hist WR)", Colors.Green, FontWeight.SemiBold)
+        sweep30 -> Triple("TP crosses 30d L (52% hist WR)", Colors.Green, FontWeight.SemiBold)
+        low30Long && pctText != null -> Triple("$pctText (31% hist WR)", Colors.Yellow, FontWeight.SemiBold)
+        levels.days < 30 -> Triple("Needs 30d history (${levels.days}d listed)", Colors.Muted, FontWeight.Medium)
+        pctText != null -> Triple(pctText, Colors.Muted, FontWeight.Medium)
+        else -> Triple("-", Colors.Muted, FontWeight.Medium)
+    }
+
+    @Composable
+    fun LevelItem(tag: String, value: Double?, highlight: Boolean) {
+        val valColor = when {
+            value == null -> Colors.Muted.copy(alpha = 0.6f)
+            highlight -> Colors.Green
+            else -> Colors.Text
+        }
+        val text = value?.let { price(it, coin.decimals) } ?: "-"
+        Txt(
+            buildAnnotatedString {
+                append("$tag ")
+                withStyle(SpanStyle(valColor, fontWeight = FontWeight.SemiBold)) { append(text) }
+            },
+            size = 10.5,
+            color = Colors.Muted,
+        )
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .background(palette.surface, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt("30d / 90d levels", size = 11, color = Colors.Muted)
+            Txt(rightText, size = 11, color = rightColor, weight = rightWeight)
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            LevelItem("90d L", levels.low90, sweep90)
+            LevelItem("30d L", levels.low30, sweep30)
+            LevelItem("30d H", levels.high30, false)
+        }
     }
 }
 
@@ -910,14 +1031,18 @@ private fun BrktSetupWinRate(
     palette: BrktPanelPalette,
     modifier: Modifier,
 ) {
-    val liveTiers = results?.allByTier ?: BrktTierBreakdown()
+    val preset = settings.preset
+    val matchingResults = results?.takeIf {
+        abs(it.atrMult - settings.atrMult) < 1e-6 && abs(it.rr - settings.rr) < 1e-6
+    }
+    val liveTiers = matchingResults?.allByTier ?: BrktTierBreakdown()
     val hasEnoughLive = BrktConfidenceTier.entries
         .filter { it.meets(settings.minConfidence) }
         .all { liveStatOf(liveTiers, it).trades >= LIVE_TIER_MIN_TRADES }
-    var showLive by remember(coin.symbol) { mutableStateOf(hasEnoughLive) }
-    val breakEven = results?.breakEven ?: history?.breakEven ?: 0.34
+    var showLive by remember(coin.symbol, preset) { mutableStateOf(hasEnoughLive) }
+    val breakEven = matchingResults?.breakEven ?: (preset.breakEvenPct / 100.0)
     val activeTier = coin.confidence?.tier
-    val customRef = !showLive && results != null && results.backtest == null
+    val customRef = !showLive && matchingResults != null && matchingResults.backtest == null
 
     Column(modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
         Row(
@@ -953,7 +1078,7 @@ private fun BrktSetupWinRate(
             Modifier.fillMaxWidth().padding(top = 10.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            for (ref in BRKT_TIER_BACKTEST) {
+            for (ref in preset.tierBacktest) {
                 val isMatch = activeTier == ref.tier
                 val colAlpha = if (activeTier != null && !isMatch) 0.40f else 1f
                 val stat = liveStatOf(liveTiers, ref.tier)

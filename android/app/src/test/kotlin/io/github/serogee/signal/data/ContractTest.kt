@@ -146,11 +146,13 @@ class ContractTest {
             volCoins = 3,
             spikeCoins = 0,
             alertsEnabled = false,
-            alertsOff = setOf(AlertType.ALMOST),
+            alertsOff = setOf(AlertType.TAKE_PROFIT, AlertType.ALMOST),
             expiryMinutes = 5,
             muted = setOf("WIFUSDT"),
         )
         assertEquals(changed, settingsOf(changed.toMap()))
+        assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["takeProfit"])
+        assertEquals(true, (changed.toMap()["alerts"] as Map<*, *>)["stopLoss"])
         assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["almost"])
         assertEquals(false, (changed.toMap()["alerts"] as Map<*, *>)["enabled"])
         assertEquals(10.0, Settings().position)
@@ -173,6 +175,8 @@ class ContractTest {
         assertEquals(0.168, arc.tpPct, 0.0001)
         assertEquals(3, arc.confidence?.score)
         assertEquals(BrktConfidenceTier.HIGH, arc.confidence?.tier)
+        assertEquals(BrktLevels(low30 = 0.0472, high30 = 0.0685, low90 = 0.0452, days = 90), arc.levels)
+        assertEquals(BrktSweep.LOW_90D, arc.evaluateLevels().sweep)
         assertFalse(arc.filtered)
         assertTrue(arc.canEnterNow(arc.price, live.checkedAt))
         val late = arc.enteredAt(arc.price, BrktSettings())
@@ -236,9 +240,18 @@ class ContractTest {
         assertEquals(0.6, entry.riskUsd)
         assertEquals(3, entry.confidenceScore)
         assertEquals(BrktConfidenceTier.HIGH, entry.confidenceTier)
+        assertEquals(BrktSweep.LOW_90D, entry.levelSweep)
+        assertFalse(entry.lower30dLong)
         val filtered = alerts.first { it.type == BrktAlertType.ENTRY && it.filtered }
         assertEquals("WIFUSDT", filtered.symbol)
         assertEquals(BrktConfidenceTier.LOW, filtered.confidenceTier)
+        assertEquals(null, filtered.levelSweep)
+        assertTrue(filtered.lower30dLong)
+
+        val delta = Contract.fields("brkt-backtest-delta").toBrktBacktestDelta()
+        assertEquals(java.time.LocalDate.of(2026, 12, 20), delta.throughDate)
+        assertEquals(2, delta.presets.getValue(BrktPreset.ATR3_RR2).med.days.size)
+        assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.days.size)
     }
 
     @Test
@@ -257,10 +270,16 @@ class ContractTest {
             spikeCoins = 1,
             btcRiseFilter = true,
             alertsEnabled = false,
-            alertsOff = setOf(BrktAlertType.CLOSED),
+            alertsOff = setOf(BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS),
             muted = setOf("ARCUSDT"),
         )
         assertEquals(changed, brktSettingsOf(changed.toMap()))
+        // Legacy Firestore docs with "closed: false" still turn both TP and SL switches off.
+        val legacyClosedOff = brktSettingsOf(mapOf("alerts" to mapOf("closed" to false)))
+        assertEquals(
+            setOf(BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS, BrktAlertType.FORMING),
+            legacyClosedOff.alertsOff,
+        )
         assertEquals(5.0, BrktSettings().smallestSize, 0.001)
         assertEquals(2.5, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
         assertEquals(5.0, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
