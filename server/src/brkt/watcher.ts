@@ -39,6 +39,7 @@ import { brktFundingR, brktResultOf, type BrktTradeRecord } from './trades.ts';
 
 const MAX_WATCHED = 20;
 const CHART_COINS = 4;
+const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const DAILY_SETTLE_DELAY = 30_000;
 export const BRKT_KEEP_TRADES = 365 * DAY;
@@ -540,6 +541,11 @@ export class BrktWatcher {
     if (coin.memory.trade || !listed || !settings.enabled) return false;
     // Gate maxOpen BEFORE confidence scoring so full slots never over-sample LOW shadow trades into byTier.
     if (settings.maxOpen > 0 && openCount >= settings.maxOpen) return false;
+    // On historical catch-up bars, skip entries whose next 1h bar is missing or zero-volume (delisted or halted).
+    if (index < closed.length - 1) {
+      const nextBar = closed[index + 1];
+      if (nextBar.openTime !== closed[index].openTime + HOUR || nextBar.quoteVolume <= 0) return false;
+    }
 
     const barDay = startOfDay(closed[index].openTime);
     const levels = this.dailyLevelsFor(coin, barDay, scan.day);
@@ -591,6 +597,8 @@ export class BrktWatcher {
         takeProfit: signal.prices.takeProfit,
         slPct: signal.slPct,
         tpPct: signal.tpPct,
+        atrMult: settings.atrMult,
+        rr: settings.rr,
         risk: settings.risk * riskMult,
         riskMult,
         shadow: false,
@@ -622,6 +630,8 @@ export class BrktWatcher {
         takeProfit: signal.prices.takeProfit,
         slPct: signal.slPct,
         tpPct: signal.tpPct,
+        atrMult: settings.atrMult,
+        rr: settings.rr,
         risk: settings.risk,
         riskMult: 1,
         shadow: true,

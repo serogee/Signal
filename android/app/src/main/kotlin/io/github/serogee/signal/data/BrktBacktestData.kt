@@ -112,33 +112,51 @@ private const val BACKTEST_YEARS = 5.96
 private const val BACKTEST_WEEKS = 311.0
 private const val GREEN_EPS = 1e-6
 
-// Trade-level max drawdown verified on Binance FULL 3+0, btc30 off, 3x ATR, 2R, 2-12% SL, after funding & fees.
+// Trade-level max drawdown verified on Binance FULL 3+0, btc30 off, 2-12% SL, after funding & fees.
 private val BACKTEST_MAX_DD = mapOf(
-    BrktConfidenceTier.LOW to 38.2,
-    BrktConfidenceTier.MED to 24.9,
-    BrktConfidenceTier.HIGH to 23.9,
+    BrktPreset.ATR3_RR2 to mapOf(
+        BrktConfidenceTier.LOW to 38.2,
+        BrktConfidenceTier.MED to 24.9,
+        BrktConfidenceTier.HIGH to 23.9,
+    ),
+    BrktPreset.ATR3_RR175 to mapOf(
+        BrktConfidenceTier.LOW to 31.0,
+        BrktConfidenceTier.MED to 21.9,
+        BrktConfidenceTier.HIGH to 16.3,
+    ),
+    BrktPreset.ATR35_RR15 to mapOf(
+        BrktConfidenceTier.LOW to 32.3,
+        BrktConfidenceTier.MED to 19.6,
+        BrktConfidenceTier.HIGH to 14.3,
+    ),
 )
 
 private val TIER_ORDER = listOf(BrktConfidenceTier.LOW, BrktConfidenceTier.MED, BrktConfidenceTier.HIGH)
 
-object BrktBacktestData {
-    @Volatile
-    private var cached: BrktBacktestBundle? = null
+private fun rawResOf(preset: BrktPreset): Int = when (preset) {
+    BrktPreset.ATR3_RR2 -> R.raw.brkt_backtest_3_2
+    BrktPreset.ATR3_RR175 -> R.raw.brkt_backtest_3_175
+    BrktPreset.ATR35_RR15 -> R.raw.brkt_backtest_35_15
+}
 
-    fun load(context: Context): BrktBacktestBundle {
-        cached?.let { return it }
-        return synchronized(this) {
-            cached ?: context.resources.openRawResource(R.raw.brkt_backtest_binance).use(::decodeBrktBacktest).also {
-                cached = it
+object BrktBacktestData {
+    private val cached = mutableMapOf<BrktPreset, BrktBacktestBundle>()
+
+    fun load(context: Context, preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
+        synchronized(this) {
+            cached[preset]?.let { return it }
+            return context.resources.openRawResource(rawResOf(preset)).use { decodeBrktBacktest(it, preset) }.also {
+                cached[preset] = it
             }
         }
     }
 }
 
 /** Decodes the gzipped binary 2021 to 2026 Binance FULL 3+0 daily R payload into typed per-tier stats. */
-fun decodeBrktBacktest(stream: InputStream): BrktBacktestBundle {
+fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
     val bytes = GZIPInputStream(stream).use { it.readBytes() }
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    val ddByTier = BACKTEST_MAX_DD.getValue(preset)
     val byTier = mutableMapOf<BrktConfidenceTier, BrktBacktestStats>()
     for (tier in TIER_ORDER) {
         val count = buf.short.toInt() and 0xFFFF
@@ -174,7 +192,7 @@ fun decodeBrktBacktest(stream: InputStream): BrktBacktestBundle {
             trades = wins + losses,
             wins = wins,
             totalR = totalR,
-            maxDd = BACKTEST_MAX_DD.getValue(tier),
+            maxDd = ddByTier.getValue(tier),
             greenMonths = byMonth.values.count { it > 0 },
             totalMonths = byMonth.size,
             greenYears = byYear.values.count { it > 0 },

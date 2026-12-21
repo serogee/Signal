@@ -50,7 +50,9 @@ import io.github.serogee.signal.data.BrktClosedTrade
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.BrktPeriod
+import io.github.serogee.signal.data.BrktPreset
 import io.github.serogee.signal.data.BrktResults
+import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Read
@@ -165,12 +167,14 @@ fun BrktResultsScreen(
     results: Read<BrktResults>?,
     now: Long,
     start: BrktSpan = BrktSpan.Month,
+    settings: BrktSettings = BrktSettings(),
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
     initialBacktest: Boolean = false,
 ) {
     var showBacktest by rememberSaveable { mutableStateOf(initialBacktest) }
     val value = results?.value
+    val preset = settings.preset
     val titleBar: @Composable () -> Unit = {
         StrategyTitleBar("Results", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
             BrktSlidingSwitch(
@@ -188,7 +192,8 @@ fun BrktResultsScreen(
     if (showBacktest) {
         BrktBacktestResultsSection(
             titleBar = titleBar,
-            defaultTier = value?.minConfidence ?: BrktConfidenceTier.MED,
+            preset = preset,
+            defaultTier = value?.minConfidence ?: settings.minConfidence,
             customRef = value != null && value.backtest == null,
         )
         return
@@ -286,7 +291,7 @@ private fun BrktLiveResultsSection(
                 item {
                     Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                            Txt("1h, ${short(value.atrMult)}x ATR (${value.minConfidence.filterLabel})", size = 11.5, color = Colors.Muted)
+                            Txt("1h, ${short(value.atrMult)}x ATR / ${short(value.rr)}R (${value.minConfidence.filterLabel})", size = 11.5, color = Colors.Muted)
                             if (value.backtest != null) {
                                 Txt("Default 3+0", size = 11.5, color = Colors.Muted)
                             }
@@ -598,11 +603,12 @@ private fun BrktLivePerformanceCard(
 @Composable
 private fun BrktBacktestResultsSection(
     titleBar: @Composable () -> Unit,
+    preset: BrktPreset,
     defaultTier: BrktConfidenceTier,
     customRef: Boolean,
 ) {
     val context = LocalContext.current
-    val bundle = remember(context) { BrktBacktestData.load(context) }
+    val bundle = remember(context, preset) { BrktBacktestData.load(context, preset) }
     val descYears = remember { BRKT_BACKTEST_YEARS.reversed() }
     var tier by rememberSaveable(defaultTier) { mutableStateOf(defaultTier) }
     var visual by rememberSaveable { mutableStateOf(BacktestVisualMode.Heatmap) }
@@ -610,7 +616,7 @@ private fun BrktBacktestResultsSection(
     var selectedYear by rememberSaveable { mutableStateOf<Int?>(BRKT_BACKTEST_END.year) }
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var picked by remember(tier, visual, gran, selectedYear) { mutableStateOf<BrktVisualSelection?>(null) }
+    var picked by remember(preset, tier, visual, gran, selectedYear) { mutableStateOf<BrktVisualSelection?>(null) }
 
     val stats: BrktBacktestStats = bundle.of(tier)
     val isHeatmap = visual == BacktestVisualMode.Heatmap
@@ -707,7 +713,7 @@ private fun BrktBacktestResultsSection(
                     onSelect = { tier = BrktConfidenceTier.entries[it] },
                 )
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Txt("Binance 2021 to 2026, 3+0, 3x ATR, 2R", size = 11, color = Colors.Muted)
+                    Txt("Binance 2021 to 2026, 3+0, ${preset.shortLabel}", size = 11, color = Colors.Muted)
                     Txt(if (customRef) "Default ref" else "Flat 1x", size = 11, color = Colors.Text, weight = FontWeight.SemiBold)
                 }
                 // Hero totals (R-only, zero simulated dollars).
@@ -721,7 +727,7 @@ private fun BrktBacktestResultsSection(
                                     .background(Colors.GreenBack, RoundedCornerShape(5.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                                 Alignment.Center,
-                            ) { Txt("Above 34%", size = 10.5, color = Colors.Green, weight = FontWeight.SemiBold) }
+                            ) { Txt("Above ${preset.breakEvenPct}%", size = 10.5, color = Colors.Green, weight = FontWeight.SemiBold) }
                         }
                         Txt("${formatCount(stats.wins)} of ${formatCount(stats.trades)} won", size = 11, color = Colors.Muted)
                     }

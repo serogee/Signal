@@ -678,7 +678,7 @@ class BrktScreensTest : Screenshots() {
         }
         compare("brkt-results")
         assertNoForbiddenPunctuation()
-        compose.onNodeWithText("1h, 3x ATR (Med+)").assertIsDisplayed()
+        compose.onNodeWithText("1h, 3x ATR / 2R (Med+)").assertIsDisplayed()
         compose.onNodeWithText("Settling").assertIsDisplayed()
         compose.onNodeWithText("Still crosses 34%").assertIsDisplayed()
         compose.onNodeWithText("Performance").assertIsDisplayed()
@@ -1174,5 +1174,30 @@ class BrktScreensTest : Screenshots() {
             ),
             brktScan.picked,
         )
+    }
+
+    @Test
+    fun `brkt backtest results and coin panel adapt to active Stop Target preset`() {
+        var brktSettings by mutableStateOf(BrktSettings(atrMult = 3.0, rr = 1.75))
+        show {
+            BrktResultsScreen(
+                results = null,
+                now = now,
+                settings = brktSettings,
+                onSwitchStrategy = {},
+                initialBacktest = true,
+            )
+        }
+        compose.onNodeWithText("Binance 2021 to 2026, 3+0, 3x / 1.75R").assertIsDisplayed()
+        compose.onNodeWithText("Above 37%").assertIsDisplayed()
+        compose.onNodeWithText("48 / 72").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        brktSettings = BrktSettings(atrMult = 3.5, rr = 1.5)
+        compose.waitForIdle()
+        compose.onNodeWithText("Binance 2021 to 2026, 3+0, 3.5x / 1.5R").assertIsDisplayed()
+        compose.onNodeWithText("Above 41%").assertIsDisplayed()
+        compose.onNodeWithText("52 / 72").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
     }
 }

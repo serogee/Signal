@@ -22,6 +22,10 @@ export interface BrktTradeRecord {
   takeProfit: number;
   slPct: number;
   tpPct: number;
+  /** ATR stop multiplier locked when opened (legacy trades without it default to 3). */
+  atrMult?: number;
+  /** Risk/reward ratio locked when opened (legacy trades without it default to 2). */
+  rr?: number;
   /** Actual dollar risk applied to this trade (baseRisk * riskMult). */
   risk: number;
   /** Tier risk multiplier applied when opened (1 for flat or shadow). */
@@ -67,6 +71,13 @@ export const brktNetR = (trade: Pick<BrktTradeRecord, 'r' | 'fundingR'>): number
 /** Total net R in base-1R units after applying the trade's tier risk multiplier. */
 export const brktScaledR = (trade: Pick<BrktTradeRecord, 'r' | 'fundingR' | 'riskMult'>): number =>
   brktNetR(trade) * (trade.riskMult ?? 1);
+
+/** True when a trade belongs to the active (atrMult, rr) preset (legacy records without fields default to 3x / 2R). */
+export const brktTradeMatchesPreset = (
+  trade: Pick<BrktTradeRecord, 'atrMult' | 'rr'>,
+  settings: Pick<BrktSettings, 'atrMult' | 'rr'>,
+): boolean =>
+  Math.abs((trade.atrMult ?? 3) - settings.atrMult) < 1e-6 && Math.abs((trade.rr ?? 2) - settings.rr) < 1e-6;
 
 /** Break-even win rate at typical average stop (10%) and configured risk/reward ratio. */
 export function brktBreakEven(settings: Pick<BrktSettings, 'rr' | 'minSl' | 'maxSl'>): number {

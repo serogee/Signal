@@ -6,29 +6,39 @@ import type { BrktSettings } from './settings.ts';
 
 export const BRKT_MIN_BARS = 16;
 export const FORMING_MINUTES = 50;
+const HOUR = 3_600_000;
+export const MAX_CANDLE_GAP = 6 * HOUR;
 
 export const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
-/** Simple moving average of True Range, matching the verified 1h 24h breakout backtest. */
+/**
+ * Simple moving average of True Range matching the verified 1h 24h breakout backtest.
+ * Resets its rolling window across >6h exchange outages or trading halts so stale gaps never skew ATR.
+ */
 export function smaAtr(candles: Candle[], period = 14): number[] {
   const n = candles.length;
-  const tr = new Array<number>(n);
-  for (let i = 0; i < n; i++) {
-    tr[i] =
-      i === 0
-        ? candles[i].high - candles[i].low
-        : Math.max(
-            candles[i].high - candles[i].low,
-            Math.abs(candles[i].high - candles[i - 1].close),
-            Math.abs(candles[i].low - candles[i - 1].close),
-          );
-  }
   const out = new Array<number>(n).fill(NaN);
+  const tr = new Array<number>(n);
+  let runLen = 0;
   let sum = 0;
   for (let i = 0; i < n; i++) {
-    sum += tr[i];
-    if (i >= period) sum -= tr[i - period];
-    if (i >= period - 1) out[i] = sum / period;
+    const isBreak = i === 0 || candles[i].openTime - candles[i - 1].openTime > MAX_CANDLE_GAP;
+    if (isBreak) {
+      runLen = 0;
+      sum = 0;
+    }
+    const barTr = isBreak
+      ? candles[i].high - candles[i].low
+      : Math.max(
+          candles[i].high - candles[i].low,
+          Math.abs(candles[i].high - candles[i - 1].close),
+          Math.abs(candles[i].low - candles[i - 1].close),
+        );
+    tr[i] = barTr;
+    sum += barTr;
+    runLen++;
+    if (runLen > period) sum -= tr[i - period];
+    if (runLen >= period) out[i] = sum / period;
   }
   return out;
 }
@@ -80,6 +90,7 @@ export function evaluateBrktBar({
   if (index < BRKT_MIN_BARS - 1 || prevHigh <= 0 || prevLow <= 0) return null;
   const bar = candles[index];
   const prev = candles[index - 1];
+  if (bar.openTime - prev.openTime > MAX_CANDLE_GAP) return null;
   const atrSeries = atr ?? smaAtr(candles, settings.atrLen);
   const atrValue = atrSeries[index];
   if (!Number.isFinite(atrValue) || bar.close <= 0) return null;
