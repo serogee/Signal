@@ -602,11 +602,84 @@ class BrktScreensTest : Screenshots() {
 
     @Test
     fun `brkt results screen shows Live Curve Bars Heatmap with tap filter and All tab`() {
+        val hour = 3_600_000L
         val trades = listOf(
-            BrktClosedTrade("BULLAUSDT", Side.SHORT, true, 1.98, 0.084, at(2026, 12, 18, 8, 0), 3, BrktConfidenceTier.HIGH),
-            BrktClosedTrade("SIRENUSDT", Side.LONG, false, -1.03, 0.120, at(2026, 12, 17, 15, 0), 2, BrktConfidenceTier.MED),
-            BrktClosedTrade("PIPPINUSDT", Side.SHORT, true, 1.96, 0.072, at(2026, 12, 16, 21, 0), 3, BrktConfidenceTier.HIGH),
-            BrktClosedTrade("ENAUSDT", Side.SHORT, false, -1.02, 0.065, at(2026, 12, 15, 11, 0), 2, BrktConfidenceTier.MED),
+            BrktClosedTrade(
+                symbol = "BULLAUSDT",
+                side = Side.SHORT,
+                won = true,
+                r = 1.98,
+                slPct = 0.084,
+                time = at(2026, 12, 18, 8, 0),
+                confidenceScore = 3,
+                confidenceTier = BrktConfidenceTier.HIGH,
+                openedAt = at(2026, 12, 18, 8, 0) - 27 * hour,
+                entry = 0.02420,
+                stopLoss = 0.02623,
+                takeProfit = 0.02013,
+                tpPct = 0.168,
+                priceR = 1.99,
+                fundingR = -0.01,
+                decimals = 5,
+                checks = highConf.checks,
+            ),
+            BrktClosedTrade(
+                symbol = "SIRENUSDT",
+                side = Side.LONG,
+                won = false,
+                r = -1.03,
+                slPct = 0.120,
+                time = at(2026, 12, 17, 15, 0),
+                confidenceScore = 2,
+                confidenceTier = BrktConfidenceTier.MED,
+                openedAt = at(2026, 12, 17, 15, 0) - 14 * hour,
+                entry = 0.01600,
+                stopLoss = 0.01408,
+                takeProfit = 0.01984,
+                tpPct = 0.24,
+                priceR = -1.02,
+                fundingR = -0.01,
+                decimals = 5,
+                checks = medConf.checks,
+            ),
+            BrktClosedTrade(
+                symbol = "PIPPINUSDT",
+                side = Side.SHORT,
+                won = true,
+                r = 1.96,
+                slPct = 0.072,
+                time = at(2026, 12, 16, 21, 0),
+                confidenceScore = 3,
+                confidenceTier = BrktConfidenceTier.HIGH,
+                openedAt = at(2026, 12, 16, 21, 0) - 18 * hour,
+                entry = 0.03100,
+                stopLoss = 0.03323,
+                takeProfit = 0.02654,
+                tpPct = 0.144,
+                priceR = 1.99,
+                fundingR = -0.03,
+                decimals = 5,
+                checks = highConf.checks,
+            ),
+            BrktClosedTrade(
+                symbol = "ENAUSDT",
+                side = Side.SHORT,
+                won = false,
+                r = -1.02,
+                slPct = 0.065,
+                time = at(2026, 12, 15, 11, 0),
+                confidenceScore = 2,
+                confidenceTier = BrktConfidenceTier.MED,
+                openedAt = at(2026, 12, 15, 11, 0) - 9 * hour,
+                entry = 0.2841,
+                stopLoss = 0.3026,
+                takeProfit = 0.2472,
+                tpPct = 0.13,
+                priceR = -1.02,
+                fundingR = 0.0,
+                decimals = 4,
+                checks = medConf.checks,
+            ),
         )
         val monthDaily = listOf(
             BrktDailyStat("2026-12-02", -1.02, 0, 1),
@@ -692,7 +765,12 @@ class BrktScreensTest : Screenshots() {
         show {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
-                    BrktResultsScreen(Read(results), now, onSwitchStrategy = {})
+                    BrktResultsScreen(
+                        results = Read(results),
+                        now = now,
+                        onSwitchStrategy = {},
+                        loadSnapshotCandles = { _, _, _ -> sampleCandles(0.02420) },
+                    )
                 }
                 BottomBar(Tab.Results) {}
             }
@@ -703,9 +781,16 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Settling").assertIsDisplayed()
         compose.onNodeWithText("Still crosses 34%").assertIsDisplayed()
         compose.onNodeWithText("Performance").assertIsDisplayed()
-        compose.onNodeWithText("By confidence").assertIsDisplayed()
-        compose.onNodeWithText("365d all tiers").assertIsDisplayed()
+        compose.onNodeWithText("Avg / month").assertIsDisplayed()
+        compose.onNodeWithText("Calmar").assertIsDisplayed()
         compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
+
+        // Expand is allowed on Curve too and switches cleanly inside expanded mode.
+        compose.onNodeWithContentDescription("Expand visuals").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Live Curve").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close expanded view").performClick()
+        compose.waitForIdle()
 
         // All tab (72 of 175 = 41%, Wilson 95% 34% to 49%) confirms above 34% and shows Green months fraction.
         compose.onNodeWithText("All").performClick()
@@ -725,19 +810,25 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-results-live-heatmap")
         assertNoForbiddenPunctuation()
 
-        // Expand Live Heatmap full-screen and inspect matching closed trade in the inline tray.
+        // Expand Live Heatmap full-screen, inspect matching closed trade, and tap it to open Trade Snapshot Sheet.
         compose.onNodeWithContentDescription("Expand visuals").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Live Heatmap").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("2026-12-18").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText("BULLAUSDT.P").let { it[it.fetchSemanticsNodes().lastIndex] }.assertIsDisplayed()
+        compose.onAllNodesWithText("1d 3h").let { it[it.fetchSemanticsNodes().lastIndex] }.assertIsDisplayed()
+        compose.onAllNodesWithText("BULLAUSDT.P").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("BULLAUSDT trade snapshot chart").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
         compose.onAllNodesWithContentDescription("Clear filter").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Close expanded view").performClick()
         compose.waitForIdle()
 
-        // Tap Dec 18 tile inline to filter closed trades to 1, then clear filter back to 4.
+        // Tap Dec 18 tile inline to filter closed trades to 1, then clear filter via X button.
         compose.onNodeWithContentDescription("2026-12-18").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("2026-12-18").assertIsDisplayed()
@@ -755,9 +846,12 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithText("100%").assertIsDisplayed()
 
-        // Week tab (9 trades < 20) shows Too few badge.
+        // Week tab (9 trades < 20) adapts KPI tiles to short-span metrics (Avg R / trade, Avg hold, Green days).
         compose.onNodeWithText("Week").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Too few").assertIsDisplayed()
+        compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
+        compose.onNodeWithText("Avg hold").assertIsDisplayed()
 
         // Switching to Day (0 active trades) shows View 6y Backtest CTA and keeps 365d By confidence visible.
         compose.onAllNodesWithText("Day")[0].performClick()
@@ -811,26 +905,44 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("No trades yet").assertIsDisplayed()
         compose.onNodeWithContentDescription("View 6y Backtest").performClick()
         compose.waitForIdle()
-        // Backtest Month Quarterly Heatmap (Med+ default: 50 / 72 green months, Q4 on top).
+        // Unified Backtest screen: R1-C header (All, YTD, Range, floating Tier dropdown) + Wilson bar + Month Heatmap.
+        compose.onNodeWithContentDescription("Range All").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Range YTD").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Custom date range").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Tier filter, Med+").assertIsDisplayed()
         compose.onNodeWithText("Green months").assertIsDisplayed()
         compose.onNodeWithText("50 / 72").assertIsDisplayed()
         compose.onNodeWithText("6 / 6").assertIsDisplayed()
+        compose.onNodeWithText("Performance").assertIsDisplayed()
         compose.onNodeWithContentDescription("Q4 2026 (Oct to Dec)").assertIsDisplayed()
-        compose.onAllNodesWithText("Q4").fetchSemanticsNodes().let { assertEquals(6, it.size) }
         compare("brkt-results-backtest-month")
         assertNoForbiddenPunctuation()
 
-        // Switch Backtest filter to Low+ (47 / 72) and High (46 / 72), then back to Med+.
+        // Switch Backtest tier via floating dropdown (Current badge marks configured Med+ tier).
+        compose.onNodeWithContentDescription("Tier filter, Med+").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Current").assertIsDisplayed()
         compose.onNodeWithContentDescription("Low+").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("47 / 72").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Tier filter, Low+").performClick()
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("High").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("46 / 72").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Tier filter, High").performClick()
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Med+").performClick()
         compose.waitForIdle()
 
-        // Switch Backtest Heatmap to Sunday-start Day Calendar (defaults to 2026, latest week on top).
+        // Quick YTD chip slices Backtest dynamically to 2026 (12 months, 1 year), then back to All.
+        compose.onNodeWithContentDescription("Range YTD").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("1 / 1").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Range All").performClick()
+        compose.waitForIdle()
+
+        // Switch Backtest Heatmap to lazy all-year Sunday-start Day Calendar (no separate Day year picker).
         compose.onNodeWithContentDescription("Day").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Wk").assertIsDisplayed()
@@ -838,19 +950,23 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-results-backtest-day")
         assertNoForbiddenPunctuation()
 
-        // Expand Backtest Day Heatmap full-screen and verify synced state, then collapse.
+        // Expand Backtest Day Heatmap full-screen, switch to Curve inside Expanded, and collapse cleanly.
         compose.onNodeWithContentDescription("Expand visuals").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Brkt Heatmap").assertIsDisplayed()
         compare("brkt-results-backtest-expanded")
         assertNoForbiddenPunctuation()
+        compose.onAllNodesWithContentDescription("Curve").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Brkt Curve").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Heatmap").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Close expanded view").performClick()
         compose.waitForIdle()
 
         // Switch Backtest to dense zoomable R Bars and verify zoom step.
         compose.onNodeWithContentDescription("Bars").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("R bars").assertIsDisplayed()
         compose.onNodeWithContentDescription("Month").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("100%").assertIsDisplayed()
@@ -881,7 +997,7 @@ class BrktScreensTest : Screenshots() {
         }
         compose.onNodeWithContentDescription("Bars").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Dec 2026").assertIsDisplayed()
+        compose.onNodeWithText("Tap any bar to filter closed trades").assertIsDisplayed()
         compose.onNodeWithText("100%").assertIsDisplayed()
 
         // 1-finger swipe right scrolls toward older years instead of being swallowed by pinch zoom.
@@ -890,12 +1006,13 @@ class BrktScreensTest : Screenshots() {
             swipeRight()
         }
         compose.waitForIdle()
-        // Tapping a visible older bar updates the readout away from Dec 2026.
+        // Tapping a visible older bar populates the readout and exposes the X clear button.
         compose.onNodeWithContentDescription("R bars chart").performTouchInput {
             click(center)
         }
         compose.waitForIdle()
-        assertTrue(compose.onAllNodesWithText("Dec 2026").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Tap any bar to filter closed trades").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithContentDescription("Clear filter").assertIsDisplayed()
 
         // 2-finger pinch out zooms in smoothly above 100%.
         compose.onNodeWithContentDescription("R bars chart").performTouchInput {
@@ -1423,5 +1540,38 @@ class BrktScreensTest : Screenshots() {
         assertEquals(java.time.LocalDate.of(2026, 6, 15), applied?.toDate)
         assertFalse(applied?.toToday ?: true)
         assertTrue(applied?.exactDay ?: false)
+    }
+
+    @Test
+    fun `brkt backtest heatmap selection filters closed trades and opens trade snapshot sheet`() {
+        show {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f)) {
+                    BrktResultsScreen(
+                        results = null,
+                        now = now,
+                        onSwitchStrategy = {},
+                        initialBacktest = true,
+                        loadSnapshotCandles = { _, _, _ -> sampleCandles(0.11273) },
+                    )
+                }
+                BottomBar(Tab.Results) {}
+            }
+        }
+        // Expand Heatmap and tap Q4 2026 to filter Backtest trades in the inline tray, then tap a trade for snapshot.
+        compose.onNodeWithContentDescription("Expand visuals").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Q4 2026 (Oct to Dec)").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Clear filter").let { it[it.fetchSemanticsNodes().lastIndex] }.assertIsDisplayed()
+        compose.onNodeWithText("EDENUSDT.P").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("EDENUSDT trade snapshot chart").assertIsDisplayed()
+        compose.onNodeWithText("Backtest, UTC").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+        compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Close expanded view").performClick()
+        compose.waitForIdle()
     }
 }
