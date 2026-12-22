@@ -301,6 +301,14 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
   assert.ok(Math.abs(allDailyR - summary.all.r) < 1e-12);
   assert.equal(allDailyTrades, summary.all.trades);
   assert.ok(Math.abs(summary.day.avgStopPct! - 0.09) < 1e-12);
+  assert.equal(summary.day.avgHoldMs, 3 * HOUR);
+  assert.equal(summary.day.recent[0].openedAt, now - 5 * HOUR);
+  assert.equal(summary.day.recent[0].entry, 1);
+  assert.equal(summary.day.recent[0].stopLoss, 0.9);
+  assert.equal(summary.day.recent[0].takeProfit, 1.2);
+  assert.equal(summary.day.recent[0].tpPct, 0.2);
+  assert.equal(summary.day.recent[0].decimals, 4);
+  assert.ok(Math.abs(summary.day.recent[1].fundingR - 0.02) < 1e-12);
   // Legacy trades without confidence are skipped by byTier / allByTier rather than binned into LOW.
   assert.equal(summary.allByTier.low.trades, 0);
   assert.equal(summary.allByTier.med.trades, 0);

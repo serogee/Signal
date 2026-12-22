@@ -6,6 +6,7 @@ import { COIN_DAYS, pickCoins, scanCoin, startOfDay, type ScannedCoin } from '..
 import type { Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
 import {
+  encodeBrktChecksMask,
   meetsMinConfidence,
   scoreBrktConfidence,
   type BrktConfidenceTier,
@@ -26,8 +27,8 @@ const FINE = priceRules('0.00000001');
 /** Last completed UTC day baked into the static 2021 to 2026 bundled binaries (2026-12-17). */
 export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 17);
 
-/** Bumped whenever the bundled static 2021 to 2026 baseline changes so older checkpoints re-seed cleanly. */
-export const BACKTEST_SEED_VERSION = 2;
+/** Bumped whenever the bundled static 2021 to 2026 baseline or delta schema changes so older checkpoints re-seed cleanly. */
+export const BACKTEST_SEED_VERSION = 3;
 
 const PRESET_SPECS: readonly { key: BrktPresetKey; atrMult: number; rr: number }[] = [
   { key: '3_2', atrMult: 3, rr: 2 },
@@ -47,6 +48,8 @@ export interface BrktBacktestOpenTrade {
   slPct: number;
   tpPct: number;
   tier: BrktConfidenceTier;
+  score?: number;
+  checksMask?: number;
 }
 
 export interface BrktBacktestPending {
@@ -55,6 +58,25 @@ export interface BrktBacktestPending {
   slPct: number;
   tpPct: number;
   tier: BrktConfidenceTier;
+  score?: number;
+  checksMask?: number;
+}
+
+export interface BrktBacktestClosedTrade {
+  symbol: string;
+  side: Side;
+  openedAt: number;
+  closedAt: number;
+  entry: number;
+  slPct: number;
+  tpPct: number;
+  score: number;
+  tier: BrktConfidenceTier;
+  checksMask: number;
+  priceR: number;
+  fundingR: number;
+  netR: number;
+  won: boolean;
 }
 
 export interface BrktBacktestBookMemory {
@@ -64,6 +86,7 @@ export interface BrktBacktestBookMemory {
   open: Record<string, BrktBacktestOpenTrade>;
   pending: BrktBacktestPending[];
   days: BrktDailyStat[];
+  trades?: BrktBacktestClosedTrade[];
 }
 
 /** Server-only checkpoint persisted in memory/brktBacktest. */
@@ -78,6 +101,7 @@ export interface BrktBacktestMemory {
 export interface BrktBacktestTierDelta {
   maxDd: number;
   days: BrktDailyStat[];
+  trades: BrktBacktestClosedTrade[];
 }
 
 export interface BrktBacktestPresetDelta {
@@ -118,7 +142,9 @@ const DEFAULT_SOURCE: BacktestDataSource = {
 export const utcDayKey = (time: number): string => new Date(time).toISOString().slice(0, 10);
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
+const round3 = (value: number): number => Math.round(value * 1_000) / 1_000;
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
+const round6 = (value: number): number => Math.round(value * 1_000_000) / 1_000_000;
 
 const ATUSDT_CARRY_3_2: BrktBacktestOpenTrade = {
   symbol: 'ATUSDT',
@@ -130,6 +156,8 @@ const ATUSDT_CARRY_3_2: BrktBacktestOpenTrade = {
   slPct: 0.12,
   tpPct: 0.24,
   tier: 'HIGH',
+  score: 3,
+  checksMask: 11,
 };
 
 const ATUSDT_CARRY_3_175: BrktBacktestOpenTrade = {
@@ -142,6 +170,8 @@ const ATUSDT_CARRY_3_175: BrktBacktestOpenTrade = {
   slPct: 0.12,
   tpPct: 0.21,
   tier: 'HIGH',
+  score: 3,
+  checksMask: 11,
 };
 
 const makeBook = (
@@ -156,6 +186,7 @@ const makeBook = (
   open: carry ? { [carry.symbol]: { ...carry } } : {},
   pending: [],
   days: [],
+  trades: [],
 });
 
 /** Exact verified end-of-day 2026-12-17 state matching the full 686-symbol 2021 to 2026 binaries. */
@@ -190,6 +221,22 @@ export function buildBacktestDelta(memory: BrktBacktestMemory, updatedAt: number
   const tierDelta = (book: BrktBacktestBookMemory): BrktBacktestTierDelta => ({
     maxDd: round2(book.maxDd),
     days: book.days.map((d) => ({ day: d.day, r: round2(d.r), won: d.won, lost: d.lost })),
+    trades: (book.trades ?? []).map((t) => ({
+      symbol: t.symbol,
+      side: t.side,
+      openedAt: t.openedAt,
+      closedAt: t.closedAt,
+      entry: t.entry,
+      slPct: round6(t.slPct),
+      tpPct: round6(t.tpPct),
+      score: t.score,
+      tier: t.tier,
+      checksMask: t.checksMask,
+      priceR: round3(t.priceR),
+      fundingR: round3(t.fundingR),
+      netR: round3(t.netR),
+      won: t.won,
+    })),
   });
   return {
     throughDate: utcDayKey(memory.lastDay),
@@ -475,14 +522,33 @@ export class BrktBacktestSync {
             const exit = checkOpenTradeExit(trade, series.candles[ix]);
             if (!exit) continue;
             const rates = await this.fundingRatesFor(fundingCache, symbol, trade.openedAt, t);
-            const netR =
-              brktResultOf(exit.won, trade.slPct, trade.tpPct) + brktFundingR(trade.side, rates, trade.slPct);
+            const priceR = brktResultOf(exit.won, trade.slPct, trade.tpPct);
+            const fundingR = brktFundingR(trade.side, rates, trade.slPct);
+            const netR = priceR + fundingR;
+            const won = netR > 0;
             book.equity = round4(book.equity + netR);
             if (book.equity > book.peak) book.peak = book.equity;
             if (book.peak - book.equity > book.maxDd) book.maxDd = round4(book.peak - book.equity);
             dayR += netR;
-            if (netR > 0) dayWon++;
+            if (won) dayWon++;
             else dayLost++;
+            book.trades ??= [];
+            book.trades.push({
+              symbol,
+              side: trade.side,
+              openedAt: trade.openedAt,
+              closedAt: t + HOUR,
+              entry: trade.entry,
+              slPct: round6(trade.slPct),
+              tpPct: round6(trade.tpPct),
+              score: trade.score ?? (trade.tier === 'HIGH' ? 3 : trade.tier === 'MED' ? 2 : 1),
+              tier: trade.tier,
+              checksMask: trade.checksMask ?? 0,
+              priceR: round3(priceR),
+              fundingR: round3(fundingR),
+              netR: round3(netR),
+              won,
+            });
             delete book.open[symbol];
           }
 
@@ -524,6 +590,8 @@ export class BrktBacktestSync {
               slPct: signal.slPct,
               tpPct: signal.tpPct,
               tier: conf.tier,
+              score: conf.score,
+              checksMask: encodeBrktChecksMask(conf.checks),
             });
           }
           if (nextPending.length > 0) book.pending = nextPending;

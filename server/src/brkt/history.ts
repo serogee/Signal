@@ -5,7 +5,7 @@ import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.t
 import { startOfDay } from '../scan/pick-coins.ts';
 import { splitLive, type Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
-import { scoreBrktConfidence, type BrktConfidenceTier } from './confidence.ts';
+import { scoreBrktConfidence, type BrktConfidenceChecks, type BrktConfidenceTier } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
 import { checkOpenTradeExit, evaluateBrktBar, smaAtr } from './strategy.ts';
 import { brktBreakEven, brktResultOf } from './trades.ts';
@@ -19,13 +19,17 @@ const MIN_HISTORY_VOLUME = 20_000_000;
 export interface BrktPastTrade {
   side: Side;
   entry: number;
+  stopLoss: number;
+  takeProfit: number;
   slPct: number;
+  tpPct: number;
   time: number;
   closedAt: number | null;
   won: boolean | null;
   r: number | null;
   confidenceScore: number | null;
   confidenceTier: BrktConfidenceTier | null;
+  checks: BrktConfidenceChecks | null;
 }
 
 /** One-year Brkt history for a single coin, newest first (brktHistory/{symbol}). */
@@ -50,6 +54,7 @@ export interface BrktReplayResult {
     openedAt: number;
     confidenceScore: number | null;
     confidenceTier: BrktConfidenceTier | null;
+    checks: BrktConfidenceChecks | null;
   } | null;
   closed: BrktPastTrade[];
 }
@@ -99,13 +104,17 @@ export function replayBrktCandles(
         closed.push({
           side: open.side,
           entry: open.entry,
+          stopLoss: open.stopLoss,
+          takeProfit: open.takeProfit,
           slPct: open.slPct,
+          tpPct: open.tpPct,
           time: open.openedAt,
           closedAt: exit.closedAt,
           won: exit.won,
           r,
           confidenceScore: open.confidenceScore,
           confidenceTier: open.confidenceTier,
+          checks: open.checks ? { ...open.checks } : null,
         });
         open = null;
       }
@@ -150,6 +159,7 @@ export function replayBrktCandles(
           openedAt: signal.openedAt,
           confidenceScore: conf.score,
           confidenceTier: conf.tier,
+          checks: { ...conf.checks },
         };
       }
     }
@@ -271,13 +281,17 @@ export class BrktCoinHistory {
           state.replay.closed.push({
             side: state.replay.open.side,
             entry: state.replay.open.entry,
+            stopLoss: state.replay.open.stopLoss,
+            takeProfit: state.replay.open.takeProfit,
             slPct: state.replay.open.slPct,
+            tpPct: state.replay.open.tpPct,
             time: state.replay.open.openedAt,
             closedAt: exit.closedAt,
             won: exit.won,
             r,
             confidenceScore: state.replay.open.confidenceScore,
             confidenceTier: state.replay.open.confidenceTier,
+            checks: state.replay.open.checks ? { ...state.replay.open.checks } : null,
           });
           state.replay.open = null;
           changed = true;
@@ -330,6 +344,7 @@ export class BrktCoinHistory {
               openedAt: signal.openedAt,
               confidenceScore: conf.score,
               confidenceTier: conf.tier,
+              checks: { ...conf.checks },
             };
             changed = true;
           }
@@ -395,13 +410,17 @@ function documentOf(
         {
           side: replay.open.side,
           entry: replay.open.entry,
+          stopLoss: replay.open.stopLoss,
+          takeProfit: replay.open.takeProfit,
           slPct: replay.open.slPct,
+          tpPct: replay.open.tpPct,
           time: replay.open.openedAt,
           closedAt: null,
           won: null,
           r: null,
           confidenceScore: replay.open.confidenceScore,
           confidenceTier: replay.open.confidenceTier,
+          checks: replay.open.checks ? { ...replay.open.checks } : null,
         },
       ]
     : replay.closed;
