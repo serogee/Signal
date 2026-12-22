@@ -18,6 +18,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,6 +29,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -336,9 +340,8 @@ internal fun BrktSundayDayHeatmap(
     onSelect: (BrktVisualSelection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scroll = rememberScrollState()
     Column(modifier.clip(RoundedCornerShape(7.dp)).background(VizViewport)) {
-        // Fixed non-bleeding header strictly ABOVE the scrollable calendar container.
+        // Fixed non-bleeding header strictly ABOVE the lazily scrollable calendar container.
         Row(
             Modifier
                 .fillMaxWidth()
@@ -367,101 +370,102 @@ internal fun BrktSundayDayHeatmap(
             )
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
-        Column(
+        LazyColumn(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .clipToBounds()
-                .verticalScroll(scroll)
-                .padding(start = 7.dp, top = 4.dp, end = 7.dp, bottom = 8.dp),
+                .clipToBounds(),
+            contentPadding = PaddingValues(start = 7.dp, top = 4.dp, end = 7.dp, bottom = 8.dp),
         ) {
-            blocks.forEachIndexed { idx, block ->
-                Row(
-                    Modifier.fillMaxWidth().padding(top = if (idx == 0) 2.dp else 9.dp, bottom = 4.dp),
-                    Arrangement.SpaceBetween,
-                    Alignment.CenterVertically,
-                ) {
-                    Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                        Txt(
-                            "${monthShort(block.yearMonth.monthValue)} ${block.yearMonth.year}",
-                            size = 11,
-                            weight = FontWeight.Bold,
-                        )
-                        Txt("${block.greenDays}/${block.activeDays} green", size = 9.5, color = Colors.Muted)
-                    }
-                    Txt(
-                        formatSignedR(block.r, 1),
-                        size = 11,
-                        color = if (block.r < 0) Colors.Red else Colors.Green,
-                        weight = FontWeight.Bold,
-                    )
-                }
-                for (week in block.weeks) {
-                    val wkSel = BrktVisualSelection.Week(week)
+            itemsIndexed(blocks, key = { _, block -> block.yearMonth.toString() }) { idx, block ->
+                Column(Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(bottom = 3.dp),
-                        Arrangement.spacedBy(3.dp),
+                        Modifier.fillMaxWidth().padding(top = if (idx == 0) 2.dp else 9.dp, bottom = 4.dp),
+                        Arrangement.SpaceBetween,
                         Alignment.CenterVertically,
                     ) {
-                        for (day in week.days) {
-                            if (day == null) {
-                                Spacer(Modifier.weight(1f).height(30.dp))
-                            } else {
-                                val hasTrades = day.trades > 0
-                                val isSel = selectedKey == day.date.toString()
-                                val bg = if (hasTrades) heatBackground(day.r, scale) else VizEmptyTile
-                                val fg = if (hasTrades) heatForeground(day.r, scale) else VizEmptyText
-                                Column(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(30.dp)
-                                        .clip(RoundedCornerShape(5.dp))
-                                        .background(bg)
-                                        .then(
-                                            if (isSel) Modifier.border(1.5.dp, Colors.Text, RoundedCornerShape(5.dp))
-                                            else Modifier,
-                                        )
-                                        .semantics { selected = isSel }
-                                        .press(day.date.toString()) { onSelect(BrktVisualSelection.Day(day)) }
-                                        .padding(horizontal = 1.dp, vertical = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                ) {
-                                    Txt("${day.date.dayOfMonth}", size = 8, color = fg.copy(alpha = 0.75f), lineHeight = 1.0)
-                                    if (hasTrades) {
-                                        Txt(
-                                            formatCellR(day.r, decimal = true),
-                                            size = 8.5,
-                                            color = fg,
-                                            weight = FontWeight.Bold,
-                                            lineHeight = 1.1,
-                                        )
+                        Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                            Txt(
+                                "${monthShort(block.yearMonth.monthValue)} ${block.yearMonth.year}",
+                                size = 11,
+                                weight = FontWeight.Bold,
+                            )
+                            Txt("${block.greenDays}/${block.activeDays} green", size = 9.5, color = Colors.Muted)
+                        }
+                        Txt(
+                            formatSignedR(block.r, 1),
+                            size = 11,
+                            color = if (block.r < 0) Colors.Red else Colors.Green,
+                            weight = FontWeight.Bold,
+                        )
+                    }
+                    for (week in block.weeks) {
+                        val wkSel = BrktVisualSelection.Week(week)
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 3.dp),
+                            Arrangement.spacedBy(3.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            for (day in week.days) {
+                                if (day == null) {
+                                    Spacer(Modifier.weight(1f).height(30.dp))
+                                } else {
+                                    val hasTrades = day.trades > 0
+                                    val isSel = selectedKey == day.date.toString()
+                                    val bg = if (hasTrades) heatBackground(day.r, scale) else VizEmptyTile
+                                    val fg = if (hasTrades) heatForeground(day.r, scale) else VizEmptyText
+                                    Column(
+                                        Modifier
+                                            .weight(1f)
+                                            .height(30.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(bg)
+                                            .then(
+                                                if (isSel) Modifier.border(1.5.dp, Colors.Text, RoundedCornerShape(5.dp))
+                                                else Modifier,
+                                            )
+                                            .semantics { selected = isSel }
+                                            .press(day.date.toString()) { onSelect(BrktVisualSelection.Day(day)) }
+                                            .padding(horizontal = 1.dp, vertical = 2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        Txt("${day.date.dayOfMonth}", size = 8, color = fg.copy(alpha = 0.75f), lineHeight = 1.0)
+                                        if (hasTrades) {
+                                            Txt(
+                                                formatCellR(day.r, decimal = true),
+                                                size = 8.5,
+                                                color = fg,
+                                                weight = FontWeight.Bold,
+                                                lineHeight = 1.1,
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
-                        // Unboxed right-aligned Wk total column (no container box, no dividing line).
-                        val wkSelected = selectedKey == wkSel.key
-                        val hasWk = week.trades > 0
-                        Column(
-                            Modifier
-                                .width(44.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (wkSelected) VizSoftHighlight else Color.Transparent)
-                                .semantics { selected = wkSelected }
-                                .press(wkSel.label) { onSelect(wkSel) }
-                                .padding(horizontal = 2.dp, vertical = 2.dp),
-                            horizontalAlignment = Alignment.End,
-                        ) {
-                            Txt(
-                                if (hasWk) formatCellR(week.r, decimal = true) else "-",
-                                size = 9.5,
-                                color = if (!hasWk) Colors.Muted else if (week.r < 0) Colors.Red else Colors.Green,
-                                weight = FontWeight.Bold,
-                                lineHeight = 1.1,
-                            )
-                            if (hasWk) {
-                                Txt("${week.won}W ${week.lost}L", size = 7.5, color = Colors.Muted, lineHeight = 1.1)
+                            // Unboxed right-aligned Wk total column (no container box, no dividing line).
+                            val wkSelected = selectedKey == wkSel.key
+                            val hasWk = week.trades > 0
+                            Column(
+                                Modifier
+                                    .width(44.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (wkSelected) VizSoftHighlight else Color.Transparent)
+                                    .semantics { selected = wkSelected }
+                                    .press(wkSel.label) { onSelect(wkSel) }
+                                    .padding(horizontal = 2.dp, vertical = 2.dp),
+                                horizontalAlignment = Alignment.End,
+                            ) {
+                                Txt(
+                                    if (hasWk) formatCellR(week.r, decimal = true) else "-",
+                                    size = 9.5,
+                                    color = if (!hasWk) Colors.Muted else if (week.r < 0) Colors.Red else Colors.Green,
+                                    weight = FontWeight.Bold,
+                                    lineHeight = 1.1,
+                                )
+                                if (hasWk) {
+                                    Txt("${week.won}W ${week.lost}L", size = 7.5, color = Colors.Muted, lineHeight = 1.1)
+                                }
                             }
                         }
                     }
@@ -734,6 +738,7 @@ internal fun BrktReadoutBar(
     emptyTrailing: String,
     showClear: Boolean = false,
     onClear: (() -> Unit)? = null,
+    useClearIcon: Boolean = false,
 ) {
     Row(
         Modifier
@@ -757,14 +762,27 @@ internal fun BrktReadoutBar(
                     Txt("(${selection.won}W ${selection.lost}L)", size = 11, color = Colors.Muted)
                 }
                 if (showClear && onClear != null) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(VizPill)
-                            .press("Clear filter", onClick = onClear)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                        Alignment.Center,
-                    ) { Txt("All", size = 10, color = Colors.Text, weight = FontWeight.SemiBold) }
+                    if (useClearIcon) {
+                        Box(
+                            Modifier
+                                .size(22.dp, 20.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(VizPill)
+                                .press("Clear filter", onClick = onClear),
+                            Alignment.Center,
+                        ) {
+                            IconView(Icon.Cross, 10, Colors.Text, 2.4)
+                        }
+                    } else {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(VizPill)
+                                .press("Clear filter", onClick = onClear)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            Alignment.Center,
+                        ) { Txt("All", size = 10, color = Colors.Text, weight = FontWeight.SemiBold) }
+                    }
                 }
             }
         }
@@ -875,6 +893,7 @@ internal fun BrktWinRangeSection(
     trades: Int,
     breakEven: Double,
     backtest: Double?,
+    trailingLabel: String? = null,
 ) = Column {
     val (range, verdict) = brktWinVerdictOf(won, trades, breakEven)
     val showRange = trades >= RESULTS_MIN_RANGE_TRADES
@@ -903,6 +922,8 @@ internal fun BrktWinRangeSection(
         Txt(namedLabel("Break-even", wholePercent(breakEven)), size = 12, color = Colors.Muted)
         if (backtest != null) {
             Txt(namedLabel("Backtest", wholePercent(backtest)), size = 12, color = Colors.Muted)
+        } else if (trailingLabel != null) {
+            Txt(trailingLabel, size = 12, color = Colors.Muted)
         }
     }
 }
@@ -972,6 +993,14 @@ internal fun BrktExpandedVisualsOverlay(
     footerHint: String,
     barSource: String = "Binance FULL",
     tradeTray: (@Composable () -> Unit)? = null,
+    modeLabels: List<String>? = null,
+    selectedModeIndex: Int = 0,
+    onSelectMode: ((Int) -> Unit)? = null,
+    showGranularity: Boolean = true,
+    showReadout: Boolean = true,
+    showFooter: Boolean = true,
+    useClearIcon: Boolean = false,
+    lazyTradeTray: (LazyListScope.() -> Unit)? = null,
     viewportContent: @Composable (Modifier) -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onClose)
@@ -1001,7 +1030,7 @@ internal fun BrktExpandedVisualsOverlay(
                     Arrangement.spacedBy(6.dp),
                     Alignment.CenterVertically,
                 ) {
-                    Txt(title, size = 15, weight = FontWeight.Bold)
+                    Txt(title, size = if (modeLabels != null) 14.5 else 15.0, weight = FontWeight.Bold)
                     if (badgeText != null) {
                         Box(
                             Modifier
@@ -1017,16 +1046,28 @@ internal fun BrktExpandedVisualsOverlay(
                     }
                 }
                 Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                    BrktSlidingSwitch(
-                        firstLabel = "Bars",
-                        secondLabel = "Heatmap",
-                        selectedSecond = isHeatmap,
-                        palette = BrktPanelPalette(surface = VizSurface2, control = VizPill, divider = Colors.Line),
-                        compact = true,
-                        tapAnywhereFlips = true,
-                        modifier = Modifier.width(126.dp),
-                        onSelectSecond = onToggleHeatmap,
-                    )
+                    if (modeLabels != null && onSelectMode != null) {
+                        BrktSegmentSwitch(
+                            labels = modeLabels,
+                            selectedIndex = selectedModeIndex,
+                            trackColor = VizSurface2,
+                            thumbColor = VizPill,
+                            compact = true,
+                            modifier = Modifier.width(164.dp),
+                            onSelect = onSelectMode,
+                        )
+                    } else {
+                        BrktSlidingSwitch(
+                            firstLabel = "Bars",
+                            secondLabel = "Heatmap",
+                            selectedSecond = isHeatmap,
+                            palette = BrktPanelPalette(surface = VizSurface2, control = VizPill, divider = Colors.Line),
+                            compact = true,
+                            tapAnywhereFlips = true,
+                            modifier = Modifier.width(126.dp),
+                            onSelectSecond = onToggleHeatmap,
+                        )
+                    }
                     BrktCloseButton(onClick = onClose)
                 }
             }
@@ -1038,18 +1079,20 @@ internal fun BrktExpandedVisualsOverlay(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 variantSelector?.invoke()
-                BrktSegmentSwitch(
-                    labels = listOf("Month", "Day"),
-                    selectedIndex = if (isDayGranularity) 1 else 0,
-                    trackColor = VizSurface2,
-                    thumbColor = VizPill,
-                    compact = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onSelect = { onToggleDay(it == 1) },
-                )
+                if (showGranularity) {
+                    BrktSegmentSwitch(
+                        labels = listOf("Month", "Day"),
+                        selectedIndex = if (isDayGranularity) 1 else 0,
+                        trackColor = VizSurface2,
+                        thumbColor = VizPill,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        onSelect = { onToggleDay(it == 1) },
+                    )
+                }
                 metaRow?.invoke()
-                val showYears = yearChoices != null && onSelectYear != null
-                val showZoom = !isHeatmap && onZoomChange != null
+                val showYears = showGranularity && yearChoices != null && onSelectYear != null
+                val showZoom = showGranularity && !isHeatmap && onZoomChange != null
                 if (showYears || showZoom) {
                     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                         if (yearChoices != null && onSelectYear != null) {
@@ -1068,14 +1111,27 @@ internal fun BrktExpandedVisualsOverlay(
                     }
                 }
                 viewportContent(Modifier.weight(1f).fillMaxWidth())
-                BrktReadoutBar(
-                    selection = selection,
-                    emptyLabel = emptyReadoutLabel,
-                    emptyTrailing = emptyReadoutTrailing,
-                    showClear = showClearFilter,
-                    onClear = onClearFilter,
-                )
-                if (tradeTray != null) {
+                if (showReadout) {
+                    BrktReadoutBar(
+                        selection = selection,
+                        emptyLabel = emptyReadoutLabel,
+                        emptyTrailing = emptyReadoutTrailing,
+                        showClear = showClearFilter,
+                        onClear = onClearFilter,
+                        useClearIcon = useClearIcon,
+                    )
+                }
+                if (lazyTradeTray != null) {
+                    LazyColumn(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 176.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Colors.Surface),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        content = lazyTradeTray,
+                    )
+                } else if (tradeTray != null) {
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -1088,11 +1144,13 @@ internal fun BrktExpandedVisualsOverlay(
                         tradeTray()
                     }
                 }
-                BrktHeatmapFooter(
-                    hint = footerHint,
-                    isHeatmap = isHeatmap,
-                    barSource = barSource,
-                )
+                if (showFooter) {
+                    BrktHeatmapFooter(
+                        hint = footerHint,
+                        isHeatmap = isHeatmap,
+                        barSource = barSource,
+                    )
+                }
             }
         }
     }
