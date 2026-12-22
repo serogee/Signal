@@ -21,8 +21,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
-import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -72,7 +70,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -103,7 +100,6 @@ import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
-import io.github.serogee.signal.ui.coins.AXIS
 import io.github.serogee.signal.ui.coins.ChartWindow
 import io.github.serogee.signal.ui.coins.CoinActions
 import io.github.serogee.signal.ui.coins.PanelState
@@ -477,7 +473,7 @@ private fun BrktBody(
 
     Spacer(Modifier.height(6.dp))
     val drags = if (full && !candles.isNullOrEmpty()) {
-        Modifier.pointerInput(window, candles.size) { dragAndZoom(window, candles.size) }
+        Modifier.pointerInput(window, candles.size) { brktDragAndZoom(window, candles.size) }
     } else {
         Modifier
     }
@@ -501,6 +497,7 @@ private fun BrktBody(
                 crowded = { panel.late },
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = label },
                 sweepLevel = chartSweep,
+                anchorTime = if (!isDaily && shownOrder === coin) coin.openedAt else null,
             )
         }
     }
@@ -1220,28 +1217,5 @@ private class PullFromTop(
         pulling = false
         panel.release(available.y / density)
         return available
-    }
-}
-
-private suspend fun PointerInputScope.dragAndZoom(window: ChartWindow, total: Int) = awaitEachGesture {
-    awaitFirstDown(requireUnconsumed = false)
-    var sideways = false
-    var moved = Offset.Zero
-    while (true) {
-        val event = awaitPointerEvent()
-        val down = event.changes.filter { it.pressed }
-        if (down.isEmpty()) break
-        val pan = event.calculatePan()
-        if (down.size > 1) {
-            sideways = true
-            window.zoom(event.calculateZoom(), total)
-        } else if (!sideways) {
-            moved += down[0].positionChange()
-            if (moved.getDistance() < viewConfiguration.touchSlop) continue
-            if (abs(moved.x) < abs(moved.y)) break
-            sideways = true
-        }
-        window.move(pan.x / ((size.width - AXIS.toPx()) / window.count), total)
-        event.changes.forEach { it.consume() }
     }
 }

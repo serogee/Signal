@@ -3,6 +3,10 @@ package io.github.serogee.signal.ui.brkt
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -40,14 +46,75 @@ private const val WITH_ORDER = 0.66f
 private const val FEWER = 44f / 56
 private val FULL_HEIGHT = 178.dp
 
-/**
- * Clean 1h / 1d breakout chart with yesterday's High/Low dashed levels and shaded SL/TP risk-reward zones.
- * No MACD sub-chart.
- */
-private data class OrderLevels(val entry: Double, val stopLoss: Double, val takeProfit: Double)
+private data class OrderBoxState(
+    val entry: Double,
+    val stopLoss: Double,
+    val takeProfit: Double,
+    val startBarsBack: Float,
+    val anchorAlpha: Float,
+)
+
+private data class OrderAnimKey(
+    val anchored: Boolean,
+    val entry: Double,
+    val stopLoss: Double,
+    val takeProfit: Double,
+)
 
 private fun mixDouble(from: Double, to: Double, part: Float): Double = from + (to - from) * part
+private fun mixFloat(from: Float, to: Float, part: Float): Float = from + (to - from) * part
 
+/** Index of the latest candle whose openTime <= [time], or -1 when [time] predates [candles]. */
+internal fun brktCandleIndexAt(candles: List<Candle>, time: Long): Int {
+    if (candles.isEmpty() || time < candles.first().openTime) return -1
+    var lo = 0
+    var hi = candles.lastIndex
+    while (lo < hi) {
+        val mid = (lo + hi + 1) ushr 1
+        if (candles[mid].openTime <= time) lo = mid else hi = mid - 1
+    }
+    return lo
+}
+
+/**
+ * Distance in bars back from the newest candle's right edge (`end`) to the center of the candle at [anchorTime].
+ * Returns `0f` when [anchorTime] is null (Enter now mode, anchored at `end`).
+ */
+internal fun brktAnchorBarsBack(candles: List<Candle>, anchorTime: Long?): Float {
+    if (anchorTime == null || candles.isEmpty()) return 0f
+    val idx = brktCandleIndexAt(candles, anchorTime)
+    return if (idx < 0) candles.size + 2f else (candles.lastIndex - idx) + 0.5f
+}
+
+/** Shared horizontal drag + 2-finger pinch-zoom gesture for Brkt price charts. */
+internal suspend fun PointerInputScope.brktDragAndZoom(window: ChartWindow, total: Int) = awaitEachGesture {
+    awaitFirstDown(requireUnconsumed = false)
+    var sideways = false
+    var moved = Offset.Zero
+    while (true) {
+        val event = awaitPointerEvent()
+        val down = event.changes.filter { it.pressed }
+        if (down.isEmpty()) break
+        val pan = event.calculatePan()
+        if (down.size > 1) {
+            sideways = true
+            window.zoom(event.calculateZoom(), total)
+        } else if (!sideways) {
+            moved += down[0].positionChange()
+            if (moved.getDistance() < viewConfiguration.touchSlop) continue
+            if (abs(moved.x) < abs(moved.y)) break
+            sideways = true
+        }
+        window.move(pan.x / ((size.width - AXIS.toPx()) / window.count), total)
+        event.changes.forEach { it.consume() }
+    }
+}
+
+/**
+ * Clean 1h / 1d breakout chart with yesterday's High/Low dashed levels and anchored shaded SL/TP risk-reward zones.
+ * Open trades animate both horizontal entry anchor and vertical Entry/SL/TP when toggling Signal <-> Enter now.
+ * Closed trade previews (`exitTime != null`) bound the shaded box cleanly from entry candle to exit candle.
+ */
 @Composable
 fun BrktPriceChart(
     candles: List<Candle>,
@@ -57,35 +124,61 @@ fun BrktPriceChart(
     crowded: () -> Float,
     modifier: Modifier,
     sweepLevel: Pair<String, Double>? = null,
+    anchorTime: Long? = null,
+    exitTime: Long? = null,
+    exitWon: Boolean? = null,
 ) {
-    val target = OrderLevels(coin.entry, coin.stopLoss, coin.takeProfit)
-    var from by remember(coin.symbol) { mutableStateOf(target) }
-    var last by remember(coin.symbol) { mutableStateOf(target) }
-    val glide = remember(coin.symbol) { Animatable(1f) }
-    LaunchedEffect(coin.symbol, target) {
-        if (showOrder && coin.hasTrade && last.entry > 0 && target != last) {
-            from = OrderLevels(
+    val targetStartBarsBack = brktAnchorBarsBack(candles, anchorTime)
+    val targetAnchorAlpha = if (anchorTime != null) 1f else 0f
+    val target = OrderBoxState(
+        entry = coin.entry,
+        stopLoss = coin.stopLoss,
+        takeProfit = coin.takeProfit,
+        startBarsBack = targetStartBarsBack,
+        anchorAlpha = targetAnchorAlpha,
+    )
+    val animKey = OrderAnimKey(
+        anchored = anchorTime != null,
+        entry = coin.entry,
+        stopLoss = coin.stopLoss,
+        takeProfit = coin.takeProfit,
+    )
+    var from by remember(coin.symbol, exitTime != null) { mutableStateOf(target) }
+    var last by remember(coin.symbol, exitTime != null) { mutableStateOf(target) }
+    var lastKey by remember(coin.symbol, exitTime != null) { mutableStateOf(animKey) }
+    val glide = remember(coin.symbol, exitTime != null) { Animatable(1f) }
+    LaunchedEffect(coin.symbol, exitTime != null, target) {
+        val shouldAnimate = exitTime == null && showOrder && coin.hasTrade && last.entry > 0 && animKey != lastKey
+        if (shouldAnimate) {
+            from = OrderBoxState(
                 entry = mixDouble(from.entry, last.entry, glide.value),
                 stopLoss = mixDouble(from.stopLoss, last.stopLoss, glide.value),
                 takeProfit = mixDouble(from.takeProfit, last.takeProfit, glide.value),
+                startBarsBack = mixFloat(from.startBarsBack, last.startBarsBack, glide.value),
+                anchorAlpha = mixFloat(from.anchorAlpha, last.anchorAlpha, glide.value),
             )
             last = target
+            lastKey = animKey
             glide.snapTo(0f)
             glide.animateTo(1f, tween(240, easing = BrktEase))
         } else {
             from = target
             last = target
+            lastKey = animKey
             glide.snapTo(1f)
         }
     }
     val shownEntry = mixDouble(from.entry, target.entry, glide.value)
     val shownStop = mixDouble(from.stopLoss, target.stopLoss, glide.value)
     val shownTarget = mixDouble(from.takeProfit, target.takeProfit, glide.value)
+    val shownStartBarsBack = mixFloat(from.startBarsBack, target.startBarsBack, glide.value)
+    val shownAnchorAlpha = mixFloat(from.anchorAlpha, target.anchorAlpha, glide.value)
 
     val measurer = rememberTextMeasurer()
     Canvas(modifier) {
         if (candles.isEmpty()) return@Canvas
         val hasOrder = showOrder && coin.hasTrade
+        val isClosed = hasOrder && exitTime != null
         val tags = if (hasOrder) {
             listOf(
                 AxisTag(shownStop, Colors.Red, Colors.Red, Colors.OnRed),
@@ -97,8 +190,9 @@ fun BrktPriceChart(
             listOf(AxisTag(latest, Colors.Faint, Colors.Tag, Colors.Text))
         }
         val plot = size.width - AXIS.toPx()
-        val width = if (hasOrder) plot * WITH_ORDER else plot - 6.dp.toPx()
-        val step = width / (window.count * if (hasOrder) FEWER else 1f)
+        val hasRightLeeway = hasOrder && !isClosed
+        val width = if (hasRightLeeway) plot * WITH_ORDER else plot - 6.dp.toPx()
+        val step = width / (window.count * if (hasRightLeeway) FEWER else 1f)
         val end = width + window.back * step
         val visible = visibleCandles(candles, end, step, plot)
 
@@ -123,11 +217,44 @@ fun BrktPriceChart(
             if (alpha > 0) axisText(measurer, price(priceAt(at), coin.decimals), at, Colors.Muted.copy(alpha), false)
         }
 
+        val rawEntryX = if (isClosed) {
+            val idx = brktCandleIndexAt(candles, anchorTime ?: candles.first().openTime)
+            if (idx < 0) -step else end - step * ((candles.lastIndex - idx) + 0.5f)
+        } else {
+            end - shownStartBarsBack * step
+        }
+        val rawExitX = if (isClosed) {
+            val exitLookup = (exitTime - 1L).coerceAtLeast(anchorTime ?: 0L)
+            val exitIdx = brktCandleIndexAt(candles, exitLookup).coerceAtLeast(0)
+            end - step * ((candles.lastIndex - exitIdx) + 0.5f)
+        } else {
+            plot
+        }
+        val boxFrom = rawEntryX.coerceIn(0f, plot)
+        val boxTo = if (isClosed) {
+            maxOf(rawExitX, rawEntryX + maxOf(step * 0.6f, 3.dp.toPx())).coerceIn(0f, plot)
+        } else {
+            plot
+        }
+
         clipRect(right = plot) {
-            val levelEnd = if (hasOrder) end.coerceAtMost(plot) else plot
+            val levelEnd = if (hasRightLeeway) end.coerceAtMost(plot) else plot
             if (coin.prevHigh > 0) drawDashes(Colors.Muted.copy(alpha = 0.45f), 0f, levelEnd, y(coin.prevHigh))
             if (coin.prevLow > 0) drawDashes(Colors.Muted.copy(alpha = 0.55f), 0f, levelEnd, y(coin.prevLow))
-            if (hasOrder && end < plot) drawRiskRewardBox(shownEntry, shownStop, shownTarget, end, plot, y)
+            if (hasOrder && boxFrom < boxTo) {
+                drawRiskRewardBox(shownEntry, shownStop, shownTarget, boxFrom, boxTo, y)
+            }
+            if (hasOrder && shownAnchorAlpha > 0.01f && rawEntryX in 0f..plot) {
+                val topY = minOf(y(shownStop), y(shownTarget))
+                val botY = maxOf(y(shownStop), y(shownTarget))
+                drawVerticalDashes(Colors.Text.copy(alpha = 0.28f * shownAnchorAlpha), rawEntryX, topY, botY)
+            }
+            if (isClosed && rawExitX in 0f..plot) {
+                val topY = minOf(y(shownStop), y(shownTarget))
+                val botY = maxOf(y(shownStop), y(shownTarget))
+                val exitColor = if (exitWon != false) Colors.Green else Colors.Red
+                drawVerticalDashes(exitColor.copy(alpha = 0.34f), rawExitX, topY, botY)
+            }
             if (sweepLevel != null && sweepLevel.second > 0) {
                 val sy = y(sweepLevel.second)
                 drawDashes(Colors.Green.copy(alpha = 0.65f), 0f, plot, sy)
@@ -137,11 +264,33 @@ fun BrktPriceChart(
                 drawText(layout, topLeft = Offset(4.dp.toPx(), top))
             }
             drawCandles(visible, end, step, y)
+            if (hasOrder && shownAnchorAlpha > 0.01f && rawEntryX in 0f..plot) {
+                val pt = Offset(rawEntryX, y(shownEntry))
+                drawCircle(Colors.Black.copy(alpha = shownAnchorAlpha), 4.5.dp.toPx(), pt)
+                drawCircle(Colors.Text.copy(alpha = shownAnchorAlpha), 3.dp.toPx(), pt)
+            }
+            if (isClosed && rawExitX in 0f..plot) {
+                val exitColor = if (exitWon != false) Colors.Green else Colors.Red
+                val exitY = y(if (exitWon != false) shownTarget else shownStop)
+                val pt = Offset(rawExitX, exitY)
+                drawCircle(Colors.Black, 4.5.dp.toPx(), pt)
+                drawCircle(exitColor, 3.2.dp.toPx(), pt)
+            }
         }
 
         for (tag in tags) {
             val at = y(tag.price)
-            drawDashes(tag.line, if (hasOrder) end.coerceAtMost(plot) else 0f, plot, at)
+            if (isClosed) {
+                if (boxFrom < boxTo) {
+                    drawLine(tag.line.copy(alpha = 0.85f), Offset(boxFrom, at), Offset(boxTo, at), 1.dp.toPx())
+                }
+                if (boxTo < plot) {
+                    drawDashes(tag.line.copy(alpha = 0.35f), boxTo, plot, at)
+                }
+            } else {
+                val lineStart = if (hasOrder) boxFrom else 0f
+                drawDashes(tag.line, lineStart, plot, at)
+            }
             drawRoundRect(tag.back, Offset(plot, at - 9.dp.toPx()), Size(AXIS.toPx(), 18.dp.toPx()), CornerRadius(3.dp.toPx()))
             axisText(measurer, price(tag.price, coin.decimals), at, tag.text, true)
         }
@@ -183,6 +332,11 @@ private fun DrawScope.drawCandles(visible: List<Pair<Int, Candle>>, end: Float, 
 private fun DrawScope.drawDashes(color: Color, from: Float, to: Float, y: Float) {
     val dash = 3.dp.toPx()
     drawLine(color, Offset(from, y), Offset(to, y), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash)))
+}
+
+private fun DrawScope.drawVerticalDashes(color: Color, x: Float, fromY: Float, toY: Float) {
+    val dash = 3.dp.toPx()
+    drawLine(color, Offset(x, fromY), Offset(x, toY), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash)))
 }
 
 private fun DrawScope.axisText(measurer: TextMeasurer, text: String, y: Float, color: Color, bold: Boolean) {

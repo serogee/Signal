@@ -1231,4 +1231,23 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("+258.7R").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
+
+    @Test
+    fun `brkt chart anchor math maps entry timestamps to exact candle centers and clamps off-screen anchors`() {
+        val hour = 3_600_000L
+        val base = at(2026, 12, 18, 0, 0)
+        val candles = List(10) { i -> Candle(base + i * hour, 1.0, 1.1, 0.9, 1.05) }
+
+        // Enter now (null anchor) stays at 0f bars back from end.
+        assertEquals(0f, brktAnchorBarsBack(candles, null))
+        // Latest candle (index 9) maps to 0.5 bars back (center of latest bar).
+        assertEquals(9, brktCandleIndexAt(candles, base + 9 * hour))
+        assertEquals(0.5f, brktAnchorBarsBack(candles, base + 9 * hour))
+        // Entry 4 hours before latest (index 5) maps to 4.5 bars back.
+        assertEquals(5, brktCandleIndexAt(candles, base + 5 * hour + 15 * 60_000L))
+        assertEquals(4.5f, brktAnchorBarsBack(candles, base + 5 * hour))
+        // Entry earlier than loaded candles returns -1 and an off-screen left distance (> candle count).
+        assertEquals(-1, brktCandleIndexAt(candles, base - hour))
+        assertTrue(brktAnchorBarsBack(candles, base - hour) > candles.size)
+    }
 }

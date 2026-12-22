@@ -70,4 +70,45 @@ class CandlesTest {
         works = false
         assertEquals(300, candles.saved("KAIAUSDT", "1m")?.size)
     }
+
+    @Test
+    fun `loadRange pages historical klines, caches hits, and returns empty on delisted errors`() = runTest {
+        val calls = mutableListOf<String>()
+        var fail = false
+        val rangeCandles = Candles { path ->
+            calls += path
+            if (fail) throw IOException("Binance answered 400")
+            val start = path.substringAfter("startTime=").substringBefore('&').toLong()
+            val end = path.substringAfter("endTime=").substringBefore('&').toLong()
+            val limit = path.substringAfter("limit=").toInt()
+            val step = 3_600_000L
+            val firstAligned = ((start + step - 1) / step) * step
+            val times = mutableListOf<Long>()
+            var t = firstAligned
+            while (t <= end && times.size < limit) {
+                times += t
+                t += step
+            }
+            times.joinToString(",", "[", "]") { ts ->
+                """[$ts,"1.0","1.2","0.9","1.1","50"]"""
+            }
+        }
+
+        val start = 3_600_000L * 10
+        val end = start + 3_600_000L * 1600 // spans 2 pages of 1500
+        val loaded = rangeCandles.loadRange("ARCUSDT", "1h", start, end)
+        assertEquals(1601, loaded.size)
+        assertEquals(start, loaded.first().openTime)
+        assertEquals(end, loaded.last().openTime)
+        assertEquals(2, calls.size)
+
+        // Second identical load hits cache without extra HTTP calls.
+        val cached = rangeCandles.loadRange("ARCUSDT", "1h", start, end)
+        assertEquals(loaded, cached)
+        assertEquals(2, calls.size)
+
+        // Purged delisted HTTP 400 returns empty cleanly.
+        fail = true
+        assertEquals(emptyList(), rangeCandles.loadRange("BZRXUSDT", "1h", start, start + 3_600_000L * 24))
+    }
 }
