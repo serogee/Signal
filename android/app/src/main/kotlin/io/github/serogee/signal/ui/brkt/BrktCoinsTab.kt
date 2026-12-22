@@ -264,6 +264,7 @@ private fun OpenBrktCoin(
         leverage = state.leverage,
         onLeverage = state::changeLeverage,
         actions = actions,
+        loadSnapshotCandles = { sym, start, end -> state.app.candles.loadRange(sym, "1h", start, end) },
     )
 }
 

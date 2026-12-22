@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,6 +76,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -107,7 +107,6 @@ import io.github.serogee.signal.ui.coins.Place
 import io.github.serogee.signal.ui.coins.profitColor
 import io.github.serogee.signal.ui.coins.wholePercent
 import io.github.serogee.signal.ui.duration
-import io.github.serogee.signal.ui.pastTime
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
@@ -182,6 +181,7 @@ fun BrktCoinPanel(
     leverage: Int,
     onLeverage: (Int) -> Unit,
     actions: CoinActions,
+    loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     val symbol = view.coin.symbol
     val held = remember(symbol) { HeldBrkt(view) }
@@ -195,6 +195,8 @@ fun BrktCoinPanel(
     val palette = brktPanelPalette(panel.progress)
 
     var entersNow by remember(symbol) { mutableStateOf(false) }
+    var activeSnapshot by remember(symbol) { mutableStateOf<BrktTradeSnapshot?>(null) }
+    LaunchedEffect(full) { if (!full) activeSnapshot = null }
     val late = shown.lateEntry
     LaunchedEffect(late == null) { if (late == null) entersNow = false }
     val shownOrder = late?.takeIf { entersNow } ?: shown.coin
@@ -270,6 +272,14 @@ fun BrktCoinPanel(
                     read = shown.history,
                     palette = palette,
                     now = shown.now,
+                    onSelectSignal = { signal ->
+                        activeSnapshot = signal.toSnapshot(
+                            symbol = shown.coin.symbol,
+                            decimals = shown.coin.decimals,
+                            maxSl = shown.settings.maxSl,
+                            rr = shown.settings.rr,
+                        )
+                    },
                     modifier = Modifier.fade { panel.late },
                 )
             }
@@ -285,6 +295,11 @@ fun BrktCoinPanel(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 70.dp),
         )
     }
+    BrktTradeSnapshotSheet(
+        snapshot = activeSnapshot,
+        loadCandles = loadSnapshotCandles,
+        onDismiss = { activeSnapshot = null },
+    )
 }
 
 private fun viewport(panel: PanelState): Float {
@@ -990,6 +1005,7 @@ private fun LazyListScope.brktHistorySection(
     read: Read<BrktHistory>?,
     palette: BrktPanelPalette,
     now: Long,
+    onSelectSignal: (BrktPastSignal) -> Unit,
     modifier: Modifier,
 ) {
     item {
@@ -1004,7 +1020,37 @@ private fun LazyListScope.brktHistorySection(
             modifier = modifier,
         )
     }
-    items(read?.value?.signals.orEmpty()) { BrktSignalRow(it, coin.decimals, now, modifier) }
+    val grouped = groupByBrktMonth(
+        items = read?.value?.signals.orEmpty(),
+        yearMonthOf = { brktYearMonthOf(it.time) },
+        keyOf = { idx, s -> "sig-${s.time}-$idx" },
+    )
+    items(grouped, key = { it.key }) { entry ->
+        when (entry) {
+            is BrktGroupedItem.Header -> BrktMonthSeparator(
+                label = entry.label,
+                modifier = modifier.padding(horizontal = 16.dp),
+            )
+            is BrktGroupedItem.Entry -> {
+                val signal = entry.item
+                val isClosed = signal.won != null && signal.closedAt != null
+                BrktUnifiedTradeRow(
+                    won = signal.won,
+                    primaryLabel = AnnotatedString(price(signal.entry, coin.decimals)),
+                    side = signal.side,
+                    confidenceTier = signal.confidenceTier,
+                    confidenceScore = signal.confidenceScore,
+                    slPct = signal.slPct,
+                    timestampText = brktRowTimestamp(signal.time, now),
+                    r = signal.r,
+                    durationText = signal.closedAt?.let { duration((it - signal.time).coerceAtLeast(0L)) },
+                    modifier = modifier.padding(horizontal = 16.dp),
+                    showDivider = entry.showDivider,
+                    onClick = if (isClosed) ({ onSelectSignal(signal) }) else null,
+                )
+            }
+        }
+    }
 }
 
 private fun liveStatOf(tiers: BrktTierBreakdown, tier: BrktConfidenceTier): BrktTierStat = when (tier) {
@@ -1143,34 +1189,6 @@ private fun BrktSetupWinRate(
         } else if (history != null && history.signals.isEmpty()) {
             Txt("None in the past year", size = 13, color = Colors.Muted)
         }
-    }
-}
-
-@Composable
-private fun BrktSignalRow(signal: BrktPastSignal, decimals: Int, now: Long, modifier: Modifier) {
-    Column(modifier.padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 43.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-            when (signal.won) {
-                true -> IconView(Icon.Check, 18, Colors.Green, 2.7, label = "Won")
-                false -> IconView(Icon.Cross, 18, Colors.Red, 2.7, label = "Lost")
-                null -> IconView(Icon.Clock, 18, Colors.Muted, 2, label = "Open")
-            }
-            SideTag(signal.side)
-            if (signal.confidenceTier != null && signal.confidenceScore != null) {
-                BrktTierBadge(signal.confidenceTier, signal.confidenceScore, compact = true)
-            }
-            Txt(price(signal.entry, decimals), weight = FontWeight.SemiBold)
-            Txt("${formatPctShare(signal.slPct)} SL", Modifier.weight(1f), 11, Colors.Muted)
-            Column(horizontalAlignment = Alignment.End) {
-                if (signal.won == null) {
-                    Txt("Open", size = 13, color = Colors.Muted, weight = FontWeight.Medium, lineHeight = 16.0 / 13)
-                } else if (signal.closedAt != null) {
-                    Txt(duration(signal.closedAt - signal.time), size = 13, weight = FontWeight.Medium, lineHeight = 16.0 / 13)
-                }
-                Txt(pastTime(signal.time, now), size = 11.5, color = Colors.Muted, lineHeight = 16.0 / 11.5)
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
     }
 }
 

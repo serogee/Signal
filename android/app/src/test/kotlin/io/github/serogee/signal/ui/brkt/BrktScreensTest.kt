@@ -237,11 +237,11 @@ class BrktScreensTest : Screenshots() {
         since = now - 365 * 86_400_000L,
         breakEven = 0.342,
         signals = listOf(
-            BrktPastSignal(Side.SHORT, 0.02420, 0.084, at(2026, 12, 18, 9, 0), null, null, null, 3, BrktConfidenceTier.HIGH),
-            BrktPastSignal(Side.SHORT, 0.02815, 0.091, at(2026, 12, 15, 9, 0), true, at(2026, 12, 16, 18, 0), 1.98, 3, BrktConfidenceTier.HIGH),
-            BrktPastSignal(Side.LONG, 0.02190, 0.075, at(2026, 12, 12, 10, 0), false, at(2026, 12, 12, 23, 0), -1.03, 1, BrktConfidenceTier.LOW),
-            BrktPastSignal(Side.SHORT, 0.03140, 0.102, at(2026, 11, 28, 9, 0), true, at(2026, 11, 30, 6, 0), 1.97, 2, BrktConfidenceTier.MED),
-            BrktPastSignal(Side.LONG, 0.02650, 0.068, at(2026, 11, 14, 11, 0), false, at(2026, 11, 15, 3, 0), -1.02, 2, BrktConfidenceTier.MED),
+            BrktPastSignal(Side.SHORT, 0.02420, 0.084, at(2026, 12, 18, 9, 0), null, null, null, 3, BrktConfidenceTier.HIGH, 0.02623, 0.02013, 0.168, highConf.checks),
+            BrktPastSignal(Side.SHORT, 0.02815, 0.091, at(2026, 12, 15, 9, 0), true, at(2026, 12, 16, 18, 0), 1.98, 3, BrktConfidenceTier.HIGH, 0.03071, 0.02303, 0.182, highConf.checks),
+            BrktPastSignal(Side.LONG, 0.02190, 0.075, at(2026, 12, 12, 10, 0), false, at(2026, 12, 12, 23, 0), -1.03, 1, BrktConfidenceTier.LOW, 0.02026, 0.02519, 0.150, lowConf.checks),
+            BrktPastSignal(Side.SHORT, 0.03140, 0.102, at(2026, 11, 28, 9, 0), true, at(2026, 11, 30, 6, 0), 1.97, 2, BrktConfidenceTier.MED, 0.03460, 0.02499, 0.204, medConf.checks),
+            BrktPastSignal(Side.LONG, 0.02650, 0.068, at(2026, 11, 14, 11, 0), false, at(2026, 11, 15, 3, 0), -1.02, 2, BrktConfidenceTier.MED, 0.02470, 0.03010, 0.136, medConf.checks),
         ),
     )
 
@@ -489,7 +489,16 @@ class BrktScreensTest : Screenshots() {
                 BottomBar(Tab.Coins) {}
             }
             val actions = CoinActions({}, {}, { copied += it }, {}, {})
-            BrktCoinPanel(panel, view, muted = false, watched = false, leverage = leverage, onLeverage = { leverage = it }, actions = actions)
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = leverage,
+                onLeverage = { leverage = it },
+                actions = actions,
+                loadSnapshotCandles = { _, _, _ -> sampleCandles(0.02815) },
+            )
         }
         compose.runOnIdle {
             panel.resize(844f, view.previewHeight)
@@ -559,7 +568,11 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("43%").assertIsDisplayed()
         compose.onNodeWithText("23 of 54").assertIsDisplayed()
         compose.onNodeWithText("Past signals on BULLA").assertIsDisplayed()
-        compose.onNodeWithText("8.4% SL").assertIsDisplayed()
+        compose.onNodeWithText("December 2026").assertIsDisplayed()
+        compose.onNodeWithText("November 2026").assertIsDisplayed()
+        compose.onNodeWithText("0.02815", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("+1.98R", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("1d 9h", substring = true).assertIsDisplayed()
         // Tap Backtest to flip Setup win rate to 6y verified figures.
         compose.onNodeWithContentDescription("Backtest").performClick()
         compose.waitForIdle()
@@ -567,6 +580,14 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("834 trades").assertIsDisplayed()
         compare("brkt-full-history")
         assertNoForbiddenPunctuation()
+
+        // Tapping a closed past signal opens its trade snapshot bottom sheet; closing returns cleanly.
+        compose.onNodeWithText("0.02815", substring = true).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("BULLAUSDT trade snapshot chart").assertIsDisplayed()
+        compose.onNodeWithText("Take profit").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
 
         // Filtered LOW trigger hides Enter now and live order boxes while displaying the 4-pill check strip.
         compose.runOnIdle {
@@ -1327,5 +1348,22 @@ class BrktScreensTest : Screenshots() {
         compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()
         assertEquals(null, shown)
+    }
+
+    @Test
+    fun `groupByBrktMonth inserts monthly separators and omits double dividers before next month`() {
+        val grouped = groupByBrktMonth(
+            items = sampleHistory.signals,
+            yearMonthOf = { brktYearMonthOf(it.time) },
+            keyOf = { idx, s -> "sig-${s.time}-$idx" },
+        )
+        assertEquals(7, grouped.size) // 2 month headers + 5 signals
+        assertEquals("December 2026", (grouped[0] as BrktGroupedItem.Header).label)
+        assertTrue((grouped[1] as BrktGroupedItem.Entry).showDivider)
+        assertTrue((grouped[2] as BrktGroupedItem.Entry).showDivider)
+        assertFalse((grouped[3] as BrktGroupedItem.Entry).showDivider) // directly before November 2026
+        assertEquals("November 2026", (grouped[4] as BrktGroupedItem.Header).label)
+        assertTrue((grouped[5] as BrktGroupedItem.Entry).showDivider)
+        assertFalse((grouped[6] as BrktGroupedItem.Entry).showDivider) // last item
     }
 }
