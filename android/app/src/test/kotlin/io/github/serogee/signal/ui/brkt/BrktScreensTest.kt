@@ -1366,4 +1366,62 @@ class BrktScreensTest : Screenshots() {
         assertTrue((grouped[5] as BrktGroupedItem.Entry).showDivider)
         assertFalse((grouped[6] as BrktGroupedItem.Entry).showDivider) // last item
     }
+
+    @Test
+    fun `brkt range picker supports fast month, exact day calendar, floating year and month overlays, and live preview`() {
+        val latest = io.github.serogee.signal.data.BRKT_BACKTEST_END
+        var applied by mutableStateOf<BrktBacktestRange?>(null)
+        show {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val fullMed = remember(ctx) { io.github.serogee.signal.data.BrktBacktestData.load(ctx).med }
+            Box(Modifier.fillMaxSize()) {
+                BrktRangePickerSheet(
+                    visible = true,
+                    initialRange = BrktBacktestRange(),
+                    fullStats = fullMed,
+                    latestDate = latest,
+                    onApply = { applied = it },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Backtest range").assertIsDisplayed()
+        compose.onNodeWithText("Month").assertIsDisplayed()
+        compose.onNodeWithText("Exact day").assertIsDisplayed()
+        compose.onAllNodesWithText("Today")[0].assertIsDisplayed()
+        compose.onNodeWithText("+256.7R (1,723 trades)").assertIsDisplayed()
+        compare("brkt-range-picker")
+        assertNoForbiddenPunctuation()
+
+        // Open floating Year overlay and pick 2025, then pick Mar 2025 as From.
+        compose.onNodeWithContentDescription("Select year").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Year 2025").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Mar 2025").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Mar 2025").assertIsDisplayed()
+
+        // Switch to Exact day calendar mode (focus is on To -> 2026) and open floating Month overlay.
+        compose.onNodeWithContentDescription("Exact day").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Select month").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Month Jun").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("2026-06-15").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Jun 15, 2026").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Apply emits the exact custom range.
+        compose.onNodeWithContentDescription("Apply range").performClick()
+        compose.waitForIdle()
+        assertEquals(BrktRangePreset.Custom, applied?.preset)
+        assertEquals(java.time.LocalDate.of(2025, 3, 1), applied?.fromDate)
+        assertEquals(java.time.LocalDate.of(2026, 6, 15), applied?.toDate)
+        assertFalse(applied?.toToday ?: true)
+        assertTrue(applied?.exactDay ?: false)
+    }
 }
