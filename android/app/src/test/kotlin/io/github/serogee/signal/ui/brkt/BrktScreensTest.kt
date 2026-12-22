@@ -1231,4 +1231,101 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("+258.7R").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
+
+    @Test
+    fun `brkt chart anchor math maps entry timestamps to exact candle centers and clamps off-screen anchors`() {
+        val hour = 3_600_000L
+        val base = at(2026, 12, 18, 0, 0)
+        val candles = List(10) { i -> Candle(base + i * hour, 1.0, 1.1, 0.9, 1.05) }
+
+        // Enter now (null anchor) stays at 0f bars back from end.
+        assertEquals(0f, brktAnchorBarsBack(candles, null))
+        // Latest candle (index 9) maps to 0.5 bars back (center of latest bar).
+        assertEquals(9, brktCandleIndexAt(candles, base + 9 * hour))
+        assertEquals(0.5f, brktAnchorBarsBack(candles, base + 9 * hour))
+        // Entry 4 hours before latest (index 5) maps to 4.5 bars back.
+        assertEquals(5, brktCandleIndexAt(candles, base + 5 * hour + 15 * 60_000L))
+        assertEquals(4.5f, brktAnchorBarsBack(candles, base + 5 * hour))
+        // Entry earlier than loaded candles returns -1 and an off-screen left distance (> candle count).
+        assertEquals(-1, brktCandleIndexAt(candles, base - hour))
+        assertTrue(brktAnchorBarsBack(candles, base - hour) > candles.size)
+    }
+
+    @Test
+    fun `brkt trade snapshot sheet renders bounded chart, checks, R breakdown, and delisted fallback`() {
+        val hour = 3_600_000L
+        val opened = java.time.LocalDate.of(2026, 12, 18).atTime(2, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        val closed = opened + 14 * hour
+        val btTrade = io.github.serogee.signal.data.BrktBacktestTrade(
+            symbol = "OUSDT",
+            side = Side.SHORT,
+            openedAt = opened,
+            closedAt = closed,
+            entry = 0.6207,
+            stopLoss = 0.69518,
+            takeProfit = 0.47173,
+            slPct = 0.12,
+            tpPct = 0.24,
+            score = 2,
+            tier = BrktConfidenceTier.MED,
+            checksMask = 9,
+            priceR = 1.99,
+            fundingR = -0.02,
+            netR = 1.97,
+            won = true,
+        )
+        val snapCandles = List(36) { i ->
+            val t = opened - 12 * hour + i * hour
+            val progress = (i - 12).coerceIn(0, 14) / 14.0
+            val close = 0.6207 - progress * (0.6207 - 0.47173)
+            val open = close + 0.008
+            Candle(t, open, open + 0.012, close - 0.012, close)
+        }
+        var shown by mutableStateOf<BrktTradeSnapshot?>(btTrade.toSnapshot())
+        var provideCandles by mutableStateOf(true)
+        show {
+            Box(Modifier.fillMaxSize()) {
+                BrktTradeSnapshotSheet(
+                    snapshot = shown,
+                    loadCandles = { _, _, _ -> if (provideCandles) snapCandles else emptyList() },
+                    onDismiss = { shown = null },
+                )
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("OUSDT.P").assertIsDisplayed()
+        compose.onNodeWithText("Med 2/4").assertIsDisplayed()
+        compose.onNodeWithContentDescription("OUSDT trade snapshot chart").assertIsDisplayed()
+        compose.onNodeWithText("0.6207").assertIsDisplayed()
+        compose.onNodeWithText("Stop 12%").assertIsDisplayed()
+        compose.onNodeWithText("Target 24%").assertIsDisplayed()
+        compose.onNodeWithText("Price R").assertIsDisplayed()
+        compose.onNodeWithText("+1.99R").assertIsDisplayed()
+        compose.onNodeWithText("Funding R").assertIsDisplayed()
+        compose.onNodeWithText("−0.02R").assertIsDisplayed()
+        compose.onNodeWithText("Backtest, UTC").assertIsDisplayed()
+        compare("brkt-trade-snapshot")
+        assertNoForbiddenPunctuation()
+
+        // Delisted contract with empty historical candles falls back cleanly while keeping trade numbers visible.
+        compose.runOnIdle {
+            provideCandles = false
+            shown = btTrade.copy(symbol = "BZRXUSDT").toSnapshot()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Historical chart unavailable").assertIsDisplayed()
+        compose.onNodeWithText("Contract delisted or offline").assertIsDisplayed()
+
+        // Legacy live trade without entry/openedAt shows legacy notice.
+        compose.runOnIdle {
+            shown = BrktClosedTrade("ARCUSDT", Side.SHORT, true, 1.98, 0.084, closed).toSnapshot()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Recorded before trade snapshots").assertIsDisplayed()
+
+        // Dismiss closes the sheet.
+        compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        assertEquals(null, shown)
+    }
 }
