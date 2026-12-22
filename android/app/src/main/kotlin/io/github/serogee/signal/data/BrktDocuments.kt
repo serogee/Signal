@@ -53,20 +53,19 @@ private fun Fields.toBrktLevels() = BrktLevels(
     days = doubleOrNull("days")?.toInt() ?: 0,
 )
 
-private fun Fields.toBrktConfidence(): BrktConfidence {
-    val checks = map("checks")
-    return BrktConfidence(
-        score = doubleOrNull("score")?.toInt(),
-        tier = enumOrNull<BrktConfidenceTier>("tier"),
-        pct = doubleOrNull("pct")?.toInt(),
-        checks = BrktConfidenceChecks(
-            isShort = checks.booleanOrNull("isShort"),
-            decisiveBreak = checks.booleanOrNull("decisiveBreak"),
-            slUncapped = checks.boolean("slUncapped"),
-            highLiquidity = checks.boolean("highLiquidity"),
-        ),
-    )
-}
+private fun Fields.toBrktConfidenceChecks() = BrktConfidenceChecks(
+    isShort = booleanOrNull("isShort"),
+    decisiveBreak = booleanOrNull("decisiveBreak"),
+    slUncapped = boolean("slUncapped"),
+    highLiquidity = boolean("highLiquidity"),
+)
+
+private fun Fields.toBrktConfidence(): BrktConfidence = BrktConfidence(
+    score = doubleOrNull("score")?.toInt(),
+    tier = enumOrNull<BrktConfidenceTier>("tier"),
+    pct = doubleOrNull("pct")?.toInt(),
+    checks = map("checks").toBrktConfidenceChecks(),
+)
 
 fun Fields.toBrktCharts(): Map<String, BrktCoinCharts> =
     map("coins").entries().mapValues { (_, coin) ->
@@ -96,6 +95,10 @@ fun Fields.toBrktHistory() = BrktHistory(
             r = it.doubleOrNull("r"),
             confidenceScore = it.doubleOrNull("confidenceScore")?.toInt(),
             confidenceTier = it.enumOrNull<BrktConfidenceTier>("confidenceTier"),
+            stopLoss = it.doubleOrNull("stopLoss"),
+            takeProfit = it.doubleOrNull("takeProfit"),
+            tpPct = it.doubleOrNull("tpPct"),
+            checks = it.mapOrNull("checks")?.toBrktConfidenceChecks(),
         )
     },
 )
@@ -142,6 +145,15 @@ private fun Fields.toBrktPeriod() = BrktPeriod(
             time = it.long("time"),
             confidenceScore = it.doubleOrNull("confidenceScore")?.toInt(),
             confidenceTier = it.enumOrNull<BrktConfidenceTier>("confidenceTier"),
+            openedAt = it.longOrNull("openedAt"),
+            entry = it.doubleOrNull("entry"),
+            stopLoss = it.doubleOrNull("stopLoss"),
+            takeProfit = it.doubleOrNull("takeProfit"),
+            tpPct = it.doubleOrNull("tpPct"),
+            priceR = it.doubleOrNull("priceR"),
+            fundingR = it.doubleOrNull("fundingR"),
+            decimals = it.doubleOrNull("decimals")?.toInt(),
+            checks = it.mapOrNull("checks")?.toBrktConfidenceChecks(),
         )
     },
     byTier = mapOrNull("byTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
@@ -153,6 +165,7 @@ private fun Fields.toBrktPeriod() = BrktPeriod(
             lost = it.int("lost"),
         )
     },
+    avgHoldMs = doubleOrNull("avgHoldMs")?.toLong(),
 )
 
 private fun Fields.toBrktTierBreakdown() = BrktTierBreakdown(
@@ -201,6 +214,38 @@ private fun Fields.toBrktBacktestTierDelta() = BrktBacktestTierDelta(
                 lost = row.int("lost"),
             )
         }
+    },
+    trades = runCatching { maps("trades") }.getOrDefault(emptyList()).mapNotNull { row ->
+        runCatching {
+            val side = row.enum<Side>("side")
+            val entry = row.double("entry")
+            val slPct = row.double("slPct")
+            val tpPct = row.double("tpPct")
+            val dir = if (side == Side.LONG) 1.0 else -1.0
+            val priceR = row.double("priceR")
+            val fundingR = row.double("fundingR")
+            val netR = row.doubleOrNull("netR") ?: (priceR + fundingR)
+            val won = row.boolean("won")
+            BrktBacktestTrade(
+                symbol = row.string("symbol"),
+                side = side,
+                openedAt = row.long("openedAt"),
+                closedAt = row.long("closedAt"),
+                entry = entry,
+                stopLoss = entry * (1.0 - dir * slPct),
+                takeProfit = entry * (1.0 + dir * tpPct),
+                slPct = slPct,
+                tpPct = tpPct,
+                score = row.int("score"),
+                tier = row.enum("tier"),
+                checksMask = row.int("checksMask"),
+                priceR = priceR,
+                fundingR = fundingR,
+                netR = netR,
+                won = won,
+                exitWon = priceR > 0.0,
+            )
+        }.getOrNull()
     },
 )
 

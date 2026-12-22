@@ -118,6 +118,13 @@ const TIER_RANK: Record<BrktConfidenceTier, number> = { LOW: 0, MED: 1, HIGH: 2 
 export const meetsMinConfidence = (tier: BrktConfidenceTier, min: BrktMinConfidence): boolean =>
   TIER_RANK[tier] >= TIER_RANK[min];
 
+/** Packs the 4 boolean confidence checks into a 4-bit mask (bit0=isShort, bit1=decisiveBreak, bit2=slUncapped, bit3=highLiquidity). */
+export const encodeBrktChecksMask = (checks: BrktConfidenceChecks): number =>
+  (checks.isShort ? 1 : 0) |
+  (checks.decisiveBreak ? 2 : 0) |
+  (checks.slUncapped ? 4 : 0) |
+  (checks.highLiquidity ? 8 : 0);
+
 export interface ConfidenceSizingConfig {
   risk: number;
   confidenceSizing: boolean;

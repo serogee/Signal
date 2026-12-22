@@ -1,6 +1,6 @@
 import type { Count } from '../results/summary.ts';
 import type { Side } from '../strategy/setup.ts';
-import type { BrktConfidenceTier, BrktMinConfidence } from './confidence.ts';
+import type { BrktConfidenceChecks, BrktConfidenceTier, BrktMinConfidence } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
 import {
   brktBreakEven,
@@ -12,7 +12,7 @@ import {
 
 const DAY = 86_400_000;
 const YEAR = 365 * DAY;
-const RECENT = 50;
+const RECENT = 200;
 
 export type BrktPresetKey = '3_2' | '3_175' | '35_15';
 
@@ -53,8 +53,17 @@ export interface BrktRecentTrade {
   r: number;
   slPct: number;
   time: number;
+  openedAt: number;
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  tpPct: number;
+  priceR: number;
+  fundingR: number;
+  decimals: number;
   confidenceScore: number | null;
   confidenceTier: BrktConfidenceTier | null;
+  checks: BrktConfidenceChecks | null;
 }
 
 export interface BrktDailyStat {
@@ -72,6 +81,7 @@ export interface BrktPeriod {
   dollars: number;
   risk: number | null;
   avgStopPct: number | null;
+  avgHoldMs: number | null;
   losingStreak: number;
   deepestDrop: number;
   curve: { time: number; r: number }[];
@@ -182,12 +192,14 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
   let streak = 0;
   let losingStreak = 0;
   let slSum = 0;
+  let holdSum = 0;
   const byDay = new Map<string, BrktDailyStat>();
   const curve = listed.map((t) => {
     const scaledR = brktScaledR(t);
     sum += scaledR;
     dollars += brktNetR(t) * t.risk;
     slSum += t.slPct;
+    holdSum += Math.max(0, t.closedAt! - t.openedAt);
     high = Math.max(high, sum);
     deepestDrop = Math.min(deepestDrop, sum - high);
     streak = t.won ? 0 : streak + 1;
@@ -209,6 +221,7 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
     dollars,
     risk: baseRisks.size === 1 ? [...baseRisks][0] : null,
     avgStopPct: listed.length > 0 ? slSum / listed.length : null,
+    avgHoldMs: listed.length > 0 ? Math.round(holdSum / listed.length) : null,
     losingStreak,
     deepestDrop,
     curve,
@@ -229,8 +242,17 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
         r: brktScaledR(t),
         slPct: t.slPct,
         time: t.closedAt!,
+        openedAt: t.openedAt,
+        entry: t.entry,
+        stopLoss: t.stopLoss,
+        takeProfit: t.takeProfit,
+        tpPct: t.tpPct,
+        priceR: (t.r ?? 0) * (t.riskMult ?? 1),
+        fundingR: t.fundingR * (t.riskMult ?? 1),
+        decimals: t.decimals,
         confidenceScore: t.confidence?.score ?? null,
         confidenceTier: t.confidence?.tier ?? null,
+        checks: t.confidence?.checks ? { ...t.confidence.checks } : null,
       })),
   };
 }

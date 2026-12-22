@@ -5,7 +5,8 @@
     "3_2": {
       "low": {
         "maxDd": 48.99,
-        "days": []
+        "days": [],
+        "trades": []
       },
       "med": {
         "maxDd": 29.26,
@@ -22,17 +23,53 @@
             "won": 0,
             "lost": 1
           }
+        ],
+        "trades": [
+          {
+            "symbol": "OUSDT",
+            "side": "SHORT",
+            "openedAt": 1797559200000,
+            "closedAt": 1797609600000,
+            "entry": 0.6207,
+            "slPct": 0.12,
+            "tpPct": 0.24,
+            "score": 2,
+            "tier": "MED",
+            "checksMask": 9,
+            "priceR": 1.99,
+            "fundingR": -0.02,
+            "netR": 1.97,
+            "won": true
+          },
+          {
+            "symbol": "POWERUSDT",
+            "side": "SHORT",
+            "openedAt": 1797728400000,
+            "closedAt": 1797753600000,
+            "entry": 0.1068,
+            "slPct": 0.12,
+            "tpPct": 0.24,
+            "score": 2,
+            "tier": "MED",
+            "checksMask": 3,
+            "priceR": -1.017,
+            "fundingR": -0.003,
+            "netR": -1.02,
+            "won": false
+          }
         ]
       },
       "high": {
         "maxDd": 24.18,
-        "days": []
+        "days": [],
+        "trades": []
       }
     },
     "3_175": {
       "low": {
         "maxDd": 43.71,
-        "days": []
+        "days": [],
+        "trades": []
       },
       "med": {
         "maxDd": 25.94,
@@ -43,25 +80,47 @@
             "won": 1,
             "lost": 0
           }
+        ],
+        "trades": [
+          {
+            "symbol": "OUSDT",
+            "side": "SHORT",
+            "openedAt": 1797559200000,
+            "closedAt": 1797595200000,
+            "entry": 0.6207,
+            "slPct": 0.12,
+            "tpPct": 0.21,
+            "score": 2,
+            "tier": "MED",
+            "checksMask": 9,
+            "priceR": 1.74,
+            "fundingR": -0.02,
+            "netR": 1.72,
+            "won": true
+          }
         ]
       },
       "high": {
         "maxDd": 19.2,
-        "days": []
+        "days": [],
+        "trades": []
       }
     },
     "35_15": {
       "low": {
         "maxDd": 36.58,
-        "days": []
+        "days": [],
+        "trades": []
       },
       "med": {
         "maxDd": 26.17,
-        "days": []
+        "days": [],
+        "trades": []
       },
       "high": {
         "maxDd": 19.24,
-        "days": []
+        "days": [],
+        "trades": []
       }
     }
   }

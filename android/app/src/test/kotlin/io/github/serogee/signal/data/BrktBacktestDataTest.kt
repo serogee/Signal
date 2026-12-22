@@ -24,69 +24,79 @@ class BrktBacktestDataTest {
         val p32 = loadBundled(BrktPreset.ATR3_RR2)
         assertEquals(2149, p32.low.trades)
         assertEquals(800, p32.low.wins)
-        assertEquals(212.05, p32.low.totalR, 0.05)
-        assertEquals(49.0, p32.low.maxDd, 0.01)
+        assertEquals(212.00, p32.low.totalR, 0.05)
+        assertEquals(48.99, p32.low.maxDd, 0.02)
         assertEquals(47, p32.low.greenMonths)
         assertEquals(72, p32.low.totalMonths)
         assertEquals(5, p32.low.greenYears)
+        assertEquals(2149, p32.low.closedTrades.size)
+        assertEquals(2149, p32.low.curve.size)
+        assertEquals(p32.low.totalR, p32.low.curve.last().toDouble(), 0.01)
+        assertEquals(p32.low.trades, p32.low.shorts.trades + p32.low.longs.trades)
 
         assertEquals(1723, p32.med.trades)
         assertEquals(672, p32.med.wins)
-        assertEquals(256.81, p32.med.totalR, 0.05)
-        assertEquals(29.3, p32.med.maxDd, 0.01)
+        assertEquals(256.74, p32.med.totalR, 0.05)
+        assertEquals(29.26, p32.med.maxDd, 0.02)
         assertEquals(50, p32.med.greenMonths)
         assertEquals(72, p32.med.totalMonths)
         assertEquals(6, p32.med.greenYears)
+        assertEquals(1723, p32.med.closedTrades.size)
+        assertTrue(p32.med.avgStopPct != null && p32.med.avgStopPct in 0.08..0.12)
+        assertTrue(p32.med.avgHoldMs != null && p32.med.avgHoldMs > 0L)
+        assertTrue(p32.med.losingStreak > 0)
 
         assertEquals(834, p32.high.trades)
         assertEquals(350, p32.high.wins)
-        assertEquals(188.02, p32.high.totalR, 0.05)
-        assertEquals(24.2, p32.high.maxDd, 0.01)
+        assertEquals(188.15, p32.high.totalR, 0.05)
+        assertEquals(24.18, p32.high.maxDd, 0.02)
         assertEquals(46, p32.high.greenMonths)
         assertEquals(72, p32.high.totalMonths)
         assertEquals(6, p32.high.greenYears)
+        assertEquals(834, p32.high.closedTrades.size)
+        assertTrue(p32.high.closedTrades.all { it.tier == BrktConfidenceTier.HIGH })
 
         val p175 = loadBundled(BrktPreset.ATR3_RR175)
         assertEquals(2167, p175.low.trades)
         assertEquals(862, p175.low.wins)
-        assertEquals(169.85, p175.low.totalR, 0.15)
-        assertEquals(43.7, p175.low.maxDd, 0.01)
+        assertEquals(169.91, p175.low.totalR, 0.05)
+        assertEquals(43.71, p175.low.maxDd, 0.02)
         assertEquals(45, p175.low.greenMonths)
         assertEquals(5, p175.low.greenYears)
 
         assertEquals(1735, p175.med.trades)
         assertEquals(719, p175.med.wins)
-        assertEquals(208.58, p175.med.totalR, 0.15)
-        assertEquals(25.9, p175.med.maxDd, 0.01)
+        assertEquals(208.67, p175.med.totalR, 0.05)
+        assertEquals(25.94, p175.med.maxDd, 0.02)
         assertEquals(48, p175.med.greenMonths)
         assertEquals(6, p175.med.greenYears)
 
         assertEquals(838, p175.high.trades)
         assertEquals(378, p175.high.wins)
-        assertEquals(177.02, p175.high.totalR, 0.15)
-        assertEquals(19.2, p175.high.maxDd, 0.01)
+        assertEquals(177.12, p175.high.totalR, 0.05)
+        assertEquals(19.20, p175.high.maxDd, 0.02)
         assertEquals(47, p175.high.greenMonths)
         assertEquals(6, p175.high.greenYears)
 
         val p3515 = loadBundled(BrktPreset.ATR35_RR15)
         assertEquals(2170, p3515.low.trades)
         assertEquals(955, p3515.low.wins)
-        assertEquals(188.25, p3515.low.totalR, 0.15)
-        assertEquals(36.6, p3515.low.maxDd, 0.01)
+        assertEquals(188.35, p3515.low.totalR, 0.05)
+        assertEquals(36.58, p3515.low.maxDd, 0.02)
         assertEquals(50, p3515.low.greenMonths)
         assertEquals(5, p3515.low.greenYears)
 
         assertEquals(1665, p3515.med.trades)
         assertEquals(756, p3515.med.wins)
-        assertEquals(196.64, p3515.med.totalR, 0.15)
-        assertEquals(26.2, p3515.med.maxDd, 0.01)
+        assertEquals(196.64, p3515.med.totalR, 0.05)
+        assertEquals(26.17, p3515.med.maxDd, 0.02)
         assertEquals(50, p3515.med.greenMonths)
         assertEquals(6, p3515.med.greenYears)
 
         assertEquals(707, p3515.high.trades)
         assertEquals(343, p3515.high.wins)
-        assertEquals(132.61, p3515.high.totalR, 0.15)
-        assertEquals(19.2, p3515.high.maxDd, 0.01)
+        assertEquals(132.76, p3515.high.totalR, 0.05)
+        assertEquals(19.24, p3515.high.maxDd, 0.02)
         assertEquals(47, p3515.high.greenMonths)
         assertEquals(6, p3515.high.greenYears)
     }
@@ -209,5 +219,78 @@ class BrktBacktestDataTest {
         assertEquals(base.med.greenMonths + 1, merged.med.greenMonths)
         assertEquals(7, merged.med.totalYears)
         assertEquals(7, merged.med.greenYears)
+    }
+
+    @Test
+    fun `mergeBrktBacktest merges trade-level v3 deltas and sliceBrktBacktest computes exact custom ranges`() {
+        val base = loadBundled(BrktPreset.ATR3_RR2)
+        val extraTrade = BrktBacktestTrade(
+            symbol = "OUSDT",
+            side = Side.SHORT,
+            openedAt = LocalDate.of(2026, 12, 18).atTime(2, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli(),
+            closedAt = LocalDate.of(2026, 12, 18).atTime(16, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli(),
+            entry = 0.6207,
+            stopLoss = 0.695184,
+            takeProfit = 0.471732,
+            slPct = 0.12,
+            tpPct = 0.24,
+            score = 2,
+            tier = BrktConfidenceTier.MED,
+            checksMask = 9,
+            priceR = 1.99,
+            fundingR = -0.02,
+            netR = 1.97,
+            won = true,
+        )
+        val delta = BrktBacktestDelta(
+            throughDate = LocalDate.of(2026, 12, 18),
+            updatedAt = 3L,
+            presets = mapOf(
+                BrktPreset.ATR3_RR2 to BrktBacktestPresetDelta(
+                    low = BrktBacktestTierDelta(48.99, emptyList(), emptyList()),
+                    med = BrktBacktestTierDelta(
+                        maxDd = 29.26,
+                        days = listOf(BrktDayBucket(LocalDate.of(2026, 12, 18), 1.97, 1, 0)),
+                        trades = listOf(extraTrade, extraTrade), // duplicate deduplicated
+                    ),
+                    high = BrktBacktestTierDelta(24.18, emptyList(), emptyList()),
+                ),
+            ),
+        )
+        val merged = mergeBrktBacktest(base, delta, BrktPreset.ATR3_RR2)
+        assertEquals(base.med.trades + 1, merged.med.trades)
+        assertEquals(base.med.closedTrades.size + 1, merged.med.closedTrades.size)
+        assertEquals(base.med.totalR + 1.97, merged.med.totalR, 0.01)
+        assertEquals("OUSDT", merged.med.closedTrades.last().symbol)
+        assertEquals(
+            BrktConfidenceChecks(isShort = true, decisiveBreak = false, slUncapped = false, highLiquidity = true),
+            merged.med.closedTrades.last().checks,
+        )
+
+        // Full-range slice returns exact identity.
+        assertEquals(merged.med, sliceBrktBacktest(merged.med, BRKT_BACKTEST_START, merged.endDate))
+
+        // 2026 YTD slice recomputes trades, totalR, curve, maxDd, and month/year counts strictly within 2026.
+        val ytd = sliceBrktBacktest(merged.med, LocalDate.of(2026, 1, 1), merged.endDate)
+        assertEquals(LocalDate.of(2026, 1, 1), ytd.startDate)
+        assertEquals(LocalDate.of(2026, 12, 18), ytd.endDate)
+        assertEquals(12, ytd.totalMonths)
+        assertEquals(1, ytd.totalYears)
+        assertEquals(1, ytd.greenYears)
+        assertEquals(ytd.closedTrades.size, ytd.trades)
+        assertEquals(ytd.trades, ytd.curve.size)
+        assertEquals(ytd.totalR, ytd.curve.last().toDouble(), 0.01)
+        assertEquals(ytd.totalR, ytd.days.sumOf { it.r }, 0.01)
+        assertEquals(ytd.trades, ytd.shorts.trades + ytd.longs.trades)
+        assertTrue(ytd.maxDd > 0.0 && ytd.maxDd < merged.med.maxDd)
+        assertTrue(ytd.closedTrades.all { !it.closedDate.isBefore(LocalDate.of(2026, 1, 1)) })
+
+        // Short 2-day slice contains only the appended OUSDT trade.
+        val shortSlice = sliceBrktBacktest(merged.med, LocalDate.of(2026, 12, 18), LocalDate.of(2026, 12, 18))
+        assertEquals(1, shortSlice.trades)
+        assertEquals(1, shortSlice.wins)
+        assertEquals(1.97, shortSlice.totalR, 0.001)
+        assertEquals(0.0, shortSlice.maxDd, 0.001)
+        assertEquals(1L, shortSlice.spanDays)
     }
 }

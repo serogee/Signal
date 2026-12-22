@@ -1228,7 +1228,7 @@ class BrktScreensTest : Screenshots() {
             )
         }
         compose.onNodeWithText("Binance 2021 to Dec 20, 3+0, 3x / 2R").assertIsDisplayed()
-        compose.onNodeWithText("+258.8R").assertIsDisplayed()
+        compose.onNodeWithText("+258.7R").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 }

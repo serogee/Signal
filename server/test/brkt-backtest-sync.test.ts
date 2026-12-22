@@ -109,13 +109,24 @@ test('BrktBacktestSync steps completed UTC days, applies funding and running max
   assert.equal(res1.memory.lastDay, DAY_18);
   assert.equal(fundingFetches, 1, 'shared funding window is fetched once across all 9 books');
 
-  // Verify 3_2 MED+ recorded 1 winning trade on 2026-12-18 with positive funding included.
+  // Verify 3_2 MED+ recorded 1 winning trade on 2026-12-18 with positive funding and full snapshot metadata.
   const med32 = res1.delta.presets['3_2'].med;
   assert.equal(med32.days.length, 1);
   assert.equal(med32.days[0].day, '2026-12-18');
   assert.equal(med32.days[0].won, 1);
   assert.equal(med32.days[0].lost, 0);
   assert.ok(med32.days[0].r > 1.9, '2R win after fees + positive short funding');
+  assert.equal(med32.trades.length, 1);
+  assert.equal(med32.trades[0].symbol, 'TESTUSDT');
+  assert.equal(med32.trades[0].side, 'SHORT');
+  assert.equal(med32.trades[0].openedAt, DAY_18 + 3 * HOUR);
+  assert.equal(med32.trades[0].closedAt, DAY_18 + 7 * HOUR);
+  assert.equal(med32.trades[0].entry, 0.91);
+  assert.equal(med32.trades[0].tier, 'HIGH');
+  assert.equal(med32.trades[0].score, 3);
+  assert.equal(med32.trades[0].won, true);
+  assert.ok(med32.trades[0].fundingR > 0);
+  assert.ok(Math.abs(med32.trades[0].priceR + med32.trades[0].fundingR - med32.trades[0].netR) < 0.002);
 
   // Verify 3_175 and 35_15 recorded lower R wins matching their respective RR targets.
   const med175 = res1.delta.presets['3_175'].med;
