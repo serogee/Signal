@@ -5,10 +5,41 @@ import io.github.serogee.signal.R
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import java.util.zip.GZIPInputStream
+
+/** Individual historical or server-synced Brkt backtest trade. */
+data class BrktBacktestTrade(
+    val symbol: String,
+    val side: Side,
+    val openedAt: Long,
+    val closedAt: Long,
+    val entry: Double,
+    val stopLoss: Double,
+    val takeProfit: Double,
+    val slPct: Double,
+    val tpPct: Double,
+    val score: Int,
+    val tier: BrktConfidenceTier,
+    val checksMask: Int,
+    val priceR: Double,
+    val fundingR: Double,
+    val netR: Double,
+    val won: Boolean,
+    val exitWon: Boolean = won,
+) {
+    /** UTC calendar date of trade exit (consistent with server daily buckets and backtest heatmaps). */
+    val closedDate: LocalDate
+        get() = Instant.ofEpochMilli((closedAt - 1L).coerceAtLeast(openedAt)).atZone(ZoneOffset.UTC).toLocalDate()
+
+    val holdMs: Long get() = (closedAt - openedAt).coerceAtLeast(0L)
+    val checks: BrktConfidenceChecks get() = decodeBrktChecksMask(checksMask)
+}
 
 /** Daily realized R bucket shared by Live and Backtest Bars and Heatmap visuals. */
 data class BrktDayBucket(
@@ -71,7 +102,7 @@ data class BrktMonthCalendarBlock(
     val weeks: List<BrktCalendarWeekRow>,
 )
 
-/** Verified Binance FULL 3+0 backtest stats for one confidence floor (2021 to [endDate]). */
+/** Verified Binance FULL 3+0 backtest stats for one confidence floor ([startDate] to [endDate]). */
 data class BrktBacktestStats(
     val tier: BrktConfidenceTier,
     val trades: Int,
@@ -84,11 +115,20 @@ data class BrktBacktestStats(
     val totalYears: Int,
     val days: List<BrktDayBucket>,
     val endDate: LocalDate = BRKT_BACKTEST_END,
+    val startDate: LocalDate = BRKT_BACKTEST_START,
+    val closedTrades: List<BrktBacktestTrade> = emptyList(),
+    val curve: List<Float> = emptyList(),
+    val shorts: Count = Count(0, 0),
+    val longs: Count = Count(0, 0),
+    val avgStopPct: Double? = null,
+    val avgHoldMs: Long? = null,
+    val losingStreak: Int = 0,
 ) {
-    private val spanDays: Double
-        get() = (ChronoUnit.DAYS.between(BRKT_BACKTEST_START, endDate) + 1).coerceAtLeast(1).toDouble()
+    val spanDays: Long
+        get() = (ChronoUnit.DAYS.between(startDate, endDate) + 1).coerceAtLeast(1)
 
     val winRate: Double get() = if (trades == 0) 0.0 else wins.toDouble() / trades
+    val rPerTrade: Double get() = if (trades == 0) 0.0 else totalR / trades
     val rPerMonth: Double get() = totalR / (spanDays / DAYS_PER_MONTH)
     val rPerYear: Double get() = totalR / (spanDays / DAYS_PER_YEAR)
     val calmar: Double get() = if (maxDd <= 0.0) 0.0 else totalR / maxDd
@@ -112,6 +152,7 @@ data class BrktBacktestBundle(
 data class BrktBacktestTierDelta(
     val maxDd: Double,
     val days: List<BrktDayBucket>,
+    val trades: List<BrktBacktestTrade> = emptyList(),
 )
 
 data class BrktBacktestPresetDelta(
@@ -137,31 +178,16 @@ val BRKT_BACKTEST_START: LocalDate = LocalDate.of(2021, 1, 1)
 val BRKT_BACKTEST_END: LocalDate = LocalDate.of(2026, 12, 17)
 val BRKT_BACKTEST_YEARS: List<Int> = (2021..2026).toList()
 
-private const val TOTAL_BACKTEST_DAYS = 2177
+private val BRKT_BACKTEST_START_MS: Long =
+    BRKT_BACKTEST_START.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+private const val HOUR_MS = 3_600_000L
 private const val DAYS_PER_MONTH = 30.4375
 private const val DAYS_PER_YEAR = 365.25
 private const val GREEN_EPS = 1e-6
-
-// Trade-level max drawdown verified on full 686-symbol Binance 3+0, btc30 off, 2-12% SL, after funding & fees.
-private val BACKTEST_MAX_DD = mapOf(
-    BrktPreset.ATR3_RR2 to mapOf(
-        BrktConfidenceTier.LOW to 49.0,
-        BrktConfidenceTier.MED to 29.3,
-        BrktConfidenceTier.HIGH to 24.2,
-    ),
-    BrktPreset.ATR3_RR175 to mapOf(
-        BrktConfidenceTier.LOW to 43.7,
-        BrktConfidenceTier.MED to 25.9,
-        BrktConfidenceTier.HIGH to 19.2,
-    ),
-    BrktPreset.ATR35_RR15 to mapOf(
-        BrktConfidenceTier.LOW to 36.6,
-        BrktConfidenceTier.MED to 26.2,
-        BrktConfidenceTier.HIGH to 19.2,
-    ),
-)
-
-private val TIER_ORDER = listOf(BrktConfidenceTier.LOW, BrktConfidenceTier.MED, BrktConfidenceTier.HIGH)
+private const val V2_MAGIC_0: Byte = 0x42 // 'B'
+private const val V2_MAGIC_1: Byte = 0x4B // 'K'
+private const val V2_MAGIC_2: Byte = 0x32 // '2'
+private const val V2_MAGIC_3: Byte = 0x00
 
 private fun rawResOf(preset: BrktPreset): Int = when (preset) {
     BrktPreset.ATR3_RR2 -> R.raw.brkt_backtest_3_2
@@ -182,63 +208,192 @@ object BrktBacktestData {
     }
 }
 
-/** Decodes the gzipped binary 2021 to 2026 Binance FULL 3+0 daily R payload into typed per-tier stats. */
-fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
-    val bytes = GZIPInputStream(stream).use { it.readBytes() }
-    val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-    val ddByTier = BACKTEST_MAX_DD.getValue(preset)
-    val byTier = mutableMapOf<BrktConfidenceTier, BrktBacktestStats>()
-    for (tier in TIER_ORDER) {
-        val count = buf.short.toInt() and 0xFFFF
-        val days = ArrayList<BrktDayBucket>(count)
-        var totalR = 0.0
-        var wins = 0
-        var losses = 0
-        val byMonth = mutableMapOf<YearMonth, Int>()
-        val byYear = mutableMapOf<Int, Int>()
-        for (y in BRKT_BACKTEST_YEARS) {
-            byYear[y] = 0
-            for (m in 1..12) byMonth[YearMonth.of(y, m)] = 0
-        }
-        repeat(count) {
-            val dayIdx = buf.short.toInt() and 0xFFFF
-            val rCents = buf.short.toInt()
-            val won = buf.get().toInt() and 0xFF
-            val lost = buf.get().toInt() and 0xFF
-            if (dayIdx in 0 until TOTAL_BACKTEST_DAYS) {
-                val date = BRKT_BACKTEST_START.plusDays(dayIdx.toLong())
-                val r = rCents / 100.0
-                days += BrktDayBucket(date, r, won, lost)
-                totalR += r
-                wins += won
-                losses += lost
-                val ym = YearMonth.from(date)
-                byMonth[ym] = (byMonth[ym] ?: 0) + rCents
-                byYear[date.year] = (byYear[date.year] ?: 0) + rCents
-            }
-        }
-        byTier[tier] = BrktBacktestStats(
-            tier = tier,
-            trades = wins + losses,
-            wins = wins,
-            totalR = totalR,
-            maxDd = ddByTier.getValue(tier),
-            greenMonths = byMonth.values.count { it > 0 },
-            totalMonths = byMonth.size,
-            greenYears = byYear.values.count { it > 0 },
-            totalYears = byYear.size,
-            days = days,
-        )
+/** Builds full backtest metrics, curve, daily buckets, splits, and drawdown from chronologically sorted trades. */
+private fun buildBacktestStatsFromTrades(
+    tier: BrktConfidenceTier,
+    trades: List<BrktBacktestTrade>,
+    startDate: LocalDate,
+    endDate: LocalDate,
+    minMaxDd: Double = 0.0,
+): BrktBacktestStats {
+    val startYm = YearMonth.from(startDate)
+    val endYm = YearMonth.from(endDate)
+    val byMonth = linkedMapOf<YearMonth, Double>()
+    var ymCursor = startYm
+    while (!ymCursor.isAfter(endYm)) {
+        byMonth[ymCursor] = 0.0
+        ymCursor = ymCursor.plusMonths(1)
     }
-    return BrktBacktestBundle(
-        low = byTier.getValue(BrktConfidenceTier.LOW),
-        med = byTier.getValue(BrktConfidenceTier.MED),
-        high = byTier.getValue(BrktConfidenceTier.HIGH),
+    val byYear = (startDate.year..endDate.year).associateWith { 0.0 }.toMutableMap()
+
+    data class DayAcc(var r: Double = 0.0, var won: Int = 0, var lost: Int = 0)
+    val byDay = linkedMapOf<LocalDate, DayAcc>()
+    val curve = ArrayList<Float>(trades.size)
+
+    var wins = 0
+    var totalR = 0.0
+    var peak = 0.0
+    var maxDd = 0.0
+    var shortWon = 0
+    var shortTotal = 0
+    var longWon = 0
+    var longTotal = 0
+    var stopSum = 0.0
+    var holdSum = 0L
+    var streak = 0
+    var maxStreak = 0
+
+    for (tr in trades) {
+        if (tr.won) {
+            wins++
+            streak = 0
+        } else {
+            streak++
+            if (streak > maxStreak) maxStreak = streak
+        }
+        if (tr.side == Side.SHORT) {
+            shortTotal++
+            if (tr.won) shortWon++
+        } else {
+            longTotal++
+            if (tr.won) longWon++
+        }
+        stopSum += tr.slPct
+        holdSum += tr.holdMs
+        totalR += tr.netR
+        curve += totalR.toFloat()
+        if (totalR > peak) peak = totalR
+        val dd = peak - totalR
+        if (dd > maxDd) maxDd = dd
+
+        val date = tr.closedDate
+        val acc = byDay.getOrPut(date) { DayAcc() }
+        acc.r += tr.netR
+        if (tr.won) acc.won++ else acc.lost++
+
+        val ym = YearMonth.from(date)
+        if (ym in byMonth) byMonth[ym] = (byMonth[ym] ?: 0.0) + tr.netR
+        if (date.year in byYear) byYear[date.year] = (byYear[date.year] ?: 0.0) + tr.netR
+    }
+
+    val days = byDay.entries
+        .sortedBy { it.key }
+        .map { (date, acc) -> BrktDayBucket(date = date, r = acc.r, won = acc.won, lost = acc.lost) }
+
+    return BrktBacktestStats(
+        tier = tier,
+        trades = trades.size,
+        wins = wins,
+        totalR = totalR,
+        maxDd = maxOf(maxDd, minMaxDd),
+        greenMonths = byMonth.values.count { it > GREEN_EPS },
+        totalMonths = byMonth.size,
+        greenYears = byYear.values.count { it > GREEN_EPS },
+        totalYears = byYear.size,
+        days = days,
+        endDate = endDate,
+        startDate = startDate,
+        closedTrades = trades,
+        curve = curve,
+        shorts = Count(shortWon, shortTotal),
+        longs = Count(longWon, longTotal),
+        avgStopPct = if (trades.isEmpty()) null else stopSum / trades.size,
+        avgHoldMs = if (trades.isEmpty()) null else holdSum / trades.size,
+        losingStreak = maxStreak,
     )
 }
 
+/** Decodes the gzipped v2 (BK2\0) 2021 to 2026 Binance FULL 3+0 trade binary into typed per-tier stats. */
+fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
+    val bytes = GZIPInputStream(stream).use { it.readBytes() }
+    require(
+        bytes.size >= 10 &&
+            bytes[0] == V2_MAGIC_0 &&
+            bytes[1] == V2_MAGIC_1 &&
+            bytes[2] == V2_MAGIC_2 &&
+            bytes[3] == V2_MAGIC_3,
+    ) { "Unsupported Brkt backtest binary header" }
+
+    val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+    buf.position(4)
+    val symCount = buf.short.toInt() and 0xFFFF
+    val symbols = Array(symCount) {
+        val len = buf.get().toInt() and 0xFF
+        val symBytes = ByteArray(len)
+        buf.get(symBytes)
+        String(symBytes, StandardCharsets.UTF_8)
+    }
+    val tradeCount = buf.int
+    val lowTrades = ArrayList<BrktBacktestTrade>(tradeCount)
+    val medTrades = ArrayList<BrktBacktestTrade>(tradeCount)
+    val highTrades = ArrayList<BrktBacktestTrade>(tradeCount / 2)
+
+    repeat(tradeCount) {
+        val symIdx = buf.short.toInt() and 0xFFFF
+        val mask = buf.get().toInt() and 0xFF
+        val flags = buf.get().toInt() and 0xFF
+        val checksMask = buf.get().toInt() and 0xFF
+        buf.get() // reserved
+        val openedHour = buf.int.toLong() and 0xFFFFFFFFL
+        val holdHours = buf.short.toInt() and 0xFFFF
+        val entry = buf.float.toDouble()
+        val slPct = buf.float.toDouble()
+        val priceR = buf.float.toDouble()
+        val fundingR = buf.float.toDouble()
+
+        val side = if ((flags and 1) != 0) Side.SHORT else Side.LONG
+        val won = (flags and 2) != 0
+        val exitWon = (flags and 4) != 0
+        val score = (flags ushr 3) and 7
+        val tradeTier = when ((flags ushr 6) and 3) {
+            0 -> BrktConfidenceTier.LOW
+            1 -> BrktConfidenceTier.MED
+            else -> BrktConfidenceTier.HIGH
+        }
+        val openedAt = BRKT_BACKTEST_START_MS + openedHour * HOUR_MS
+        val closedAt = openedAt + holdHours * HOUR_MS
+        val tpPct = slPct * preset.rr
+        val dir = if (side == Side.LONG) 1.0 else -1.0
+        val trade = BrktBacktestTrade(
+            symbol = symbols[symIdx],
+            side = side,
+            openedAt = openedAt,
+            closedAt = closedAt,
+            entry = entry,
+            stopLoss = entry * (1.0 - dir * slPct),
+            takeProfit = entry * (1.0 + dir * tpPct),
+            slPct = slPct,
+            tpPct = tpPct,
+            score = score,
+            tier = tradeTier,
+            checksMask = checksMask,
+            priceR = priceR,
+            fundingR = fundingR,
+            netR = priceR + fundingR,
+            won = won,
+            exitWon = exitWon,
+        )
+        if ((mask and 1) != 0) lowTrades += trade
+        if ((mask and 2) != 0) medTrades += trade
+        if ((mask and 4) != 0) highTrades += trade
+    }
+
+    return BrktBacktestBundle(
+        low = buildBacktestStatsFromTrades(BrktConfidenceTier.LOW, lowTrades, BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+        med = buildBacktestStatsFromTrades(BrktConfidenceTier.MED, medTrades, BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+        high = buildBacktestStatsFromTrades(BrktConfidenceTier.HIGH, highTrades, BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+    )
+}
+
+private data class TradeDedupKey(
+    val symbol: String,
+    val openedAt: Long,
+    val closedAt: Long,
+    val side: Side,
+)
+
 /**
- * Merges server-synced daily buckets strictly after [BRKT_BACKTEST_END] onto the bundled 2021 to 2026 binary.
+ * Merges server-synced trades and daily buckets strictly after [BRKT_BACKTEST_END] onto the bundled 2021 to 2026 binary.
  * Falls back cleanly to [staticBundle] when [delta] is absent, stale, or missing the active preset.
  */
 fun mergeBrktBacktest(
@@ -255,15 +410,51 @@ fun mergeBrktBacktest(
     fun mergeTier(tier: BrktConfidenceTier): BrktBacktestStats {
         val base = staticBundle.of(tier)
         val extra = presetDelta.of(tier)
+
+        val validExtraDays = linkedMapOf<LocalDate, BrktDayBucket>()
+        for (d in extra.days) {
+            if (d.date.isAfter(BRKT_BACKTEST_END) && !d.date.isAfter(endDate) && d.trades > 0) {
+                validExtraDays[d.date] = d
+            }
+        }
+        val extraDayTradeCount = validExtraDays.values.sumOf { it.trades }
+
+        val mergedTrades = LinkedHashMap<TradeDedupKey, BrktBacktestTrade>(base.closedTrades.size + extra.trades.size)
+        for (tr in base.closedTrades) {
+            if (!tr.closedDate.isAfter(BRKT_BACKTEST_END)) {
+                mergedTrades[TradeDedupKey(tr.symbol, tr.openedAt, tr.closedAt, tr.side)] = tr
+            }
+        }
+        var addedTradeCount = 0
+        for (tr in extra.trades) {
+            val d = tr.closedDate
+            if (d.isAfter(BRKT_BACKTEST_END) && !d.isAfter(endDate)) {
+                val key = TradeDedupKey(tr.symbol, tr.openedAt, tr.closedAt, tr.side)
+                if (key !in mergedTrades) addedTradeCount++
+                mergedTrades[key] = tr
+            }
+        }
+
+        // Full v3 trade-level delta (or zero extra days): rebuild all metrics directly from merged trades.
+        if (addedTradeCount >= extraDayTradeCount) {
+            val sortedTrades = mergedTrades.values.sortedWith(
+                compareBy<BrktBacktestTrade> { it.closedAt }.thenBy { it.openedAt }.thenBy { it.symbol },
+            )
+            return buildBacktestStatsFromTrades(
+                tier = tier,
+                trades = sortedTrades,
+                startDate = BRKT_BACKTEST_START,
+                endDate = endDate,
+                minMaxDd = maxOf(base.maxDd, extra.maxDd),
+            )
+        }
+
+        // Backward-compatible fallback when a legacy delta supplies day buckets without individual trade rows.
         val mergedByDate = linkedMapOf<LocalDate, BrktDayBucket>()
         for (d in base.days) {
             if (!d.date.isAfter(BRKT_BACKTEST_END)) mergedByDate[d.date] = d
         }
-        for (d in extra.days) {
-            if (d.date.isAfter(BRKT_BACKTEST_END) && !d.date.isAfter(endDate) && d.trades > 0) {
-                mergedByDate[d.date] = d
-            }
-        }
+        mergedByDate.putAll(validExtraDays)
         val days = mergedByDate.values.sortedBy { it.date }
         val byMonth = linkedMapOf<YearMonth, Double>()
         var cursor = YearMonth.from(BRKT_BACKTEST_START)
@@ -283,8 +474,10 @@ fun mergeBrktBacktest(
             byMonth[ym] = (byMonth[ym] ?: 0.0) + d.r
             byYear[d.date.year] = (byYear[d.date.year] ?: 0.0) + d.r
         }
-        return BrktBacktestStats(
-            tier = tier,
+        val sortedTrades = mergedTrades.values.sortedWith(
+            compareBy<BrktBacktestTrade> { it.closedAt }.thenBy { it.openedAt }.thenBy { it.symbol },
+        )
+        return base.copy(
             trades = wins + losses,
             wins = wins,
             totalR = totalR,
@@ -295,6 +488,7 @@ fun mergeBrktBacktest(
             totalYears = years.size,
             days = days,
             endDate = endDate,
+            closedTrades = sortedTrades,
         )
     }
 
@@ -304,6 +498,64 @@ fun mergeBrktBacktest(
         high = mergeTier(BrktConfidenceTier.HIGH),
         endDate = endDate,
         years = years,
+    )
+}
+
+/**
+ * Slices [stats] to the inclusive UTC date window [[fromDate], [toDate]] and recomputes exact hero metrics,
+ * trade-level MaxDD, Calmar, equity curve, side splits, daily buckets, and filtered trade list.
+ */
+fun sliceBrktBacktest(
+    stats: BrktBacktestStats,
+    fromDate: LocalDate,
+    toDate: LocalDate,
+): BrktBacktestStats {
+    val from = if (fromDate.isBefore(stats.startDate)) stats.startDate else fromDate
+    val to = if (toDate.isAfter(stats.endDate)) stats.endDate else toDate
+    if (from == stats.startDate && to == stats.endDate) return stats
+    if (from.isAfter(to)) {
+        return buildBacktestStatsFromTrades(stats.tier, emptyList(), from, from)
+    }
+    val filteredTrades = stats.closedTrades.filter { tr ->
+        val d = tr.closedDate
+        !d.isBefore(from) && !d.isAfter(to)
+    }
+    if (stats.closedTrades.isNotEmpty()) {
+        return buildBacktestStatsFromTrades(stats.tier, filteredTrades, from, to)
+    }
+    // Fallback if a synthetic test stats object has day buckets without trade records.
+    val filteredDays = stats.days.filter { !it.date.isBefore(from) && !it.date.isAfter(to) }
+    val byMonth = linkedMapOf<YearMonth, Double>()
+    var cursor = YearMonth.from(from)
+    val endYm = YearMonth.from(to)
+    while (!cursor.isAfter(endYm)) {
+        byMonth[cursor] = 0.0
+        cursor = cursor.plusMonths(1)
+    }
+    val byYear = (from.year..to.year).associateWith { 0.0 }.toMutableMap()
+    var totalR = 0.0
+    var wins = 0
+    var losses = 0
+    for (d in filteredDays) {
+        totalR += d.r
+        wins += d.won
+        losses += d.lost
+        byMonth[d.yearMonth] = (byMonth[d.yearMonth] ?: 0.0) + d.r
+        byYear[d.date.year] = (byYear[d.date.year] ?: 0.0) + d.r
+    }
+    return BrktBacktestStats(
+        tier = stats.tier,
+        trades = wins + losses,
+        wins = wins,
+        totalR = totalR,
+        maxDd = 0.0,
+        greenMonths = byMonth.values.count { it > GREEN_EPS },
+        totalMonths = byMonth.size,
+        greenYears = byYear.values.count { it > GREEN_EPS },
+        totalYears = byYear.size,
+        days = filteredDays,
+        endDate = to,
+        startDate = from,
     )
 }
 
