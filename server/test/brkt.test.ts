@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
-import { resetLimits } from '../src/binance/client.ts';
+import {
+  fetchLongShortForSignalBars,
+  parseVisionDailyMetricsCsv,
+  resetLimits,
+} from '../src/binance/client.ts';
 import { brktEntryAlert, sampleBrktAlert, type BrktAlert } from '../src/brkt/alerts.ts';
 import { BrktCoinHistory, replayBrktCandles } from '../src/brkt/history.ts';
 import { DEFAULT_BRKT_SETTINGS, readBrktSettings } from '../src/brkt/settings.ts';
@@ -12,7 +16,13 @@ import {
   smaAtr,
 } from '../src/brkt/strategy.ts';
 import { summarizeBrkt } from '../src/brkt/summary.ts';
-import { brktBreakEven, brktFundingR, brktResultOf, type BrktTradeRecord } from '../src/brkt/trades.ts';
+import {
+  BRKT_STRATEGY_VERSION,
+  brktBreakEven,
+  brktFundingR,
+  brktResultOf,
+  type BrktTradeRecord,
+} from '../src/brkt/trades.ts';
 import { BrktWatcher, type BrktChanges, type BrktInputs, type BrktSaved } from '../src/brkt/watcher.ts';
 import { priceRules } from '../src/price.ts';
 import { Server, type BrktStore, type LiveInputs, type Store } from '../src/run/server.ts';
@@ -67,7 +77,7 @@ test('Brkt defaults match the frozen 3+0 handoff and validate bounds', () => {
       DEFAULT_BRKT_SETTINGS.minSl,
       DEFAULT_BRKT_SETTINGS.maxSl,
     ],
-    [3, 0, 0, false, 0.6, 0.02, 0.12],
+    [3, 0, 5, false, 0.6, 0.02, 0.12],
   );
 
   const custom = readBrktSettings({
@@ -224,6 +234,7 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
   const closed: BrktTradeRecord[] = [
     {
       id: 'A-1',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'AUSDT',
       side: 'SHORT',
       pick: { kind: 'volatile', rank: 1 },
@@ -243,6 +254,7 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
     },
     {
       id: 'B-1',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'BUSDT',
       side: 'LONG',
       pick: { kind: 'volatile', rank: 2 },
@@ -262,6 +274,7 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
     },
     {
       id: 'C-old',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'CUSDT',
       side: 'SHORT',
       pick: { kind: 'volatile', rank: 1 },
@@ -279,9 +292,28 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
       fundingR: 0,
       decimals: 4,
     },
+    {
+      id: 'LEGACY-V1-EXCLUDED',
+      symbol: 'OLDUSDT',
+      side: 'SHORT',
+      pick: { kind: 'volatile', rank: 1 },
+      candle: now - 4 * HOUR,
+      openedAt: now - 3 * HOUR,
+      closedAt: now - HOUR,
+      won: true,
+      entry: 1,
+      stopLoss: 1.08,
+      takeProfit: 0.84,
+      slPct: 0.08,
+      tpPct: 0.16,
+      risk: 0.6,
+      r: brktResultOf(true, 0.08, 0.16),
+      fundingR: 0,
+      decimals: 4,
+    },
   ];
   const summary = summarizeBrkt(closed, DEFAULT_BRKT_SETTINGS, now);
-  assert.equal(summary.backtest, 0.39);
+  assert.equal(summary.backtest, 0.413);
   assert.equal(summary.minConfidence, 'MED');
   assert.equal(summary.day.trades, 2);
   assert.equal(summary.day.won, 1);
@@ -315,13 +347,14 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
   assert.equal(summary.allByTier.high.trades, 0);
   assert.equal(
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'LOW' }, now).backtest,
-    0.372,
+    0.377,
   );
   assert.equal(
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'HIGH' }, now).backtest,
-    0.42,
+    0.444,
   );
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 }, now).backtest, null);
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 0 }, now).backtest, null);
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true }, now).backtest, null);
 });
 
@@ -405,6 +438,10 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
     if (pathname === '/fapi/v1/fundingRate') {
       return Response.json([{ fundingTime: DAY0 + 3 * HOUR, fundingRate: '0.001' }]);
     }
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      const ratio = sym === 'ARCUSDT' ? '1.85' : '0.65';
+      return Response.json([{ timestamp: DAY0 + HOUR, longShortRatio: ratio }]);
+    }
     return new Response('', { status: 404 });
   });
 
@@ -441,17 +478,20 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
   assert.equal(c0.live.coins[0].prevLow, 0.95);
   assert.equal(c0.trades.length, 0);
 
-  // Check 2 at 02:00:03 UTC: bar 01:00 closed -> ARCUSDT SHORT (3/4 HIGH) and PIPPINUSDT LONG (2/4 MED) trigger under Med+.
+  // Check 2 at 02:00:03 UTC: bar 01:00 closed -> ARCUSDT SHORT (4/5 HIGH) and PIPPINUSDT LONG (3/5 MED) trigger under Med+.
   now = DAY0 + 2 * HOUR + 3000;
   const c1 = await watcher.check(scan, inputs, now);
   assert.equal(c1.trades.length, 2);
   assert.equal(c1.trades[0].openedAt, DAY0 + 2 * HOUR);
+  assert.equal(c1.trades[0].strategyVersion, BRKT_STRATEGY_VERSION);
   assert.equal(c1.trades.find((tr) => tr.symbol === 'ARCUSDT')?.confidence?.tier, 'HIGH');
   assert.equal(c1.trades.find((tr) => tr.symbol === 'PIPPINUSDT')?.confidence?.tier, 'MED');
   assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.status, 'TRIGGERED');
-  assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.confidence?.score, 3);
+  assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.confidence?.score, 4);
+  assert.equal(c1.live.coins.find((c) => c.symbol === 'ARCUSDT')?.confidence?.checks.retailTrapped, true);
   assert.equal(c1.live.openCount, 2);
   assert.equal(c1.alerts.filter((a) => a.type === 'ENTRY').length, 2);
+  assert.equal(c1.alerts.find((a) => a.type === 'ENTRY')?.scoreMax, 5);
 
   // Check 3 at 03:05 UTC (> 60m after entry): status shifts from TRIGGERED to IN_TRADE!
   now = DAY0 + 3 * HOUR + 5 * 60_000;
@@ -627,6 +667,12 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
       return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
     }
     if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      return Response.json([
+        { timestamp: DAY0 + HOUR, longShortRatio: '1.35' },
+        { timestamp: DAY0 + 3 * HOUR, longShortRatio: '1.85' },
+      ]);
+    }
     return new Response('', { status: 404 });
   });
 
@@ -681,7 +727,7 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
   assert.equal(c2.live.coins[0].status, 'WAITING');
   assert.equal(c2.live.coins[0].filtered, false);
 
-  // 04:00:03 -> bar 3 closes: shadow LONG hits stop (silently, zero CLOSED alert) AND active HIGH SHORT opens at 1.5x risk!
+  // 04:00:03 -> bar 3 closes: shadow LONG hits stop (silently, zero CLOSED alert) AND active HIGH SHORT opens at 1.25x risk!
   now = DAY0 + 4 * HOUR + 3000;
   const c3 = await watcher.check(scan, { settings: scaled, watchlist: [] }, now);
   assert.equal(
@@ -693,8 +739,8 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
   const activeEntry = c3.trades.find((tr) => !tr.shadow);
   assert.ok(activeEntry);
   assert.equal(activeEntry.confidence?.tier, 'HIGH');
-  assert.equal(activeEntry.riskMult, 1.5);
-  assert.ok(Math.abs(activeEntry.risk - 0.9) < 1e-12);
+  assert.equal(activeEntry.riskMult, 1.25);
+  assert.ok(Math.abs(activeEntry.risk - 0.75) < 1e-12);
   assert.equal(c3.results?.allByTier.low.trades, 1);
   assert.equal(c3.results?.month.trades, 0, 'shadow trade excluded from active portfolio stats');
 
@@ -704,10 +750,10 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
   assert.equal(c4.live.openCount, 0);
   const closedAlert = c4.alerts.find((a) => a.type === 'CLOSED');
   assert.ok(closedAlert);
-  assert.ok((closedAlert.r ?? 0) > 2.8, 'scaled HIGH win reports ~2.97R');
+  assert.ok((closedAlert.r ?? 0) > 2.3, 'scaled HIGH win reports ~2.47R at 1.25x');
   assert.equal(c4.results?.month.trades, 1);
   assert.equal(c4.results?.month.risk, 0.6, 'base risk preserved across scaled trades');
-  assert.ok((c4.results?.month.recent[0].r ?? 0) > 2.8, 'recent trade r uses scaled R');
+  assert.ok((c4.results?.month.recent[0].r ?? 0) > 2.3, 'recent trade r uses scaled R');
   assert.equal(c4.results?.allByTier.high.trades, 1);
   assert.equal(c4.results?.allByTier.low.trades, 1);
   // Toggling minConfidence must NOT trigger a new 1-year history replay or hide past realized active trades!
@@ -752,6 +798,12 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
       return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
     }
     if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      return Response.json([
+        { timestamp: DAY0 + HOUR, longShortRatio: '1.35' },
+        { timestamp: DAY0 + 3 * HOUR, longShortRatio: '1.85' },
+      ]);
+    }
     return new Response('', { status: 404 });
   });
 
@@ -868,10 +920,16 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
     alerts: { ...DEFAULT_BRKT_SETTINGS.alerts, forming: true },
   };
   const formingConf = {
-    score: 3 as const,
+    score: 4 as const,
     tier: 'HIGH' as const,
-    pct: 75,
-    checks: { isShort: true, decisiveBreak: true, slUncapped: true, highLiquidity: false },
+    pct: 80,
+    checks: {
+      isShort: true,
+      decisiveBreak: true,
+      slUncapped: true,
+      highLiquidity: false,
+      retailTrapped: true,
+    },
     inputs: {
       isShort: true,
       overshootAtr: 0.8,
@@ -879,6 +937,7 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
       yestQuoteVolume: 6e7,
       bodyRatio: 0.7,
       rank: 1,
+      globAcc: 1.85,
     },
   };
   const { brktFormingAlert } = await import('../src/brkt/alerts.ts');
@@ -893,10 +952,11 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
     now,
     formingConf,
   );
-  assert.equal(formAlert.riskUsd, 0.9);
-  assert.equal(formAlert.sizeUsd, 10);
-  assert.equal(formAlert.confidenceScore, 3);
+  assert.equal(formAlert.riskUsd, 0.75);
+  assert.equal(formAlert.sizeUsd, 8.33);
+  assert.equal(formAlert.confidenceScore, 4);
   assert.equal(formAlert.confidenceTier, 'HIGH');
+  assert.equal(formAlert.scoreMax, 5);
 });
 
 test('multi-hour outage catch-up closes active and shadow trades on intervening bars and frees maxOpen slots', async (t) => {
@@ -963,6 +1023,12 @@ test('multi-hour outage catch-up closes active and shadow trades on intervening 
       return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
     }
     if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      return Response.json([
+        { timestamp: DAY0 + 20 * HOUR, longShortRatio: '1.85' },
+        { timestamp: DAY0 + 22 * HOUR, longShortRatio: '1.85' },
+      ]);
+    }
     return new Response('', { status: 404 });
   });
 
@@ -1096,6 +1162,9 @@ test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatche
       return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
     }
     if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      return Response.json([{ timestamp: DAY0 + 23 * HOUR, longShortRatio: '1.85' }]);
+    }
     return new Response('', { status: 404 });
   });
 
@@ -1172,6 +1241,12 @@ test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatche
   assert.ok(histDoc);
   assert.equal(histDoc.trades.length, 1, 'BrktCoinHistory matches Day 1 23:00 breakout across midnight');
   assert.equal(histDoc.trades[0].side, 'SHORT');
+  assert.equal(
+    histDoc.trades[0].checks?.retailTrapped,
+    true,
+    'incremental BrktCoinHistory.update receives watcher globAcc instead of failing closed',
+  );
+  assert.equal(histDoc.trades[0].confidenceScore, 4);
   assert.equal(replayCalls, 1, 'single-day midnight catch-up reuses incremental update without full replay');
 
   // Multi-day catch-up gap (> 1 day behind scanDay) triggers a fresh replay for accurate historical market filters.
@@ -1281,7 +1356,8 @@ test('BrktWatcher skips delisted zero-volume catch-up bars and isolates live sum
   // Verify preset trade isolation and backtest win-rate marks across all 3 presets.
   const tradeTime = DAY0 + 10 * HOUR;
   const baseTrade: BrktTradeRecord = {
-    id: 'legacy-3-2',
+    id: 'v2-3-2',
+    strategyVersion: BRKT_STRATEGY_VERSION,
     symbol: 'AUSDT',
     side: 'SHORT',
     pick: { kind: 'volatile', rank: 1 },
@@ -1299,10 +1375,16 @@ test('BrktWatcher skips delisted zero-volume catch-up bars and isolates live sum
     fundingR: 0,
     decimals: 4,
     confidence: {
-      score: 3,
+      score: 4,
       tier: 'HIGH',
-      pct: 75,
-      checks: { isShort: true, decisiveBreak: true, slUncapped: true, highLiquidity: false },
+      pct: 80,
+      checks: {
+        isShort: true,
+        decisiveBreak: true,
+        slUncapped: true,
+        highLiquidity: false,
+        retailTrapped: true,
+      },
       inputs: {
         isShort: true,
         overshootAtr: 0.8,
@@ -1310,11 +1392,12 @@ test('BrktWatcher skips delisted zero-volume catch-up bars and isolates live sum
         yestQuoteVolume: 5e7,
         bodyRatio: 0.7,
         rank: 1,
+        globAcc: 1.85,
       },
     },
   };
   const mixed: BrktTradeRecord[] = [
-    baseTrade, // Legacy trade without atrMult/rr -> belongs to 3x / 2R
+    baseTrade, // Belongs to 3x / 2R
     { ...baseTrade, id: 'p-175', atrMult: 3, rr: 1.75, tpPct: 0.14, r: brktResultOf(true, 0.08, 0.14) },
     {
       ...baseTrade,
@@ -1333,13 +1416,47 @@ test('BrktWatcher skips delisted zero-volume catch-up bars and isolates live sum
 
   assert.equal(s32.all.trades, 1);
   assert.equal(s32.allByTier.high.trades, 1);
-  assert.equal(s32.backtest, 0.39);
+  assert.equal(s32.backtest, 0.413);
   assert.equal(s175.all.trades, 1);
   assert.equal(s175.all.won, 1);
-  assert.equal(s175.backtest, 0.414);
+  assert.equal(s175.backtest, 0.435);
   assert.equal(s3515.all.trades, 1);
   assert.equal(s3515.all.won, 0);
-  assert.equal(s3515.backtest, 0.454);
+  assert.equal(s3515.backtest, 0.476);
   assert.equal(sCustom.all.trades, 0);
   assert.equal(sCustom.backtest, null);
+});
+
+test('Vision metrics CSV parser handles unsorted rows, aligns bucket+1h to signal bar, and handles 00:00 UTC midnight boundary', async () => {
+  const csv = [
+    'create_time,symbol,sum_open_interest,sum_open_interest_value,count_toptrader_long_short_ratio,sum_toptrader_long_short_ratio,count_long_short_ratio,sum_taker_long_short_vol_ratio',
+    '2026-08-15 23:55:00,BTCUSDT,1,1,1,1,1.87897,1',
+    '2026-08-15 23:05:00,BTCUSDT,1,1,1,1,1.11111,1',
+    '2026-08-15 23:50:00,BTCUSDT,1,1,1,1,1.50000,1',
+  ].join('\n');
+  const parsed = parseVisionDailyMetricsCsv(csv);
+  const midnightBar = Date.UTC(2026, 7, 16, 0, 0, 0);
+  assert.equal(parsed.get(midnightBar), 1.87897);
+
+  const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+  const recentBar = Date.UTC(2026, 11, 20, 1, 0, 0);
+  const fetchedDays: string[] = [];
+  const restCalls: [number | undefined, number | undefined][] = [];
+  const combined = await fetchLongShortForSignalBars(
+    'BTCUSDT',
+    [midnightBar, recentBar],
+    now,
+    async (_sym, start, end) => {
+      restCalls.push([start, end]);
+      return [{ timestamp: recentBar, longShortRatio: 1.8769 }];
+    },
+    async (_sym, dayStr) => {
+      fetchedDays.push(dayStr);
+      return parsed;
+    },
+  );
+  assert.deepEqual(fetchedDays, ['2026-08-15']);
+  assert.deepEqual(restCalls, [[recentBar, recentBar]]);
+  assert.equal(combined.get(midnightBar), 1.87897);
+  assert.equal(combined.get(recentBar), 1.8769);
 });

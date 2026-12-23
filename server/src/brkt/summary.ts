@@ -3,6 +3,7 @@ import type { Side } from '../strategy/setup.ts';
 import type { BrktConfidenceChecks, BrktConfidenceTier, BrktMinConfidence } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
 import {
+  BRKT_STRATEGY_VERSION,
   brktBreakEven,
   brktNetR,
   brktScaledR,
@@ -24,13 +25,13 @@ export function brktPresetKey(atrMult: number, rr: number): BrktPresetKey | null
 }
 
 /**
- * Verified 2021 to 2026 Binance FULL win rates for frozen Brkt defaults
- * (3+0, btc30 OFF, Unlimited, 2-12%, pure 4-point confidence) keyed by Stop / Target preset.
+ * Verified 2022 to 2026 Binance FULL win rates for frozen Brkt2 defaults
+ * (3+0, btc30 OFF, Cap 5, 2-12%, pure 5-point L/S confidence) keyed by Stop / Target preset.
  */
 const BACKTEST_WIN_RATE: Record<BrktPresetKey, Record<BrktMinConfidence, number>> = {
-  '3_2': { LOW: 0.372, MED: 0.39, HIGH: 0.42 },
-  '3_175': { LOW: 0.398, MED: 0.414, HIGH: 0.451 },
-  '35_15': { LOW: 0.44, MED: 0.454, HIGH: 0.485 },
+  '3_2': { LOW: 0.377, MED: 0.413, HIGH: 0.444 },
+  '3_175': { LOW: 0.404, MED: 0.435, HIGH: 0.475 },
+  '35_15': { LOW: 0.445, MED: 0.476, HIGH: 0.506 },
 };
 
 export interface BrktTierStat {
@@ -115,7 +116,7 @@ const frozenPresetKey = (s: BrktSettings): BrktPresetKey | null =>
   s.atrLen === 14 &&
   s.minSl === 0.02 &&
   s.maxSl === 0.12 &&
-  s.maxOpen === 0 &&
+  s.maxOpen === 5 &&
   s.volCoins === 3 &&
   s.spikeCoins === 0 &&
   s.altFilter &&
@@ -124,10 +125,15 @@ const frozenPresetKey = (s: BrktSettings): BrktPresetKey | null =>
     ? brktPresetKey(s.atrMult, s.rr)
     : null;
 
-/** Builds brktResults/summary from closed Brkt trades for the active preset. Strictly separate from V5 results/summary. */
+/** Builds brktResults/summary strictly from closed Brkt2 trades (strategyVersion === 2) for the active preset. */
 export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings, now: number): BrktSummary {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
-  const allClosed = trades.filter((t) => t.closedAt !== null && brktTradeMatchesPreset(t, settings));
+  const allClosed = trades.filter(
+    (t) =>
+      t.closedAt !== null &&
+      (t.strategyVersion ?? 1) === BRKT_STRATEGY_VERSION &&
+      brktTradeMatchesPreset(t, settings),
+  );
   const earliest = allClosed.reduce((min, t) => Math.min(min, t.closedAt!), Infinity);
   const allFrom = Number.isFinite(earliest) ? earliest : now - YEAR;
   const period = (from: number) => periodOf(allClosed, from);

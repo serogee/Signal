@@ -12,6 +12,7 @@ import {
   joinBrktChanges,
   type BrktChanges,
   type BrktInputs,
+  type BrktMemory,
   type BrktSaved,
 } from '../brkt/watcher.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
@@ -41,6 +42,8 @@ export interface BrktStore {
   watchTests?(asked: () => void): void;
   loadBacktest?(): Promise<BrktBacktestMemory | null>;
   saveBacktest?(memory: BrktBacktestMemory, delta: BrktBacktestDeltaDocument): Promise<void>;
+  /** Atomically upgrades legacy v0.4.x config/brktSettings defaults once and records brkt2SettingsMigrated in memory/brkt. */
+  migrateBrkt2Settings?(memory: BrktMemory | null): Promise<BrktMemory>;
 }
 
 /** Where everything is saved. Firestore in real use, and memory in tests. */
@@ -130,6 +133,9 @@ export class Server {
     if (this.store.brkt) {
       try {
         const brktSaved = await this.store.brkt.load(this.now());
+        if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
+          brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
+        }
         this.brktWatcher = new BrktWatcher(brktSaved, this.stream, this.log, this.brktHistory);
         this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
         if (this.store.brkt.loadBacktest && this.store.brkt.saveBacktest) {

@@ -48,7 +48,7 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   minSl: 0.02,
   maxSl: 0.12,
   risk: 0.6,
-  maxOpen: 0,
+  maxOpen: 5,
   minConfidence: 'MED',
   confidenceSizing: false,
   tierMult: { ...DEFAULT_TIER_MULT },
@@ -60,6 +60,45 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   alerts: { enabled: true, entry: true, takeProfit: true, stopLoss: true, forming: false },
   muted: [],
 };
+
+/** Serializes Brkt2 settings into the exact 18-key Firestore config/brktSettings shape. */
+export function writeBrktSettings(settings: BrktSettings): Record<string, unknown> {
+  return {
+    enabled: settings.enabled,
+    atrLen: settings.atrLen,
+    atrMult: settings.atrMult,
+    rr: settings.rr,
+    minSl: Math.round(settings.minSl * 100 * 1e6) / 1e6,
+    maxSl: Math.round(settings.maxSl * 100 * 1e6) / 1e6,
+    risk: settings.risk,
+    maxOpen: settings.maxOpen,
+    minConfidence: settings.minConfidence,
+    confidenceSizing: settings.confidenceSizing,
+    tierMult: { ...settings.tierMult },
+    volCoins: settings.volCoins,
+    spikeCoins: settings.spikeCoins,
+    altFilter: settings.altFilter,
+    btcFilter: settings.btcFilter,
+    btcRiseFilter: settings.btcRiseFilter,
+    alerts: { ...settings.alerts },
+    muted: [...settings.muted],
+  };
+}
+
+/** Upgrades legacy v0.4.x Brkt defaults (maxOpen 0, tierMult 0.5/1.0/1.5) to Brkt2 defaults once. */
+export function migrateLegacyBrktSettings(settings: BrktSettings): BrktSettings | null {
+  const legacyMaxOpen = settings.maxOpen === 0;
+  const legacyTierMult =
+    Math.abs(settings.tierMult.low - 0.5) < 1e-6 &&
+    Math.abs(settings.tierMult.med - 1.0) < 1e-6 &&
+    Math.abs(settings.tierMult.high - 1.5) < 1e-6;
+  if (!legacyMaxOpen && !legacyTierMult) return null;
+  return {
+    ...settings,
+    maxOpen: legacyMaxOpen ? DEFAULT_BRKT_SETTINGS.maxOpen : settings.maxOpen,
+    tierMult: legacyTierMult ? { ...DEFAULT_TIER_MULT } : { ...settings.tierMult },
+  };
+}
 
 type Raw = Record<string, unknown>;
 

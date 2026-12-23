@@ -1,6 +1,12 @@
 import { CandleCache } from '../binance/candle-cache.ts';
 import type { CandleStream } from '../binance/candle-stream.ts';
-import { fetchCandles, fetchFundingRates, pool } from '../binance/client.ts';
+import {
+  fetchCandles,
+  fetchFundingRates,
+  fetchGlobalLongShortRatio,
+  pool,
+  type GlobalLongShortRatio,
+} from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
 import type { Picked } from '../results/trades.ts';
 import type { SavedScan } from '../run/watcher.ts';
@@ -35,7 +41,7 @@ import {
   smaAtr,
 } from './strategy.ts';
 import { summarizeBrkt, type BrktSummary } from './summary.ts';
-import { brktFundingR, brktResultOf, type BrktTradeRecord } from './trades.ts';
+import { BRKT_STRATEGY_VERSION, brktFundingR, brktResultOf, type BrktTradeRecord } from './trades.ts';
 
 const MAX_WATCHED = 20;
 const CHART_COINS = 4;
@@ -66,6 +72,8 @@ export interface BrktMemory {
   lastScanDay: number;
   coins: Record<string, BrktCoinRecord>;
   unsent: BrktAlert[];
+  /** Set once after legacy v0.4.x config/brktSettings defaults have been upgraded to Brkt2. */
+  brkt2SettingsMigrated?: boolean;
 }
 
 export interface BrktSaved {
@@ -110,6 +118,8 @@ interface BrktCoin extends BrktCoinRecord {
   prevHigh: number;
   prevLow: number;
   yestVolume: number;
+  /** Cached REST period=1h Global Account L/S ratios keyed by signal bar openTime [t]. */
+  lsByBarTime: Map<number, number>;
   last: {
     price: number;
     atrSlPct: number;
@@ -132,23 +142,38 @@ export class BrktWatcher {
   private previousMarket: { day: number; market: SavedScan['scan']['market'] } | null = null;
   private resultsFor = '';
   private unsent: BrktAlert[];
+  private brkt2SettingsMigrated: boolean;
   private readonly stream: CandleStream | null;
   private readonly history: BrktCoinHistory | null;
   private readonly log: (text: string) => void;
+  private readonly fetchLongShort: (
+    symbol: string,
+    startTime?: number,
+    endTime?: number,
+    limit?: number,
+  ) => Promise<GlobalLongShortRatio[]>;
 
   constructor(
     saved: BrktSaved,
     stream: CandleStream | null = null,
     log: (text: string) => void = () => {},
     history: BrktCoinHistory | null = null,
+    fetchLongShort: (
+      symbol: string,
+      startTime?: number,
+      endTime?: number,
+      limit?: number,
+    ) => Promise<GlobalLongShortRatio[]> = fetchGlobalLongShortRatio,
   ) {
     this.stream = stream;
     this.history = history;
     this.log = log;
+    this.fetchLongShort = fetchLongShort;
     this.trades = saved.trades;
     this.alertNumber = saved.memory?.alertNumber ?? 0;
     this.lastScanDay = saved.memory?.lastScanDay ?? 0;
     this.unsent = saved.memory?.unsent ?? [];
+    this.brkt2SettingsMigrated = saved.memory?.brkt2SettingsMigrated ?? false;
     for (const [symbol, record] of Object.entries(saved.memory?.coins ?? {})) {
       this.coins.set(symbol, {
         ...record,
@@ -161,6 +186,7 @@ export class BrktWatcher {
         prevHigh: 0,
         prevLow: 0,
         yestVolume: 0,
+        lsByBarTime: new Map(),
         last: null,
       });
     }
@@ -280,7 +306,7 @@ export class BrktWatcher {
         coin.memory.candle = barTime;
         if (idx < 15) continue;
         if (
-          this.checkBarEntry(
+          await this.checkBarEntry(
             coin,
             listed.has(symbol),
             data.closed,
@@ -314,7 +340,17 @@ export class BrktWatcher {
       const data = loaded.get(symbol);
       if (!coin || !data) continue;
       const isListed = listed.has(symbol);
-      this.checkForming(coin, isListed, data.closed, data.live, scan, settings, openCount, now, addAlert);
+      await this.checkForming(
+        coin,
+        isListed,
+        data.closed,
+        data.live,
+        scan,
+        settings,
+        openCount,
+        now,
+        addAlert,
+      );
 
       const currentPrice = (data.live ?? data.closed.at(-1))?.close ?? null;
       const atrValue = data.closed.length >= settings.atrLen ? data.atr.at(-1)! : NaN;
@@ -339,6 +375,7 @@ export class BrktWatcher {
           scanDay: scan.day,
           marketForDay: (day) => this.marketFor(day, scan),
           market: scan.market,
+          lsByBarTime: coin.lsByBarTime,
           rules: coin.rules,
           settings,
           now,
@@ -364,6 +401,7 @@ export class BrktWatcher {
           [...this.coins].map(([symbol, { pick, rules, memory }]) => [symbol, { pick, rules, memory }]),
         ),
         unsent: alerts.filter((a) => a.notify),
+        ...(this.brkt2SettingsMigrated ? { brkt2SettingsMigrated: true } : {}),
       },
       alerts,
       trades: [...changed.values()],
@@ -395,6 +433,7 @@ export class BrktWatcher {
           prevHigh: 0,
           prevLow: 0,
           yestVolume: 0,
+          lsByBarTime: new Map(),
           last: null,
         });
       }
@@ -525,7 +564,28 @@ export class BrktWatcher {
     if (slot === 'trade') addAlert(brktClosedAlert(closed, settings, now));
   }
 
-  private checkBarEntry(
+  /** Lazily loads REST period=1h Global Account L/S ratio at timestamp === barOpenTime (exact 60m lag before close). */
+  private async globAccForBar(coin: BrktCoin, barOpenTime: number): Promise<number | null> {
+    const cached = coin.lsByBarTime.get(barOpenTime);
+    if (cached !== undefined) return cached;
+    try {
+      const rows = await this.fetchLongShort(coin.symbol, barOpenTime - 24 * HOUR, barOpenTime, 48);
+      for (const row of rows) coin.lsByBarTime.set(row.timestamp, row.longShortRatio);
+      // Bound cache size per coin so memory stays small over months of uptime.
+      if (coin.lsByBarTime.size > 200) {
+        const keys = [...coin.lsByBarTime.keys()].sort((a, b) => a - b);
+        for (const k of keys.slice(0, keys.length - 120)) coin.lsByBarTime.delete(k);
+      }
+      return coin.lsByBarTime.get(barOpenTime) ?? null;
+    } catch (error) {
+      this.log(
+        `Brkt2 L/S lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
+      );
+      return null;
+    }
+  }
+
+  private async checkBarEntry(
     coin: BrktCoin,
     listed: boolean,
     closed: Candle[],
@@ -537,7 +597,7 @@ export class BrktWatcher {
     now: number,
     changed: Map<string, BrktTradeRecord>,
     addAlert: (draft: BrktAlertDraft | null) => void,
-  ): boolean {
+  ): Promise<boolean> {
     if (coin.memory.trade || !listed || !settings.enabled) return false;
     // Gate maxOpen BEFORE confidence scoring so full slots never over-sample LOW shadow trades into byTier.
     if (settings.maxOpen > 0 && openCount >= settings.maxOpen) return false;
@@ -563,6 +623,7 @@ export class BrktWatcher {
     });
     if (!signal) return false;
 
+    const globAcc = await this.globAccForBar(coin, signal.bar.openTime);
     const confidence = scoreBrktConfidence({
       side: signal.side,
       barOpen: signal.bar.open,
@@ -575,6 +636,7 @@ export class BrktWatcher {
       maxSl: settings.maxSl,
       yestQuoteVolume: levels.yestVolume,
       rank: coin.pick.rank,
+      globAcc,
     });
     const periodLevels = this.periodLevelsFor(coin, barDay);
     const levelContext = periodLevels
@@ -585,6 +647,7 @@ export class BrktWatcher {
       const riskMult = riskMultForTier(confidence.tier, settings);
       const record: BrktTradeRecord = {
         id: `${coin.symbol}-${signal.candle}`,
+        strategyVersion: BRKT_STRATEGY_VERSION,
         symbol: coin.symbol,
         side: signal.side,
         pick: coin.pick,
@@ -618,6 +681,7 @@ export class BrktWatcher {
       // Log filtered-out tiers unconditionally for live audit without blocking active slots or sending a push.
       const shadowRecord: BrktTradeRecord = {
         id: `${coin.symbol}-${signal.candle}`,
+        strategyVersion: BRKT_STRATEGY_VERSION,
         symbol: coin.symbol,
         side: signal.side,
         pick: coin.pick,
@@ -648,7 +712,7 @@ export class BrktWatcher {
     return false;
   }
 
-  private checkForming(
+  private async checkForming(
     coin: BrktCoin,
     listed: boolean,
     closed: Candle[],
@@ -658,7 +722,7 @@ export class BrktWatcher {
     openCount: number,
     now: number,
     addAlert: (draft: BrktAlertDraft | null) => void,
-  ): void {
+  ): Promise<void> {
     // Optional heads-up at :50 when a listed coin is breaking out on the live forming 1h candle.
     if (
       coin.memory.trade ||
@@ -688,6 +752,8 @@ export class BrktWatcher {
     );
     if (!forming) return;
 
+    // At :50 of hour t, REST period=1h @ live.openTime (t) is already 50 minutes old and finalized (zero lookahead).
+    const globAcc = await this.globAccForBar(coin, live.openTime);
     const confidence = scoreBrktConfidence({
       side: forming.side,
       barOpen: forming.bar.open,
@@ -700,6 +766,7 @@ export class BrktWatcher {
       maxSl: settings.maxSl,
       yestQuoteVolume: levels.yestVolume,
       rank: coin.pick.rank,
+      globAcc,
     });
     if (!meetsMinConfidence(confidence.tier, settings.minConfidence)) return;
 

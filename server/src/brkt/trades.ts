@@ -4,9 +4,13 @@ import type { BrktConfidenceResult } from './confidence.ts';
 import type { BrktLevelContext, BrktLevels } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
 
-/** Deterministic :00 UTC candle-close Brkt trade record (server-only collection brktTrades/{id}). */
+export const BRKT_STRATEGY_VERSION = 2;
+
+/** Deterministic :00 UTC candle-close Brkt2 trade record (server-only collection brktTrades/{id}). */
 export interface BrktTradeRecord {
   id: string;
+  /** Strategy version (2 = Brkt2 5-point L/S + Cap 5; absent/1 = legacy v0.4.x Brkt). */
+  strategyVersion?: number;
   symbol: string;
   side: Side;
   pick: Picked;

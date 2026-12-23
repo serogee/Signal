@@ -15,7 +15,12 @@ import {
 import type { BrktHistoryDocument } from '../../src/brkt/history.ts';
 import { DEFAULT_BRKT_SETTINGS } from '../../src/brkt/settings.ts';
 import { summarizeBrkt, type BrktSummary } from '../../src/brkt/summary.ts';
-import { brktBreakEven, brktResultOf, type BrktTradeRecord } from '../../src/brkt/trades.ts';
+import {
+  BRKT_STRATEGY_VERSION,
+  brktBreakEven,
+  brktResultOf,
+  type BrktTradeRecord,
+} from '../../src/brkt/trades.ts';
 import { priceRules } from '../../src/price.ts';
 import type { Candle } from '../../src/strategy/candles.ts';
 import { SAMPLE_TIME } from './sample-changes.ts';
@@ -39,7 +44,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
   const rules4 = priceRules('0.0001');
   const market = { alt14: 0.04, btc7: 0.015, btc30: 0.18 };
 
-  // 3/4 HIGH: SHORT, decisive break (> 0.5 ATR), SL uncapped (8.4% < 12%), thin ($68M)
+  // 4/5 HIGH: SHORT, decisive break (> 0.5 ATR), SL uncapped (8.4% < 12%), thin ($68M), retailTrapped (L/S 1.85 > 1)
   const arcConf = scoreBrktConfidence({
     side: 'SHORT',
     barOpen: 0.0505,
@@ -52,9 +57,10 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     maxSl: 0.12,
     yestQuoteVolume: 68_000_000,
     rank: 1,
+    globAcc: 1.85,
   });
 
-  // 2/4 MED: SHORT, weak break (0.3 ATR), SL uncapped (10% < 12%), thin ($82M)
+  // 3/5 MED: SHORT, weak break (0.3 ATR), SL uncapped (10% < 12%), thin ($82M), retailTrapped (L/S 1.45 > 1)
   const pippinConf = scoreBrktConfidence({
     side: 'SHORT',
     barOpen: 0.0256,
@@ -67,9 +73,10 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     maxSl: 0.12,
     yestQuoteVolume: 82_000_000,
     rank: 2,
+    globAcc: 1.45,
   });
 
-  // 1/4 LOW: LONG, weak break (0.25 ATR), SL uncapped (9.5% < 12%), thin ($64M)
+  // 1/5 LOW: LONG, weak break (0.25 ATR), SL uncapped (9.5% < 12%), thin ($64M), retail not trapped (L/S 1.25 >= 1)
   const wifLowConf = scoreBrktConfidence({
     side: 'LONG',
     barOpen: 1.535,
@@ -82,6 +89,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     maxSl: 0.12,
     yestQuoteVolume: 64_000_000,
     rank: 0,
+    globAcc: 1.25,
   });
 
   const arcLevels = { low30: 0.0472, high30: 0.0685, low90: 0.0452, days: 90 };
@@ -91,6 +99,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
 
   const arcOpen: BrktTradeRecord = {
     id: `ARCUSDT-${now - HOUR}`,
+    strategyVersion: BRKT_STRATEGY_VERSION,
     symbol: 'ARCUSDT',
     side: 'SHORT',
     pick: { kind: 'volatile', rank: 1 },
@@ -116,6 +125,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
 
   const pippinOpen: BrktTradeRecord = {
     id: `PIPPINUSDT-${now - 5 * HOUR}`,
+    strategyVersion: BRKT_STRATEGY_VERSION,
     symbol: 'PIPPINUSDT',
     side: 'SHORT',
     pick: { kind: 'volatile', rank: 2 },
@@ -141,6 +151,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
 
   const wifShadow: BrktTradeRecord = {
     id: `WIFUSDT-${now - HOUR}`,
+    strategyVersion: BRKT_STRATEGY_VERSION,
     symbol: 'WIFUSDT',
     side: 'LONG',
     pick: { kind: 'watched', rank: 0 },
@@ -272,6 +283,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
   const closedTrades: BrktTradeRecord[] = [
     {
       id: 'ARCUSDT-1',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'ARCUSDT',
       side: 'SHORT',
       pick: { kind: 'volatile', rank: 1 },
@@ -294,6 +306,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     },
     {
       id: 'SIRENUSDT-2',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'SIRENUSDT',
       side: 'LONG',
       pick: { kind: 'volatile', rank: 3 },
@@ -316,6 +329,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     },
     {
       id: 'PIPPINUSDT-3',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'PIPPINUSDT',
       side: 'SHORT',
       pick: { kind: 'volatile', rank: 2 },
@@ -338,6 +352,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     },
     {
       id: 'SIRENUSDT-shadow-4',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'SIRENUSDT',
       side: 'LONG',
       pick: { kind: 'volatile', rank: 3 },
@@ -360,6 +375,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     },
     {
       id: 'PIPPINUSDT-older-5',
+      strategyVersion: BRKT_STRATEGY_VERSION,
       symbol: 'PIPPINUSDT',
       side: 'SHORT',
       pick: { kind: 'volatile', rank: 2 },
@@ -400,7 +416,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
         closedAt: null,
         won: null,
         r: null,
-        confidenceScore: 3,
+        confidenceScore: 4,
         confidenceTier: 'HIGH',
         checks: { ...arcConf.checks },
       },
@@ -415,7 +431,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
         closedAt: now - 2 * HOUR,
         won: true,
         r: 1.99,
-        confidenceScore: 3,
+        confidenceScore: 4,
         confidenceTier: 'HIGH',
         checks: { ...arcConf.checks },
       },
@@ -490,23 +506,23 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
   ];
 
   const btMem = initialBrktBacktestMemory();
-  btMem.lastDay = Date.UTC(2026, 11, 20);
+  btMem.lastDay = Date.UTC(2026, 11, 22);
   btMem.books['3_2'].MED.days.push(
-    { day: '2026-12-18', r: 1.97, won: 1, lost: 0 },
-    { day: '2026-12-20', r: -1.02, won: 0, lost: 1 },
+    { day: '2026-12-21', r: 1.97, won: 1, lost: 0 },
+    { day: '2026-12-22', r: -1.02, won: 0, lost: 1 },
   );
   btMem.books['3_2'].MED.trades!.push(
     {
       symbol: 'OUSDT',
       side: 'SHORT',
-      openedAt: Date.UTC(2026, 11, 18, 2, 0),
-      closedAt: Date.UTC(2026, 11, 18, 16, 0),
+      openedAt: Date.UTC(2026, 11, 21, 2, 0),
+      closedAt: Date.UTC(2026, 11, 21, 16, 0),
       entry: 0.6207,
       slPct: 0.12,
       tpPct: 0.24,
-      score: 2,
+      score: 3,
       tier: 'MED',
-      checksMask: 9,
+      checksMask: 25,
       priceR: 1.99,
       fundingR: -0.02,
       netR: 1.97,
@@ -515,32 +531,32 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     {
       symbol: 'POWERUSDT',
       side: 'SHORT',
-      openedAt: Date.UTC(2026, 11, 20, 1, 0),
-      closedAt: Date.UTC(2026, 11, 20, 8, 0),
+      openedAt: Date.UTC(2026, 11, 22, 1, 0),
+      closedAt: Date.UTC(2026, 11, 22, 8, 0),
       entry: 0.1068,
       slPct: 0.12,
       tpPct: 0.24,
-      score: 2,
+      score: 3,
       tier: 'MED',
-      checksMask: 3,
+      checksMask: 19,
       priceR: -1.017,
       fundingR: -0.003,
       netR: -1.02,
       won: false,
     },
   );
-  btMem.books['3_175'].MED.days.push({ day: '2026-12-18', r: 1.72, won: 1, lost: 0 });
+  btMem.books['3_175'].MED.days.push({ day: '2026-12-21', r: 1.72, won: 1, lost: 0 });
   btMem.books['3_175'].MED.trades!.push({
     symbol: 'OUSDT',
     side: 'SHORT',
-    openedAt: Date.UTC(2026, 11, 18, 2, 0),
-    closedAt: Date.UTC(2026, 11, 18, 12, 0),
+    openedAt: Date.UTC(2026, 11, 21, 2, 0),
+    closedAt: Date.UTC(2026, 11, 21, 12, 0),
     entry: 0.6207,
     slPct: 0.12,
     tpPct: 0.21,
-    score: 2,
+    score: 3,
     tier: 'MED',
-    checksMask: 9,
+    checksMask: 25,
     priceR: 1.74,
     fundingR: -0.02,
     netR: 1.72,
