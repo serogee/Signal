@@ -1,6 +1,7 @@
 package io.github.serogee.signal.ui.results
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,13 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -25,70 +28,80 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktDayBucket
-import io.github.serogee.signal.data.BrktMonthCalendarBlock
-import io.github.serogee.signal.data.BrktYearQuarterBlock
+import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.ClosedTrade
 import io.github.serogee.signal.data.Count
+import io.github.serogee.signal.data.HealthWindow
 import io.github.serogee.signal.data.Period
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Results
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.V5BacktestData
+import io.github.serogee.signal.data.V5BacktestDelta
 import io.github.serogee.signal.data.V5BacktestList
 import io.github.serogee.signal.data.V5BacktestStats
+import io.github.serogee.signal.data.V5BacktestTrade
 import io.github.serogee.signal.data.V5_BACKTEST_END
-import io.github.serogee.signal.data.V5_BACKTEST_YEARS
+import io.github.serogee.signal.data.V5_BACKTEST_START
 import io.github.serogee.signal.data.brktGreenMonths
 import io.github.serogee.signal.data.brktGroupByMonthBars
 import io.github.serogee.signal.data.brktGroupBySundayCalendar
 import io.github.serogee.signal.data.brktGroupByYearQuarters
 import io.github.serogee.signal.data.brktLiveDayBuckets
+import io.github.serogee.signal.data.computeStrategyHealth
+import io.github.serogee.signal.data.defaultHealthWindow
+import io.github.serogee.signal.data.mergeV5Backtest
+import io.github.serogee.signal.data.sliceV5Backtest
+import io.github.serogee.signal.data.toHealthBaseline
+import io.github.serogee.signal.data.toHealthTrade
+import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.Message
-import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.StrategyTitleBar
+import io.github.serogee.signal.ui.animatedChevronRotation
+import io.github.serogee.signal.ui.brkt.BacktestRangePickerSheet
+import io.github.serogee.signal.ui.brkt.BigText
+import io.github.serogee.signal.ui.brkt.BrktBacktestRange
 import io.github.serogee.signal.ui.brkt.BrktBarItem
-import io.github.serogee.signal.ui.brkt.BrktExpandButton
-import io.github.serogee.signal.ui.brkt.BrktExpandedVisualsOverlay
-import io.github.serogee.signal.ui.brkt.BrktHeatmapFooter
-import io.github.serogee.signal.ui.brkt.BrktPanelPalette
-import io.github.serogee.signal.ui.brkt.BrktQuarterlyMonthHeatmap
-import io.github.serogee.signal.ui.brkt.BrktRateBar
-import io.github.serogee.signal.ui.brkt.BrktReadoutBar
-import io.github.serogee.signal.ui.brkt.BrktSegmentSwitch
+import io.github.serogee.signal.ui.brkt.BrktClosedTradesHeader
+import io.github.serogee.signal.ui.brkt.BrktGroupedItem
+import io.github.serogee.signal.ui.brkt.BrktKpiGrid
+import io.github.serogee.signal.ui.brkt.BrktKpiTile
+import io.github.serogee.signal.ui.brkt.BrktMonthSeparator
+import io.github.serogee.signal.ui.brkt.BrktPerfMode
+import io.github.serogee.signal.ui.brkt.BrktPerformanceCard
+import io.github.serogee.signal.ui.brkt.BrktRangePreset
 import io.github.serogee.signal.ui.brkt.BrktSlidingSwitch
-import io.github.serogee.signal.ui.brkt.BrktSundayDayHeatmap
+import io.github.serogee.signal.ui.brkt.BrktSplit
+import io.github.serogee.signal.ui.brkt.BrktTradeSnapshot
+import io.github.serogee.signal.ui.brkt.BrktTradeSnapshotSheet
+import io.github.serogee.signal.ui.brkt.BrktUnifiedExpandedOverlay
+import io.github.serogee.signal.ui.brkt.BrktUnifiedTradeRow
 import io.github.serogee.signal.ui.brkt.BrktVisualSelection
 import io.github.serogee.signal.ui.brkt.BrktWinRangeSection
-import io.github.serogee.signal.ui.brkt.BrktYearStrip
-import io.github.serogee.signal.ui.brkt.BrktZoomControls
-import io.github.serogee.signal.ui.brkt.BrktZoomableBarChart
+import io.github.serogee.signal.ui.brkt.HeaderChip
 import io.github.serogee.signal.ui.brkt.RESULTS_FEW_TRADES
-import io.github.serogee.signal.ui.brkt.VizPill
-import io.github.serogee.signal.ui.brkt.VizSurface2
+import io.github.serogee.signal.ui.brkt.StrategyHealthCard
+import io.github.serogee.signal.ui.brkt.VisualGranularity
 import io.github.serogee.signal.ui.brkt.brktPanelPalette
+import io.github.serogee.signal.ui.brkt.brktRowTimestamp
 import io.github.serogee.signal.ui.brkt.brktWinVerdictOf
+import io.github.serogee.signal.ui.brkt.brktYearMonthOf
+import io.github.serogee.signal.ui.brkt.formatRangeEndpoint
+import io.github.serogee.signal.ui.brkt.groupByBrktMonth
 import io.github.serogee.signal.ui.brkt.monthShort
+import io.github.serogee.signal.ui.brkt.toSnapshot
 import io.github.serogee.signal.ui.dayOf
-import io.github.serogee.signal.ui.lineBelow
+import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.settings.short
@@ -99,8 +112,6 @@ import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
-import io.github.serogee.signal.ui.theme.textStyle
-import io.github.serogee.signal.ui.timeOf
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -115,12 +126,12 @@ enum class Span(val of: (Results) -> Period) {
     All({ it.all }),
 }
 
-private enum class V5LiveChartMode { Curve, Bars, Heatmap }
-private enum class V5BacktestVisualMode { Bars, Heatmap }
-private enum class V5VisualGranularity { Month, Day }
-
-/** Space above and below the curve, in R. */
-private const val ROOM = 0.375f
+private const val V5_BACKTEST_BREAK_EVEN = 0.34768211920529807
+private const val DAY_MS = 86_400_000.0
+private const val DAYS_PER_MONTH = 30.4375
+private val LIST_MENU_BG = Color(0xFF141820)
+private val LIST_MENU_BORDER = Color(0xFF2A3140)
+private val LIST_MENU_SELECTED = Color(0xFF1B2230)
 
 private val Count.rate get() = if (trades == 0) 0.0 else won.toDouble() / trades
 private val Period.total get() = Count(won, trades)
@@ -155,12 +166,16 @@ private fun liveBucketsOf(period: Period): List<BrktDayBucket> {
         }
 }
 
-private fun liveBarsOf(liveDays: List<BrktDayBucket>, gran: V5VisualGranularity): List<BrktBarItem> =
-    if (gran == V5VisualGranularity.Month) {
-        brktGroupByMonthBars(liveDays).map { m ->
+private fun barsOf(
+    days: List<BrktDayBucket>,
+    gran: VisualGranularity,
+    fillMonthGaps: Boolean,
+): List<BrktBarItem> =
+    if (gran == VisualGranularity.Month) {
+        brktGroupByMonthBars(days, fillGaps = fillMonthGaps).map { m ->
             BrktBarItem(
                 key = m.yearMonth.toString(),
-                shortLabel = monthShort(m.yearMonth.monthValue),
+                shortLabel = if (m.yearMonth.monthValue == 1) "${m.yearMonth.year}" else monthShort(m.yearMonth.monthValue),
                 emphasizeLabel = m.yearMonth.monthValue == 1,
                 r = m.r,
                 won = m.won,
@@ -169,7 +184,7 @@ private fun liveBarsOf(liveDays: List<BrktDayBucket>, gran: V5VisualGranularity)
             )
         }
     } else {
-        liveDays.filter { it.trades > 0 }.map { d ->
+        days.filter { it.trades > 0 }.map { d ->
             BrktBarItem(
                 key = d.date.toString(),
                 shortLabel = String.format(Locale.US, "%02d-%02d", d.date.monthValue, d.date.dayOfMonth),
@@ -183,9 +198,10 @@ private fun liveBarsOf(liveDays: List<BrktDayBucket>, gran: V5VisualGranularity)
     }
 
 /**
- * V5 Results screen unified with Brkt Results: top-right Live | Backtest switch,
- * 95% Wilson true range bar, shared Curve | Bars | Heatmap performance card,
- * offline 6y Binance 1m backtest (2+2 and 2+1), and expandable full-screen visuals.
+ * V5 Results screen unified with Brkt2 Results: top-right Live | Backtest switch,
+ * 95% Wilson true range bar, Forward Health (Backtest only), shared Curve | Bars | Heatmap
+ * performance card with 3-way Expand, custom date Range Picker, monthly-separated closed trades,
+ * and on-demand V5 trade snapshots (auto 1m/5m/15m candles).
  */
 @Composable
 fun ResultsScreen(
@@ -197,6 +213,9 @@ fun ResultsScreen(
     onSwitchStrategy: (() -> Unit)? = null,
     settings: Settings = Settings(),
     initialBacktest: Boolean = false,
+    backtestDelta: V5BacktestDelta? = null,
+    loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle> =
+        { _, _, _, _ -> emptyList() },
 ) {
     var showBacktest by rememberSaveable { mutableStateOf(initialBacktest) }
     val value = results?.value
@@ -218,7 +237,10 @@ fun ResultsScreen(
         V5BacktestResultsSection(
             titleBar = titleBar,
             defaultList = V5BacktestList.forSpikeCoins(settings.spikeCoins),
+            backtestDelta = backtestDelta,
             customRef = value != null && value.backtest == null,
+            now = now,
+            loadSnapshotCandles = loadSnapshotCandles,
         )
         return
     }
@@ -236,6 +258,7 @@ fun ResultsScreen(
         now = now,
         start = start,
         onOpenBacktest = { showBacktest = true },
+        loadSnapshotCandles = loadSnapshotCandles,
     )
 }
 
@@ -247,18 +270,20 @@ private fun V5LiveResultsSection(
     now: Long,
     start: Span,
     onOpenBacktest: () -> Unit,
+    loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle>,
 ) {
     var span by rememberSaveable { mutableStateOf(start) }
-    var chartMode by rememberSaveable { mutableStateOf(V5LiveChartMode.Curve) }
-    var gran by rememberSaveable { mutableStateOf(V5VisualGranularity.Day) }
+    var chartMode by rememberSaveable { mutableStateOf(BrktPerfMode.Curve) }
+    var gran by rememberSaveable { mutableStateOf(VisualGranularity.Day) }
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var selectedPeriod by remember(span, chartMode, gran) { mutableStateOf<BrktVisualSelection?>(null) }
+    var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val period = span.of(value)
     val liveDays = remember(period) { liveBucketsOf(period) }
     val (greenMo, totalMo) = remember(liveDays) { brktGreenMonths(liveDays) }
-    val liveBars = remember(liveDays, gran) { liveBarsOf(liveDays, gran) }
+    val liveBars = remember(liveDays, gran) { barsOf(liveDays, gran, fillMonthGaps = false) }
     val monthBlocks = remember(liveDays) { brktGroupByYearQuarters(liveDays, includeEmptyQuarters = false) }
     val today = remember(now) { localDateOf(now) }
     val dayBlocks = remember(liveDays, today) {
@@ -269,12 +294,26 @@ private fun V5LiveResultsSection(
         val sel = selectedPeriod ?: return@remember period.recent
         period.recent.filter { sel.matches(localDateOf(it.time)) }
     }
+    val groupedRecent = remember(filteredRecent) {
+        groupByBrktMonth(
+            items = filteredRecent,
+            yearMonthOf = { brktYearMonthOf(it.time, useUtc = false) },
+            keyOf = { idx, tr -> "v5-live-${tr.symbol}-${tr.time}-$idx" },
+        )
+    }
+    val liveKpis = remember(period, span, now, liveDays, greenMo, totalMo, settings.stopLoss) {
+        buildV5LiveKpiTiles(period, span, now, liveDays, greenMo, totalMo, settings.stopLoss / 100.0)
+    }
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
     }
 
-    val isExpanded = expanded && period.trades > 0 && chartMode != V5LiveChartMode.Curve
-    val isLiveHeatmap = chartMode == V5LiveChartMode.Heatmap
+    val curveFromLabel = if (span == Span.Day) shortTime(period.from) else dayOf(period.from, now)
+    val curveToLabel = if (span == Span.Day) "Now" else "Today"
+    val isExpanded = expanded && period.trades > 0
+
+    val defaultSl = settings.stopLoss / 100.0
+    val defaultTp = settings.takeProfit / 100.0
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -305,7 +344,7 @@ private fun V5LiveResultsSection(
                     return@LazyColumn
                 }
                 item {
-                    Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                             Txt(
                                 "1m / ${value.bigger}, ${short(settings.stopLoss)}% / ${short(settings.takeProfit)}%",
@@ -313,25 +352,34 @@ private fun V5LiveResultsSection(
                                 color = Colors.Muted,
                             )
                             if (value.backtest != null) {
-                                Txt("Default ${settings.volCoins}+${settings.spikeCoins}", size = 11.5, color = Colors.Muted)
+                                Txt(
+                                    "Default ${settings.volCoins}+${settings.spikeCoins}",
+                                    size = 11.5,
+                                    color = Colors.Muted,
+                                )
                             }
                         }
                         Totals(period, value.breakEven)
                         BrktWinRangeSection(period.won, period.trades, value.breakEven, value.backtest)
-                        V5LivePerformanceCard(
-                            period = period,
-                            span = span,
-                            now = now,
-                            liveDays = liveDays,
-                            liveBars = liveBars,
-                            monthBlocks = monthBlocks,
-                            dayBlocks = dayBlocks,
-                            greenMo = greenMo,
-                            totalMo = totalMo,
-                            chartMode = chartMode,
+                        BrktKpiGrid(liveKpis)
+                        BrktPerformanceCard(
+                            mode = chartMode,
                             gran = gran,
                             zoom = zoom,
+                            curve = period.curve,
+                            totalR = period.r,
+                            curveFromLabel = curveFromLabel,
+                            curveToLabel = curveToLabel,
+                            days = liveDays,
+                            bars = liveBars,
+                            monthBlocks = monthBlocks,
+                            dayBlocks = dayBlocks,
+                            monthHeatScale = 8.0,
+                            greenMo = greenMo,
+                            totalMo = totalMo,
+                            totalTrades = period.trades,
                             selection = selectedPeriod,
+                            barSource = "Live realized R",
                             onMode = { chartMode = it; zoom = 1.0f },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
@@ -339,32 +387,15 @@ private fun V5LiveResultsSection(
                             onClear = { selectedPeriod = null },
                             onExpand = { expanded = true },
                         )
-                        Row(Modifier, Arrangement.spacedBy(6.dp)) {
-                            Tile("Triggered", "${period.triggered} of ${period.orders}", Modifier.weight(1f))
-                            if (totalMo >= 2) {
-                                Tile("Green months", "$greenMo / $totalMo", Modifier.weight(1f), valueColor = Colors.Green)
-                            } else {
-                                Tile("Losing streak", "${period.losingStreak}", Modifier.weight(1f))
-                            }
-                            Tile("Deepest drop", inR(period.deepestDrop), Modifier.weight(1f))
-                        }
                         Column {
-                            Split("Shorts", period.shorts, value.breakEven)
-                            Split("Longs", period.longs, value.breakEven)
-                            Split("Top volatility", period.volatile, value.breakEven)
-                            Split("Top volume spike", period.spike, value.breakEven)
-                            Split("Watched coins", period.watched, value.breakEven)
+                            BrktSplit("Shorts", period.shorts, value.breakEven)
+                            BrktSplit("Longs", period.longs, value.breakEven)
+                            BrktSplit("Top volatility", period.volatile, value.breakEven)
+                            BrktSplit("Top volume spike", period.spike, value.breakEven)
+                            BrktSplit("Watched coins", period.watched, value.breakEven)
                         }
                     }
-                    Box(Modifier.fillMaxWidth().height(1.dp).lineBelow())
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
-                        Arrangement.SpaceBetween,
-                        Alignment.CenterVertically,
-                    ) {
-                        Txt("Closed trades", size = 12, color = Colors.Text, weight = FontWeight.SemiBold)
-                        Txt("${filteredRecent.size} shown", size = 11.5, color = Colors.Muted)
-                    }
+                    BrktClosedTradesHeader(count = filteredRecent.size, selectedLabel = selectedPeriod?.label)
                 }
                 if (filteredRecent.isEmpty() && selectedPeriod != null) {
                     item {
@@ -373,566 +404,736 @@ private fun V5LiveResultsSection(
                         }
                     }
                 } else {
-                    items(filteredRecent) { TradeRow(it, now) }
+                    v5GroupedLiveTradeItems(
+                        grouped = groupedRecent,
+                        now = now,
+                        defaultSlPct = defaultSl,
+                        onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot(defaultSl, defaultTp) },
+                    )
                 }
             }
         }
 
-        val activeDayCount = liveDays.count { it.trades > 0 }
-        val greenDayCount = liveDays.count { it.trades > 0 && it.r > 1e-6 }
-        val liveGreenText = when {
-            !isLiveHeatmap -> "${liveBars.count { it.r > 1e-6 }} / ${liveBars.size} green"
-            gran == V5VisualGranularity.Month -> "$greenMo / $totalMo green"
-            else -> "$greenDayCount / $activeDayCount green"
-        }
-        val liveMetaRight = when {
-            !isLiveHeatmap -> null
-            gran == V5VisualGranularity.Month -> "Q4 to Q1, newest first"
-            else -> "Latest week on top + Wk"
-        }
-
-        BrktExpandedVisualsOverlay(
+        BrktUnifiedExpandedOverlay(
             visible = isExpanded,
-            title = if (isLiveHeatmap) "Live Heatmap" else "Live R bars",
+            isBacktest = false,
             badgeText = span.name,
-            isHeatmap = isLiveHeatmap,
-            onToggleHeatmap = {
-                chartMode = if (it) V5LiveChartMode.Heatmap else V5LiveChartMode.Bars
-                zoom = 1.0f
-            },
-            isDayGranularity = gran == V5VisualGranularity.Day,
-            onToggleDay = {
-                gran = if (it) V5VisualGranularity.Day else V5VisualGranularity.Month
-                zoom = 1.0f
-            },
-            onClose = { expanded = false },
-            metaRow = {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Txt(liveGreenText, size = 11, color = Colors.Green, weight = FontWeight.SemiBold)
-                    if (liveMetaRight != null) {
-                        Txt(liveMetaRight, size = 10.5, color = Colors.Muted)
-                    } else {
-                        BrktZoomControls(zoom = zoom, onZoomChange = { zoom = it })
-                    }
-                }
-            },
+            mode = chartMode,
+            gran = gran,
+            zoom = zoom,
+            curve = period.curve,
+            totalR = period.r,
+            curveFromLabel = curveFromLabel,
+            curveToLabel = curveToLabel,
+            days = liveDays,
+            bars = liveBars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+            monthHeatScale = 8.0,
+            greenMo = greenMo,
+            totalMo = totalMo,
+            totalTrades = period.trades,
             selection = selectedPeriod,
-            emptyReadoutLabel = when {
-                !isLiveHeatmap -> "Tap any bar to inspect trades"
-                gran == V5VisualGranularity.Month -> "Tap any month or Qtr to inspect trades"
-                else -> "Tap any day or Wk to inspect trades"
-            },
-            emptyReadoutTrailing = "${period.trades} trades",
-            showClearFilter = selectedPeriod != null,
-            onClearFilter = { selectedPeriod = null },
-            footerHint = when {
-                !isLiveHeatmap -> "Scroll sideways or pinch zoom"
-                gran == V5VisualGranularity.Month -> "Q4 to Q1 newest first, tap month or Qtr"
-                else -> "Latest week on top, tap day or Wk"
-            },
             barSource = "Live realized R",
-            tradeTray = selectedPeriod?.let { sel ->
+            onMode = { chartMode = it; zoom = 1.0f },
+            onGran = { gran = it; zoom = 1.0f },
+            onZoom = { zoom = it },
+            onSelect = toggleSelect,
+            onClear = { selectedPeriod = null },
+            onClose = { expanded = false },
+            lazyTradeTray = selectedPeriod?.let { sel ->
                 {
                     if (filteredRecent.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), Alignment.Center) {
-                            Txt("No recent trades in ${sel.label}", size = 11.5, color = Colors.Muted)
+                        item(key = "tray-v5-live-empty") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), Alignment.Center) {
+                                Txt("No recent trades in ${sel.label}", size = 11.5, color = Colors.Muted)
+                            }
                         }
                     } else {
-                        filteredRecent.forEachIndexed { idx, trade ->
-                            TradeRow(trade, now)
-                            if (idx < filteredRecent.lastIndex) {
-                                Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
+                        itemsIndexed(
+                            filteredRecent,
+                            key = { idx, tr -> "tray-v5-live-${tr.symbol}-${tr.time}-$idx" },
+                        ) { idx, trade ->
+                            val sl = if (trade.entry != null && trade.stopLoss != null && trade.entry > 0.0) {
+                                abs(trade.entry - trade.stopLoss) / trade.entry
+                            } else {
+                                defaultSl
                             }
+                            BrktUnifiedTradeRow(
+                                won = trade.won,
+                                primaryLabel = symbolText(trade.symbol),
+                                side = trade.side,
+                                confidenceTier = null,
+                                confidenceScore = null,
+                                slPct = sl,
+                                timestampText = brktRowTimestamp(trade.time, now, useUtc = false),
+                                r = trade.r,
+                                durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
+                                showDivider = idx < filteredRecent.lastIndex,
+                                onClick = { activeSnapshot = trade.toSnapshot(defaultSl, defaultTp) },
+                            )
                         }
                     }
                 }
             },
-        ) { viewportModifier ->
-            if (isLiveHeatmap) {
-                if (gran == V5VisualGranularity.Month) {
-                    BrktQuarterlyMonthHeatmap(
-                        blocks = monthBlocks,
-                        selectedKey = selectedPeriod?.key,
-                        scale = 8.0,
-                        onSelect = toggleSelect,
-                        modifier = viewportModifier,
-                    )
-                } else {
-                    BrktSundayDayHeatmap(
-                        blocks = dayBlocks,
-                        selectedKey = selectedPeriod?.key,
-                        scale = 4.0,
-                        onSelect = toggleSelect,
-                        modifier = viewportModifier,
-                    )
-                }
-            } else {
-                BrktZoomableBarChart(
-                    bars = liveBars,
-                    isMonthGranularity = gran == V5VisualGranularity.Month,
-                    zoom = zoom,
-                    onZoomChange = { zoom = it },
-                    selectedKey = selectedPeriod?.key,
-                    onSelect = toggleSelect,
-                    modifier = viewportModifier,
-                )
-            }
-        }
+        )
+
+        BrktTradeSnapshotSheet(
+            snapshot = activeSnapshot,
+            loadCandlesWithInterval = loadSnapshotCandles,
+            onDismiss = { activeSnapshot = null },
+        )
     }
 }
 
-@Composable
-private fun V5LivePerformanceCard(
-    period: Period,
-    span: Span,
-    now: Long,
-    liveDays: List<BrktDayBucket>,
-    liveBars: List<BrktBarItem>,
-    monthBlocks: List<BrktYearQuarterBlock>,
-    dayBlocks: List<BrktMonthCalendarBlock>,
-    greenMo: Int,
-    totalMo: Int,
-    chartMode: V5LiveChartMode,
-    gran: V5VisualGranularity,
-    zoom: Float,
-    selection: BrktVisualSelection?,
-    onMode: (V5LiveChartMode) -> Unit,
-    onGran: (V5VisualGranularity) -> Unit,
-    onZoom: (Float) -> Unit,
-    onSelect: (BrktVisualSelection) -> Unit,
-    onClear: () -> Unit,
-    onExpand: () -> Unit,
-) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(Colors.Surface, RoundedCornerShape(11.dp))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Txt("Performance", size = 12.5, weight = FontWeight.SemiBold)
-            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                BrktSegmentSwitch(
-                    labels = listOf("Curve", "Bars", "Heatmap"),
-                    selectedIndex = chartMode.ordinal,
-                    trackColor = VizSurface2,
-                    thumbColor = VizPill,
-                    compact = true,
-                    modifier = Modifier.width(168.dp),
-                    onSelect = { onMode(V5LiveChartMode.entries[it]) },
-                )
-                if (chartMode != V5LiveChartMode.Curve) {
-                    BrktExpandButton(onClick = onExpand)
-                }
-            }
-        }
-        when (chartMode) {
-            V5LiveChartMode.Curve -> Curve(period, span, now)
-            V5LiveChartMode.Bars -> {
-                BrktSegmentSwitch(
-                    labels = listOf("Month", "Day"),
-                    selectedIndex = gran.ordinal,
-                    trackColor = VizSurface2,
-                    thumbColor = VizPill,
-                    compact = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onSelect = { onGran(V5VisualGranularity.entries[it]) },
-                )
-                val greenCnt = liveBars.count { it.r > 1e-6 }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Txt("$greenCnt / ${liveBars.size} green", size = 11, color = Colors.Green, weight = FontWeight.SemiBold)
-                    BrktZoomControls(zoom = zoom, onZoomChange = onZoom)
-                }
-                BrktZoomableBarChart(
-                    bars = liveBars,
-                    isMonthGranularity = gran == V5VisualGranularity.Month,
-                    zoom = zoom,
-                    onZoomChange = onZoom,
-                    selectedKey = selection?.key,
-                    onSelect = onSelect,
-                    modifier = Modifier.fillMaxWidth().height(216.dp),
-                )
-                BrktReadoutBar(
-                    selection = selection,
-                    emptyLabel = "Tap any bar to filter closed trades",
-                    emptyTrailing = "${period.trades} trades",
-                    showClear = selection != null,
-                    onClear = onClear,
-                )
-            }
-            V5LiveChartMode.Heatmap -> {
-                BrktSegmentSwitch(
-                    labels = listOf("Month", "Day"),
-                    selectedIndex = gran.ordinal,
-                    trackColor = VizSurface2,
-                    thumbColor = VizPill,
-                    compact = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onSelect = { onGran(V5VisualGranularity.entries[it]) },
-                )
-                if (gran == V5VisualGranularity.Month) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Txt("$greenMo / $totalMo green", size = 11, color = Colors.Green, weight = FontWeight.SemiBold)
-                        Txt("Q4 to Q1, newest first", size = 10.5, color = Colors.Muted)
-                    }
-                    BrktQuarterlyMonthHeatmap(
-                        blocks = monthBlocks,
-                        selectedKey = selection?.key,
-                        scale = 8.0,
-                        onSelect = onSelect,
-                        modifier = Modifier.fillMaxWidth().height(216.dp),
-                    )
-                } else {
-                    val activeDays = liveDays.filter { it.trades > 0 }
-                    val greenDays = activeDays.count { it.r > 1e-6 }
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Txt("$greenDays / ${activeDays.size} green", size = 11, color = Colors.Green, weight = FontWeight.SemiBold)
-                        Txt("Latest week on top + Wk", size = 10.5, color = Colors.Muted)
-                    }
-                    BrktSundayDayHeatmap(
-                        blocks = dayBlocks,
-                        selectedKey = selection?.key,
-                        scale = 4.0,
-                        onSelect = onSelect,
-                        modifier = Modifier.fillMaxWidth().height(230.dp),
-                    )
-                }
-                BrktReadoutBar(
-                    selection = selection,
-                    emptyLabel = if (gran == V5VisualGranularity.Month) "Tap any month or Qtr to filter" else "Tap any day or Wk to filter",
-                    emptyTrailing = "${period.trades} trades",
-                    showClear = selection != null,
-                    onClear = onClear,
-                )
-            }
-        }
-    }
-}
-
-/**
- * Offline 2021 to 2026 Binance 1m V5 backtest dashboard (2+2 and 2+1 lists) sharing the
- * exact newest-first Quarterly Month, Sunday-start Day (+ Wk), dense zoomable R Bars, and
- * full-screen expandable viewer used by Brkt.
- */
 @Composable
 private fun V5BacktestResultsSection(
     titleBar: @Composable () -> Unit,
     defaultList: V5BacktestList,
+    backtestDelta: V5BacktestDelta?,
     customRef: Boolean,
+    now: Long,
+    loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle>,
 ) {
     val context = LocalContext.current
-    val bundle = remember(context) { V5BacktestData.load(context) }
-    val descYears = remember { V5_BACKTEST_YEARS.reversed() }
+    val staticBundle = remember(context) { V5BacktestData.load(context) }
+    val bundle = remember(staticBundle, backtestDelta) { mergeV5Backtest(staticBundle, backtestDelta) }
+    val latestDate = bundle.endDate
+
     var listChoice by rememberSaveable(defaultList) { mutableStateOf(defaultList) }
-    var visual by rememberSaveable { mutableStateOf(V5BacktestVisualMode.Heatmap) }
-    var gran by rememberSaveable { mutableStateOf(V5VisualGranularity.Month) }
-    var selectedYear by rememberSaveable { mutableStateOf<Int?>(V5_BACKTEST_END.year) }
+    var chartMode by rememberSaveable { mutableStateOf(BrktPerfMode.Heatmap) }
+    var gran by rememberSaveable { mutableStateOf(VisualGranularity.Month) }
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var picked by remember(listChoice, visual, gran, selectedYear) { mutableStateOf<BrktVisualSelection?>(null) }
+    var rangeSheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    val stats: V5BacktestStats = bundle.of(listChoice)
-    val isHeatmap = visual == V5BacktestVisualMode.Heatmap
-    val activeDayYear = selectedYear ?: V5_BACKTEST_END.year
+    var rangePreset by rememberSaveable { mutableStateOf(BrktRangePreset.All) }
+    var rangeFromEpoch by rememberSaveable { mutableLongStateOf(V5_BACKTEST_START.toEpochDay()) }
+    var rangeToEpoch by rememberSaveable { mutableLongStateOf(V5_BACKTEST_END.toEpochDay()) }
+    var rangeToToday by rememberSaveable { mutableStateOf(true) }
+    var rangeExactDay by rememberSaveable { mutableStateOf(false) }
 
-    val monthBlocks = remember(stats) {
-        brktGroupByYearQuarters(stats.days, years = V5_BACKTEST_YEARS, includeEmptyQuarters = true)
+    val range = BrktBacktestRange(
+        preset = rangePreset,
+        fromDate = LocalDate.ofEpochDay(rangeFromEpoch),
+        toDate = LocalDate.ofEpochDay(rangeToEpoch),
+        toToday = rangeToToday,
+        exactDay = rangeExactDay,
+    )
+    fun updateRange(next: BrktBacktestRange) {
+        rangePreset = next.preset
+        rangeFromEpoch = next.fromDate.toEpochDay()
+        rangeToEpoch = next.toDate.toEpochDay()
+        rangeToToday = next.toToday
+        rangeExactDay = next.exactDay
     }
-    val dayBlocks = remember(stats, activeDayYear) {
-        val yearDays = stats.days.filter { it.date.year == activeDayYear }
-        val allMonths = (1..12).map { YearMonth.of(activeDayYear, it) }
-        brktGroupBySundayCalendar(
-            days = yearDays,
-            months = allMonths,
-            maxDate = if (activeDayYear == V5_BACKTEST_END.year) V5_BACKTEST_END else null,
+
+    val fullStats: V5BacktestStats = bundle.of(listChoice)
+    val staticListStats: V5BacktestStats = staticBundle.of(listChoice)
+    val effFrom = range.effectiveFrom(latestDate, V5_BACKTEST_START)
+    val effTo = range.effectiveTo(latestDate, V5_BACKTEST_START)
+    val stats: V5BacktestStats = remember(fullStats, effFrom, effTo) {
+        sliceV5Backtest(fullStats, effFrom, effTo)
+    }
+
+    val healthTrades = remember(fullStats) { fullStats.closedTrades.map { it.toHealthTrade() } }
+    val healthBaseline = remember(staticListStats) {
+        staticListStats.toHealthBaseline(breakEven = V5_BACKTEST_BREAK_EVEN, cutoffDate = V5_BACKTEST_END)
+    }
+    val forwardTradesCount = remember(healthTrades) {
+        healthTrades.count { it.closedDate.isAfter(V5_BACKTEST_END) }
+    }
+    var healthWindowOverride by remember(listChoice) { mutableStateOf<HealthWindow?>(null) }
+    val activeHealthWindow = healthWindowOverride ?: defaultHealthWindow(forwardTradesCount)
+    val healthReport = remember(healthTrades, healthBaseline, activeHealthWindow) {
+        computeStrategyHealth(healthTrades, healthBaseline, activeHealthWindow)
+    }
+
+    var selectedPeriod by remember(listChoice, latestDate, chartMode, gran, effFrom, effTo) {
+        mutableStateOf<BrktVisualSelection?>(null)
+    }
+    var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
+
+    val activeYears = remember(stats.startDate, stats.endDate) {
+        (stats.startDate.year..stats.endDate.year).toList()
+    }
+    val monthBlocks = remember(stats, activeYears) {
+        brktGroupByYearQuarters(
+            days = stats.days,
+            years = activeYears,
+            includeEmptyQuarters = stats.spanDays >= 180L,
         )
     }
-    val bars = remember(stats, gran, selectedYear) {
-        if (gran == V5VisualGranularity.Month) {
-            brktGroupByMonthBars(stats.days, fillGaps = true).map { m ->
-                BrktBarItem(
-                    key = m.yearMonth.toString(),
-                    shortLabel = if (m.yearMonth.monthValue == 1) "${m.yearMonth.year}" else monthShort(m.yearMonth.monthValue),
-                    emphasizeLabel = m.yearMonth.monthValue == 1,
-                    r = m.r,
-                    won = m.won,
-                    lost = m.lost,
-                    selection = BrktVisualSelection.Month(m),
-                )
-            }
-        } else {
-            val filtered = if (selectedYear == null) stats.days else stats.days.filter { it.date.year == selectedYear }
-            filtered.map { d ->
-                BrktBarItem(
-                    key = d.date.toString(),
-                    shortLabel = String.format(Locale.US, "%02d-%02d", d.date.monthValue, d.date.dayOfMonth),
-                    emphasizeLabel = false,
-                    r = d.r,
-                    won = d.won,
-                    lost = d.lost,
-                    selection = BrktVisualSelection.Day(d),
-                )
+    val dayBlocks = remember(stats) {
+        val months = buildList {
+            var cursor = YearMonth.from(stats.startDate)
+            val endYm = YearMonth.from(stats.endDate)
+            while (!cursor.isAfter(endYm)) {
+                add(cursor)
+                cursor = cursor.plusMonths(1)
             }
         }
+        brktGroupBySundayCalendar(
+            days = stats.days,
+            months = months,
+            maxDate = stats.endDate,
+        )
     }
-
-    val defaultSelection: BrktVisualSelection? = remember(stats, isHeatmap, gran, activeDayYear, bars) {
-        when {
-            !isHeatmap -> bars.lastOrNull()?.selection
-            gran == V5VisualGranularity.Month -> brktGroupByMonthBars(stats.days).lastOrNull()?.let(BrktVisualSelection::Month)
-            else -> stats.days.lastOrNull { it.date.year == activeDayYear }?.let(BrktVisualSelection::Day)
-        }
+    val bars = remember(stats, gran) {
+        barsOf(stats.days, gran, fillMonthGaps = stats.spanDays >= 60L)
     }
-    val shownSelection = picked ?: defaultSelection
-
-    val statText = when {
-        !isHeatmap -> {
-            val active = bars.filter { it.trades > 0 }
-            val green = active.count { it.r > 1e-6 }
-            "$green / ${active.size} green"
-        }
-        gran == V5VisualGranularity.Month -> "${stats.greenMonths} / ${stats.totalMonths} green"
-        else -> {
-            val active = stats.days.filter { it.date.year == activeDayYear && it.trades > 0 }
-            val green = active.count { it.r > 1e-6 }
-            "$green / ${active.size} green"
-        }
+    val filteredTrades = remember(stats.closedTrades, selectedPeriod) {
+        val newestFirst = stats.closedTrades.asReversed()
+        val sel = selectedPeriod ?: return@remember newestFirst
+        newestFirst.filter { sel.matches(it.closedDate) }
     }
-    val footerHint = when {
-        !isHeatmap -> "Scroll sideways or pinch zoom"
-        gran == V5VisualGranularity.Month -> "Q4 to Q1 newest first, tap month or Qtr"
-        else -> "Latest week on top, tap day or Wk"
+    val groupedTrades = remember(filteredTrades) {
+        groupByBrktMonth(
+            items = filteredTrades,
+            yearMonthOf = { YearMonth.from(it.closedDate) },
+            keyOf = { idx, tr -> "v5-bt-${tr.symbol}-${tr.closedAt}-${tr.openedAt}-$idx" },
+        )
     }
-    val yearChoices: List<Int?>? = if (gran == V5VisualGranularity.Day) {
-        if (isHeatmap) descYears else listOf(null) + descYears
+    val backtestKpis = remember(stats) { buildV5BacktestKpiTiles(stats) }
+    val curveFromLabel = formatRangeEndpoint(stats.startDate, exactDay = stats.spanDays < 90L)
+    val curveToLabel = if (range.preset != BrktRangePreset.Custom || range.toToday) {
+        "Today"
     } else {
-        null
+        formatRangeEndpoint(stats.endDate, exactDay = stats.spanDays < 90L)
     }
-    val currentYearChoice: Int? = if (isHeatmap) activeDayYear else selectedYear
+    val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
+        selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
+    }
+
+    val isExpanded = expanded && stats.trades > 0
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             titleBar()
-            Column(
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                BrktSegmentSwitch(
-                    labels = V5BacktestList.entries.map { it.label },
-                    selectedIndex = listChoice.ordinal,
-                    trackColor = Colors.Surface,
-                    thumbColor = VizPill,
-                    modifier = Modifier.fillMaxWidth(),
-                    onSelect = { listChoice = V5BacktestList.entries[it] },
-                )
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    Txt("Binance 2021 to 2026, 1m / 15m, 4% / 8%", size = 11, color = Colors.Muted)
-                    Txt(if (customRef) "Default ref" else "Flat 1x", size = 11, color = Colors.Text, weight = FontWeight.SemiBold)
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
+                item {
+                    V5BacktestHeaderBar(
+                        range = range,
+                        latestDate = latestDate,
+                        selectedList = listChoice,
+                        configuredList = defaultList,
+                        onPickAll = {
+                            updateRange(
+                                range.copy(
+                                    preset = BrktRangePreset.All,
+                                    fromDate = V5_BACKTEST_START,
+                                    toDate = latestDate,
+                                    toToday = true,
+                                ),
+                            )
+                        },
+                        onPickYtd = {
+                            updateRange(
+                                range.copy(
+                                    preset = BrktRangePreset.YTD,
+                                    fromDate = LocalDate.of(latestDate.year, 1, 1),
+                                    toDate = latestDate,
+                                    toToday = true,
+                                ),
+                            )
+                        },
+                        onOpenRangePicker = { rangeSheetOpen = true },
+                        onSelectList = { listChoice = it },
+                    )
                 }
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
-                    Column {
-                        Txt("Win rate", size = 11, color = Colors.Muted)
-                        Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
-                            Big(whole(stats.winRate), Colors.Text)
-                            Box(
-                                Modifier
-                                    .background(Colors.GreenBack, RoundedCornerShape(5.dp))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                Alignment.Center,
-                            ) { Txt("Above 35%", size = 10.5, color = Colors.Green, weight = FontWeight.SemiBold) }
-                        }
-                        Txt("${formatCount(stats.wins)} of ${formatCount(stats.trades)} won", size = 11, color = Colors.Muted)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Txt("After fees (6y)", size = 11, color = Colors.Muted)
-                        Big(inR(stats.totalR, 1), Colors.Green)
+                item {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
                         Txt(
-                            "${inR(stats.rPerMonth, 1)}/mo, ${inR(stats.rPerYear, 1)}/yr",
+                            "Binance ${range.metaDescription(latestDate, V5_BACKTEST_START, V5_BACKTEST_END)}, 1m / 15m, 4% / 8%",
+                            Modifier.weight(1f).padding(end = 8.dp),
                             size = 11,
                             color = Colors.Muted,
                         )
+                        Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                            if (bundle.syncedThrough != null) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Colors.GreenBack)
+                                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                    Alignment.Center,
+                                ) {
+                                    Txt("Synced", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                }
+                            }
+                            Txt(
+                                if (customRef) "Default ref" else "Flat 1x",
+                                size = 11,
+                                color = Colors.Text,
+                                weight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-                        Tile("Avg / month", inR(stats.rPerMonth, 1), Modifier.weight(1f), valueColor = Colors.Green, compact = true)
-                        Tile("Deepest drop", inR(-stats.maxDd, 1), Modifier.weight(1f), compact = true)
-                        Tile("Calmar", String.format(Locale.US, "%.1f", stats.calmar), Modifier.weight(1f), compact = true)
+                if (stats.trades == 0) {
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().padding(top = 48.dp, bottom = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Txt("No trades in selected range", size = 15, weight = FontWeight.SemiBold)
+                            Txt("Pick a wider date range or switch list size", size = 12, color = Colors.Muted)
+                            Box(
+                                Modifier
+                                    .padding(top = 4.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Colors.Surface)
+                                    .press("Reset to All") {
+                                        updateRange(
+                                            BrktBacktestRange(
+                                                preset = BrktRangePreset.All,
+                                                fromDate = V5_BACKTEST_START,
+                                                toDate = latestDate,
+                                            ),
+                                        )
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                Alignment.Center,
+                            ) { Txt("Reset to All", size = 12, color = Colors.Text, weight = FontWeight.SemiBold) }
+                        }
                     }
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
-                        Tile("Trades / week", String.format(Locale.US, "%.1f", stats.tradesPerWeek), Modifier.weight(1f), compact = true)
-                        Tile("Green months", "${stats.greenMonths} / ${stats.totalMonths}", Modifier.weight(1f), valueColor = Colors.Green, compact = true)
-                        Tile("Green years", "${stats.greenYears} / ${stats.totalYears}", Modifier.weight(1f), valueColor = Colors.Green, compact = true)
-                    }
+                    return@LazyColumn
                 }
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .background(Colors.Surface, RoundedCornerShape(11.dp))
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                        Row(Modifier.weight(1f).padding(end = 6.dp), Arrangement.spacedBy(6.dp), Alignment.Bottom) {
-                            Txt(if (isHeatmap) "Heatmap" else "R bars", size = 12.5, weight = FontWeight.SemiBold)
-                            Txt(statText, size = 11, color = Colors.Green, weight = FontWeight.SemiBold)
-                        }
-                        Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                            BrktSlidingSwitch(
-                                firstLabel = "Bars",
-                                secondLabel = "Heatmap",
-                                selectedSecond = isHeatmap,
-                                palette = BrktPanelPalette(surface = VizSurface2, control = VizPill, divider = Colors.Line),
-                                compact = true,
-                                tapAnywhereFlips = true,
-                                modifier = Modifier.width(126.dp),
-                                onSelectSecond = {
-                                    visual = if (it) V5BacktestVisualMode.Heatmap else V5BacktestVisualMode.Bars
-                                    zoom = 1.0f
-                                },
-                            )
-                            BrktExpandButton(onClick = { expanded = true })
-                        }
-                    }
-                    BrktSegmentSwitch(
-                        labels = listOf("Month", "Day"),
-                        selectedIndex = gran.ordinal,
-                        trackColor = VizSurface2,
-                        thumbColor = VizPill,
-                        compact = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        onSelect = {
-                            gran = V5VisualGranularity.entries[it]
-                            zoom = 1.0f
-                        },
-                    )
-                    val showYearStrip = yearChoices != null
-                    val showZoom = !isHeatmap
-                    if (showYearStrip || showZoom) {
-                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                            if (yearChoices != null) {
-                                BrktYearStrip(
-                                    choices = yearChoices,
-                                    selected = currentYearChoice,
-                                    onSelect = { selectedYear = it },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            } else {
-                                Txt("Left axis = R", Modifier.weight(1f), size = 10.5, color = Colors.Muted)
-                            }
-                            if (showZoom) {
-                                BrktZoomControls(zoom = zoom, onZoomChange = { zoom = it })
-                            }
-                        }
-                    }
-                    if (isHeatmap) {
-                        if (gran == V5VisualGranularity.Month) {
-                            BrktQuarterlyMonthHeatmap(
-                                blocks = monthBlocks,
-                                selectedKey = shownSelection?.key,
-                                scale = 22.0,
-                                onSelect = { picked = it },
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                            )
+                item {
+                    Column(Modifier.padding(top = 9.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
+                        V5BacktestHeroTotals(stats = stats)
+                        val sampleLabel = if (range.preset == BrktRangePreset.All) {
+                            "${stats.totalYears}y sample"
                         } else {
-                            BrktSundayDayHeatmap(
-                                blocks = dayBlocks,
-                                selectedKey = shownSelection?.key,
-                                scale = 5.0,
-                                onSelect = { picked = it },
-                                modifier = Modifier.weight(1f).fillMaxWidth(),
-                            )
+                            "${stats.spanDays}d range"
                         }
-                    } else {
-                        BrktZoomableBarChart(
-                            bars = bars,
-                            isMonthGranularity = gran == V5VisualGranularity.Month,
-                            zoom = zoom,
-                            onZoomChange = { zoom = it },
-                            selectedKey = shownSelection?.key,
-                            onSelect = { picked = it },
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        BrktWinRangeSection(
+                            won = stats.wins,
+                            trades = stats.trades,
+                            breakEven = V5_BACKTEST_BREAK_EVEN,
+                            backtest = null,
+                            trailingLabel = sampleLabel,
                         )
+                        BrktKpiGrid(backtestKpis)
+                        StrategyHealthCard(
+                            report = healthReport,
+                            onSelectWindow = { healthWindowOverride = it },
+                        )
+                        BrktPerformanceCard(
+                            mode = chartMode,
+                            gran = gran,
+                            zoom = zoom,
+                            curve = stats.curve,
+                            totalR = stats.totalR,
+                            curveFromLabel = curveFromLabel,
+                            curveToLabel = curveToLabel,
+                            days = stats.days,
+                            bars = bars,
+                            monthBlocks = monthBlocks,
+                            dayBlocks = dayBlocks,
+                            monthHeatScale = 22.0,
+                            greenMo = stats.greenMonths,
+                            totalMo = stats.totalMonths,
+                            totalTrades = stats.trades,
+                            selection = selectedPeriod,
+                            barSource = "Binance 1m replay",
+                            onMode = { chartMode = it; zoom = 1.0f },
+                            onGran = { gran = it; zoom = 1.0f },
+                            onZoom = { zoom = it },
+                            onSelect = toggleSelect,
+                            onClear = { selectedPeriod = null },
+                            onExpand = { expanded = true },
+                        )
+                        Column {
+                            BrktSplit("Shorts", stats.shorts, V5_BACKTEST_BREAK_EVEN)
+                            BrktSplit("Longs", stats.longs, V5_BACKTEST_BREAK_EVEN)
+                            BrktSplit("Volatile", stats.volatile, V5_BACKTEST_BREAK_EVEN)
+                            BrktSplit("Spike", stats.spike, V5_BACKTEST_BREAK_EVEN)
+                        }
                     }
-                    BrktReadoutBar(
-                        selection = shownSelection,
-                        emptyLabel = "Tap any period",
-                        emptyTrailing = "${formatCount(stats.trades)} trades",
-                    )
-                    BrktHeatmapFooter(
-                        hint = footerHint,
-                        isHeatmap = isHeatmap,
-                        barSource = "Binance 1m replay",
+                    BrktClosedTradesHeader(count = filteredTrades.size, selectedLabel = selectedPeriod?.label)
+                }
+                if (filteredTrades.isEmpty() && selectedPeriod != null) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 20.dp), Alignment.Center) {
+                            Txt("No trades in ${selectedPeriod!!.label}", size = 12, color = Colors.Muted)
+                        }
+                    }
+                } else {
+                    v5GroupedBacktestTradeItems(
+                        grouped = groupedTrades,
+                        now = now,
+                        onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot() },
                     )
                 }
             }
         }
 
-        BrktExpandedVisualsOverlay(
-            visible = expanded,
-            title = if (isHeatmap) "V5 Heatmap" else "V5 R bars",
-            statText = statText,
-            isHeatmap = isHeatmap,
-            onToggleHeatmap = {
-                visual = if (it) V5BacktestVisualMode.Heatmap else V5BacktestVisualMode.Bars
-                zoom = 1.0f
-            },
-            isDayGranularity = gran == V5VisualGranularity.Day,
-            onToggleDay = {
-                gran = if (it) V5VisualGranularity.Day else V5VisualGranularity.Month
-                zoom = 1.0f
-            },
-            onClose = { expanded = false },
-            variantSelector = {
-                BrktSegmentSwitch(
-                    labels = V5BacktestList.entries.map { it.label },
-                    selectedIndex = listChoice.ordinal,
-                    trackColor = Colors.Surface,
-                    thumbColor = VizPill,
-                    modifier = Modifier.fillMaxWidth(),
-                    onSelect = { listChoice = V5BacktestList.entries[it] },
-                )
-            },
-            yearChoices = yearChoices,
-            selectedYear = currentYearChoice,
-            onSelectYear = { selectedYear = it },
+        BrktUnifiedExpandedOverlay(
+            visible = isExpanded,
+            isBacktest = true,
+            titlePrefix = "V5",
+            badgeText = listChoice.label,
+            mode = chartMode,
+            gran = gran,
             zoom = zoom,
-            onZoomChange = { zoom = it },
-            selection = shownSelection,
-            emptyReadoutLabel = "Tap any period",
-            emptyReadoutTrailing = "${formatCount(stats.trades)} trades",
-            footerHint = footerHint,
+            curve = stats.curve,
+            totalR = stats.totalR,
+            curveFromLabel = curveFromLabel,
+            curveToLabel = curveToLabel,
+            days = stats.days,
+            bars = bars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+            monthHeatScale = 22.0,
+            greenMo = stats.greenMonths,
+            totalMo = stats.totalMonths,
+            totalTrades = stats.trades,
+            selection = selectedPeriod,
             barSource = "Binance 1m replay",
-        ) { viewportModifier ->
-            if (isHeatmap) {
-                if (gran == V5VisualGranularity.Month) {
-                    BrktQuarterlyMonthHeatmap(
-                        blocks = monthBlocks,
-                        selectedKey = shownSelection?.key,
-                        scale = 22.0,
-                        onSelect = { picked = it },
-                        modifier = viewportModifier,
-                    )
-                } else {
-                    BrktSundayDayHeatmap(
-                        blocks = dayBlocks,
-                        selectedKey = shownSelection?.key,
-                        scale = 5.0,
-                        onSelect = { picked = it },
-                        modifier = viewportModifier,
-                    )
+            onMode = { chartMode = it; zoom = 1.0f },
+            onGran = { gran = it; zoom = 1.0f },
+            onZoom = { zoom = it },
+            onSelect = toggleSelect,
+            onClear = { selectedPeriod = null },
+            onClose = { expanded = false },
+            lazyTradeTray = selectedPeriod?.let { sel ->
+                {
+                    if (filteredTrades.isEmpty()) {
+                        item(key = "tray-v5-bt-empty") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), Alignment.Center) {
+                                Txt("No trades in ${sel.label}", size = 11.5, color = Colors.Muted)
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            filteredTrades,
+                            key = { idx, tr -> "tray-v5-bt-${tr.symbol}-${tr.closedAt}-${tr.openedAt}-$idx" },
+                        ) { idx, trade ->
+                            BrktUnifiedTradeRow(
+                                won = trade.won,
+                                primaryLabel = symbolText(trade.symbol),
+                                side = trade.side,
+                                confidenceTier = null,
+                                confidenceScore = null,
+                                slPct = trade.slPct,
+                                timestampText = brktRowTimestamp(trade.closedAt, now, useUtc = true),
+                                r = trade.netR,
+                                durationText = duration(trade.holdMs),
+                                showDivider = idx < filteredTrades.lastIndex,
+                                onClick = { activeSnapshot = trade.toSnapshot() },
+                            )
+                        }
+                    }
                 }
-            } else {
-                BrktZoomableBarChart(
-                    bars = bars,
-                    isMonthGranularity = gran == V5VisualGranularity.Month,
-                    zoom = zoom,
-                    onZoomChange = { zoom = it },
-                    selectedKey = shownSelection?.key,
-                    onSelect = { picked = it },
-                    modifier = viewportModifier,
+            },
+        )
+
+        BacktestRangePickerSheet(
+            visible = rangeSheetOpen,
+            initialRange = range,
+            minDate = V5_BACKTEST_START,
+            latestDate = latestDate,
+            previewOf = { from, to ->
+                val sliced = sliceV5Backtest(fullStats, from, to)
+                sliced.trades to sliced.totalR
+            },
+            onApply = { next ->
+                updateRange(next)
+                rangeSheetOpen = false
+            },
+            onDismiss = { rangeSheetOpen = false },
+        )
+
+        BrktTradeSnapshotSheet(
+            snapshot = activeSnapshot,
+            loadCandlesWithInterval = loadSnapshotCandles,
+            onDismiss = { activeSnapshot = null },
+        )
+    }
+}
+
+@Composable
+private fun V5BacktestHeaderBar(
+    range: BrktBacktestRange,
+    latestDate: LocalDate,
+    selectedList: V5BacktestList,
+    configuredList: V5BacktestList,
+    onPickAll: () -> Unit,
+    onPickYtd: () -> Unit,
+    onOpenRangePicker: () -> Unit,
+    onSelectList: (V5BacktestList) -> Unit,
+) {
+    var listMenuOpen by remember { mutableStateOf(false) }
+    val allOn = range.preset == BrktRangePreset.All
+    val ytdOn = range.preset == BrktRangePreset.YTD
+    val rangeOn = range.isRangeChipActive()
+
+    Row(
+        Modifier.fillMaxWidth(),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).padding(end = 6.dp),
+            Arrangement.spacedBy(5.dp),
+            Alignment.CenterVertically,
+        ) {
+            HeaderChip(
+                label = "All",
+                active = allOn,
+                greenTint = false,
+                trailingDown = false,
+                contentDesc = "Range All",
+                onClick = onPickAll,
+            )
+            HeaderChip(
+                label = "YTD",
+                active = ytdOn,
+                greenTint = false,
+                trailingDown = false,
+                contentDesc = "Range YTD",
+                onClick = onPickYtd,
+            )
+            HeaderChip(
+                label = range.rangeChipLabel(latestDate, V5_BACKTEST_START),
+                active = rangeOn,
+                greenTint = rangeOn,
+                trailingDown = true,
+                contentDesc = "Custom date range",
+                modifier = Modifier.weight(1f, fill = false),
+                onClick = onOpenRangePicker,
+            )
+        }
+
+        Box {
+            val chevronRot = animatedChevronRotation(listMenuOpen)
+            Row(
+                Modifier
+                    .height(30.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Colors.Surface)
+                    .border(1.dp, if (listMenuOpen) Colors.Green else Color(0xFF262C38), RoundedCornerShape(7.dp))
+                    .press("List filter, ${selectedList.label}") { listMenuOpen = !listMenuOpen }
+                    .padding(horizontal = 9.dp),
+                Arrangement.spacedBy(4.dp),
+                Alignment.CenterVertically,
+            ) {
+                Txt(selectedList.label, size = 11.5, color = Colors.Text, weight = FontWeight.SemiBold)
+                IconView(
+                    Icon.Down,
+                    11,
+                    Colors.Muted,
+                    2.0,
+                    Modifier.graphicsLayer { rotationZ = chevronRot },
+                )
+            }
+            AnimatedDropdownPopup(
+                expanded = listMenuOpen,
+                onDismissRequest = { listMenuOpen = false },
+                alignment = Alignment.TopEnd,
+                yOffset = 35.dp,
+            ) {
+                Column(
+                    Modifier
+                        .width(184.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(LIST_MENU_BG)
+                        .border(1.dp, LIST_MENU_BORDER, RoundedCornerShape(11.dp))
+                        .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    for (choice in V5BacktestList.entries) {
+                        val isSelected = choice == selectedList
+                        val isConfigured = choice == configuredList
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isSelected) LIST_MENU_SELECTED else Color.Transparent)
+                                .semantics { selected = isSelected }
+                                .press(choice.label) {
+                                    listMenuOpen = false
+                                    onSelectList(choice)
+                                }
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Txt(
+                                choice.label,
+                                size = 12,
+                                color = Colors.Text,
+                                weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            )
+                            Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                                if (isConfigured) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Colors.GreenBack)
+                                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                        Alignment.Center,
+                                    ) {
+                                        Txt("Current", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (isSelected) {
+                                    IconView(Icon.Check, 12, Colors.Green, 2.5)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildV5LiveKpiTiles(
+    period: Period,
+    span: Span,
+    now: Long,
+    liveDays: List<BrktDayBucket>,
+    greenMo: Int,
+    totalMo: Int,
+    defaultSlPct: Double,
+): List<BrktKpiTile> {
+    val avgHoldMs = period.avgHoldMs ?: period.recent
+        .mapNotNull { tr -> tr.openedAt?.let { (tr.time - it).coerceAtLeast(0L) } }
+        .takeIf { it.isNotEmpty() }
+        ?.average()
+        ?.toLong()
+    val avgHold = avgHoldMs?.let(::duration) ?: "-"
+    val avgRPerTrade = if (period.trades == 0) 0.0 else period.r / period.trades
+    val activeDays = liveDays.filter { it.trades > 0 }
+    val greenDays = activeDays.count { it.r > 1e-6 }
+    val avgStop = "${String.format(Locale.US, "%.0f", defaultSlPct * 100.0)}%"
+
+    if (span == Span.Day || span == Span.Week) {
+        val lastTile = if (span == Span.Day) {
+            BrktKpiTile("Closed today", "${period.trades}")
+        } else {
+            BrktKpiTile("Green days", "$greenDays / ${activeDays.size}", Colors.Green)
+        }
+        return listOf(
+            BrktKpiTile("Avg R / trade", inR(avgRPerTrade, 2), sign(avgRPerTrade)),
+            BrktKpiTile("Deepest drop", inR(period.deepestDrop, 1)),
+            BrktKpiTile("Losing streak", "${period.losingStreak}"),
+            BrktKpiTile("Avg hold", avgHold),
+            BrktKpiTile("Avg stop", avgStop),
+            lastTile,
+        )
+    }
+
+    val spanDays = ((now - period.from).coerceAtLeast(DAY_MS.toLong()) / DAY_MS).coerceAtLeast(1.0)
+    val rPerMonth = period.r / (spanDays / DAYS_PER_MONTH)
+    val calmar = if (abs(period.deepestDrop) <= 1e-6) {
+        "-"
+    } else {
+        String.format(Locale.US, "%.1f", period.r / abs(period.deepestDrop))
+    }
+    val tradesPerWeek = String.format(Locale.US, "%.1f", period.trades / (spanDays / 7.0))
+    val greenTile = if (totalMo >= 2) {
+        BrktKpiTile("Green months", "$greenMo / $totalMo", Colors.Green)
+    } else {
+        BrktKpiTile("Green days", "$greenDays / ${activeDays.size}", Colors.Green)
+    }
+    return listOf(
+        BrktKpiTile("Avg / month", inR(rPerMonth, 1), sign(rPerMonth)),
+        BrktKpiTile("Deepest drop", inR(period.deepestDrop, 1)),
+        BrktKpiTile("Calmar", calmar),
+        BrktKpiTile("Trades / week", tradesPerWeek),
+        greenTile,
+        BrktKpiTile("Avg hold", avgHold),
+    )
+}
+
+private fun buildV5BacktestKpiTiles(stats: V5BacktestStats): List<BrktKpiTile> {
+    if (stats.spanDays < 60L) {
+        val activeDays = stats.days.filter { it.trades > 0 }
+        val greenDays = activeDays.count { it.r > 1e-6 }
+        val avgR = if (stats.trades == 0) 0.0 else stats.totalR / stats.trades
+        return listOf(
+            BrktKpiTile("Avg R / trade", inR(avgR, 2), sign(avgR)),
+            BrktKpiTile("Deepest drop", inR(-stats.maxDd, 1)),
+            BrktKpiTile("Losing streak", "${stats.losingStreak}"),
+            BrktKpiTile("Avg hold", stats.avgHoldMs?.let(::duration) ?: "-"),
+            BrktKpiTile("Stop", "4%"),
+            BrktKpiTile("Green days", "$greenDays / ${activeDays.size}", Colors.Green),
+        )
+    }
+    return listOf(
+        BrktKpiTile("Avg / month", inR(stats.rPerMonth, 1), sign(stats.rPerMonth)),
+        BrktKpiTile("Deepest drop", inR(-stats.maxDd, 1)),
+        BrktKpiTile("Calmar", String.format(Locale.US, "%.1f", stats.calmar)),
+        BrktKpiTile("Trades / week", String.format(Locale.US, "%.1f", stats.tradesPerWeek)),
+        BrktKpiTile("Green months", "${stats.greenMonths} / ${stats.totalMonths}", Colors.Green),
+        BrktKpiTile("Green years", "${stats.greenYears} / ${stats.totalYears}", Colors.Green),
+    )
+}
+
+private fun LazyListScope.v5GroupedLiveTradeItems(
+    grouped: List<BrktGroupedItem<ClosedTrade>>,
+    now: Long,
+    defaultSlPct: Double,
+    onSelectTrade: (ClosedTrade) -> Unit,
+) {
+    items(grouped, key = { it.key }) { entry ->
+        when (entry) {
+            is BrktGroupedItem.Header -> BrktMonthSeparator(entry.label)
+            is BrktGroupedItem.Entry -> {
+                val trade = entry.item
+                val sl = if (trade.entry != null && trade.stopLoss != null && trade.entry > 0.0) {
+                    abs(trade.entry - trade.stopLoss) / trade.entry
+                } else {
+                    defaultSlPct
+                }
+                BrktUnifiedTradeRow(
+                    won = trade.won,
+                    primaryLabel = symbolText(trade.symbol),
+                    side = trade.side,
+                    confidenceTier = null,
+                    confidenceScore = null,
+                    slPct = sl,
+                    timestampText = brktRowTimestamp(trade.time, now, useUtc = false),
+                    r = trade.r,
+                    durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
+                    showDivider = entry.showDivider,
+                    onClick = { onSelectTrade(trade) },
+                )
+            }
+        }
+    }
+}
+
+private fun LazyListScope.v5GroupedBacktestTradeItems(
+    grouped: List<BrktGroupedItem<V5BacktestTrade>>,
+    now: Long,
+    onSelectTrade: (V5BacktestTrade) -> Unit,
+) {
+    items(grouped, key = { it.key }) { entry ->
+        when (entry) {
+            is BrktGroupedItem.Header -> BrktMonthSeparator(entry.label)
+            is BrktGroupedItem.Entry -> {
+                val trade = entry.item
+                BrktUnifiedTradeRow(
+                    won = trade.won,
+                    primaryLabel = symbolText(trade.symbol),
+                    side = trade.side,
+                    confidenceTier = null,
+                    confidenceScore = null,
+                    slPct = trade.slPct,
+                    timestampText = brktRowTimestamp(trade.closedAt, now, useUtc = true),
+                    r = trade.netR,
+                    durationText = duration(trade.holdMs),
+                    showDivider = entry.showDivider,
+                    onClick = { onSelectTrade(trade) },
                 )
             }
         }
@@ -971,7 +1172,7 @@ private fun Totals(period: Period, breakEven: Double) =
         Column {
             Txt("Win rate", size = 12, color = Colors.Muted)
             Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Big(whole(period.total.rate), Colors.Text)
+                BigText(whole(period.total.rate), Colors.Text)
                 Box(
                     Modifier
                         .background(verdict.bg, RoundedCornerShape(5.dp))
@@ -984,106 +1185,48 @@ private fun Totals(period: Period, breakEven: Double) =
         }
         Column(horizontalAlignment = Alignment.End) {
             Txt("After fees", size = 12, color = Colors.Muted)
-            Big(inR(period.r), sign(period.r))
+            BigText(inR(period.r), sign(period.r))
             val risk = period.risk?.let { " (1R = ${money(it, plus = false)})" }.orEmpty()
             Txt(money(period.dollars) + risk, size = 12, color = Colors.Muted)
         }
     }
 
-/** In a row that is a little lower than the letters of the font allow. */
 @Composable
-private fun Big(text: String, color: Color) =
-    Txt(text, Modifier.height(30.dp).wrapContentHeight(unbounded = true), 25, color, FontWeight.SemiBold)
-
-/** The sum of all results after each trade, in R. */
-@Composable
-private fun Curve(period: Period, span: Span, now: Long) = Column {
-    val measurer = rememberTextMeasurer()
-    val total = inR(period.r)
-    val color = sign(period.r)
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(112.dp)
-            .semantics { contentDescription = "Running total, ending at $total" }
-            .drawBehind {
-                val values = listOf(0f) + period.curve
-                val high = values.max() + ROOM
-                val low = values.min() - ROOM
-                val right = size.width - 46.dp.toPx()
-                fun y(value: Float) = (high - value) / (high - low) * size.height
-                val line = Path()
-                values.forEachIndexed { i, value ->
-                    val x = right * i / (values.size - 1)
-                    if (i == 0) line.moveTo(x, y(value)) else line.lineTo(x, y(value))
-                }
-                val area = Path().apply {
-                    addPath(line)
-                    lineTo(right, y(0f))
-                    lineTo(0f, y(0f))
-                    close()
-                }
-                drawPath(area, color, alpha = 0.12f)
-                val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-                drawLine(Color(0xFF3A404C), Offset(0f, y(0f)), Offset(right, y(0f)), 1.dp.toPx(), pathEffect = dashes)
-                drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
-                val end = y(values.last())
-                drawCircle(color, 3.5.dp.toPx(), Offset(right, end))
-                fun label(text: String, y: Float, color: Color, weight: FontWeight) {
-                    val layout = measurer.measure(text, textStyle(11, color, weight))
-                    drawText(layout, topLeft = Offset(size.width - layout.size.width, y - layout.size.height / 2f))
-                }
-                label("0R", y(0f), Colors.Muted, FontWeight.Normal)
-                if (abs(end - y(0f)) > 14.dp.toPx()) label(total, end, color, FontWeight.SemiBold)
-            },
-    )
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 46.dp), Arrangement.SpaceBetween) {
-        Txt(if (span == Span.Day) shortTime(period.from) else dayOf(period.from, now), size = 11, color = Colors.Muted)
-        Txt(if (span == Span.Day) "Now" else "Today", size = 11, color = Colors.Muted)
-    }
-}
-
-@Composable
-private fun Tile(
-    name: String,
-    value: String,
-    modifier: Modifier,
-    valueColor: Color = Colors.Text,
-    compact: Boolean = false,
-) {
-    Column(
-        modifier
-            .background(Colors.Surface, RoundedCornerShape(8.dp))
-            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
-    ) {
-        Txt(name, size = if (compact) 10.5 else 12.0, color = Colors.Muted)
-        Txt(value, size = if (compact) 13.0 else 14.0, color = valueColor, weight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun Split(name: String, count: Count, breakEven: Double) {
-    Row(Modifier.fillMaxWidth().height(30.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Txt(name, Modifier.width(104.dp), 13)
-        BrktRateBar(count, breakEven, Modifier.weight(1f).height(6.dp))
-        Txt("${count.won}/${count.trades}", Modifier.width(62.dp), 13, Colors.Muted, align = TextAlign.End)
-        val rate = if (count.trades == 0) "-" else whole(count.rate)
-        Txt(rate, Modifier.width(38.dp), 13, weight = FontWeight.SemiBold, align = TextAlign.End)
-    }
-}
-
-@Composable
-private fun TradeRow(trade: ClosedTrade, now: Long) {
-    Row(Modifier.fillMaxWidth().height(50.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        if (trade.won) IconView(Icon.Check, 18, Colors.Green, 2.6, label = "Won")
-        else IconView(Icon.Cross, 18, Colors.Red, 3, label = "Lost")
-        Row(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            Txt(symbolText(trade.symbol), weight = FontWeight.SemiBold)
-            SideTag(trade.side)
+private fun V5BacktestHeroTotals(stats: V5BacktestStats) =
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+        val (_, verdict) = brktWinVerdictOf(stats.wins, stats.trades, V5_BACKTEST_BREAK_EVEN)
+        val badgeText = if (stats.trades >= RESULTS_FEW_TRADES && verdict.badge.startsWith("Above")) {
+            "Above 35%"
+        } else {
+            verdict.badge
+        }
+        Column {
+            Txt("Win rate", size = 11.5, color = Colors.Muted)
+            Row(Modifier, Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                BigText(whole(stats.winRate), Colors.Text)
+                Box(
+                    Modifier
+                        .background(verdict.bg, RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    Alignment.Center,
+                ) { Txt(badgeText, size = 10.5, color = verdict.fg, weight = FontWeight.SemiBold) }
+            }
+            Txt("${formatCount(stats.wins)} of ${formatCount(stats.trades)} won", size = 11.5, color = Colors.Muted)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Txt(inR(trade.r, 2), color = if (trade.won) Colors.Green else Colors.Red, weight = FontWeight.SemiBold)
-            Txt("${dayOf(trade.time, now)}, ${timeOf(trade.time)}", size = 12, color = Colors.Muted)
+            val spanTag = when {
+                stats.spanDays >= 360L -> "${stats.totalYears}y"
+                stats.spanDays >= 60L -> "${stats.totalMonths}mo"
+                else -> "${stats.spanDays}d"
+            }
+            Txt("After fees ($spanTag)", size = 11.5, color = Colors.Muted)
+            BigText(inR(stats.totalR, 1), sign(stats.totalR))
+            val sub = if (stats.spanDays >= 30L) {
+                "${inR(stats.rPerMonth, 1)}/mo, ${inR(stats.rPerYear, 1)}/yr"
+            } else {
+                val avgR = if (stats.trades == 0) 0.0 else stats.totalR / stats.trades
+                "${inR(avgR, 2)}/trade"
+            }
+            Txt(sub, size = 11.5, color = Colors.Muted)
         }
     }
-}

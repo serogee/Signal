@@ -4,15 +4,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
+import androidx.test.core.app.ApplicationProvider
 import io.github.serogee.signal.data.BrktDailyStat
+import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.ClosedTrade
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.Period
@@ -21,14 +28,21 @@ import io.github.serogee.signal.data.Results
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.V5BacktestData
+import io.github.serogee.signal.data.V5BacktestDelta
+import io.github.serogee.signal.data.V5BacktestListDelta
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Samples.at
 import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.Tab
+import io.github.serogee.signal.ui.brkt.v5SnapshotWindow
+import io.github.serogee.signal.ui.symbolText
+import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** With the trades of the approved pictures, unified Live visuals, and 6y offline Backtest. */
 class ResultsScreenTest : Screenshots() {
@@ -137,6 +151,8 @@ class ResultsScreenTest : Screenshots() {
         results: Results?,
         settings: Settings = Settings(),
         initialBacktest: Boolean = false,
+        backtestDelta: V5BacktestDelta? = null,
+        loadSnapshotCandles: suspend (String, String, Long, Long) -> List<Candle> = { _, _, _, _ -> emptyList() },
     ) = show {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
@@ -147,10 +163,29 @@ class ResultsScreenTest : Screenshots() {
                     onSwitchStrategy = {},
                     settings = settings,
                     initialBacktest = initialBacktest,
+                    backtestDelta = backtestDelta,
+                    loadSnapshotCandles = loadSnapshotCandles,
                 )
             }
             BottomBar(Tab.Results) {}
         }
+    }
+
+    private fun syntheticCandles(
+        entry: Double,
+        exitPrice: Double,
+        start: Long,
+        end: Long,
+        stepMs: Long,
+        count: Int = 40,
+    ): List<Candle> = List(count) { i ->
+        val t = start + ((end - start).coerceAtLeast(stepMs) * i) / count.coerceAtLeast(1)
+        val frac = i.toDouble() / (count - 1).coerceAtLeast(1)
+        val mid = entry + (exitPrice - entry) * frac
+        val wave = (if (i % 2 == 0) 1.0 else -1.0) * entry * 0.004
+        val open = mid - wave * 0.5
+        val close = mid + wave * 0.5
+        Candle(t, open, maxOf(open, close) * 1.006, minOf(open, close) * 0.994, close)
     }
 
     private fun assertNoForbiddenPunctuation() {
@@ -174,6 +209,7 @@ class ResultsScreenTest : Screenshots() {
         showResults(results)
         compare("results-month")
         assertNoForbiddenPunctuation()
+        assertEquals(0, compose.onAllNodesWithText("Forward health").fetchSemanticsNodes().size)
         compose.onNodeWithText("1m / 15m, 4% / 8%").assertIsDisplayed()
         compose.onNodeWithText("Default 2+2").assertIsDisplayed()
         compose.onNodeWithText("Performance").assertIsDisplayed()
@@ -226,20 +262,45 @@ class ResultsScreenTest : Screenshots() {
     fun `v5 backtest shows 2+2 and 2+1 newest-first heatmaps, expanded viewer, and bars`() {
         showResults(results, initialBacktest = true)
         compose.onNodeWithText("Binance 2021 to 2026, 1m / 15m, 4% / 8%").assertIsDisplayed()
-        compose.onNodeWithText("Above 35%").assertIsDisplayed()
+        compose.onNodeWithText("Settling").assertIsDisplayed()
         compose.onNodeWithText("37 / 72").assertIsDisplayed()
         compose.onNodeWithText("4 / 6").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Q4 2026 (Oct to Dec)").assertIsDisplayed()
-        compose.onAllNodesWithText("Q4").fetchSemanticsNodes().let { assertEquals(6, it.size) }
+        compose.onNodeWithText("Forward health").assertIsDisplayed()
+        compose.onNodeWithText("Last 100").assertIsDisplayed()
+        compose.onNodeWithText("Since cutoff").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Too early").assertIsDisplayed()
+        compose.onNodeWithText("Last 100").performClick()
+        compose.waitForIdle()
         compare("results-backtest-month")
         assertNoForbiddenPunctuation()
 
-        // Switch list size to 2+1 list (41 / 72 green months), then back to 2+2 list.
+        // Open floating List dropdown, verify Current badge, switch to 2+1 list (41 / 72), then back to 2+2 list.
+        compose.onNodeWithContentDescription("List filter, 2+2 list").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Current").assertIsDisplayed()
         compose.onNodeWithContentDescription("2+1 list").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("41 / 72").assertIsDisplayed()
+        compose.onNodeWithText("Above 35%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("List filter, 2+1 list").performClick()
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("2+2 list").performClick()
         compose.waitForIdle()
+
+        // Open Range Picker sheet briefly and dismiss cleanly.
+        compose.onNodeWithContentDescription("Custom date range").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Backtest range").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Close range picker").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+
+        // Slow scroll to bring Performance card below Forward health into view.
+        compose.onRoot().performTouchInput {
+            swipe(Offset(centerX, bottom * 0.78f), Offset(centerX, bottom * 0.20f), durationMillis = 800)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Q4 2026 (Oct to Dec)").assertIsDisplayed()
 
         // Switch to Day Heatmap (defaults to 2026, latest week on top).
         compose.onNodeWithContentDescription("Day").performClick()
@@ -258,16 +319,89 @@ class ResultsScreenTest : Screenshots() {
         compose.onNodeWithContentDescription("Close expanded view").performClick()
         compose.waitForIdle()
 
-        // Switch to R bars and verify zoom step.
+        // Switch to R bars and verify zoom step (disambiguate Reset zoom 100% from Forward health axis).
         compose.onNodeWithContentDescription("Bars").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("R bars").assertIsDisplayed()
+        compose.onNodeWithContentDescription("R bars chart").assertIsDisplayed()
         compose.onNodeWithContentDescription("Zoom in").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("150%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertDoesNotExist()
         compose.onNodeWithContentDescription("Reset zoom").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("100%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertIsDisplayed()
+    }
+
+    @Test
+    fun `v5 backtest opens trade snapshot sheet with auto interval and no confidence strip`() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val latest = V5BacktestData.load(context).list22.closedTrades.last()
+        val (expectedInterval, _, _) = v5SnapshotWindow(latest.openedAt, latest.closedAt)
+        val stepMs = when (expectedInterval) {
+            "1m" -> 60_000L
+            "5m" -> 5 * 60_000L
+            else -> 15 * 60_000L
+        }
+        val exitPrice = if (latest.exitWon) latest.takeProfit else latest.stopLoss
+        var requestedInterval: String? = null
+        showResults(
+            results = results,
+            initialBacktest = true,
+            loadSnapshotCandles = { _, interval, start, end ->
+                requestedInterval = interval
+                syntheticCandles(latest.entry, exitPrice, start, end, stepMs)
+            },
+        )
+
+        // Expand heatmap and filter Q4 2026 so the newest closed trade is immediately clickable in the tray.
+        compose.onRoot().performTouchInput {
+            swipe(Offset(centerX, bottom * 0.78f), Offset(centerX, bottom * 0.20f), durationMillis = 800)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Expand visuals").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Q4 2026 (Oct to Dec)").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        val trayMatches = compose.onAllNodesWithText(symbolText(latest.symbol).text)
+        trayMatches[trayMatches.fetchSemanticsNodes().lastIndex].performClick()
+        compose.waitForIdle()
+
+        assertEquals(expectedInterval, requestedInterval)
+        compose.onNodeWithText("Backtest, UTC").assertIsDisplayed()
+        compose.onNodeWithText(expectedInterval).assertIsDisplayed()
+        compose.onNodeWithText("Price R").assertIsDisplayed()
+        compose.onNodeWithText("Funding R").assertIsDisplayed()
+        compose.onNodeWithText("Net R").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("L/S").fetchSemanticsNodes().size)
+        assertTrue(compose.onAllNodesWithContentDescription("${latest.symbol} trade snapshot chart").fetchSemanticsNodes().isNotEmpty())
+        assertNoForbiddenPunctuation()
+        compare("v5-trade-snapshot")
+
+        compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Close expanded view").performClick()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `v5SnapshotWindow selects 1m, 5m, or 15m based on hold duration`() {
+        val hour = 3_600_000L
+        assertEquals("1m", v5SnapshotWindow(0L, 12L * hour).first)
+        assertEquals("5m", v5SnapshotWindow(0L, 13L * hour).first)
+        assertEquals("5m", v5SnapshotWindow(0L, 60L * hour).first)
+        assertEquals("15m", v5SnapshotWindow(0L, 61L * hour).first)
+    }
+
+    @Test
+    fun `v5 backtest shows Synced badge when delta is present`() {
+        val delta = V5BacktestDelta(
+            throughDate = LocalDate.of(2026, 12, 23),
+            updatedAt = Samples.now,
+            list22 = V5BacktestListDelta(maxDd = 130.15, days = emptyList(), trades = emptyList()),
+            list21 = V5BacktestListDelta(maxDd = 110.87, days = emptyList(), trades = emptyList()),
+        )
+        showResults(results, initialBacktest = true, backtestDelta = delta)
+        compose.onNodeWithText("Synced").assertIsDisplayed()
     }
 
     @Test

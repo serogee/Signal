@@ -60,6 +60,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.FundingTone
@@ -71,6 +72,9 @@ import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.toDisplay
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.brkt.BrktTradeSnapshot
+import io.github.serogee.signal.ui.brkt.BrktTradeSnapshotSheet
+import io.github.serogee.signal.ui.brkt.toSnapshot
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
@@ -141,7 +145,14 @@ private val PanelState.early get() = 1 - ease(progress / 0.6f)
  * they are measured or drawn, so that nothing is built again while it moves.
  */
 @Composable
-fun CoinPanel(panel: PanelState, view: CoinView, muted: Boolean, watched: Boolean, actions: CoinActions) {
+fun CoinPanel(
+    panel: PanelState,
+    view: CoinView,
+    muted: Boolean,
+    watched: Boolean,
+    actions: CoinActions,
+    loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _, _ -> emptyList() },
+) {
     val symbol = view.coin.symbol
     // New prices wait until the panel rests.
     val held = remember(symbol) { Held(view) }
@@ -152,51 +163,76 @@ fun CoinPanel(panel: PanelState, view: CoinView, muted: Boolean, watched: Boolea
     val scroll = remember(symbol) { LazyListState() }
     LaunchedEffect(scroll, full) { if (!full) scroll.animateScrollToItem(0) }
     val pull = remember(panel, scroll) { PullFromTop(panel, density) { !scroll.canScrollBackward } }
+    var activeSnapshot by remember(symbol) { mutableStateOf<BrktTradeSnapshot?>(null) }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawBehind { drawRect(Color.Black, alpha = panel.shade) }
-            .press("Close") { panel.go(Place.CLOSED) },
-    )
-    Column(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer { translationY = panel.y * density }
-            .semantics { paneTitle = symbol }
-            .drawBehind {
-                val corner = CornerRadius(mix(18f, 0f, panel.progress).dp.toPx())
-                // It goes on below the buttons, behind the navigation bar of the phone.
-                val color = lerp(Colors.Sheet, Colors.Black, panel.progress)
-                drawRoundRect(color, size = Size(size.width, size.height + 200.dp.toPx()), cornerRadius = corner)
-            }
-            .draggable(
-                rememberDraggableState { panel.dragBy(it / density) },
-                Orientation.Vertical,
-                onDragStarted = { panel.grab() },
-                onDragStopped = { panel.release(it / density) },
-            ),
-    ) {
-        Box(Modifier.fillMaxWidth().part({ mix(20f, 0f, panel.progress) }) { panel.early }.height(20.dp), Alignment.Center) {
-            Box(Modifier.size(36.dp, 4.dp).background(Handle, RoundedCornerShape(2.dp)))
-        }
-        Head(panel, shown.coin, muted.takeIf { shown.followed }, watched, actions)
-        LazyColumn(
+    Box(Modifier.fillMaxSize()) {
+        Box(
             Modifier
-                .fillMaxWidth()
-                .tall { viewport(panel) }
-                .pointerInput(pull) { pull.watchStart(this) }
-                .nestedScroll(pull),
-            scroll,
-            userScrollEnabled = full,
+                .fillMaxSize()
+                .drawBehind { drawRect(Color.Black, alpha = panel.shade) }
+                .press("Close") { panel.go(Place.CLOSED) },
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationY = panel.y * density }
+                .semantics { paneTitle = symbol }
+                .drawBehind {
+                    val corner = CornerRadius(mix(18f, 0f, panel.progress).dp.toPx())
+                    // It goes on below the buttons, behind the navigation bar of the phone.
+                    val color = lerp(Colors.Sheet, Colors.Black, panel.progress)
+                    drawRoundRect(color, size = Size(size.width, size.height + 200.dp.toPx()), cornerRadius = corner)
+                }
+                .draggable(
+                    rememberDraggableState { panel.dragBy(it / density) },
+                    Orientation.Vertical,
+                    onDragStarted = { panel.grab() },
+                    onDragStopped = { panel.release(it / density) },
+                ),
         ) {
-            item { Column { Body(panel, shown, actions) } }
-            if (shown.yesterday == null) coinHistory(shown.history, shown.coin.decimals, shown.now, Modifier.fade { panel.late })
+            Box(Modifier.fillMaxWidth().part({ mix(20f, 0f, panel.progress) }) { panel.early }.height(20.dp), Alignment.Center) {
+                Box(Modifier.size(36.dp, 4.dp).background(Handle, RoundedCornerShape(2.dp)))
+            }
+            Head(panel, shown.coin, muted.takeIf { shown.followed }, watched, actions)
+            LazyColumn(
+                Modifier
+                    .fillMaxWidth()
+                    .tall { viewport(panel) }
+                    .pointerInput(pull) { pull.watchStart(this) }
+                    .nestedScroll(pull),
+                scroll,
+                userScrollEnabled = full,
+            ) {
+                item { Column { Body(panel, shown, actions) } }
+                if (shown.yesterday == null) {
+                    coinHistory(
+                        read = shown.history,
+                        decimals = shown.coin.decimals,
+                        now = shown.now,
+                        modifier = Modifier.fade { panel.late },
+                        onSelectSignal = { signal ->
+                            val sl = (shown.settings?.stopLoss ?: 4.0) / 100.0
+                            val tp = (shown.settings?.takeProfit ?: 8.0) / 100.0
+                            activeSnapshot = signal.toSnapshot(
+                                symbol = shown.coin.symbol,
+                                decimals = shown.coin.decimals,
+                                defaultSlPct = sl,
+                                defaultTpPct = tp,
+                            )
+                        },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), Arrangement.spacedBy(8.dp)) {
+                LinkButton("Binance", Modifier.weight(1f), actions.onBinance)
+                LinkButton("TradingView", Modifier.weight(1f), actions.onTradingView)
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), Arrangement.spacedBy(8.dp)) {
-            LinkButton("Binance", Modifier.weight(1f), actions.onBinance)
-            LinkButton("TradingView", Modifier.weight(1f), actions.onTradingView)
-        }
+        BrktTradeSnapshotSheet(
+            snapshot = activeSnapshot,
+            loadCandlesWithInterval = loadSnapshotCandles,
+            onDismiss = { activeSnapshot = null },
+        )
     }
 }
 
@@ -351,6 +387,11 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
             Txt("Could not load the chart", size = 12, color = Colors.Muted)
         } else if (chart != null) {
             val label = "${coin.symbol} candles, ${if (isBigger) view.bigger else view.current}"
+            val anchorTime = if (!isBigger && order === coin && coin.status == CoinStatus.IN_TRADE) {
+                coin.openedAt
+            } else {
+                null
+            }
             PriceChart(
                 chart,
                 order,
@@ -358,6 +399,7 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
                 !isBigger,
                 { panel.late },
                 Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.semantics { contentDescription = label },
+                anchorTime = anchorTime,
             )
         }
     }

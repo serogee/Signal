@@ -204,6 +204,10 @@ private fun MainScreens(app: SignalApp) {
                             strategyActive = v5Value.enabled,
                             onSwitchStrategy = toggleStrategy,
                             settings = v5Value,
+                            backtestDelta = app.database.v5BacktestDelta.collectAsStateWithLifecycle(null).value?.value,
+                            loadSnapshotCandles = { sym, interval, start, end ->
+                                app.candles.loadRange(sym, interval, start, end)
+                            },
                         )
                         Strategy.BRKT -> BrktResultsScreen(
                             results = app.database.brktResults.collectAsStateWithLifecycle(null).value,

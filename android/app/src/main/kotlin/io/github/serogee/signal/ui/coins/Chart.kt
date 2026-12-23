@@ -1,9 +1,14 @@
 package io.github.serogee.signal.ui.coins
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -24,6 +29,9 @@ import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.Lines
+import io.github.serogee.signal.ui.brkt.BrktEase
+import io.github.serogee.signal.ui.brkt.brktAnchorBarsBack
+import io.github.serogee.signal.ui.brkt.resolveAxisTagY
 import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.textStyle
@@ -87,21 +95,93 @@ private const val FEWER = 44f / 56
 
 private val FULL_HEIGHT = 236.dp
 
+private data class V5OrderBoxState(
+    val entry: Double,
+    val stopLoss: Double,
+    val takeProfit: Double,
+    val startBarsBack: Float,
+    val anchorAlpha: Float,
+)
+
+private data class V5OrderAnimKey(
+    val anchored: Boolean,
+    val entry: Double,
+    val stopLoss: Double,
+    val takeProfit: Double,
+)
+
+private fun v5MixDouble(from: Double, to: Double, part: Float): Double = from + (to - from) * part
+private fun v5MixFloat(from: Float, to: Float, part: Float): Float = from + (to - from) * part
+
 /**
- * Candles with the Trend Magic line. The current time frame also shows the order, and the bigger one the price. All
- * sizes stay the same at every height, so the chart can grow with the panel. Prices between the tags have no room in a
- * low chart, so they fade in with [crowded].
+ * Candles with the Trend Magic line. The current time frame also shows the order, and the bigger one the price.
+ * Open trades animate both horizontal entry anchor and vertical Entry/SL/TP over 240ms when toggling Signal <-> Enter now.
+ * Prices between the tags have no room in a low chart, so they fade in with [crowded].
  */
 @Composable
-fun PriceChart(data: ChartData, coin: Coin, window: ChartWindow, isCurrent: Boolean, crowded: () -> Float, modifier: Modifier) {
+fun PriceChart(
+    data: ChartData,
+    coin: Coin,
+    window: ChartWindow,
+    isCurrent: Boolean,
+    crowded: () -> Float,
+    modifier: Modifier,
+    anchorTime: Long? = null,
+) {
+    val order = isCurrent && coin.hasOrder
+    val targetStartBarsBack = if (order) brktAnchorBarsBack(data.candles, anchorTime) else 0f
+    val targetAnchorAlpha = if (order && anchorTime != null) 1f else 0f
+    val target = V5OrderBoxState(
+        entry = coin.entry,
+        stopLoss = coin.stopLoss,
+        takeProfit = coin.takeProfit,
+        startBarsBack = targetStartBarsBack,
+        anchorAlpha = targetAnchorAlpha,
+    )
+    val animKey = V5OrderAnimKey(
+        anchored = anchorTime != null,
+        entry = coin.entry,
+        stopLoss = coin.stopLoss,
+        takeProfit = coin.takeProfit,
+    )
+    var from by remember(coin.symbol, isCurrent) { mutableStateOf(target) }
+    var last by remember(coin.symbol, isCurrent) { mutableStateOf(target) }
+    var lastKey by remember(coin.symbol, isCurrent) { mutableStateOf(animKey) }
+    val glide = remember(coin.symbol, isCurrent) { Animatable(1f) }
+    LaunchedEffect(coin.symbol, isCurrent, target) {
+        val shouldAnimate = order && last.entry > 0 && animKey != lastKey
+        if (shouldAnimate) {
+            from = V5OrderBoxState(
+                entry = v5MixDouble(from.entry, last.entry, glide.value),
+                stopLoss = v5MixDouble(from.stopLoss, last.stopLoss, glide.value),
+                takeProfit = v5MixDouble(from.takeProfit, last.takeProfit, glide.value),
+                startBarsBack = v5MixFloat(from.startBarsBack, last.startBarsBack, glide.value),
+                anchorAlpha = v5MixFloat(from.anchorAlpha, last.anchorAlpha, glide.value),
+            )
+            last = target
+            lastKey = animKey
+            glide.snapTo(0f)
+            glide.animateTo(1f, tween(240, easing = BrktEase))
+        } else {
+            from = target
+            last = target
+            lastKey = animKey
+            glide.snapTo(1f)
+        }
+    }
+    val shownEntry = v5MixDouble(from.entry, target.entry, glide.value)
+    val shownStop = v5MixDouble(from.stopLoss, target.stopLoss, glide.value)
+    val shownTarget = v5MixDouble(from.takeProfit, target.takeProfit, glide.value)
+    val shownStartBarsBack = v5MixFloat(from.startBarsBack, target.startBarsBack, glide.value)
+    val shownAnchorAlpha = v5MixFloat(from.anchorAlpha, target.anchorAlpha, glide.value)
+
     val measurer = rememberTextMeasurer()
     Canvas(modifier) {
-        val order = isCurrent && coin.hasOrder
         val tags = when {
             order -> listOf(
-                PriceTag(coin.stopLoss, Colors.Red, Colors.Red, Colors.OnRed),
-                PriceTag(coin.entry, Colors.Text, Colors.Text, Colors.Black),
-                PriceTag(coin.takeProfit, Colors.Green, Colors.Green, Colors.OnGreen),
+                PriceTag(shownStop, Colors.Red, Colors.Red, Colors.OnRed),
+                PriceTag(shownEntry, Colors.Text, Colors.Text, Colors.Black),
+                PriceTag(shownTarget, Colors.Green, Colors.Green, Colors.OnGreen),
             )
 
             isCurrent && coin.side != null -> listOf(PriceTag(coin.entry, Colors.Faint, Colors.Tag, Colors.Text))
@@ -127,24 +207,55 @@ fun PriceChart(data: ChartData, coin: Coin, window: ChartWindow, isCurrent: Bool
         val margin = maxOf(11.dp.toPx(), size.height * 0.105f)
         val y = { price: Double -> (margin + (low + range - price) / range * (size.height - 2 * margin)).toFloat() }
         val priceAt = { at: Float -> low + range - (at - margin) / (size.height - 2 * margin) * range }
+        val halfTag = 9.dp.toPx()
+        val tagPillYs = resolveAxisTagY(
+            rawYs = tags.map { y(it.price) },
+            minGap = 19.dp.toPx(),
+            minY = halfTag,
+            maxY = (size.height - halfTag).coerceAtLeast(halfTag),
+        )
 
         for (i in 1..4) {
             val at = size.height * i / 5
             drawLine(GRID, Offset(0f, at), Offset(plot, at), 1.dp.toPx())
-            val room = tags.minOf { abs(y(it.price) - at) } * (FULL_HEIGHT.toPx() / size.height)
+            val room = tagPillYs.minOf { abs(it - at) } * (FULL_HEIGHT.toPx() / size.height)
             val alpha = if (room < 20.dp.toPx()) 0f else if (room < 36.dp.toPx()) crowded() else 1f
             if (alpha > 0) axisText(measurer, price(priceAt(at), coin.decimals), at, Colors.Muted.copy(alpha), false)
         }
+        val rawEntryX = if (shownAnchorAlpha > 0.01f) end - shownStartBarsBack * step else end
+        val boxFrom = rawEntryX.coerceIn(0f, plot)
         clipRect(right = plot) {
-            if (order && end < plot) drawOrder(coin, end, plot, y)
+            if (order && boxFrom < plot) drawOrder(shownEntry, shownStop, shownTarget, boxFrom, plot, y)
+            if (order && shownAnchorAlpha > 0.01f && rawEntryX in 0f..plot) {
+                val topY = minOf(y(shownStop), y(shownTarget))
+                val botY = maxOf(y(shownStop), y(shownTarget))
+                val dash = 3.dp.toPx()
+                drawLine(
+                    Colors.Text.copy(alpha = 0.28f * shownAnchorAlpha),
+                    Offset(rawEntryX, topY),
+                    Offset(rawEntryX, botY),
+                    1.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash)),
+                )
+            }
             drawCandles(visible, end, step, y)
             drawTrend(data, visible, end, step, y)
+            if (order && shownAnchorAlpha > 0.01f && rawEntryX in 0f..plot) {
+                val pt = Offset(rawEntryX, y(shownEntry))
+                drawCircle(Colors.Black.copy(alpha = shownAnchorAlpha), 4.5.dp.toPx(), pt)
+                drawCircle(Colors.Text.copy(alpha = shownAnchorAlpha), 3.dp.toPx(), pt)
+            }
         }
-        for (tag in tags) {
+        tags.forEachIndexed { idx, tag ->
             val at = y(tag.price)
-            drawDashes(tag.line, if (order) end.coerceAtMost(plot) else 0f, plot, at)
-            drawRoundRect(tag.back, Offset(plot, at - 9.dp.toPx()), Size(AXIS.toPx(), 18.dp.toPx()), CornerRadius(3.dp.toPx()))
-            axisText(measurer, price(tag.price, coin.decimals), at, tag.text, true)
+            val pillY = tagPillYs[idx]
+            val lineFrom = if (order) boxFrom.coerceAtMost(plot) else 0f
+            drawDashes(tag.line, lineFrom, plot, at)
+            if (abs(pillY - at) > 1f) {
+                drawLine(tag.line.copy(alpha = 0.55f), Offset(plot - 6.dp.toPx(), at), Offset(plot, pillY), 1.dp.toPx())
+            }
+            drawRoundRect(tag.back, Offset(plot, pillY - halfTag), Size(AXIS.toPx(), 18.dp.toPx()), CornerRadius(3.dp.toPx()))
+            axisText(measurer, price(tag.price, coin.decimals), pillY, tag.text, true)
         }
     }
 }
@@ -157,9 +268,16 @@ private fun visibleCandles(data: ChartData, end: Float, step: Float, plot: Float
     return (from..to).map { it to data.candles[last - it] }
 }
 
-private fun DrawScope.drawOrder(coin: Coin, from: Float, to: Float, y: (Double) -> Float) {
-    for ((price, color) in listOf(coin.stopLoss to Colors.Red, coin.takeProfit to Colors.Green)) {
-        val (top, bottom) = listOf(y(coin.entry), y(price)).sorted()
+private fun DrawScope.drawOrder(
+    entry: Double,
+    stopLoss: Double,
+    takeProfit: Double,
+    from: Float,
+    to: Float,
+    y: (Double) -> Float,
+) {
+    for ((price, color) in listOf(stopLoss to Colors.Red, takeProfit to Colors.Green)) {
+        val (top, bottom) = listOf(y(entry), y(price)).sorted()
         drawRect(color, Offset(from, top), Size(to - from, bottom - top), alpha = 0.16f)
     }
 }
