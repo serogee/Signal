@@ -111,6 +111,32 @@ internal suspend fun PointerInputScope.brktDragAndZoom(window: ChartWindow, tota
 }
 
 /**
+ * Separates right-side axis tag pills vertically when price range compression (such as a large pre-entry wick)
+ * would otherwise cause 18dp pills to overlap. Already non-overlapping positions are returned unchanged.
+ */
+internal fun resolveAxisTagY(rawYs: List<Float>, minGap: Float, minY: Float, maxY: Float): List<Float> {
+    if (rawYs.isEmpty()) return emptyList()
+    val clamped = rawYs.map { it.coerceIn(minY, maxY) }
+    if (clamped.size == 1) return clamped
+    val order = clamped.indices.sortedBy { clamped[it] }
+    val pos = FloatArray(order.size) { clamped[order[it]] }
+    for (k in 1 until pos.size) {
+        if (pos[k] < pos[k - 1] + minGap) pos[k] = pos[k - 1] + minGap
+    }
+    if (pos[pos.lastIndex] > maxY) {
+        pos[pos.lastIndex] = maxY
+        for (k in pos.lastIndex - 1 downTo 0) {
+            if (pos[k] > pos[k + 1] - minGap) {
+                pos[k] = (pos[k + 1] - minGap).coerceAtLeast(minY)
+            }
+        }
+    }
+    val out = FloatArray(rawYs.size)
+    for (k in order.indices) out[order[k]] = pos[k]
+    return out.toList()
+}
+
+/**
  * Clean 1h / 1d breakout chart with yesterday's High/Low dashed levels and anchored shaded SL/TP risk-reward zones.
  * Open trades animate both horizontal entry anchor and vertical Entry/SL/TP when toggling Signal <-> Enter now.
  * Closed trade previews (`exitTime != null`) bound the shaded box cleanly from entry candle to exit candle.
@@ -208,11 +234,18 @@ fun BrktPriceChart(
         val margin = maxOf(11.dp.toPx(), size.height * 0.105f)
         val y = { price: Double -> (margin + (low + range - price) / range * (size.height - 2 * margin)).toFloat() }
         val priceAt = { at: Float -> low + range - (at - margin) / (size.height - 2 * margin) * range }
+        val halfTag = 9.dp.toPx()
+        val tagPillYs = resolveAxisTagY(
+            rawYs = tags.map { y(it.price) },
+            minGap = 19.dp.toPx(),
+            minY = halfTag,
+            maxY = (size.height - halfTag).coerceAtLeast(halfTag),
+        )
 
         for (i in 1..4) {
             val at = size.height * i / 5
             drawLine(GRID, Offset(0f, at), Offset(plot, at), 1.dp.toPx())
-            val room = tags.minOf { abs(y(it.price) - at) } * (FULL_HEIGHT.toPx() / size.height)
+            val room = tagPillYs.minOf { abs(it - at) } * (FULL_HEIGHT.toPx() / size.height)
             val alpha = if (room < 20.dp.toPx()) 0f else if (room < 36.dp.toPx()) crowded() else 1f
             if (alpha > 0) axisText(measurer, price(priceAt(at), coin.decimals), at, Colors.Muted.copy(alpha), false)
         }
@@ -278,8 +311,9 @@ fun BrktPriceChart(
             }
         }
 
-        for (tag in tags) {
+        tags.forEachIndexed { idx, tag ->
             val at = y(tag.price)
+            val pillY = tagPillYs[idx]
             if (isClosed) {
                 if (boxFrom < boxTo) {
                     drawLine(tag.line.copy(alpha = 0.85f), Offset(boxFrom, at), Offset(boxTo, at), 1.dp.toPx())
@@ -291,8 +325,8 @@ fun BrktPriceChart(
                 val lineStart = if (hasOrder) boxFrom else 0f
                 drawDashes(tag.line, lineStart, plot, at)
             }
-            drawRoundRect(tag.back, Offset(plot, at - 9.dp.toPx()), Size(AXIS.toPx(), 18.dp.toPx()), CornerRadius(3.dp.toPx()))
-            axisText(measurer, price(tag.price, coin.decimals), at, tag.text, true)
+            drawRoundRect(tag.back, Offset(plot, pillY - halfTag), Size(AXIS.toPx(), 18.dp.toPx()), CornerRadius(3.dp.toPx()))
+            axisText(measurer, price(tag.price, coin.decimals), pillY, tag.text, true)
         }
     }
 }

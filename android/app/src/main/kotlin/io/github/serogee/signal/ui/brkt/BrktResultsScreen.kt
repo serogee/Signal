@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -483,7 +484,7 @@ private fun BrktLiveResultsSection(
                             }
                         }
                     } else {
-                        items(filteredRecent, key = { "tray-live-${it.symbol}-${it.time}" }) { trade ->
+                        itemsIndexed(filteredRecent, key = { idx, tr -> "tray-live-${tr.symbol}-${tr.time}-$idx" }) { idx, trade ->
                             BrktUnifiedTradeRow(
                                 won = trade.won,
                                 primaryLabel = symbolText(trade.symbol),
@@ -494,7 +495,7 @@ private fun BrktLiveResultsSection(
                                 timestampText = brktRowTimestamp(trade.time, now, useUtc = false),
                                 r = trade.r,
                                 durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
-                                showDivider = trade !== filteredRecent.last(),
+                                showDivider = idx < filteredRecent.lastIndex,
                                 onClick = { activeSnapshot = trade.toSnapshot(maxSl = settings.maxSl, rr = value.rr) },
                             )
                         }
@@ -664,6 +665,7 @@ private fun BrktBacktestResultsSection(
                     ) {
                         Txt(
                             "Binance ${range.metaDescription(latestDate)}, 3+0, ${preset.shortLabel}",
+                            Modifier.weight(1f).padding(end = 8.dp),
                             size = 11,
                             color = Colors.Muted,
                         )
@@ -761,7 +763,7 @@ private fun BrktBacktestResultsSection(
                         grouped = groupedTrades,
                         now = now,
                         onSelectTrade = { tr ->
-                            activeSnapshot = tr.toSnapshot(maxSl = settings.maxSl)
+                            activeSnapshot = tr.toSnapshot()
                         },
                     )
                 }
@@ -804,7 +806,7 @@ private fun BrktBacktestResultsSection(
                             }
                         }
                     } else {
-                        items(filteredTrades, key = { "tray-bt-${it.symbol}-${it.closedAt}-${it.openedAt}" }) { trade ->
+                        itemsIndexed(filteredTrades, key = { idx, tr -> "tray-bt-${tr.symbol}-${tr.closedAt}-${tr.openedAt}-$idx" }) { idx, trade ->
                             BrktUnifiedTradeRow(
                                 won = trade.won,
                                 primaryLabel = symbolText(trade.symbol),
@@ -815,8 +817,8 @@ private fun BrktBacktestResultsSection(
                                 timestampText = brktRowTimestamp(trade.closedAt, now, useUtc = true),
                                 r = trade.netR,
                                 durationText = duration(trade.holdMs),
-                                showDivider = trade !== filteredTrades.last(),
-                                onClick = { activeSnapshot = trade.toSnapshot(maxSl = settings.maxSl) },
+                                showDivider = idx < filteredTrades.lastIndex,
+                                onClick = { activeSnapshot = trade.toSnapshot() },
                             )
                         }
                     }
@@ -1019,7 +1021,13 @@ private fun HeaderChip(
         Arrangement.spacedBy(4.dp),
         Alignment.CenterVertically,
     ) {
-        Txt(label, size = 11.5, color = fg, weight = FontWeight.SemiBold)
+        Txt(
+            label,
+            if (trailingDown) Modifier.weight(1f, fill = false) else Modifier,
+            size = 11.5,
+            color = fg,
+            weight = FontWeight.SemiBold,
+        )
         if (trailingDown) {
             IconView(Icon.Down, 11, if (greenTint) Colors.Green else Colors.Muted, 2.0)
         }

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -340,6 +341,12 @@ internal fun BrktSundayDayHeatmap(
     onSelect: (BrktVisualSelection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(blocks.firstOrNull()?.yearMonth, blocks.size) {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            listState.scrollToItem(0)
+        }
+    }
     Column(modifier.clip(RoundedCornerShape(7.dp)).background(VizViewport)) {
         // Fixed non-bleeding header strictly ABOVE the lazily scrollable calendar container.
         Row(
@@ -375,6 +382,7 @@ internal fun BrktSundayDayHeatmap(
                 .weight(1f)
                 .fillMaxWidth()
                 .clipToBounds(),
+            state = listState,
             contentPadding = PaddingValues(start = 7.dp, top = 4.dp, end = 7.dp, bottom = 8.dp),
         ) {
             itemsIndexed(blocks, key = { _, block -> block.yearMonth.toString() }) { idx, block ->
@@ -752,7 +760,7 @@ internal fun BrktReadoutBar(
             Txt(emptyLabel, size = 11, color = Colors.Muted)
             Txt(emptyTrailing, size = 11, color = Colors.Muted)
         } else {
-            Txt(selection.label, size = 11, color = Colors.Muted)
+            Txt(selection.label, Modifier.weight(1f).padding(end = 6.dp), size = 11, color = Colors.Muted)
             Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
                 val hasTrades = selection.trades > 0
                 val valText = if (!hasTrades) "No close" else formatSignedR(selection.r, 2)

@@ -120,9 +120,21 @@ internal data class BrktBacktestRange(
         BrktRangePreset.Custom -> {
             val from = effectiveFrom(latestDate)
             val to = effectiveTo(latestDate)
-            val fromTxt = formatRangeEndpoint(from, exactDay = false)
-            val toTxt = if (toToday) "Today" else formatRangeEndpoint(to, exactDay = false)
-            "$fromTxt to $toTxt"
+            val sameMonth = YearMonth.from(from) == YearMonth.from(to)
+            when {
+                !toToday && sameMonth && exactDay ->
+                    if (from == to) {
+                        formatRangeEndpoint(from, exactDay = true)
+                    } else {
+                        "${monthShort(from.monthValue)} ${from.dayOfMonth} to ${to.dayOfMonth}, ${from.year}"
+                    }
+                !toToday && sameMonth -> formatRangeEndpoint(from, exactDay = false)
+                else -> {
+                    val fromTxt = formatRangeEndpoint(from, exactDay = false)
+                    val toTxt = if (toToday) "Today" else formatRangeEndpoint(to, exactDay = false)
+                    "$fromTxt to $toTxt"
+                }
+            }
         }
     }
 
@@ -243,7 +255,15 @@ private fun BrktRangePickerCard(
         val nextFrom = pickedFrom ?: effFrom
         val nextTo = if (keepToday) latestDate else (pickedTo ?: effTo)
         val (lo, hi, resolvedToday) = if (nextFrom.isAfter(nextTo)) {
-            Triple(nextTo, nextFrom, false)
+            if (!draft.exactDay) {
+                val monthStart = YearMonth.from(nextTo).atDay(1)
+                val monthEnd = YearMonth.from(nextFrom).atEndOfMonth()
+                val clampedLo = if (monthStart.isBefore(BRKT_BACKTEST_START)) BRKT_BACKTEST_START else monthStart
+                val clampedHi = if (monthEnd.isAfter(latestDate)) latestDate else monthEnd
+                Triple(clampedLo, clampedHi, false)
+            } else {
+                Triple(nextTo, nextFrom, false)
+            }
         } else {
             Triple(nextFrom, nextTo, keepToday)
         }
@@ -323,9 +343,8 @@ private fun BrktRangePickerCard(
                                 fromDate = next.effectiveFrom(latestDate),
                                 toDate = latestDate,
                             )
-                            val anchor = next.effectiveFrom(latestDate)
                             viewYear = latestDate.year
-                            viewMonth = if (p == BrktRangePreset.YTD) 1 else anchor.monthValue
+                            viewMonth = if (p == BrktRangePreset.YTD) 1 else latestDate.monthValue
                         },
                     Alignment.Center,
                 ) {

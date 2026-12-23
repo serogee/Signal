@@ -111,4 +111,19 @@ class CandlesTest {
         fail = true
         assertEquals(emptyList(), rangeCandles.loadRange("BZRXUSDT", "1h", start, start + 3_600_000L * 24))
     }
+
+    @Test
+    fun `encodes non-ASCII perpetual symbols in Binance kline queries`() = runTest {
+        val paths = mutableListOf<String>()
+        val utf8Candles = Candles { path ->
+            paths += path
+            """[[3600000,"1.0","1.1","0.9","1.05","25"]]"""
+        }
+        val loaded = utf8Candles.loadRange("龙虾USDT", "1h", 3_600_000L, 7_200_000L)
+        assertEquals(1, loaded.size)
+        assertEquals(
+            "/fapi/v1/klines?symbol=%E9%BE%99%E8%99%BEUSDT&interval=1h&startTime=3600000&endTime=7200000&limit=1500",
+            paths.single(),
+        )
+    }
 }
