@@ -143,11 +143,11 @@ internal data class BrktBacktestRange(
         val to = effectiveTo(latestDate)
         return when (preset) {
             BrktRangePreset.All -> when {
-                latestDate == BRKT_BACKTEST_END -> "2021 to 2026"
+                latestDate == BRKT_BACKTEST_END -> "${BRKT_BACKTEST_START.year} to ${BRKT_BACKTEST_END.year}"
                 latestDate.year == BRKT_BACKTEST_END.year ->
-                    "2021 to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}"
+                    "${BRKT_BACKTEST_START.year} to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}"
                 else ->
-                    "2021 to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}, ${latestDate.year}"
+                    "${BRKT_BACKTEST_START.year} to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}, ${latestDate.year}"
             }
             BrktRangePreset.YTD -> "Jan 1, ${latestDate.year} to Today"
             else -> {

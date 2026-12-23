@@ -691,8 +691,8 @@ private fun BrktOrderAndCalculator(
         }
     }
 
-    // Soft Tinted borderless 4-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
-    BrktCheckStrip(coin.confidence, settings.maxSl, pendingSurface = palette.surface)
+    // Soft Tinted borderless 5-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
+    BrktCheckStrip(coin.confidence, settings.maxSl, side = coin.side, pendingSurface = palette.surface)
     if (coin.levels != null && levelHints.anyEnabled) {
         BrktLevelStrip(coin, levelHints, palette)
     }
@@ -850,9 +850,9 @@ private fun BrktLevelStrip(
     val pctText = eval.pos30d?.let { "${(it * 100.0).roundToInt().coerceIn(0, 100)}% of 30d range" }
 
     val (rightText, rightColor, rightWeight) = when {
-        sweep90 -> Triple("TP crosses 90d L (58% hist WR)", Colors.Green, FontWeight.SemiBold)
-        sweep30 -> Triple("TP crosses 30d L (52% hist WR)", Colors.Green, FontWeight.SemiBold)
-        low30Long && pctText != null -> Triple("$pctText (31% hist WR)", Colors.Yellow, FontWeight.SemiBold)
+        sweep90 -> Triple("TP crosses 90d L (55% hist WR)", Colors.Green, FontWeight.SemiBold)
+        sweep30 -> Triple("TP crosses 30d L (47% hist WR)", Colors.Green, FontWeight.SemiBold)
+        low30Long && pctText != null -> Triple("$pctText (27% hist WR)", Colors.Yellow, FontWeight.SemiBold)
         levels.days < 30 -> Triple("Needs 30d history (${levels.days}d listed)", Colors.Muted, FontWeight.Medium)
         pctText != null -> Triple(pctText, Colors.Muted, FontWeight.Medium)
         else -> Triple("-", Colors.Muted, FontWeight.Medium)
@@ -1174,7 +1174,7 @@ private fun BrktSetupWinRate(
             }
         }
         if (customRef) {
-            Txt("6y Binance 3+0 reference", Modifier.padding(top = 4.dp), 11, Colors.Muted)
+            Txt("5y Binance 3+0 Cap 5 reference", Modifier.padding(top = 4.dp), 11, Colors.Muted)
         }
         Spacer(Modifier.height(14.dp))
         Box(Modifier.height(24.dp)) {

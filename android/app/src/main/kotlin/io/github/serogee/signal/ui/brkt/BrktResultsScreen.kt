@@ -274,7 +274,7 @@ fun BrktResultsScreen(
     if (value == null) {
         Column(Modifier.fillMaxSize()) {
             titleBar()
-            if (results != null) Message("No Brkt results yet", "Start the server")
+            if (results != null) Message("No Brkt2 results yet", "Start the server")
         }
         return
     }
@@ -365,10 +365,10 @@ private fun BrktLiveResultsSection(
                                         .padding(top = 8.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Colors.Surface)
-                                        .press("View 6y Backtest", onClick = onOpenBacktest)
+                                        .press("View 5y Backtest", onClick = onOpenBacktest)
                                         .padding(horizontal = 14.dp, vertical = 9.dp),
                                     Alignment.Center,
-                                ) { Txt("View 6y Backtest", size = 12, color = Colors.Text, weight = FontWeight.SemiBold) }
+                                ) { Txt("View 5y Backtest", size = 12, color = Colors.Text, weight = FontWeight.SemiBold) }
                             }
                             if (hasLiveTiers) {
                                 BrktConfidenceAudit(value.allByTier, value.minConfidence, value.breakEven)
@@ -936,9 +936,9 @@ private fun BrktBacktestHeaderBar(
                             val isSelected = choice == selectedTier
                             val isConfigured = choice == configuredTier
                             val rangeDesc = when (choice) {
-                                BrktConfidenceTier.LOW -> "0-4/4"
-                                BrktConfidenceTier.MED -> "2-4/4"
-                                BrktConfidenceTier.HIGH -> "3-4/4"
+                                BrktConfidenceTier.LOW -> "0-5/5"
+                                BrktConfidenceTier.MED -> "3-5/5"
+                                BrktConfidenceTier.HIGH -> "4-5/5"
                             }
                             Row(
                                 Modifier
@@ -1215,7 +1215,7 @@ private fun BrktUnifiedExpandedOverlay(
     onClose: () -> Unit,
     lazyTradeTray: (LazyListScope.() -> Unit)?,
 ) {
-    val prefix = if (isBacktest) "Brkt" else "Live"
+    val prefix = if (isBacktest) "Brkt2" else "Live"
     val title = when (mode) {
         BrktPerfMode.Curve -> "$prefix Curve"
         BrktPerfMode.Bars -> "$prefix R bars"
@@ -1691,9 +1691,9 @@ private fun BrktConfidenceAudit(
         Txt("365d all tiers", size = 12, color = Colors.Muted)
     }
     val rows = listOf(
-        Triple("High (3-4/4)", Count(tiers.high.won, tiers.high.trades), BrktConfidenceTier.HIGH),
-        Triple("Med (2/4)", Count(tiers.med.won, tiers.med.trades), BrktConfidenceTier.MED),
-        Triple("Low (0-1/4)", Count(tiers.low.won, tiers.low.trades), BrktConfidenceTier.LOW),
+        Triple("High (4-5/5)", Count(tiers.high.won, tiers.high.trades), BrktConfidenceTier.HIGH),
+        Triple("Med (3/5)", Count(tiers.med.won, tiers.med.trades), BrktConfidenceTier.MED),
+        Triple("Low (0-2/5)", Count(tiers.low.won, tiers.low.trades), BrktConfidenceTier.LOW),
     )
     for ((name, count, tier) in rows) {
         val tone = if (tier.meets(minConfidence)) Colors.Text else Colors.Muted

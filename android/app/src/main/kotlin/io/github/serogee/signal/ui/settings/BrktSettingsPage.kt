@@ -81,7 +81,7 @@ fun BrktSettingsPage(
     levelHints: BrktLevelHints = BrktLevelHints(),
     onLevelHints: (BrktLevelHints) -> Unit = {},
 ) = Column(Modifier.fillMaxSize()) {
-    BackBar("Brkt", onBack)
+    BackBar("Brkt2", onBack)
     val defaults = BrktSettings()
     Column(
         Modifier
@@ -104,7 +104,7 @@ fun BrktSettingsPage(
             resetActive = strategyDirty,
         ) {
             Line("Active") {
-                Toggle(settings.enabled, "Brkt active") { on -> onChange { it.copy(enabled = on) } }
+                Toggle(settings.enabled, "Brkt2 active") { on -> onChange { it.copy(enabled = on) } }
             }
             Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
             StopTargetDropdownRow(settings.preset) { picked ->

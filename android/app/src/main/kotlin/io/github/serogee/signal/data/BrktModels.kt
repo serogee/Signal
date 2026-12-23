@@ -9,7 +9,7 @@ import kotlin.math.sqrt
 /** Active strategy shown across Coins, Scan, Results, and Alerts. Persisted on the phone. */
 enum class Strategy(val key: String, val label: String) {
     V5("v5", "V5"),
-    BRKT("brkt", "Brkt");
+    BRKT("brkt", "Brkt2");
 
     val other get() = if (this == V5) BRKT else V5
 
@@ -32,7 +32,7 @@ enum class OpenDirection(val key: String, val label: String, val summary: String
 
 enum class BrktStatus { LOADING, WAITING, TRIGGERED, BLOCKED, IN_TRADE }
 
-/** Pure 4-point confidence tier: 0-1/4 -> LOW, 2/4 -> MED, 3-4/4 -> HIGH. */
+/** Pure 5-point Brkt2 confidence tier: 0-2/5 -> LOW, 3/5 -> MED, 4-5/5 -> HIGH. */
 enum class BrktConfidenceTier(val label: String, val filterLabel: String) {
     LOW("Low", "Low+"),
     MED("Med", "Med+"),
@@ -43,8 +43,8 @@ enum class BrktConfidenceTier(val label: String, val filterLabel: String) {
 
 data class BrktTierMult(
     val low: Double = 0.5,
-    val med: Double = 1.0,
-    val high: Double = 1.5,
+    val med: Double = 0.75,
+    val high: Double = 1.25,
 ) {
     fun of(tier: BrktConfidenceTier): Double = when (tier) {
         BrktConfidenceTier.LOW -> low
@@ -58,14 +58,16 @@ data class BrktConfidenceChecks(
     val decisiveBreak: Boolean?,
     val slUncapped: Boolean,
     val highLiquidity: Boolean,
+    val retailTrapped: Boolean? = null,
 )
 
-/** Unpacks the 4-bit checks mask (bit0=isShort, bit1=decisiveBreak, bit2=slUncapped, bit3=highLiquidity). */
+/** Unpacks the 5-bit checks mask (bit0=isShort, bit1=decisiveBreak, bit2=slUncapped, bit3=highLiquidity, bit4=retailTrapped). */
 fun decodeBrktChecksMask(mask: Int): BrktConfidenceChecks = BrktConfidenceChecks(
     isShort = (mask and 1) != 0,
     decisiveBreak = (mask and 2) != 0,
     slUncapped = (mask and 4) != 0,
     highLiquidity = (mask and 8) != 0,
+    retailTrapped = (mask and 16) != 0,
 )
 
 data class BrktConfidence(
@@ -423,7 +425,7 @@ fun wilson95(won: Int, trades: Int): BrktWinRange {
     return BrktWinRange((center - half).coerceIn(0.0, 1.0), (center + half).coerceIn(0.0, 1.0))
 }
 
-/** Frozen 6-year (2021 to 2026) Binance FULL 3+0 backtest reference per confidence tier. */
+/** Frozen 5-year (2022 to 2026) Binance FULL 3+0 Cap 5 Brkt2 backtest reference per confidence tier. */
 data class BrktBacktestTier(
     val tier: BrktConfidenceTier,
     val title: String,
@@ -432,7 +434,7 @@ data class BrktBacktestTier(
     val won: Int = round(winRate * trades).toInt(),
 )
 
-/** Verified 6-year Stop / Target presets selectable in Settings -> Brkt -> Strategy. */
+/** Verified 5-year Stop / Target presets selectable in Settings -> Brkt2 -> Strategy. */
 enum class BrktPreset(
     val key: String,
     val atrMult: Double,
@@ -452,11 +454,11 @@ enum class BrktPreset(
         shortLabel = "3x / 2R",
         tag = "Default",
         breakEvenPct = 34,
-        medWrPct = 39,
+        medWrPct = 41,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 350.0 / 834.0, 834, 350),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 322.0 / 889.0, 889, 322),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 128.0 / 426.0, 426, 128),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 203.0 / 467.0, 467, 203),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 267.0 / 652.0, 652, 267),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 173.0 / 587.0, 587, 173),
         ),
     ),
     ATR3_RR175(
@@ -467,11 +469,11 @@ enum class BrktPreset(
         shortLabel = "3x / 1.75R",
         tag = "Balanced",
         breakEvenPct = 37,
-        medWrPct = 41,
+        medWrPct = 44,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 378.0 / 838.0, 838, 378),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 341.0 / 897.0, 897, 341),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 143.0 / 432.0, 432, 143),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 223.0 / 486.0, 486, 223),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 294.0 / 675.0, 675, 294),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 198.0 / 611.0, 611, 198),
         ),
     ),
     ATR35_RR15(
@@ -482,11 +484,11 @@ enum class BrktPreset(
         shortLabel = "3.5x / 1.5R",
         tag = "Highest WR",
         breakEvenPct = 41,
-        medWrPct = 45,
+        medWrPct = 48,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (3-4/4)", 343.0 / 707.0, 707, 343),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (2/4)", 413.0 / 958.0, 958, 413),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-1/4)", 199.0 / 505.0, 505, 199),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 205.0 / 406.0, 406, 205),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 327.0 / 693.0, 693, 327),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 254.0 / 667.0, 667, 254),
         ),
     );
 
@@ -536,12 +538,24 @@ data class BrktAlert(
     val riskUsd: Double? = null,
     val confidenceScore: Int? = null,
     val confidenceTier: BrktConfidenceTier? = null,
+    val scoreMax: Int? = null,
     val levelSweep: BrktSweep? = null,
     val lower30dLong: Boolean = false,
     val filtered: Boolean = false,
-)
+) {
+    /** Denominator for alert badges (5 for Brkt2; cleanly detects legacy 4-point v0.4.x alerts during transition). */
+    val effectiveScoreMax: Int
+        get() = scoreMax ?: if (
+            (confidenceTier == BrktConfidenceTier.HIGH && (confidenceScore ?: 0) <= 3) ||
+            (confidenceTier == BrktConfidenceTier.MED && (confidenceScore ?: 0) <= 2)
+        ) {
+            4
+        } else {
+            5
+        }
+}
 
-/** Isolated Brkt settings matching server/src/brkt/settings.ts. Percentages are 2 and 12 for 2% and 12%. */
+/** Isolated Brkt2 settings matching server/src/brkt/settings.ts. Percentages are 2 and 12 for 2% and 12%. */
 data class BrktSettings(
     val enabled: Boolean = true,
     val atrLen: Int = 14,
@@ -550,7 +564,7 @@ data class BrktSettings(
     val minSl: Double = 2.0,
     val maxSl: Double = 12.0,
     val risk: Double = 0.6,
-    val maxOpen: Int = 0,
+    val maxOpen: Int = 5,
     val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
     val confidenceSizing: Boolean = false,
     val tierMult: BrktTierMult = BrktTierMult(),
@@ -596,7 +610,7 @@ fun pickCoins(coins: List<ScannedCoin>, spikeCoins: Int, volCoins: Int): List<Pi
     val spikeSet = spikes.map { it.symbol }.toSet()
     val volatile = coins
         .filter { it.symbol !in spikeSet }
-        .sortedByDescending { it.swing }
+        .sortedWith(compareByDescending<ScannedCoin> { it.swing }.thenBy { it.symbol })
         .take((volCoins + spikeCoins - spikes.size).coerceAtLeast(0))
     return volatile.map { PickedCoin(it.symbol, Kind.VOLATILE) } + spikes.map { PickedCoin(it.symbol, Kind.SPIKE) }
 }

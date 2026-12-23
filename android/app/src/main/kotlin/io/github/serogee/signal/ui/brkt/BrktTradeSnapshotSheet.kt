@@ -440,16 +440,17 @@ private fun BrktTradeSnapshotCard(
             SnapshotMetricCell(targetLabel, targetText, Colors.Green, Modifier.weight(1f))
         }
 
-        // 4-pill confidence check strip (matches BrktCoinPanel).
+        // 5-pill confidence check strip (matches BrktCoinPanel).
         if (snapshot.checks != null) {
             BrktCheckStrip(
                 confidence = BrktConfidence(
                     score = snapshot.confidenceScore,
                     tier = snapshot.confidenceTier,
-                    pct = snapshot.confidenceScore?.times(25),
+                    pct = snapshot.confidenceScore?.times(20),
                     checks = snapshot.checks,
                 ),
                 maxSl = snapshot.maxSl,
+                side = snapshot.side,
                 pendingSurface = QuietSheetSurface,
             )
         }
