@@ -96,6 +96,54 @@ private const val MINUTE = 60_000L
 private const val BRKT_LATE_WINDOW = 60 * MINUTE
 private const val TINY = 1e-9
 
+/** How Stop and Target cells display and copy inside the Brkt2 Coin Panel. Persisted on the phone. */
+enum class BrktOrderFormat(val key: String, val label: String) {
+    PRICE("price", "Price"),
+    OFFSET("offset", "Offset"),
+    ROI("roi", "ROI");
+
+    fun triggerLabel(leverage: Int): String = when (this) {
+        PRICE -> "Price"
+        OFFSET -> "Offset"
+        ROI -> "ROI ${leverage}x"
+    }
+
+    companion object {
+        fun of(key: String?): BrktOrderFormat = entries.find { it.key == key } ?: PRICE
+    }
+}
+
+/** How Enter now anchors Stop and Target relative to the live market price. */
+enum class BrktEnterNowMode(val key: String) {
+    /** Keeps the original Signal SL and TP prices and resizes order size to preserve exact 1R risk. */
+    SIGNAL_TPSL("signal"),
+    /** Re-anchors slPct and tpPct from the current live price. */
+    CHASE_TPSL("chase");
+
+    companion object {
+        fun of(key: String?): BrktEnterNowMode = entries.find { it.key == key } ?: SIGNAL_TPSL
+    }
+}
+
+/** Drift classification for Chase TP/SL relative to original signal entry in units of 1R. */
+enum class BrktChaseState { PULLBACK, SAFE, MILD_EXTENDED, HEAVY_EXTENDED }
+
+/** Evaluated Enter now plan for an active Brkt2 trade at a live price. */
+data class BrktEnterNowPlan(
+    val signalOrder: BrktCoin?,
+    val chaseOrder: BrktCoin,
+    val driftR: Double,
+    val movePct: Double,
+    val signalRr: Double?,
+    val chaseRr: Double,
+    val actualSlPct: Double?,
+    val nearStopWarning: Boolean,
+    val chaseState: BrktChaseState,
+) {
+    fun orderFor(mode: BrktEnterNowMode): BrktCoin =
+        if (mode == BrktEnterNowMode.SIGNAL_TPSL && signalOrder != null) signalOrder else chaseOrder
+}
+
 /** Phone-local visibility toggles for Brkt 30d and 90d level hints. Never alters strategy rules. */
 data class BrktLevelHints(
     val showSweep: Boolean = true,
@@ -287,6 +335,67 @@ data class BrktCoin(
             tpPct = actualTp,
             posUsd = nextPos,
             belowMinNotional = nextPos < 5.0,
+        )
+    }
+
+    /**
+     * Evaluates both Enter now options at [livePrice]:
+     * - Signal TP/SL keeps original Signal stopLoss/takeProfit and resizes posUsd for exact 1R risk.
+     * - Chase TP/SL re-anchors slPct and tpPct to livePrice via [enteredAt].
+     */
+    fun enterNowPlan(livePrice: Double, settings: BrktSettings): BrktEnterNowPlan? {
+        if (!isActiveTrade || side == null || tick <= 0 || livePrice <= 0 || slPct <= 0) return null
+        val chase = enteredAt(livePrice, settings)
+        val steps = round(livePrice / tick)
+        val newEntry = steps * tick
+        val actualSl = if (newEntry > 0 && stopLoss > 0) {
+            if (side == Side.LONG) (newEntry - stopLoss) / newEntry else (stopLoss - newEntry) / newEntry
+        } else {
+            -1.0
+        }
+        val actualTp = if (newEntry > 0 && takeProfit > 0) {
+            if (side == Side.LONG) (takeProfit - newEntry) / newEntry else (newEntry - takeProfit) / newEntry
+        } else {
+            -1.0
+        }
+        val validSignalLevels = actualSl > TINY && actualTp > TINY
+        val signalOrder = if (validSignalLevels) {
+            val risk = effectiveRisk(settings)
+            val nextPos = risk / actualSl
+            copy(
+                entry = newEntry,
+                stopLoss = stopLoss,
+                takeProfit = takeProfit,
+                slPct = actualSl,
+                tpPct = actualTp,
+                posUsd = nextPos,
+                belowMinNotional = nextPos < 5.0,
+            )
+        } else {
+            null
+        }
+        val rawMove = if (entry > 0) {
+            (livePrice / entry - 1.0) * (if (side == Side.SHORT) -1.0 else 1.0)
+        } else {
+            0.0
+        }
+        val driftR = rawMove / slPct
+        val chaseState = when {
+            driftR < -0.25 -> BrktChaseState.PULLBACK
+            driftR > 0.50 -> BrktChaseState.HEAVY_EXTENDED
+            driftR > 0.25 -> BrktChaseState.MILD_EXTENDED
+            else -> BrktChaseState.SAFE
+        }
+        return BrktEnterNowPlan(
+            signalOrder = signalOrder,
+            chaseOrder = chase,
+            driftR = driftR,
+            movePct = rawMove,
+            signalRr = if (validSignalLevels) actualTp / actualSl else null,
+            chaseRr = if (chase.slPct > 0) chase.tpPct / chase.slPct else settings.rr,
+            actualSlPct = actualSl.takeIf { validSignalLevels },
+            nearStopWarning = validSignalLevels && actualSl < 0.01,
+            chaseState = chaseState,
         )
     }
 }

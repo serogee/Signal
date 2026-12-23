@@ -127,6 +127,9 @@ private fun MainScreens(app: SignalApp) {
     val strategy by app.strategy.collectAsStateWithLifecycle()
     val openDirection by app.openDirection.collectAsStateWithLifecycle()
     val brktLevelHints by app.brktLevelHints.collectAsStateWithLifecycle()
+    val brktOrderFormat by app.brktOrderFormat.collectAsStateWithLifecycle()
+    val brktRememberEnterNow by app.brktRememberEnterNow.collectAsStateWithLifecycle()
+    val brktSavedEnterNowMode by app.brktSavedEnterNowMode.collectAsStateWithLifecycle()
     val now by rememberNow()
     val settings = rememberSettings(app)
     val brktSettings = rememberBrktSettings(app)
@@ -252,7 +255,17 @@ private fun MainScreens(app: SignalApp) {
             BottomBar(tab) { tab = it }
         }
         if (strategy == Strategy.BRKT) {
-            BrktCoinPanelHost(brktCoins, now, openDirection, brktLevelHints)
+            BrktCoinPanelHost(
+                state = brktCoins,
+                now = now,
+                openDirection = openDirection,
+                levelHints = brktLevelHints,
+                orderFormat = brktOrderFormat,
+                onOrderFormat = app::setBrktOrderFormat,
+                rememberEnterNow = brktRememberEnterNow,
+                savedEnterNowMode = brktSavedEnterNowMode,
+                onSaveEnterNowMode = app::setBrktSavedEnterNowMode,
+            )
         } else {
             CoinPanelHost(coins, now)
         }
@@ -293,6 +306,8 @@ private fun MainScreens(app: SignalApp) {
                     onBack = closePage,
                     levelHints = brktLevelHints,
                     onLevelHints = app::setBrktLevelHints,
+                    rememberEnterNow = brktRememberEnterNow,
+                    onRememberEnterNow = app::setBrktRememberEnterNow,
                 )
             }
             Page.Notifications -> FullPage { NotificationsPage(app, settings, brktSettings, closePage) }

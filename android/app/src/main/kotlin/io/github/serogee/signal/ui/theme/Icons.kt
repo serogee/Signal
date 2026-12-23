@@ -39,6 +39,7 @@ enum class Icon(val data: String) {
     Next("M9 5l7 7-7 7"),
     Expand("M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6"),
     Swap("M7 4L3 8l4 4M3 8h18M17 12l4 4-4 4M21 16H3"),
+    Warning("M12 4L3 20h18L12 4zM12 10v4.5M12 17.5h.01"),
     Star("M12 4l2.5 5.2 5.7.8-4.1 4 1 5.7L12 17l-5.1 2.7 1-5.7-4.1-4 5.7-.8z"),
     Bell("M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"),
     BellOff("M8.4 6.2A6 6 0 0 1 18 11v4M6.3 9.2A6 6 0 0 0 6 11v5l-2 2h13M10 21h4M4 4l16 16"),

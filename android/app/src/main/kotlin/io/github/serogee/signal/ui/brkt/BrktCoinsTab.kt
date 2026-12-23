@@ -28,8 +28,10 @@ import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.data.BrktCoin
+import io.github.serogee.signal.data.BrktEnterNowMode
 import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktLive
+import io.github.serogee.signal.data.BrktOrderFormat
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.Candle
@@ -206,6 +208,11 @@ fun BrktCoinPanelHost(
     now: Long,
     openDirection: OpenDirection = OpenDirection.ENTRY,
     levelHints: BrktLevelHints = BrktLevelHints(),
+    orderFormat: BrktOrderFormat = BrktOrderFormat.PRICE,
+    onOrderFormat: (BrktOrderFormat) -> Unit = {},
+    rememberEnterNow: Boolean = false,
+    savedEnterNowMode: BrktEnterNowMode = BrktEnterNowMode.SIGNAL_TPSL,
+    onSaveEnterNowMode: (BrktEnterNowMode) -> Unit = {},
 ) {
     val density = LocalDensity.current.density
     var height by remember { mutableFloatStateOf(0f) }
@@ -213,7 +220,22 @@ fun BrktCoinPanelHost(
     LaunchedEffect(Unit) { if (state.opened != null) state.panel.go(Place.PREVIEW) }
     val symbol = state.opened ?: state.touched ?: return
     val live = state.live?.value ?: return
-    key(symbol) { OpenBrktCoin(state, symbol, live, now, height, openDirection, levelHints) }
+    key(symbol) {
+        OpenBrktCoin(
+            state = state,
+            symbol = symbol,
+            live = live,
+            now = now,
+            height = height,
+            openDirection = openDirection,
+            levelHints = levelHints,
+            orderFormat = orderFormat,
+            onOrderFormat = onOrderFormat,
+            rememberEnterNow = rememberEnterNow,
+            savedEnterNowMode = savedEnterNowMode,
+            onSaveEnterNowMode = onSaveEnterNowMode,
+        )
+    }
 }
 
 @Composable
@@ -225,6 +247,11 @@ private fun OpenBrktCoin(
     height: Float,
     openDirection: OpenDirection,
     levelHints: BrktLevelHints,
+    orderFormat: BrktOrderFormat,
+    onOrderFormat: (BrktOrderFormat) -> Unit,
+    rememberEnterNow: Boolean,
+    savedEnterNowMode: BrktEnterNowMode,
+    onSaveEnterNowMode: (BrktEnterNowMode) -> Unit,
 ) {
     val context = LocalContext.current
     val panel = state.panel
@@ -264,6 +291,11 @@ private fun OpenBrktCoin(
         leverage = state.leverage,
         onLeverage = state::changeLeverage,
         actions = actions,
+        orderFormat = orderFormat,
+        onOrderFormat = onOrderFormat,
+        rememberEnterNow = rememberEnterNow,
+        savedEnterNowMode = savedEnterNowMode,
+        onSaveEnterNowMode = onSaveEnterNowMode,
         loadSnapshotCandles = { sym, start, end -> state.app.candles.loadRange(sym, "1h", start, end) },
     )
 }

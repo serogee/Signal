@@ -35,8 +35,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -45,14 +45,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
 import io.github.serogee.signal.data.BRKT_BACKTEST_START
 import io.github.serogee.signal.data.BrktBacktestStats
 import io.github.serogee.signal.data.sliceBrktBacktest
+import io.github.serogee.signal.ui.AnimatedDropdownPopup
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.theme.Colors
@@ -518,18 +517,17 @@ private fun BrktRangePickerCard(
                         ) {
                             popup = if (popup == PickerPopup.Month) PickerPopup.None else PickerPopup.Month
                         }
-                        if (popup == PickerPopup.Month) {
-                            FloatingMonthOverlay(
-                                selectedMonth = viewMonth,
-                                viewYear = viewYear,
-                                latestDate = latestDate,
-                                onPick = { m ->
-                                    viewMonth = m
-                                    popup = PickerPopup.None
-                                },
-                                onDismiss = { popup = PickerPopup.None },
-                            )
-                        }
+                        FloatingMonthOverlay(
+                            expanded = popup == PickerPopup.Month,
+                            selectedMonth = viewMonth,
+                            viewYear = viewYear,
+                            latestDate = latestDate,
+                            onPick = { m ->
+                                viewMonth = m
+                                popup = PickerPopup.None
+                            },
+                            onDismiss = { popup = PickerPopup.None },
+                        )
                     }
                 }
                 Box {
@@ -540,20 +538,19 @@ private fun BrktRangePickerCard(
                     ) {
                         popup = if (popup == PickerPopup.Year) PickerPopup.None else PickerPopup.Year
                     }
-                    if (popup == PickerPopup.Year) {
-                        FloatingYearOverlay(
-                            years = descYears,
-                            selectedYear = viewYear,
-                            onPick = { yr ->
-                                viewYear = yr
-                                if (yr == maxYear && viewMonth > latestDate.monthValue) {
-                                    viewMonth = latestDate.monthValue
-                                }
-                                popup = PickerPopup.None
-                            },
-                            onDismiss = { popup = PickerPopup.None },
-                        )
-                    }
+                    FloatingYearOverlay(
+                        expanded = popup == PickerPopup.Year,
+                        years = descYears,
+                        selectedYear = viewYear,
+                        onPick = { yr ->
+                            viewYear = yr
+                            if (yr == maxYear && viewMonth > latestDate.monthValue) {
+                                viewMonth = latestDate.monthValue
+                            }
+                            popup = PickerPopup.None
+                        },
+                        onDismiss = { popup = PickerPopup.None },
+                    )
                 }
             }
 
@@ -817,6 +814,7 @@ private fun SelectorPill(
     description: String,
     onClick: () -> Unit,
 ) {
+    val chevronRot = animatedChevronRotation(open)
     Row(
         Modifier
             .clip(RoundedCornerShape(6.dp))
@@ -828,23 +826,29 @@ private fun SelectorPill(
         Alignment.CenterVertically,
     ) {
         Txt(label, size = 11.5, color = Colors.Text, weight = FontWeight.Bold)
-        IconView(Icon.Down, 11, Colors.Muted, 2.0)
+        IconView(
+            Icon.Down,
+            11,
+            Colors.Muted,
+            2.0,
+            Modifier.graphicsLayer { rotationZ = chevronRot },
+        )
     }
 }
 
 @Composable
 private fun FloatingYearOverlay(
+    expanded: Boolean,
     years: List<Int>,
     selectedYear: Int,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val yOff = with(LocalDensity.current) { 32.dp.roundToPx() }
-    Popup(
-        alignment = Alignment.TopCenter,
-        offset = IntOffset(0, yOff),
+    AnimatedDropdownPopup(
+        expanded = expanded,
         onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
+        alignment = Alignment.TopCenter,
+        yOffset = 32.dp,
     ) {
         Column(
             Modifier
@@ -888,6 +892,7 @@ private fun FloatingYearOverlay(
 
 @Composable
 private fun FloatingMonthOverlay(
+    expanded: Boolean,
     selectedMonth: Int,
     viewYear: Int,
     latestDate: LocalDate,
@@ -896,12 +901,11 @@ private fun FloatingMonthOverlay(
 ) {
     val minYm = YearMonth.from(BRKT_BACKTEST_START)
     val maxYm = YearMonth.from(latestDate)
-    val yOff = with(LocalDensity.current) { 32.dp.roundToPx() }
-    Popup(
-        alignment = Alignment.TopCenter,
-        offset = IntOffset(0, yOff),
+    AnimatedDropdownPopup(
+        expanded = expanded,
         onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
+        alignment = Alignment.TopCenter,
+        yOffset = 32.dp,
     ) {
         Column(
             Modifier
