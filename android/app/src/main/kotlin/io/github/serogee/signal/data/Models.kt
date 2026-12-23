@@ -107,8 +107,18 @@ data class History(
     val signals: List<PastSignal>,
 )
 
-/** [won] is null while the trade is open. [closedAt] is also null until the server is updated. */
-data class PastSignal(val side: Side, val entry: Double, val time: Long, val won: Boolean?, val closedAt: Long? = null)
+/** [won] is null while the trade is open. [closedAt] and snapshot fields are null on older server documents. */
+data class PastSignal(
+    val side: Side,
+    val entry: Double,
+    val time: Long,
+    val won: Boolean?,
+    val closedAt: Long? = null,
+    val stopLoss: Double? = null,
+    val takeProfit: Double? = null,
+    val r: Double? = null,
+    val decimals: Int? = null,
+)
 
 data class PickedCoin(val symbol: String, val kind: Kind)
 
@@ -152,9 +162,23 @@ data class Period(
     val watched: Count,
     val recent: List<ClosedTrade>,
     val daily: List<BrktDailyStat> = emptyList(),
+    val avgHoldMs: Long? = null,
 )
 
-data class ClosedTrade(val symbol: String, val side: Side, val won: Boolean, val r: Double, val time: Long)
+data class ClosedTrade(
+    val symbol: String,
+    val side: Side,
+    val won: Boolean,
+    val r: Double,
+    val time: Long,
+    val openedAt: Long? = null,
+    val entry: Double? = null,
+    val stopLoss: Double? = null,
+    val takeProfit: Double? = null,
+    val priceR: Double? = null,
+    val fundingR: Double? = null,
+    val decimals: Int? = null,
+)
 
 data class Results(
     val bigger: String,

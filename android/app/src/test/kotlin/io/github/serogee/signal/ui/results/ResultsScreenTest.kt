@@ -234,10 +234,10 @@ class ResultsScreenTest : Screenshots() {
         compare("results-backtest-month")
         assertNoForbiddenPunctuation()
 
-        // Switch list size to 2+1 list (38 / 72 green months), then back to 2+2 list.
+        // Switch list size to 2+1 list (41 / 72 green months), then back to 2+2 list.
         compose.onNodeWithContentDescription("2+1 list").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("38 / 72").assertIsDisplayed()
+        compose.onNodeWithText("41 / 72").assertIsDisplayed()
         compose.onNodeWithContentDescription("2+2 list").performClick()
         compose.waitForIdle()
 
@@ -273,9 +273,9 @@ class ResultsScreenTest : Screenshots() {
     @Test
     fun `v5 backtest defaults to user active 2+1 spike setting`() {
         showResults(results, settings = Settings(spikeCoins = 1), initialBacktest = true)
-        compose.onNodeWithText("38 / 72").assertIsDisplayed()
-        compose.onNodeWithText("1,006 of 2,738 won").assertIsDisplayed()
-        compose.onNodeWithText("+150.6R").assertIsDisplayed()
+        compose.onNodeWithText("41 / 72").assertIsDisplayed()
+        compose.onNodeWithText("1,013 of 2,764 won").assertIsDisplayed()
+        compose.onNodeWithText("+150.5R").assertIsDisplayed()
     }
 
     @Test
