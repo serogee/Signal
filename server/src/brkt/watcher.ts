@@ -4,8 +4,10 @@ import {
   fetchCandles,
   fetchFundingRates,
   fetchGlobalLongShortRatio,
+  fetchLiveFundingMap,
   pool,
   type GlobalLongShortRatio,
+  type LiveFunding,
 } from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
 import type { Picked } from '../results/trades.ts';
@@ -391,9 +393,10 @@ export class BrktWatcher {
     ]);
     this.forget(listed);
     this.history?.keepOnly(listed);
+    const funding = await fetchLiveFundingMap(now);
 
     return {
-      ...this.documents(visible, scan, settings, openCount, now),
+      ...this.documents(visible, scan, settings, openCount, now, funding),
       memory: {
         alertNumber: this.alertNumber,
         lastScanDay: this.lastScanDay,
@@ -813,6 +816,7 @@ export class BrktWatcher {
     settings: BrktSettings,
     openCount: number,
     now: number,
+    funding: Map<string, LiveFunding>,
   ) {
     const charts = new Map<number, BrktChartDocument>();
     const views: BrktCoinView[] = [];
@@ -844,6 +848,7 @@ export class BrktWatcher {
           trade: coin.memory.trade,
           shadowTrade: coin.memory.shadowTrade ?? null,
           levels: this.periodLevelsFor(coin, today),
+          funding: funding.get(symbol) ?? null,
           allBlocked,
           now,
         }),

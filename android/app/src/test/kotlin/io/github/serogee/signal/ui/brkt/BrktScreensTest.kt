@@ -41,6 +41,7 @@ import io.github.serogee.signal.data.BrktLevels
 import io.github.serogee.signal.data.BrktLive
 import io.github.serogee.signal.data.BrktOrderFormat
 import io.github.serogee.signal.data.BrktPastSignal
+import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktSettings
@@ -1803,5 +1804,61 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Enter now").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Chase TP/SL | Re-anchored, 2.0R").assertIsDisplayed()
+    }
+
+    @Test
+    fun `brkt coin panel merges 30d 90d levels with Option 2 live Funding and collapses when hints off`() {
+        val fundedBulla = bulla.copy(
+            slPct = 0.12,
+            funding = LiveFunding(rate = -0.0176, intervalHours = 1, nextTime = now + 24 * 60_000L),
+        )
+        lateinit var panel: PanelState
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = fundedBulla,
+                price = fundedBulla.price,
+                h1Candles = sampleCandles(fundedBulla.price),
+                d1Candles = sampleCandles(fundedBulla.price, 86_400_000L),
+                history = Read(sampleHistory),
+                now = now,
+                levelHints = BrktLevelHints(showSweep = true, showLower30d = false),
+            ),
+        )
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = 5,
+                onLeverage = {},
+                actions = CoinActions({}, {}, {}, {}, {}),
+            )
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("30d / 90d levels").assertIsDisplayed()
+        compose.onNodeWithText("Funding").assertIsDisplayed()
+        compose.onNodeWithText("High funding (55% hist WR)").assertIsDisplayed()
+        compose.onNodeWithText("Rate -1.76%/1h").assertIsDisplayed()
+        compose.onNodeWithText("Next 24m").assertIsDisplayed()
+        compose.onNodeWithText("~Short -3.52R/d").assertIsDisplayed()
+        compare("brkt-panel-funding")
+        assertNoForbiddenPunctuation()
+
+        // Turning level hints OFF keeps standalone Funding card visible.
+        compose.runOnIdle {
+            view = view.copy(levelHints = BrktLevelHints(showSweep = false, showLower30d = false))
+            panel.resize(844f, view.previewHeight)
+        }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("30d / 90d levels").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Funding").assertIsDisplayed()
+        compose.onNodeWithText("High funding (55% hist WR)").assertIsDisplayed()
     }
 }

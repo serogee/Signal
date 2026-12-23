@@ -76,7 +76,15 @@ private fun Fields.toCoin() = Coin(
     chart = int("chart"),
     openedAt = longOrNull("openedAt"),
     tick = doubleOrNull("tick"),
+    funding = mapOrNull("funding")?.toLiveFunding(),
 )
+
+internal fun Fields.toLiveFunding(): LiveFunding? {
+    val rate = doubleOrNull("rate") ?: return null
+    val intervalHours = longOrNull("intervalHours")?.toInt() ?: return null
+    val nextTime = longOrNull("nextTime") ?: return null
+    return LiveFunding(rate = rate, intervalHours = intervalHours, nextTime = nextTime)
+}
 
 fun Fields.toCharts(): Map<String, CoinLines> =
     map("coins").entries().mapValues { (_, coin) -> CoinLines(coin.map("current").toLines(), coin.map("bigger").toLines()) }

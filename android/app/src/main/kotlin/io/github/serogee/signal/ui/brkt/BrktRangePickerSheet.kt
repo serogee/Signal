@@ -1,12 +1,5 @@
 package io.github.serogee.signal.ui.brkt
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -36,8 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -51,6 +41,7 @@ import io.github.serogee.signal.data.BRKT_BACKTEST_START
 import io.github.serogee.signal.data.BrktBacktestStats
 import io.github.serogee.signal.data.sliceBrktBacktest
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
+import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.signed
@@ -62,7 +53,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 
-private val PICKER_HANDLE = Color(0xFF4A505C)
 private val PICKER_CARD = Color(0xFF141822)
 private val PICKER_BORDER = Color(0xFF242B38)
 private val PICKER_POPUP = Color(0xFF131720)
@@ -186,36 +176,22 @@ internal fun BrktRangePickerSheet(
     onApply: (BrktBacktestRange) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    BackHandler(enabled = visible, onBack = onDismiss)
-
-    AnimatedVisibility(
+    val sheetScroll = rememberScrollState()
+    DragDismissSheet(
         visible = visible,
-        modifier = Modifier.fillMaxSize(),
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+        onDismiss = onDismiss,
+        scrimLabel = "Close range picker",
+        paneTitleText = "Backtest range picker",
+        sheetBackground = Colors.Sheet,
+        isContentAtTop = { sheetScroll.value == 0 },
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
-                .press("Close range picker", onClick = onDismiss),
+        BrktRangePickerCard(
+            initialRange = initialRange,
+            fullStats = fullStats,
+            latestDate = latestDate,
+            scrollModifier = Modifier.verticalScroll(sheetScroll),
+            onApply = onApply,
         )
-    }
-
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.fillMaxSize(),
-        enter = slideInVertically(tween(240, easing = BrktEase)) { it / 2 } + fadeIn(tween(180)),
-        exit = slideOutVertically(tween(180, easing = BrktEase)) { it / 2 } + fadeOut(tween(140)),
-    ) {
-        Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
-            BrktRangePickerCard(
-                initialRange = initialRange,
-                fullStats = fullStats,
-                latestDate = latestDate,
-                onApply = onApply,
-            )
-        }
     }
 }
 
@@ -224,6 +200,7 @@ private fun BrktRangePickerCard(
     initialRange: BrktBacktestRange,
     fullStats: BrktBacktestStats,
     latestDate: LocalDate,
+    scrollModifier: Modifier,
     onApply: (BrktBacktestRange) -> Unit,
 ) {
     var draft by remember(initialRange, latestDate) { mutableStateOf(initialRange) }
@@ -277,16 +254,9 @@ private fun BrktRangePickerCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-            .background(Colors.Sheet)
-            .pointerInput(Unit) {}
-            .semantics { paneTitle = "Backtest range picker" }
+            .then(scrollModifier)
             .padding(start = 14.dp, end = 14.dp, bottom = 16.dp),
     ) {
-        Box(Modifier.fillMaxWidth().height(20.dp), Alignment.Center) {
-            Box(Modifier.size(36.dp, 4.dp).background(PICKER_HANDLE, RoundedCornerShape(2.dp)))
-        }
-
         // Header: Title + Explicit [ Month | Exact day ] segmented toggle.
         Row(
             Modifier.fillMaxWidth().padding(bottom = 10.dp),

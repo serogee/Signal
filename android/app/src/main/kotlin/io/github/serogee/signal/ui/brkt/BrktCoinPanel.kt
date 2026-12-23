@@ -101,8 +101,11 @@ import io.github.serogee.signal.data.BrktSweep
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktTierStat
 import io.github.serogee.signal.data.Candle
+import io.github.serogee.signal.data.FundingTone
+import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.toDisplay
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
@@ -161,11 +164,19 @@ data class BrktCoinView(
     val showsLevelStrip: Boolean
         get() = yesterday == null && coin.levels != null && levelHints.anyEnabled
 
+    val showsFundingStrip: Boolean
+        get() = yesterday == null && coin.funding != null
+
     val previewHeight: Float
-        get() = when {
-            yesterday != null -> PanelState.SCANNED
-            coin.isActiveTrade -> 648f + if (showsLevelStrip) 58f else 0f
-            else -> 562f + if (showsLevelStrip) 58f else 0f
+        get() {
+            if (yesterday != null) return PanelState.SCANNED
+            val contextExtra = when {
+                showsLevelStrip && showsFundingStrip -> 108f
+                showsLevelStrip -> 58f
+                showsFundingStrip -> 56f
+                else -> 0f
+            }
+            return (if (coin.isActiveTrade) 648f else 562f) + contextExtra
         }
 }
 
@@ -612,6 +623,7 @@ private fun BrktBody(
         effectiveOrderFormat = if (dropdownLocked) BrktOrderFormat.PRICE else orderFormat,
         settings = view.settings,
         levelHints = view.levelHints,
+        now = view.now,
         leverage = leverage,
         onLeverage = onLeverage,
         palette = palette,
@@ -698,6 +710,7 @@ private fun BrktOrderAndCalculator(
     effectiveOrderFormat: BrktOrderFormat,
     settings: BrktSettings,
     levelHints: BrktLevelHints,
+    now: Long,
     leverage: Int,
     onLeverage: (Int) -> Unit,
     palette: BrktPanelPalette,
@@ -806,8 +819,17 @@ private fun BrktOrderAndCalculator(
 
     // Soft Tinted borderless 5-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
     BrktCheckStrip(coin.confidence, settings.maxSl, side = coin.side, pendingSurface = palette.surface)
-    if (coin.levels != null && levelHints.anyEnabled) {
-        BrktLevelStrip(coin, levelHints, palette)
+    val showLevels = coin.levels != null && levelHints.anyEnabled
+    val showFunding = coin.funding != null
+    if (showLevels || showFunding) {
+        BrktContextCard(
+            coin = coin,
+            levelHints = levelHints,
+            showLevels = showLevels,
+            funding = coin.funding,
+            now = now,
+            palette = palette,
+        )
     }
 
     val risk = coin.effectiveRisk(settings)
@@ -950,10 +972,38 @@ private fun BrktOrderAndCalculator(
 }
 
 @Composable
-private fun BrktLevelStrip(
+private fun BrktContextCard(
     coin: BrktCoin,
     levelHints: BrktLevelHints,
+    showLevels: Boolean,
+    funding: LiveFunding?,
+    now: Long,
     palette: BrktPanelPalette,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .background(palette.surface, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(7.dp),
+    ) {
+        if (showLevels && coin.levels != null) {
+            BrktLevelRows(coin, levelHints)
+        }
+        if (showLevels && coin.levels != null && funding != null) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.divider))
+        }
+        if (funding != null) {
+            BrktFundingRows(coin, funding, now)
+        }
+    }
+}
+
+@Composable
+private fun BrktLevelRows(
+    coin: BrktCoin,
+    levelHints: BrktLevelHints,
 ) {
     val levels = coin.levels ?: return
     val eval = coin.evaluateLevels()
@@ -989,14 +1039,7 @@ private fun BrktLevelStrip(
         )
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-            .background(palette.surface, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        Arrangement.spacedBy(4.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Txt("30d / 90d levels", size = 11, color = Colors.Muted)
             Txt(rightText, size = 11, color = rightColor, weight = rightWeight)
@@ -1005,6 +1048,69 @@ private fun BrktLevelStrip(
             LevelItem("90d L", levels.low90, sweep90)
             LevelItem("30d L", levels.low30, sweep30)
             LevelItem("30d H", levels.high30, false)
+        }
+    }
+}
+
+@Composable
+private fun BrktFundingRows(
+    coin: BrktCoin,
+    funding: LiveFunding,
+    now: Long,
+) {
+    val activeSide = coin.side.takeIf { coin.isActiveTrade }
+    val display = funding.toDisplay(
+        side = activeSide,
+        slPct = coin.slPct.takeIf { activeSide != null && it > 0.0 },
+        now = now,
+    )
+    val rateColor = when (display.tone) {
+        FundingTone.HEAVY_PAYING -> Colors.Yellow
+        FundingTone.EARNING -> Colors.Green
+        FundingTone.MILD_PAYING -> Colors.Text
+        FundingTone.NORMAL -> Colors.Muted
+    }
+    val carryColor = when (display.tone) {
+        FundingTone.HEAVY_PAYING -> Colors.Yellow
+        FundingTone.EARNING -> Colors.Green
+        FundingTone.MILD_PAYING, FundingTone.NORMAL -> Colors.Muted
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt("Funding", size = 11, color = Colors.Muted)
+            Txt(
+                display.brktSignalText,
+                size = 11,
+                color = if (display.brktSignalPositive) Colors.Green else Colors.Muted,
+                weight = if (display.brktSignalPositive) FontWeight.SemiBold else FontWeight.Medium,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt(
+                buildAnnotatedString {
+                    append("Rate ")
+                    withStyle(SpanStyle(rateColor, fontWeight = FontWeight.SemiBold)) { append(display.rateText) }
+                },
+                size = 10.5,
+                color = Colors.Muted,
+            )
+            Txt(
+                buildAnnotatedString {
+                    append("Next ")
+                    withStyle(SpanStyle(Colors.Text, fontWeight = FontWeight.SemiBold)) {
+                        append(display.countdownText)
+                    }
+                },
+                size = 10.5,
+                color = Colors.Muted,
+            )
+            Txt(
+                display.carryText,
+                size = 10.5,
+                color = carryColor,
+                weight = FontWeight.SemiBold,
+            )
         }
     }
 }

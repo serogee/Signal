@@ -22,6 +22,11 @@
       "atrSlPct": 0.084,
       "decimals": 5,
       "tick": 0.00001,
+      "funding": {
+        "rate": -0.0176,
+        "intervalHours": 1,
+        "nextTime": 1797404043000
+      },
       "status": "TRIGGERED",
       "side": "SHORT",
       "price": 0.04905,
@@ -64,6 +69,11 @@
       "atrSlPct": 0.12,
       "decimals": 5,
       "tick": 0.00001,
+      "funding": {
+        "rate": -0.0014,
+        "intervalHours": 4,
+        "nextTime": 1797406923000
+      },
       "status": "IN_TRADE",
       "side": "SHORT",
       "price": 0.02364,
@@ -106,6 +116,11 @@
       "atrSlPct": 0.12,
       "decimals": 5,
       "tick": 0.00001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797414123000
+      },
       "status": "WAITING",
       "side": null,
       "price": 0.01494,
@@ -148,6 +163,11 @@
       "atrSlPct": 0.095,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797414123000
+      },
       "status": "TRIGGERED",
       "side": "LONG",
       "price": 1.554,

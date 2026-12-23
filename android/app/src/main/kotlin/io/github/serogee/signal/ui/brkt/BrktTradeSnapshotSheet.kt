@@ -1,12 +1,5 @@
 package io.github.serogee.signal.ui.brkt
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,6 +39,7 @@ import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.coins.ChartWindow
 import io.github.serogee.signal.ui.duration
@@ -69,7 +62,6 @@ private const val SNAPSHOT_HOUR_MS = 3_600_000L
 private const val PRE_ENTRY_HOURS = 12L
 private const val POST_EXIT_HOURS = 10L
 private const val DEFAULT_WINDOW_BARS = 56f
-private val SNAPSHOT_HANDLE = Color(0xFF4A505C)
 private val SNAPSHOT_DATE_FMT = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 private val SNAPSHOT_DATE_YEAR_FMT = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 private val SNAPSHOT_TIME_FMT = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
@@ -219,32 +211,18 @@ fun BrktTradeSnapshotSheet(
     loadCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle>,
     onDismiss: () -> Unit,
 ) {
-    BackHandler(enabled = snapshot != null, onBack = onDismiss)
     var rendered by remember { mutableStateOf(snapshot) }
     if (snapshot != null) rendered = snapshot
+    val shown = rendered
 
-    AnimatedVisibility(
-        visible = snapshot != null,
-        modifier = Modifier.fillMaxSize(),
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+    DragDismissSheet(
+        visible = snapshot != null && shown != null,
+        onDismiss = onDismiss,
+        scrimLabel = "Close snapshot",
+        paneTitleText = shown?.let { "${it.symbol} trade snapshot" },
+        sheetBackground = Colors.Sheet,
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.68f))
-                .press("Close snapshot", onClick = onDismiss),
-        )
-    }
-
-    AnimatedVisibility(
-        visible = snapshot != null,
-        modifier = Modifier.fillMaxSize(),
-        enter = slideInVertically(tween(240, easing = BrktEase)) { it / 2 } + fadeIn(tween(180)),
-        exit = slideOutVertically(tween(180, easing = BrktEase)) { it / 2 } + fadeOut(tween(140)),
-    ) {
-        val shown = rendered ?: return@AnimatedVisibility
-        Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+        if (shown != null) {
             BrktTradeSnapshotCard(
                 snapshot = shown,
                 loadCandles = loadCandles,
@@ -298,15 +276,8 @@ private fun BrktTradeSnapshotCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-            .background(Colors.Sheet)
-            .pointerInput(Unit) {}
-            .semantics { paneTitle = "${snapshot.symbol} trade snapshot" }
             .padding(bottom = 16.dp),
     ) {
-        Box(Modifier.fillMaxWidth().height(20.dp), Alignment.Center) {
-            Box(Modifier.size(36.dp, 4.dp).background(SNAPSHOT_HANDLE, RoundedCornerShape(2.dp)))
-        }
         // Header: Symbol + Side + Tier on left, Net R + Close on right.
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 4.dp),

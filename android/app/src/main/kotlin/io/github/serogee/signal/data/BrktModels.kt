@@ -215,6 +215,7 @@ data class BrktCoin(
     val belowMinNotional: Boolean = false,
     val confidence: BrktConfidence? = null,
     val levels: BrktLevels? = null,
+    val funding: LiveFunding? = null,
     val filtered: Boolean = false,
 ) {
     val hasTrade get() = (status == BrktStatus.TRIGGERED || status == BrktStatus.IN_TRADE) && side != null && entry > 0
