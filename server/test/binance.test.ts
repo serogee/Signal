@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import { CandleCache, fetchRange } from '../src/binance/candle-cache.ts';
 import { CandleStream } from '../src/binance/candle-stream.ts';
-import { fetchCandles, fetchTime, pool, resetLimits, waitForRoom } from '../src/binance/client.ts';
+import {
+  clearLiveFundingCache,
+  fetchCandles,
+  fetchLiveFundingMap,
+  fetchTime,
+  pool,
+  resetLimits,
+  waitForRoom,
+} from '../src/binance/client.ts';
 import type { RawCandle } from '../src/strategy/candles.ts';
 import { FakeBinance } from './support/fake-binance.ts';
 
@@ -180,4 +188,47 @@ test('a pool keeps the order and the size', async () => {
     return n * 10;
   });
   assert.deepEqual([results, most], [[50, 10, 40, 20, 30], 2]);
+});
+
+test('fetchLiveFundingMap caches premiumIndex for ~60s and fundingInfo for 6h with 8h default', async (t) => {
+  clearLiveFundingCache();
+  let premiumCalls = 0;
+  let infoCalls = 0;
+  let rate = '-0.01760000';
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname } = new URL(String(url));
+    if (pathname === '/fapi/v1/fundingInfo') {
+      infoCalls++;
+      return Response.json([{ symbol: 'ARCUSDT', fundingIntervalHours: 1 }]);
+    }
+    if (pathname === '/fapi/v1/premiumIndex') {
+      premiumCalls++;
+      return Response.json([
+        { symbol: 'ARCUSDT', lastFundingRate: rate, nextFundingTime: NOW + 24 * 60_000 },
+        { symbol: 'BTCUSDT', lastFundingRate: '0.00010000', nextFundingTime: NOW + 180 * 60_000 },
+      ]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  const first = await fetchLiveFundingMap(NOW);
+  assert.deepEqual(first.get('ARCUSDT'), { rate: -0.0176, intervalHours: 1, nextTime: NOW + 24 * 60_000 });
+  assert.deepEqual(first.get('BTCUSDT'), { rate: 0.0001, intervalHours: 8, nextTime: NOW + 180 * 60_000 });
+  assert.deepEqual([premiumCalls, infoCalls], [1, 1]);
+
+  // Within 55s: uses both caches (zero extra calls).
+  rate = '-0.02000000';
+  const cached = await fetchLiveFundingMap(NOW + 30_000);
+  assert.equal(cached.get('ARCUSDT')?.rate, -0.0176);
+  assert.deepEqual([premiumCalls, infoCalls], [1, 1]);
+
+  // Past 60s: refreshes premiumIndex but keeps 6h fundingInfo cache.
+  const refreshed = await fetchLiveFundingMap(NOW + 60_000);
+  assert.equal(refreshed.get('ARCUSDT')?.rate, -0.02);
+  assert.deepEqual([premiumCalls, infoCalls], [2, 1]);
+
+  // Past 6h: refreshes fundingInfo too.
+  await fetchLiveFundingMap(NOW + 6 * 3_600_000 + 60_000);
+  assert.deepEqual([premiumCalls, infoCalls], [3, 2]);
+  clearLiveFundingCache();
 });

@@ -1,5 +1,5 @@
 import type { CandleStream } from '../binance/candle-stream.ts';
-import { pool } from '../binance/client.ts';
+import { fetchLiveFundingMap, pool, type LiveFunding } from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
 import { signalInputs } from '../results/inputs.ts';
 import { summarize, type Summary } from '../results/summary.ts';
@@ -207,9 +207,10 @@ export class Watcher {
     this.history?.keepOnly(listed);
     const { histories } = this;
     this.histories = new Map();
+    const funding = await fetchLiveFundingMap(now);
 
     return {
-      ...this.documents(listed, settings, now),
+      ...this.documents(listed, settings, now, funding),
       memory: {
         alertNumber: this.alertNumber,
         coins: Object.fromEntries(
@@ -321,8 +322,15 @@ export class Watcher {
 
   private addTrade(changed: Map<string, TradeRecord>, trade: TradeRecord): void {
     const opened = this.trades.find((t) => t.id === trade.id);
-    // The coin may have moved to another group since, so the first pick and inputs are kept.
-    const record = opened ? { ...trade, pick: opened.pick, inputs: opened.inputs ?? null } : trade;
+    // The coin may have moved to another group since, so the first pick, decimals, and inputs are kept.
+    const record = opened
+      ? {
+          ...trade,
+          pick: opened.pick,
+          decimals: opened.decimals ?? trade.decimals,
+          inputs: opened.inputs ?? null,
+        }
+      : trade;
     this.trades = [...this.trades.filter((t) => t.id !== trade.id), record];
     changed.set(trade.id, record);
   }
@@ -336,7 +344,7 @@ export class Watcher {
     }
   }
 
-  private documents(listed: Set<string>, settings: Settings, now: number) {
+  private documents(listed: Set<string>, settings: Settings, now: number, funding: Map<string, LiveFunding>) {
     const charts = new Map<number, ChartDocument>();
     const views: CoinView[] = [];
     // Today's list always has the first document, and watched coins fill the next ones.
@@ -345,7 +353,17 @@ export class Watcher {
       const coin = this.coins.get(symbol)!;
       const { pick, rules, memory, last } = coin;
       const chart = pick.kind === 'watched' ? 2 + Math.floor(watched++ / CHART_COINS) : 1;
-      views.push(coinView(symbol, pick.kind, chart, rules, settings, last && { ...last, memory }));
+      views.push(
+        coinView(
+          symbol,
+          pick.kind,
+          chart,
+          rules,
+          settings,
+          last && { ...last, memory },
+          funding.get(symbol) ?? null,
+        ),
+      );
       const document = charts.get(chart) ?? { checkedAt: now, coins: {} };
       if (last) document.coins[symbol] = coinChart(last.analysis);
       charts.set(chart, document);
@@ -403,5 +421,14 @@ const recordOf = (
   { chart, ...trade }: NonNullable<CoinMemory['trade']>,
   inputs: TradeRecord['inputs'],
 ): TradeRecord => ({
-  ...{ ...trade, id: tradeId(symbol, trade), symbol, pick: coin.pick, closedAt: null, won: null, inputs },
+  ...{
+    ...trade,
+    id: tradeId(symbol, trade),
+    symbol,
+    pick: coin.pick,
+    closedAt: null,
+    won: null,
+    decimals: coin.rules.decimals,
+    inputs,
+  },
 });

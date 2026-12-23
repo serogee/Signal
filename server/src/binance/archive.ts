@@ -101,7 +101,7 @@ export class Archive {
 const CENTRAL_ENTRY = Buffer.from([0x50, 0x4b, 1, 2]);
 
 /** Reads the only file in a zip. */
-function unzip(bytes: Buffer): string {
+export function unzip(bytes: Buffer): string {
   const entry = bytes.lastIndexOf(CENTRAL_ENTRY);
   if (entry < 0) throw new Error('This is not a zip file.');
   const size = bytes.readUInt32LE(entry + 20);

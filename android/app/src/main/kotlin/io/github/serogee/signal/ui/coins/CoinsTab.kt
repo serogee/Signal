@@ -219,7 +219,14 @@ private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, h
         onBinance = { context.openBinance(symbol) },
         onTradingView = { context.browse("https://www.tradingview.com/chart/?symbol=BINANCE:$symbol.P") },
     )
-    CoinPanel(panel, view, symbol in state.muted, symbol in state.watched?.value.orEmpty(), actions)
+    CoinPanel(
+        panel = panel,
+        view = view,
+        muted = symbol in state.muted,
+        watched = symbol in state.watched?.value.orEmpty(),
+        actions = actions,
+        loadSnapshotCandles = { sym, interval, start, end -> state.app.candles.loadRange(sym, interval, start, end) },
+    )
 }
 
 /** Follows the candles, lines, and history of one coin for as long as it is on screen. */

@@ -36,8 +36,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -46,10 +46,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
 import io.github.serogee.signal.data.BRKT_BACKTEST_START
 import io.github.serogee.signal.data.BrktBacktestData
@@ -68,6 +65,7 @@ import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktYearQuarterBlock
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Count
+import io.github.serogee.signal.data.HealthWindow
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.brktGreenMonths
@@ -75,10 +73,16 @@ import io.github.serogee.signal.data.brktGroupByMonthBars
 import io.github.serogee.signal.data.brktGroupBySundayCalendar
 import io.github.serogee.signal.data.brktGroupByYearQuarters
 import io.github.serogee.signal.data.brktLiveDayBuckets
+import io.github.serogee.signal.data.computeStrategyHealth
+import io.github.serogee.signal.data.defaultHealthWindow
 import io.github.serogee.signal.data.mergeBrktBacktest
 import io.github.serogee.signal.data.sliceBrktBacktest
+import io.github.serogee.signal.data.toHealthBaseline
+import io.github.serogee.signal.data.toHealthTrade
+import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.StrategyTitleBar
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.dayOf
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.lineBelow
@@ -107,13 +111,13 @@ enum class BrktSpan(val of: (BrktResults) -> BrktPeriod) {
     All({ it.all }),
 }
 
-private enum class BrktPerfMode(val label: String) {
+internal enum class BrktPerfMode(val label: String) {
     Curve("Curve"),
     Bars("Bars"),
     Heatmap("Heatmap"),
 }
 
-private enum class VisualGranularity { Month, Day }
+internal enum class VisualGranularity { Month, Day }
 
 private const val CURVE_ROOM = 0.375f
 private const val MAX_CURVE_POINTS = 360
@@ -139,7 +143,7 @@ private fun money(value: Double, plus: Boolean = true): String =
 private fun localDateOf(timeMillis: Long): LocalDate =
     Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()).toLocalDate()
 
-private data class BrktKpiTile(
+internal data class BrktKpiTile(
     val name: String,
     val value: String,
     val valueColor: Color = Colors.Text,
@@ -274,7 +278,7 @@ fun BrktResultsScreen(
     if (value == null) {
         Column(Modifier.fillMaxSize()) {
             titleBar()
-            if (results != null) Message("No Brkt results yet", "Start the server")
+            if (results != null) Message("No Brkt2 results yet", "Start the server")
         }
         return
     }
@@ -365,10 +369,10 @@ private fun BrktLiveResultsSection(
                                         .padding(top = 8.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Colors.Surface)
-                                        .press("View 6y Backtest", onClick = onOpenBacktest)
+                                        .press("View 5y Backtest", onClick = onOpenBacktest)
                                         .padding(horizontal = 14.dp, vertical = 9.dp),
                                     Alignment.Center,
-                                ) { Txt("View 6y Backtest", size = 12, color = Colors.Text, weight = FontWeight.SemiBold) }
+                                ) { Txt("View 5y Backtest", size = 12, color = Colors.Text, weight = FontWeight.SemiBold) }
                             }
                             if (hasLiveTiers) {
                                 BrktConfidenceAudit(value.allByTier, value.minConfidence, value.breakEven)
@@ -557,10 +561,25 @@ private fun BrktBacktestResultsSection(
     }
 
     val fullStats: BrktBacktestStats = bundle.of(tier)
+    val staticTierStats: BrktBacktestStats = staticBundle.of(tier)
     val effFrom = range.effectiveFrom(latestDate)
     val effTo = range.effectiveTo(latestDate)
     val stats: BrktBacktestStats = remember(fullStats, effFrom, effTo) {
         sliceBrktBacktest(fullStats, effFrom, effTo)
+    }
+
+    val breakEven = preset.breakEvenPct / 100.0
+    val healthTrades = remember(fullStats) { fullStats.closedTrades.map { it.toHealthTrade() } }
+    val healthBaseline = remember(staticTierStats, breakEven) {
+        staticTierStats.toHealthBaseline(breakEven = breakEven, cutoffDate = BRKT_BACKTEST_END)
+    }
+    val forwardTradesCount = remember(healthTrades) {
+        healthTrades.count { it.closedDate.isAfter(BRKT_BACKTEST_END) }
+    }
+    var healthWindowOverride by remember(preset, tier) { mutableStateOf<HealthWindow?>(null) }
+    val activeHealthWindow = healthWindowOverride ?: defaultHealthWindow(forwardTradesCount)
+    val healthReport = remember(healthTrades, healthBaseline, activeHealthWindow) {
+        computeStrategyHealth(healthTrades, healthBaseline, activeHealthWindow)
     }
 
     var selectedPeriod by remember(preset, latestDate, tier, chartMode, gran, effFrom, effTo) {
@@ -610,7 +629,6 @@ private fun BrktBacktestResultsSection(
         )
     }
     val backtestKpis = remember(stats) { buildBacktestKpiTiles(stats) }
-    val breakEven = preset.breakEvenPct / 100.0
     val curveFromLabel = formatRangeEndpoint(stats.startDate, exactDay = stats.spanDays < 90L)
     val curveToLabel = if (range.preset != BrktRangePreset.Custom || range.toToday) {
         "Today"
@@ -717,6 +735,10 @@ private fun BrktBacktestResultsSection(
                             trailingLabel = sampleLabel,
                         )
                         BrktKpiGrid(backtestKpis)
+                        StrategyHealthCard(
+                            report = healthReport,
+                            onSelectWindow = { healthWindowOverride = it },
+                        )
                         BrktPerformanceCard(
                             mode = chartMode,
                             gran = gran,
@@ -901,6 +923,7 @@ private fun BrktBacktestHeaderBar(
         }
 
         Box {
+            val chevronRot = animatedChevronRotation(tierMenuOpen)
             Row(
                 Modifier
                     .height(30.dp)
@@ -913,71 +936,74 @@ private fun BrktBacktestHeaderBar(
                 Alignment.CenterVertically,
             ) {
                 Txt(selectedTier.filterLabel, size = 11.5, color = Colors.Text, weight = FontWeight.SemiBold)
-                IconView(Icon.Down, 11, Colors.Muted, 2.0)
+                IconView(
+                    Icon.Down,
+                    11,
+                    Colors.Muted,
+                    2.0,
+                    Modifier.graphicsLayer { rotationZ = chevronRot },
+                )
             }
-            if (tierMenuOpen) {
-                val yOff = with(LocalDensity.current) { 35.dp.roundToPx() }
-                Popup(
-                    alignment = Alignment.TopEnd,
-                    offset = IntOffset(0, yOff),
-                    onDismissRequest = { tierMenuOpen = false },
-                    properties = PopupProperties(focusable = true),
+            AnimatedDropdownPopup(
+                expanded = tierMenuOpen,
+                onDismissRequest = { tierMenuOpen = false },
+                alignment = Alignment.TopEnd,
+                yOffset = 35.dp,
+            ) {
+                Column(
+                    Modifier
+                        .width(194.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(TIER_MENU_BG)
+                        .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
+                        .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Column(
-                        Modifier
-                            .width(194.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(TIER_MENU_BG)
-                            .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
-                            .padding(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        for (choice in BrktConfidenceTier.entries) {
-                            val isSelected = choice == selectedTier
-                            val isConfigured = choice == configuredTier
-                            val rangeDesc = when (choice) {
-                                BrktConfidenceTier.LOW -> "0-4/4"
-                                BrktConfidenceTier.MED -> "2-4/4"
-                                BrktConfidenceTier.HIGH -> "3-4/4"
-                            }
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isSelected) TIER_MENU_SELECTED else Color.Transparent)
-                                    .semantics { selected = isSelected }
-                                    .press(choice.filterLabel) {
-                                        tierMenuOpen = false
-                                        onSelectTier(choice)
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                                Arrangement.SpaceBetween,
-                                Alignment.CenterVertically,
-                            ) {
-                                Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                                    Txt(
-                                        choice.filterLabel,
-                                        size = 12,
-                                        color = Colors.Text,
-                                        weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    )
-                                    Txt(rangeDesc, size = 10.5, color = Colors.Muted)
+                    for (choice in BrktConfidenceTier.entries) {
+                        val isSelected = choice == selectedTier
+                        val isConfigured = choice == configuredTier
+                        val rangeDesc = when (choice) {
+                            BrktConfidenceTier.LOW -> "0-5/5"
+                            BrktConfidenceTier.MED -> "3-5/5"
+                            BrktConfidenceTier.HIGH -> "4-5/5"
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isSelected) TIER_MENU_SELECTED else Color.Transparent)
+                                .semantics { selected = isSelected }
+                                .press(choice.filterLabel) {
+                                    tierMenuOpen = false
+                                    onSelectTier(choice)
                                 }
-                                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                                    if (isConfigured) {
-                                        Box(
-                                            Modifier
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(Colors.GreenBack)
-                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                            Alignment.Center,
-                                        ) {
-                                            Txt("Current", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
-                                        }
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                                Txt(
+                                    choice.filterLabel,
+                                    size = 12,
+                                    color = Colors.Text,
+                                    weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                                Txt(rangeDesc, size = 10.5, color = Colors.Muted)
+                            }
+                            Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                                if (isConfigured) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Colors.GreenBack)
+                                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                        Alignment.Center,
+                                    ) {
+                                        Txt("Current", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
                                     }
-                                    if (isSelected) {
-                                        IconView(Icon.Check, 12, Colors.Green, 2.5)
-                                    }
+                                }
+                                if (isSelected) {
+                                    IconView(Icon.Check, 12, Colors.Green, 2.5)
                                 }
                             }
                         }
@@ -989,7 +1015,7 @@ private fun BrktBacktestHeaderBar(
 }
 
 @Composable
-private fun HeaderChip(
+internal fun HeaderChip(
     label: String,
     active: Boolean,
     greenTint: Boolean,
@@ -1035,7 +1061,7 @@ private fun HeaderChip(
 }
 
 @Composable
-private fun BrktPerformanceCard(
+internal fun BrktPerformanceCard(
     mode: BrktPerfMode,
     gran: VisualGranularity,
     zoom: Float,
@@ -1186,7 +1212,7 @@ private fun BrktPerformanceCard(
 }
 
 @Composable
-private fun BrktUnifiedExpandedOverlay(
+internal fun BrktUnifiedExpandedOverlay(
     visible: Boolean,
     isBacktest: Boolean,
     badgeText: String,
@@ -1214,12 +1240,12 @@ private fun BrktUnifiedExpandedOverlay(
     onClear: () -> Unit,
     onClose: () -> Unit,
     lazyTradeTray: (LazyListScope.() -> Unit)?,
+    titlePrefix: String = if (isBacktest) "Brkt2" else "Live",
 ) {
-    val prefix = if (isBacktest) "Brkt" else "Live"
     val title = when (mode) {
-        BrktPerfMode.Curve -> "$prefix Curve"
-        BrktPerfMode.Bars -> "$prefix R bars"
-        BrktPerfMode.Heatmap -> "$prefix Heatmap"
+        BrktPerfMode.Curve -> "$titlePrefix Curve"
+        BrktPerfMode.Bars -> "$titlePrefix R bars"
+        BrktPerfMode.Heatmap -> "$titlePrefix Heatmap"
     }
     val activeDays = days.filter { it.trades > 0 }
     val greenDays = activeDays.count { it.r > 1e-6 }
@@ -1415,7 +1441,7 @@ private fun buildBacktestKpiTiles(stats: BrktBacktestStats): List<BrktKpiTile> {
 }
 
 @Composable
-private fun BrktKpiGrid(tiles: List<BrktKpiTile>) {
+internal fun BrktKpiGrid(tiles: List<BrktKpiTile>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (row in tiles.chunked(3)) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
@@ -1434,7 +1460,7 @@ private fun BrktKpiGrid(tiles: List<BrktKpiTile>) {
 }
 
 @Composable
-private fun BrktClosedTradesHeader(count: Int, selectedLabel: String?) {
+internal fun BrktClosedTradesHeader(count: Int, selectedLabel: String?) {
     Box(Modifier.fillMaxWidth().height(1.dp).lineBelow())
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
@@ -1595,7 +1621,7 @@ private fun BrktBacktestHeroTotals(
 }
 
 @Composable
-private fun BigText(text: String, color: Color) =
+internal fun BigText(text: String, color: Color) =
     Txt(text, Modifier.height(30.dp).wrapContentHeight(unbounded = true), 25, color, FontWeight.SemiBold)
 
 @Composable
@@ -1691,9 +1717,9 @@ private fun BrktConfidenceAudit(
         Txt("365d all tiers", size = 12, color = Colors.Muted)
     }
     val rows = listOf(
-        Triple("High (3-4/4)", Count(tiers.high.won, tiers.high.trades), BrktConfidenceTier.HIGH),
-        Triple("Med (2/4)", Count(tiers.med.won, tiers.med.trades), BrktConfidenceTier.MED),
-        Triple("Low (0-1/4)", Count(tiers.low.won, tiers.low.trades), BrktConfidenceTier.LOW),
+        Triple("High (4-5/5)", Count(tiers.high.won, tiers.high.trades), BrktConfidenceTier.HIGH),
+        Triple("Med (3/5)", Count(tiers.med.won, tiers.med.trades), BrktConfidenceTier.MED),
+        Triple("Low (0-2/5)", Count(tiers.low.won, tiers.low.trades), BrktConfidenceTier.LOW),
     )
     for ((name, count, tier) in rows) {
         val tone = if (tier.meets(minConfidence)) Colors.Text else Colors.Muted
@@ -1702,7 +1728,7 @@ private fun BrktConfidenceAudit(
 }
 
 @Composable
-private fun BrktSplit(
+internal fun BrktSplit(
     name: String,
     count: Count,
     breakEven: Double,

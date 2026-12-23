@@ -21,12 +21,17 @@ data class Read<T>(val value: T?)
  * Follows the documents of the server. Firestore keeps a copy on the phone, so the last data shows without internet.
  * Each flow listens only while a screen collects it.
  */
-class Database(private val firestore: FirebaseFirestore, private val onRefused: () -> Unit) {
+class Database(
+    private val firestore: FirebaseFirestore,
+    private val onRefused: () -> Unit,
+    private val onWriteFailed: (String) -> Unit = {},
+) {
     val live = document("live/coins") { Fields(it).toLive() }
     val brktLive = document("live/brkt") { Fields(it).toBrktLive() }
     val scan = document("scan/latest") { Fields(it).toScan() }
     val scanProgress = document(SCAN_PROGRESS) { Fields(it).toScanProgress() }.mapNotNull { it.value }
     val results = document("results/summary") { Fields(it).toResults() }
+    val v5BacktestDelta = document("results/backtestDelta") { Fields(it).toV5BacktestDelta() }
     val brktResults = document("brktResults/summary") { Fields(it).toBrktResults() }
     val brktBacktestDelta = document("brktResults/backtestDelta") { Fields(it).toBrktBacktestDelta() }
     val settings = document("config/settings") { settingsOf(it) }
@@ -94,10 +99,18 @@ class Database(private val firestore: FirebaseFirestore, private val onRefused: 
 
     fun save(settings: Settings) {
         firestore.document("config/settings").set(settings.toMap())
+            .addOnFailureListener { error ->
+                Log.w("Database", "Could not save V5 settings", error)
+                onWriteFailed("Could not save settings")
+            }
     }
 
     fun saveBrkt(settings: BrktSettings) {
         firestore.document("config/brktSettings").set(settings.toMap())
+            .addOnFailureListener { error ->
+                Log.w("Database", "Could not save Brkt2 settings", error)
+                onWriteFailed("Could not save settings")
+            }
     }
 
     fun saveWatched(symbols: List<String>) {

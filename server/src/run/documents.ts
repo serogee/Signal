@@ -1,3 +1,4 @@
+import type { LiveFunding } from '../binance/client.ts';
 import { roundOrder, roundPrice, type PriceRules } from '../price.ts';
 import { blocks, type Market } from '../scan/market.ts';
 import type { PickedCoin } from '../scan/pick-coins.ts';
@@ -36,6 +37,8 @@ export interface CoinView {
   mini: { macd: Packed; signal: Packed; biggerLine: Packed; biggerClose: Packed; biggerMacd: Packed } | null;
   /** Number of the charts document that has the lines of this coin. */
   chart: number;
+  /** Latest Binance live funding snapshot, or null when unavailable. */
+  funding?: LiveFunding | null;
 }
 
 export interface LiveDocument {
@@ -89,9 +92,10 @@ export function coinView(
   rules: PriceRules,
   settings: Settings,
   checked: { analysis: Analysis; setup: Setup; memory: CoinMemory } | null,
+  funding: LiveFunding | null = null,
 ): CoinView {
   const openedAt = checked?.memory.trade?.openedAt ?? null;
-  const empty = { symbol, kind, chart, openedAt, decimals: rules.decimals, tick: rules.tick };
+  const empty = { symbol, kind, chart, openedAt, decimals: rules.decimals, tick: rules.tick, funding };
   if (!checked) {
     const prices = { price: 0, entry: 0, stopLoss: 0, takeProfit: 0 };
     return { ...empty, ...prices, status: 'LOADING', side: null, checks: [], mini: null };

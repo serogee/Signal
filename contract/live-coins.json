@@ -16,6 +16,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "NOT_READY",
       "side": "LONG",
       "price": 0.5171,
@@ -69,6 +74,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "NOT_READY",
       "side": "LONG",
       "price": 1.4197,
@@ -122,6 +132,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "NOT_READY",
       "side": "SHORT",
       "price": 7.1108,
@@ -175,6 +190,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "NOT_READY",
       "side": "SHORT",
       "price": 0.2525,
@@ -228,6 +248,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": -0.0014,
+        "intervalHours": 4,
+        "nextTime": 1797422400000
+      },
       "status": "NOT_READY",
       "side": "SHORT",
       "price": 3.8992,
@@ -281,6 +306,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "NOT_READY",
       "side": "LONG",
       "price": 2.6076,
@@ -334,6 +364,11 @@
       "openedAt": 1797403503000,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "IN_TRADE",
       "side": "LONG",
       "price": 1.4539,
@@ -387,6 +422,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "NOT_READY",
       "side": "LONG",
       "price": 0.702,
@@ -440,6 +480,11 @@
       "openedAt": null,
       "decimals": 4,
       "tick": 0.0001,
+      "funding": {
+        "rate": 0.0001,
+        "intervalHours": 8,
+        "nextTime": 1797436800000
+      },
       "status": "NOT_READY",
       "side": "LONG",
       "price": 2.3108,

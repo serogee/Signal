@@ -40,6 +40,7 @@ class SettingsTest : Screenshots() {
     private var settings by mutableStateOf(Settings())
     private var brktSettings by mutableStateOf(BrktSettings())
     private var brktLevelHints by mutableStateOf(BrktLevelHints())
+    private var brktRememberEnterNow by mutableStateOf(false)
     private var openDirection by mutableStateOf(OpenDirection.ENTRY)
     private val pressed = mutableListOf<String>()
 
@@ -87,6 +88,8 @@ class SettingsTest : Screenshots() {
         onBack = { pressed += "back" },
         levelHints = brktLevelHints,
         onLevelHints = { brktLevelHints = it },
+        rememberEnterNow = brktRememberEnterNow,
+        onRememberEnterNow = { brktRememberEnterNow = it },
     )
 
     @Test
@@ -101,7 +104,7 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithContentDescription("Open direction Entry").performClick()
         assertEquals(OpenDirection.ENTRY, openDirection)
         compose.onNodeWithContentDescription("Open V5 settings").performClick()
-        compose.onNodeWithContentDescription("Open Brkt settings").performClick()
+        compose.onNodeWithContentDescription("Open Brkt2 settings").performClick()
         for (row in listOf("Notifications", "Phone setup")) {
             compose.onNodeWithText(row).performScrollTo().performClick()
         }
@@ -241,7 +244,7 @@ class SettingsTest : Screenshots() {
         assertEquals(true, brktSettings.confidenceSizing)
         compare("settings-brkt-scaled")
         compose.onNodeWithContentDescription("Raise high multiplier").performClick()
-        assertEquals(1.75, brktSettings.tierMult.high)
+        assertEquals(1.5, brktSettings.tierMult.high)
         compose.onNodeWithContentDescription("Min confidence Low+").performClick()
         assertEquals(BrktConfidenceTier.LOW, brktSettings.minConfidence)
         compose.onNodeWithText("$2.50, min is $5").performScrollTo().assertIsDisplayed()
@@ -256,6 +259,11 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithContentDescription("Reset Level hints to default").performScrollTo().performClick()
         assertEquals(BrktLevelHints(showSweep = true, showLower30d = false), brktLevelHints)
 
+        compose.onNodeWithContentDescription("Remember Enter now").performScrollTo().performClick()
+        assertEquals(true, brktRememberEnterNow)
+        compose.onNodeWithContentDescription("Reset Enter now to default").performScrollTo().performClick()
+        assertEquals(false, brktRememberEnterNow)
+
         compose.onNodeWithContentDescription("Max stop loss 8%").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Max open cap 3").performScrollTo().performClick()
         assertEquals(8.0, brktSettings.maxSl)
@@ -263,7 +271,7 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithText("$7.50").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Reset Order to default").performScrollTo().performClick()
         assertEquals(12.0, brktSettings.maxSl)
-        assertEquals(0, brktSettings.maxOpen)
+        assertEquals(5, brktSettings.maxOpen)
         compose.onNodeWithContentDescription("2 volatility coins").performScrollTo().performClick()
         compose.onNodeWithContentDescription("1 volume spike coin").performScrollTo().performClick()
         assertEquals(2, brktSettings.volCoins)
@@ -311,11 +319,11 @@ class SettingsTest : Screenshots() {
         settings = Settings(muted = setOf("WIFUSDT"))
         show { Notifications() }
         compare("notifications")
-        compose.onNodeWithContentDescription("Brkt almost ready").performClick()
+        compose.onNodeWithContentDescription("Brkt2 almost ready").performClick()
         assertEquals(emptySet(), brktSettings.alertsOff)
-        compose.onNodeWithContentDescription("Brkt stop loss hit").performClick()
+        compose.onNodeWithContentDescription("Brkt2 stop loss hit").performClick()
         assertEquals(setOf(BrktAlertType.STOP_LOSS), brktSettings.alertsOff)
-        compose.onNodeWithContentDescription("Reset Brkt (1h breakout) to default").performClick()
+        compose.onNodeWithContentDescription("Reset Brkt2 (1h breakout) to default").performClick()
         assertEquals(setOf(BrktAlertType.FORMING), brktSettings.alertsOff)
         compose.onNodeWithContentDescription("Triggered").performScrollTo().performClick()
         compose.onNodeWithContentDescription("V5 take profit hit").performScrollTo().performClick()

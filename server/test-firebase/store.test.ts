@@ -224,8 +224,26 @@ test('Brkt persistence, alerts, and settings stay completely isolated from V5 co
   await arrived;
   assert.deepEqual(
     [latest!.settings.volCoins, latest!.settings.spikeCoins, latest!.settings.maxOpen],
-    [3, 0, 0],
+    [3, 0, 5],
   );
+
+  // Confirm one-time Brkt2 migration upgrades legacy v0.4.x defaults atomically and never reverts intentional later edits.
+  await db.doc('config/brktSettings').set({
+    maxOpen: 0,
+    risk: 1.1,
+    tierMult: { low: 0.5, med: 1.0, high: 1.5 },
+  });
+  const migratedMem = await store.brkt.migrateBrkt2Settings!(null);
+  assert.equal(migratedMem.brkt2SettingsMigrated, true);
+  const upgradedDoc = (await db.doc('config/brktSettings').get()).data()!;
+  assert.equal(upgradedDoc.maxOpen, 5);
+  assert.equal(upgradedDoc.risk, 1.1);
+  assert.deepEqual(upgradedDoc.tierMult, { low: 0.5, med: 0.75, high: 1.25 });
+  // Explicitly opting back into maxOpen: 0 after migration stays preserved across restarts.
+  await db.doc('config/brktSettings').set({ ...upgradedDoc, maxOpen: 0 });
+  const afterRestart = await store.brkt.migrateBrkt2Settings!(migratedMem);
+  assert.equal(afterRestart.brkt2SettingsMigrated, true);
+  assert.equal((await db.doc('config/brktSettings').get()).data()!.maxOpen, 0);
 
   arrived = next();
   await db.doc('config/brktSettings').set({ maxOpen: 5, btcRiseFilter: true });

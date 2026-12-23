@@ -1,12 +1,5 @@
 package io.github.serogee.signal.ui.brkt
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +25,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,8 +37,12 @@ import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktPastSignal
 import io.github.serogee.signal.data.BrktStatus
 import io.github.serogee.signal.data.Candle
+import io.github.serogee.signal.data.ClosedTrade
 import io.github.serogee.signal.data.Kind
+import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.data.V5BacktestTrade
+import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.coins.ChartWindow
 import io.github.serogee.signal.ui.duration
@@ -65,14 +61,39 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
+private const val SNAPSHOT_MIN_MS = 60_000L
 private const val SNAPSHOT_HOUR_MS = 3_600_000L
 private const val PRE_ENTRY_HOURS = 12L
 private const val POST_EXIT_HOURS = 10L
 private const val DEFAULT_WINDOW_BARS = 56f
-private val SNAPSHOT_HANDLE = Color(0xFF4A505C)
 private val SNAPSHOT_DATE_FMT = DateTimeFormatter.ofPattern("MMM d", Locale.US)
 private val SNAPSHOT_DATE_YEAR_FMT = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
 private val SNAPSHOT_TIME_FMT = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+
+/**
+ * Selects the optimal Binance kline interval and padded window for a V5 trade snapshot
+ * so (pre + hold + post) fits cleanly inside a single candle request.
+ */
+fun v5SnapshotWindow(openedAt: Long, closedAt: Long): Triple<String, Long, Long> {
+    val holdMs = (closedAt - openedAt).coerceAtLeast(0L)
+    return when {
+        holdMs <= 12L * SNAPSHOT_HOUR_MS -> Triple(
+            "1m",
+            (openedAt - 30L * SNAPSHOT_MIN_MS).coerceAtLeast(0L),
+            closedAt + 20L * SNAPSHOT_MIN_MS,
+        )
+        holdMs <= 60L * SNAPSHOT_HOUR_MS -> Triple(
+            "5m",
+            (openedAt - 2L * SNAPSHOT_HOUR_MS).coerceAtLeast(0L),
+            closedAt + 90L * SNAPSHOT_MIN_MS,
+        )
+        else -> Triple(
+            "15m",
+            (openedAt - 6L * SNAPSHOT_HOUR_MS).coerceAtLeast(0L),
+            closedAt + 4L * SNAPSHOT_HOUR_MS,
+        )
+    }
+}
 
 /** Unified closed-trade snapshot model shared across Live Results, Backtest Results, Expanded trays, and Coin History. */
 data class BrktTradeSnapshot(
@@ -97,6 +118,9 @@ data class BrktTradeSnapshot(
     val maxSl: Double = 12.0,
     val useUtcTime: Boolean = false,
     val sourceLabel: String? = null,
+    val interval: String = "1h",
+    val hideConfidence: Boolean = false,
+    val pickKind: Kind? = null,
 ) {
     val holdMs: Long?
         get() = openedAt?.let { (closedAt - it).coerceAtLeast(0L) }
@@ -207,11 +231,99 @@ fun BrktPastSignal.toSnapshot(
     )
 }
 
+fun V5BacktestTrade.toSnapshot(): BrktTradeSnapshot {
+    val (interval, _, _) = v5SnapshotWindow(openedAt, closedAt)
+    return BrktTradeSnapshot(
+        symbol = symbol,
+        side = side,
+        won = won,
+        exitWon = exitWon,
+        openedAt = openedAt,
+        closedAt = closedAt,
+        entry = entry,
+        stopLoss = stopLoss,
+        takeProfit = takeProfit,
+        slPct = slPct,
+        tpPct = tpPct,
+        netR = netR,
+        priceR = priceR,
+        fundingR = fundingR,
+        decimals = brktPriceDecimals(entry),
+        useUtcTime = true,
+        sourceLabel = "Backtest",
+        interval = interval,
+        hideConfidence = true,
+        pickKind = kind,
+    )
+}
+
+fun ClosedTrade.toSnapshot(defaultSlPct: Double = 0.04, defaultTpPct: Double = 0.08): BrktTradeSnapshot {
+    val slPct = if (entry != null && stopLoss != null && entry > 0.0) abs(entry - stopLoss) / entry else defaultSlPct
+    val tpPct = if (entry != null && takeProfit != null && entry > 0.0) abs(takeProfit - entry) / entry else defaultTpPct
+    val interval = if (openedAt != null) v5SnapshotWindow(openedAt, time).first else "1m"
+    return BrktTradeSnapshot(
+        symbol = symbol,
+        side = side,
+        won = won,
+        exitWon = priceR?.let { it > 0.0 } ?: won,
+        openedAt = openedAt,
+        closedAt = time,
+        entry = entry,
+        stopLoss = stopLoss,
+        takeProfit = takeProfit,
+        slPct = slPct,
+        tpPct = tpPct,
+        netR = r,
+        priceR = priceR,
+        fundingR = fundingR,
+        decimals = decimals ?: entry?.let(::brktPriceDecimals) ?: 4,
+        useUtcTime = false,
+        sourceLabel = "Live",
+        interval = interval,
+        hideConfidence = true,
+    )
+}
+
+fun PastSignal.toSnapshot(
+    symbol: String,
+    decimals: Int,
+    defaultSlPct: Double = 0.04,
+    defaultTpPct: Double = 0.08,
+): BrktTradeSnapshot? {
+    val outcome = won ?: return null
+    val end = closedAt ?: return null
+    val dir = if (side == Side.LONG) 1.0 else -1.0
+    val resolvedStop = stopLoss ?: (entry * (1.0 - dir * defaultSlPct))
+    val resolvedTarget = takeProfit ?: (entry * (1.0 + dir * defaultTpPct))
+    val slPct = if (entry > 0.0) abs(entry - resolvedStop) / entry else defaultSlPct
+    val tpPct = if (entry > 0.0) abs(resolvedTarget - entry) / entry else defaultTpPct
+    val interval = v5SnapshotWindow(time, end).first
+    return BrktTradeSnapshot(
+        symbol = symbol,
+        side = side,
+        won = outcome,
+        exitWon = outcome,
+        openedAt = time,
+        closedAt = end,
+        entry = entry,
+        stopLoss = resolvedStop,
+        takeProfit = resolvedTarget,
+        slPct = slPct,
+        tpPct = tpPct,
+        netR = r ?: if (outcome) (defaultTpPct / defaultSlPct) else -1.0,
+        decimals = this.decimals ?: decimals,
+        useUtcTime = false,
+        sourceLabel = "History",
+        interval = interval,
+        hideConfidence = true,
+    )
+}
+
 private enum class SnapshotChartState { Loading, Loaded, Unavailable }
 
 /**
- * Reusable Opt 3A bottom sheet showing a closed trade's bounded 1h candlestick chart, Entry/Stop/Target strip,
- * 4-pill confidence checks, and Price / Funding / Net R breakdown.
+ * Reusable bottom sheet showing a closed trade's bounded candlestick chart, Entry/Stop/Target strip,
+ * optional Brkt2 5-pill confidence checks, and Price / Funding / Net R breakdown.
  */
 @Composable
 fun BrktTradeSnapshotSheet(
@@ -219,35 +331,34 @@ fun BrktTradeSnapshotSheet(
     loadCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle>,
     onDismiss: () -> Unit,
 ) {
-    BackHandler(enabled = snapshot != null, onBack = onDismiss)
+    BrktTradeSnapshotSheet(
+        snapshot = snapshot,
+        loadCandlesWithInterval = { sym, _, start, end -> loadCandles(sym, start, end) },
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+fun BrktTradeSnapshotSheet(
+    snapshot: BrktTradeSnapshot?,
+    loadCandlesWithInterval: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle>,
+    onDismiss: () -> Unit,
+) {
     var rendered by remember { mutableStateOf(snapshot) }
     if (snapshot != null) rendered = snapshot
+    val shown = rendered
 
-    AnimatedVisibility(
-        visible = snapshot != null,
-        modifier = Modifier.fillMaxSize(),
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+    DragDismissSheet(
+        visible = snapshot != null && shown != null,
+        onDismiss = onDismiss,
+        scrimLabel = "Close snapshot",
+        paneTitleText = shown?.let { "${it.symbol} trade snapshot" },
+        sheetBackground = Colors.Sheet,
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.68f))
-                .press("Close snapshot", onClick = onDismiss),
-        )
-    }
-
-    AnimatedVisibility(
-        visible = snapshot != null,
-        modifier = Modifier.fillMaxSize(),
-        enter = slideInVertically(tween(240, easing = BrktEase)) { it / 2 } + fadeIn(tween(180)),
-        exit = slideOutVertically(tween(180, easing = BrktEase)) { it / 2 } + fadeOut(tween(140)),
-    ) {
-        val shown = rendered ?: return@AnimatedVisibility
-        Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
+        if (shown != null) {
             BrktTradeSnapshotCard(
                 snapshot = shown,
-                loadCandles = loadCandles,
+                loadCandles = loadCandlesWithInterval,
                 onDismiss = onDismiss,
             )
         }
@@ -257,7 +368,7 @@ fun BrktTradeSnapshotSheet(
 @Composable
 private fun BrktTradeSnapshotCard(
     snapshot: BrktTradeSnapshot,
-    loadCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle>,
+    loadCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle>,
     onDismiss: () -> Unit,
 ) {
     val canFetchChart = snapshot.openedAt != null &&
@@ -277,9 +388,16 @@ private fun BrktTradeSnapshotCard(
             return@LaunchedEffect
         }
         chartState = SnapshotChartState.Loading
-        val startMs = (snapshot.openedAt - PRE_ENTRY_HOURS * SNAPSHOT_HOUR_MS).coerceAtLeast(0L)
-        val endMs = snapshot.closedAt + POST_EXIT_HOURS * SNAPSHOT_HOUR_MS
-        val loaded = loadCandles(snapshot.symbol, startMs, endMs)
+        val (interval, startMs, endMs) = if (snapshot.interval == "1h") {
+            Triple(
+                "1h",
+                (snapshot.openedAt - PRE_ENTRY_HOURS * SNAPSHOT_HOUR_MS).coerceAtLeast(0L),
+                snapshot.closedAt + POST_EXIT_HOURS * SNAPSHOT_HOUR_MS,
+            )
+        } else {
+            v5SnapshotWindow(snapshot.openedAt, snapshot.closedAt)
+        }
+        val loaded = loadCandles(snapshot.symbol, interval, startMs, endMs)
         candles = loaded
         if (loaded.isNotEmpty()) {
             window.reset()
@@ -298,15 +416,8 @@ private fun BrktTradeSnapshotCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-            .background(Colors.Sheet)
-            .pointerInput(Unit) {}
-            .semantics { paneTitle = "${snapshot.symbol} trade snapshot" }
             .padding(bottom = 16.dp),
     ) {
-        Box(Modifier.fillMaxWidth().height(20.dp), Alignment.Center) {
-            Box(Modifier.size(36.dp, 4.dp).background(SNAPSHOT_HANDLE, RoundedCornerShape(2.dp)))
-        }
         // Header: Symbol + Side + Tier on left, Net R + Close on right.
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, bottom = 4.dp),
@@ -325,8 +436,35 @@ private fun BrktTradeSnapshotCard(
                     weight = FontWeight.SemiBold,
                 )
                 SideTag(snapshot.side)
-                if (snapshot.confidenceTier != null && snapshot.confidenceScore != null) {
+                if (!snapshot.hideConfidence && snapshot.confidenceTier != null && snapshot.confidenceScore != null) {
                     BrktTierBadge(snapshot.confidenceTier, snapshot.confidenceScore, compact = true)
+                }
+                if (snapshot.hideConfidence) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(QuietSheetSurface)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        Alignment.Center,
+                    ) {
+                        Txt(snapshot.interval, size = 10, color = Colors.Muted, weight = FontWeight.SemiBold)
+                    }
+                    snapshot.pickKind?.let { kind ->
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(QuietSheetSurface)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                            Alignment.Center,
+                        ) {
+                            Txt(
+                                if (kind == Kind.SPIKE) "Spike" else "Volatile",
+                                size = 10,
+                                color = Colors.Muted,
+                                weight = FontWeight.Medium,
+                            )
+                        }
+                    }
                 }
             }
             Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -382,7 +520,7 @@ private fun BrktTradeSnapshotCard(
         ) {
             when (chartState) {
                 SnapshotChartState.Loading -> {
-                    Txt("Loading 1h candles...", size = 12, color = Colors.Muted)
+                    Txt("Loading ${snapshot.interval} candles...", size = 12, color = Colors.Muted)
                 }
                 SnapshotChartState.Loaded -> {
                     val syntheticCoin = remember(snapshot) { snapshot.toSyntheticCoin() }
@@ -440,16 +578,17 @@ private fun BrktTradeSnapshotCard(
             SnapshotMetricCell(targetLabel, targetText, Colors.Green, Modifier.weight(1f))
         }
 
-        // 4-pill confidence check strip (matches BrktCoinPanel).
-        if (snapshot.checks != null) {
+        // 5-pill confidence check strip (matches BrktCoinPanel; omitted on V5 snapshots).
+        if (!snapshot.hideConfidence && snapshot.checks != null) {
             BrktCheckStrip(
                 confidence = BrktConfidence(
                     score = snapshot.confidenceScore,
                     tier = snapshot.confidenceTier,
-                    pct = snapshot.confidenceScore?.times(25),
+                    pct = snapshot.confidenceScore?.times(20),
                     checks = snapshot.checks,
                 ),
                 maxSl = snapshot.maxSl,
+                side = snapshot.side,
                 pendingSurface = QuietSheetSurface,
             )
         }

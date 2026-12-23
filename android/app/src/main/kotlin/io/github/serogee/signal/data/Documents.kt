@@ -3,6 +3,7 @@ package io.github.serogee.signal.data
 import com.google.firebase.firestore.Blob
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -76,7 +77,15 @@ private fun Fields.toCoin() = Coin(
     chart = int("chart"),
     openedAt = longOrNull("openedAt"),
     tick = doubleOrNull("tick"),
+    funding = mapOrNull("funding")?.toLiveFunding(),
 )
+
+internal fun Fields.toLiveFunding(): LiveFunding? {
+    val rate = doubleOrNull("rate") ?: return null
+    val intervalHours = longOrNull("intervalHours")?.toInt() ?: return null
+    val nextTime = longOrNull("nextTime") ?: return null
+    return LiveFunding(rate = rate, intervalHours = intervalHours, nextTime = nextTime)
+}
 
 fun Fields.toCharts(): Map<String, CoinLines> =
     map("coins").entries().mapValues { (_, coin) -> CoinLines(coin.map("current").toLines(), coin.map("bigger").toLines()) }
@@ -106,7 +115,17 @@ fun Fields.toHistory() = History(
     since = long("since"),
     breakEven = double("breakEven"),
     signals = maps("trades").map {
-        PastSignal(it.enum("side"), it.double("entry"), it.long("time"), it.booleanOrNull("won"), it.longOrNull("closedAt"))
+        PastSignal(
+            side = it.enum("side"),
+            entry = it.double("entry"),
+            time = it.long("time"),
+            won = it.booleanOrNull("won"),
+            closedAt = it.longOrNull("closedAt"),
+            stopLoss = it.doubleOrNull("stopLoss"),
+            takeProfit = it.doubleOrNull("takeProfit"),
+            r = it.doubleOrNull("r"),
+            decimals = it.longOrNull("decimals")?.toInt(),
+        )
     },
 )
 
@@ -141,7 +160,20 @@ private fun Fields.toPeriod() = Period(
     spike = map("spike").toCount(),
     watched = map("watched").toCount(),
     recent = maps("recent").map {
-        ClosedTrade(it.string("symbol"), it.enum("side"), it.boolean("won"), it.double("r"), it.long("time"))
+        ClosedTrade(
+            symbol = it.string("symbol"),
+            side = it.enum("side"),
+            won = it.boolean("won"),
+            r = it.double("r"),
+            time = it.long("time"),
+            openedAt = it.longOrNull("openedAt"),
+            entry = it.doubleOrNull("entry"),
+            stopLoss = it.doubleOrNull("stopLoss"),
+            takeProfit = it.doubleOrNull("takeProfit"),
+            priceR = it.doubleOrNull("priceR"),
+            fundingR = it.doubleOrNull("fundingR"),
+            decimals = it.longOrNull("decimals")?.toInt(),
+        )
     },
     daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
         BrktDailyStat(
@@ -151,7 +183,57 @@ private fun Fields.toPeriod() = Period(
             lost = it.int("lost"),
         )
     },
+    avgHoldMs = longOrNull("avgHoldMs"),
 )
+
+fun Fields.toV5BacktestDelta(): V5BacktestDelta {
+    val lists = map("lists")
+    fun readListDelta(key: String): V5BacktestListDelta {
+        val node = lists.map(key)
+        val days = runCatching { node.maps("days") }.getOrDefault(emptyList()).map {
+            BrktDayBucket(
+                date = LocalDate.parse(it.string("day")),
+                r = it.double("r"),
+                won = it.int("won"),
+                lost = it.int("lost"),
+            )
+        }
+        val trades = runCatching { node.maps("trades") }.getOrDefault(emptyList()).map {
+            val side = it.enum<Side>("side")
+            val entry = it.double("entry")
+            val slPct = it.doubleOrNull("slPct") ?: 0.04
+            val tpPct = slPct * 2.0
+            val dir = if (side == Side.LONG) 1.0 else -1.0
+            val priceR = it.double("priceR")
+            val fundingR = it.double("fundingR")
+            val netR = it.double("netR")
+            V5BacktestTrade(
+                symbol = it.string("symbol"),
+                side = side,
+                kind = it.enumOrNull<Kind>("kind") ?: Kind.VOLATILE,
+                openedAt = it.long("openedAt"),
+                closedAt = it.long("closedAt"),
+                entry = entry,
+                stopLoss = entry * (1.0 - dir * slPct),
+                takeProfit = entry * (1.0 + dir * tpPct),
+                slPct = slPct,
+                tpPct = tpPct,
+                priceR = priceR,
+                fundingR = fundingR,
+                netR = netR,
+                won = it.boolean("won"),
+                exitWon = it.booleanOrNull("exitWon") ?: (priceR > 0.0),
+            )
+        }
+        return V5BacktestListDelta(maxDd = node.double("maxDd"), days = days, trades = trades)
+    }
+    return V5BacktestDelta(
+        throughDate = LocalDate.parse(string("throughDate")),
+        updatedAt = long("updatedAt"),
+        list22 = readListDelta("2_2"),
+        list21 = readListDelta("2_1"),
+    )
+}
 
 private fun Fields.toCount() = Count(int("won"), int("trades"))
 

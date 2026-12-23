@@ -1,5 +1,5 @@
 import { fetchRange } from '../binance/candle-cache.ts';
-import { fetchCandles, pool, waitForRoom } from '../binance/client.ts';
+import { fetchCandles, fetchLongShortForSignalBars, pool, waitForRoom } from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
 import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
@@ -67,10 +67,21 @@ export type ReplayBrktCoin = (
 ) => Promise<BrktReplayResult | null>;
 
 // Keep replay key independent of minConfidence / confidenceSizing / tierMult so toggling confidence avoids a full REST replay.
+// Bump prefix to v2 so Brkt2 5-point L/S histories cleanly replace legacy 4-point brktHistory docs.
 const keyOf = (s: BrktSettings): string =>
-  JSON.stringify([s.atrLen, s.atrMult, s.rr, s.minSl, s.maxSl, s.altFilter, s.btcFilter, s.btcRiseFilter]);
+  JSON.stringify([
+    'v2',
+    s.atrLen,
+    s.atrMult,
+    s.rr,
+    s.minSl,
+    s.maxSl,
+    s.altFilter,
+    s.btcFilter,
+    s.btcRiseFilter,
+  ]);
 
-/** Replays a coin's 1h candles against yesterday's UTC daily High/Low and historical daily market filters. */
+/** Replays a coin's 1h candles against yesterday's UTC daily High/Low, historical market filters, and lagged L/S ratios. */
 export function replayBrktCandles(
   candles1h: Candle[],
   daily: Candle[],
@@ -79,6 +90,7 @@ export function replayBrktCandles(
   settings: BrktSettings,
   rules: PriceRules,
   from: number,
+  lsByBarTime?: Map<number, number>,
 ): BrktReplayResult | null {
   if (candles1h.length < 20) return null;
   const dayByStart = new Map<number, Candle>();
@@ -148,6 +160,7 @@ export function replayBrktCandles(
           maxSl: settings.maxSl,
           yestQuoteVolume: yest.quoteVolume,
           rank: 0,
+          globAcc: lsByBarTime?.get(bar.openTime) ?? null,
         });
         open = {
           side: signal.side,
@@ -219,6 +232,8 @@ export interface BrktHistoryCheck {
   scanDay?: number;
   marketForDay?: (day: number) => Market;
   market: Market;
+  /** Optional Global Account L/S ratios keyed by signal bar open time [t] for incremental live updates. */
+  lsByBarTime?: Map<number, number>;
   rules: PriceRules;
   settings: BrktSettings;
   now: number;
@@ -249,6 +264,7 @@ export class BrktCoinHistory {
     scanDay,
     marketForDay,
     market,
+    lsByBarTime,
     rules,
     settings,
     now,
@@ -333,6 +349,7 @@ export class BrktCoinHistory {
               maxSl: settings.maxSl,
               yestQuoteVolume: barYestVolume,
               rank: 0,
+              globAcc: lsByBarTime?.get(bar.openTime) ?? null,
             });
             state.replay.open = {
               side: signal.side,
@@ -433,7 +450,7 @@ function documentOf(
   };
 }
 
-/** Fetches 1 year of 1h candles and daily market filters directly from Binance REST (6 light pages per coin). */
+/** Fetches 1 year of 1h candles, daily market filters, and exact L/S ratios for candidate signal bars. */
 export function binanceBrktReplay(): ReplayBrktCoin {
   let dailyMarket: { day: number; btc: Candle[]; alts: Candle[][] } | null = null;
   const closedDays = async (symbol: string, now: number) => {
@@ -450,6 +467,23 @@ export function binanceBrktReplay(): ReplayBrktCoin {
       const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 3, (s) => closedDays(s, now));
       dailyMarket = { day: startOfDay(now), btc, alts };
     }
-    return replayBrktCandles(h1, daily, dailyMarket.btc, dailyMarket.alts, settings, rules, from);
+    // Pass 1: locate candidate breakout bar openTimes (typically 2-12/year) so we only fetch L/S for needed hours.
+    const prelim = replayBrktCandles(h1, daily, dailyMarket.btc, dailyMarket.alts, settings, rules, from);
+    if (!prelim) return null;
+    const candidateBarTimes: number[] = [];
+    for (const tr of prelim.closed) candidateBarTimes.push(tr.time - 3_600_000);
+    if (prelim.open) candidateBarTimes.push(prelim.open.openedAt - 3_600_000);
+    if (candidateBarTimes.length === 0) return prelim;
+    const lsByBarTime = await fetchLongShortForSignalBars(symbol, candidateBarTimes, now);
+    return replayBrktCandles(
+      h1,
+      daily,
+      dailyMarket.btc,
+      dailyMarket.alts,
+      settings,
+      rules,
+      from,
+      lsByBarTime,
+    );
   };
 }

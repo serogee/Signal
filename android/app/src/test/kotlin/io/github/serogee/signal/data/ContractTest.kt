@@ -27,6 +27,9 @@ class ContractTest {
         assertEquals(Check.Name.entries, coin.checks.map { it.name })
         assertEquals(listOf(false, true, true, true), coin.checks.map { it.passed })
         assertEquals(0.0001, coin.tick)
+        val coinFunding = assertNotNull(coin.funding)
+        assertEquals(8, coinFunding.intervalHours)
+        assertEquals(4, assertNotNull(live.coins.first { it.symbol == "COIN0USDT" }.funding).intervalHours)
         assertTrue(live.coins.all { (it.openedAt != null) == (it.status == CoinStatus.IN_TRADE) })
         assertTrue(live.coins.any { it.openedAt != null })
         val mini = assertNotNull(coin.mini)
@@ -93,6 +96,8 @@ class ContractTest {
         assertTrue(history.signals.isNotEmpty())
         assertTrue(history.signals.all { it.entry > 0 && it.time >= history.since })
         assertTrue(history.signals.all { (it.closedAt == null) == (it.won == null) && (it.closedAt ?: it.time) >= it.time })
+        assertTrue(history.signals.all { it.stopLoss != null && it.takeProfit != null && it.decimals != null })
+        assertTrue(history.signals.filter { it.won != null }.all { it.r != null })
         // The newest first.
         assertEquals(history.signals.sortedByDescending { it.time }, history.signals)
     }
@@ -116,6 +121,14 @@ class ContractTest {
         val legacy = Fields(legacyMap).toResults()
         assertEquals(legacy.month, legacy.all)
         assertTrue(legacy.month.daily.isEmpty())
+
+        val v5Delta = Contract.fields("v5-backtest-delta").toV5BacktestDelta()
+        assertEquals(java.time.LocalDate.of(2026, 12, 23), v5Delta.throughDate)
+        assertEquals(130.15, v5Delta.list22.maxDd, 0.01)
+        assertEquals(110.87, v5Delta.list21.maxDd, 0.01)
+        assertEquals(1, v5Delta.list22.trades.size)
+        assertEquals("SKYAIUSDT", v5Delta.list22.trades.first().symbol)
+        assertEquals(Kind.VOLATILE, v5Delta.list22.trades.first().kind)
     }
 
     @Test
@@ -166,16 +179,20 @@ class ContractTest {
         assertEquals(BrktConfidenceTier.MED, live.minConfidence)
         assertFalse(live.confidenceSizing)
         assertEquals(2, live.openCount)
-        assertEquals(0, live.maxOpen)
+        assertEquals(5, live.maxOpen)
         assertEquals(4, live.coins.size)
         val arc = live.coins.first { it.symbol == "ARCUSDT" }
         assertEquals(BrktStatus.TRIGGERED, arc.status)
         assertEquals(Side.SHORT, arc.side)
         assertEquals(0.084, arc.slPct, 0.0001)
         assertEquals(0.168, arc.tpPct, 0.0001)
-        assertEquals(3, arc.confidence?.score)
+        assertEquals(4, arc.confidence?.score)
         assertEquals(BrktConfidenceTier.HIGH, arc.confidence?.tier)
+        assertEquals(true, arc.confidence?.checks?.retailTrapped)
         assertEquals(BrktLevels(low30 = 0.0472, high30 = 0.0685, low90 = 0.0452, days = 90), arc.levels)
+        val arcFunding = assertNotNull(arc.funding)
+        assertEquals(-0.0176, arcFunding.rate, 1e-6)
+        assertEquals(1, arcFunding.intervalHours)
         assertEquals(BrktSweep.LOW_90D, arc.evaluateLevels().sweep)
         assertFalse(arc.filtered)
         assertTrue(arc.canEnterNow(arc.price, live.checkedAt))
@@ -197,18 +214,19 @@ class ContractTest {
         val history = Contract.fields("brkt-history").toBrktHistory()
         assertEquals(3, history.signals.size)
         assertTrue(history.breakEven in 0.3..0.4)
-        assertEquals(3, history.signals.first().confidenceScore)
+        assertEquals(4, history.signals.first().confidenceScore)
         assertEquals(BrktConfidenceTier.HIGH, history.signals.first().confidenceTier)
         assertEquals(0.05355, assertNotNull(history.signals.first().stopLoss), 0.00001)
         assertEquals(0.0411, assertNotNull(history.signals.first().takeProfit), 0.00001)
         assertEquals(0.168, assertNotNull(history.signals.first().tpPct), 0.0001)
         assertEquals(true, history.signals.first().checks?.isShort)
+        assertEquals(true, history.signals.first().checks?.retailTrapped)
 
         val results = Contract.fields("brkt-results-summary").toBrktResults()
         assertEquals(3.0, results.atrMult)
         assertEquals(2.0, results.rr)
         assertEquals(BrktConfidenceTier.MED, results.minConfidence)
-        assertEquals(0.39, results.backtest)
+        assertEquals(0.413, results.backtest)
         assertTrue(results.month.trades >= results.week.trades)
         assertTrue(results.all.trades > results.month.trades)
         assertEquals(5, results.allByTier.totalTrades)
@@ -251,10 +269,15 @@ class ContractTest {
         assertEquals(Side.SHORT, entry.side)
         assertEquals(7.14, entry.sizeUsd)
         assertEquals(0.6, entry.riskUsd)
-        assertEquals(3, entry.confidenceScore)
+        assertEquals(4, entry.confidenceScore)
+        assertEquals(5, entry.scoreMax)
+        assertEquals(5, entry.effectiveScoreMax)
         assertEquals(BrktConfidenceTier.HIGH, entry.confidenceTier)
         assertEquals(BrktSweep.LOW_90D, entry.levelSweep)
         assertFalse(entry.lower30dLong)
+        // Legacy pre-upgrade v0.4.x alerts lacking scoreMax infer /4 cleanly for HIGH 3 and MED 2.
+        assertEquals(4, entry.copy(confidenceScore = 3, scoreMax = null).effectiveScoreMax)
+        assertEquals(4, entry.copy(confidenceTier = BrktConfidenceTier.MED, confidenceScore = 2, scoreMax = null).effectiveScoreMax)
         val filtered = alerts.first { it.type == BrktAlertType.ENTRY && it.filtered }
         assertEquals("WIFUSDT", filtered.symbol)
         assertEquals(BrktConfidenceTier.LOW, filtered.confidenceTier)
@@ -262,13 +285,14 @@ class ContractTest {
         assertTrue(filtered.lower30dLong)
 
         val delta = Contract.fields("brkt-backtest-delta").toBrktBacktestDelta()
-        assertEquals(java.time.LocalDate.of(2026, 12, 20), delta.throughDate)
+        assertEquals(java.time.LocalDate.of(2026, 12, 22), delta.throughDate)
         val med32 = delta.presets.getValue(BrktPreset.ATR3_RR2).med
         assertEquals(2, med32.days.size)
         assertEquals(2, med32.trades.size)
         assertEquals("OUSDT", med32.trades.first().symbol)
-        assertEquals(java.time.LocalDate.of(2026, 12, 18), med32.trades.first().closedDate)
+        assertEquals(java.time.LocalDate.of(2026, 12, 21), med32.trades.first().closedDate)
         assertEquals(true, med32.trades.first().checks.highLiquidity)
+        assertEquals(true, med32.trades.first().checks.retailTrapped)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.days.size)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.trades.size)
     }
@@ -301,8 +325,8 @@ class ContractTest {
         )
         assertEquals(5.0, BrktSettings().smallestSize, 0.001)
         assertEquals(2.5, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
-        assertEquals(5.0, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
-        assertEquals(7.5, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(3.75, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(6.25, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
     }
 
     @Test

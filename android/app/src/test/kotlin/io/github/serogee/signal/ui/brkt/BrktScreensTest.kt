@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,17 +29,21 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktChaseState
 import io.github.serogee.signal.data.BrktClosedTrade
 import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktConfidence
 import io.github.serogee.signal.data.BrktConfidenceChecks
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktDailyStat
+import io.github.serogee.signal.data.BrktEnterNowMode
 import io.github.serogee.signal.data.BrktHistory
 import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktLevels
 import io.github.serogee.signal.data.BrktLive
+import io.github.serogee.signal.data.BrktOrderFormat
 import io.github.serogee.signal.data.BrktPastSignal
+import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktSettings
@@ -76,31 +82,31 @@ class BrktScreensTest : Screenshots() {
     private val now = at(2026, 12, 18, 9, 14)
 
     private val highConf = BrktConfidence(
-        score = 3,
+        score = 4,
         tier = BrktConfidenceTier.HIGH,
-        pct = 75,
-        checks = BrktConfidenceChecks(isShort = true, decisiveBreak = true, slUncapped = true, highLiquidity = false),
+        pct = 80,
+        checks = BrktConfidenceChecks(isShort = true, decisiveBreak = true, slUncapped = true, highLiquidity = false, retailTrapped = true),
     )
 
     private val medConf = BrktConfidence(
-        score = 2,
+        score = 3,
         tier = BrktConfidenceTier.MED,
-        pct = 50,
-        checks = BrktConfidenceChecks(isShort = true, decisiveBreak = false, slUncapped = true, highLiquidity = false),
+        pct = 60,
+        checks = BrktConfidenceChecks(isShort = true, decisiveBreak = false, slUncapped = true, highLiquidity = false, retailTrapped = true),
     )
 
     private val lowConf = BrktConfidence(
         score = 1,
         tier = BrktConfidenceTier.LOW,
-        pct = 25,
-        checks = BrktConfidenceChecks(isShort = false, decisiveBreak = false, slUncapped = true, highLiquidity = false),
+        pct = 20,
+        checks = BrktConfidenceChecks(isShort = false, decisiveBreak = false, slUncapped = true, highLiquidity = false, retailTrapped = false),
     )
 
     private val waitingConf = BrktConfidence(
         score = null,
         tier = null,
         pct = null,
-        checks = BrktConfidenceChecks(isShort = null, decisiveBreak = null, slUncapped = false, highLiquidity = false),
+        checks = BrktConfidenceChecks(isShort = null, decisiveBreak = null, slUncapped = false, highLiquidity = false, retailTrapped = null),
     )
 
     private val siren = BrktCoin(
@@ -237,11 +243,11 @@ class BrktScreensTest : Screenshots() {
         since = now - 365 * 86_400_000L,
         breakEven = 0.342,
         signals = listOf(
-            BrktPastSignal(Side.SHORT, 0.02420, 0.084, at(2026, 12, 18, 9, 0), null, null, null, 3, BrktConfidenceTier.HIGH, 0.02623, 0.02013, 0.168, highConf.checks),
-            BrktPastSignal(Side.SHORT, 0.02815, 0.091, at(2026, 12, 15, 9, 0), true, at(2026, 12, 16, 18, 0), 1.98, 3, BrktConfidenceTier.HIGH, 0.03071, 0.02303, 0.182, highConf.checks),
+            BrktPastSignal(Side.SHORT, 0.02420, 0.084, at(2026, 12, 18, 9, 0), null, null, null, 4, BrktConfidenceTier.HIGH, 0.02623, 0.02013, 0.168, highConf.checks),
+            BrktPastSignal(Side.SHORT, 0.02815, 0.091, at(2026, 12, 15, 9, 0), true, at(2026, 12, 16, 18, 0), 1.98, 4, BrktConfidenceTier.HIGH, 0.03071, 0.02303, 0.182, highConf.checks),
             BrktPastSignal(Side.LONG, 0.02190, 0.075, at(2026, 12, 12, 10, 0), false, at(2026, 12, 12, 23, 0), -1.03, 1, BrktConfidenceTier.LOW, 0.02026, 0.02519, 0.150, lowConf.checks),
-            BrktPastSignal(Side.SHORT, 0.03140, 0.102, at(2026, 11, 28, 9, 0), true, at(2026, 11, 30, 6, 0), 1.97, 2, BrktConfidenceTier.MED, 0.03460, 0.02499, 0.204, medConf.checks),
-            BrktPastSignal(Side.LONG, 0.02650, 0.068, at(2026, 11, 14, 11, 0), false, at(2026, 11, 15, 3, 0), -1.02, 2, BrktConfidenceTier.MED, 0.02470, 0.03010, 0.136, medConf.checks),
+            BrktPastSignal(Side.SHORT, 0.03140, 0.102, at(2026, 11, 28, 9, 0), true, at(2026, 11, 30, 6, 0), 1.97, 3, BrktConfidenceTier.MED, 0.03460, 0.02499, 0.204, medConf.checks),
+            BrktPastSignal(Side.LONG, 0.02650, 0.068, at(2026, 11, 14, 11, 0), false, at(2026, 11, 15, 3, 0), -1.02, 3, BrktConfidenceTier.MED, 0.02470, 0.03010, 0.136, medConf.checks),
         ),
     )
 
@@ -288,9 +294,9 @@ class BrktScreensTest : Screenshots() {
         assertNoForbiddenPunctuation()
         compose.onNodeWithText("TP/SL").assertIsDisplayed()
         compose.onAllNodesWithText("24h Low to High / Open")[0].assertIsDisplayed()
-        compose.onNodeWithText("High 3/4").assertIsDisplayed()
-        compose.onNodeWithText("Med 2/4").assertIsDisplayed()
-        compose.onNodeWithText("Low 1/4").assertIsDisplayed()
+        compose.onNodeWithText("High 4/5").assertIsDisplayed()
+        compose.onNodeWithText("Med 3/5").assertIsDisplayed()
+        compose.onNodeWithText("Low 1/5").assertIsDisplayed()
         compose.onNodeWithText("Filtered").assertIsDisplayed()
         // Active TRIGGERED BULLA switches straight to SL/TP and shows positive profit move in Track entry default.
         compose.onNodeWithText("0.02623 SL").assertIsDisplayed()
@@ -317,7 +323,7 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Show TP/SL").performClick()
         compose.waitForIdle()
         assertEquals(BrktRowView.TpSl, rowView)
-        compose.onNodeWithContentDescription("Switch strategy, Brkt").performClick()
+        compose.onNodeWithContentDescription("Switch strategy, Brkt2").performClick()
         compose.onNodeWithText("BULLAUSDT.P").performClick()
         compose.onNodeWithText("Add coin").performClick()
         assertEquals(listOf("switch", "BULLAUSDT", "add"), events)
@@ -509,7 +515,7 @@ class BrktScreensTest : Screenshots() {
         assertNoForbiddenPunctuation()
         // Locked riskUsd ($0.60 at entry, 1x) does NOT jump to $0.90 when confidenceSizing is toggled later.
         compose.onNodeWithText("\u25B2 90d Low").assertIsDisplayed()
-        compose.onNodeWithText("TP crosses 90d L (58% hist WR)").assertIsDisplayed()
+        compose.onNodeWithText("TP crosses 90d L (55% hist WR)").assertIsDisplayed()
         compose.onNodeWithText("+0.41% from entry, 14m ago").assertIsDisplayed()
         compose.onNodeWithText("Stop 8.4%").assertIsDisplayed()
         compose.onNodeWithText("Target 16.8%").assertIsDisplayed()
@@ -517,6 +523,7 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("> 0.5 ATR").assertIsDisplayed()
         compose.onNodeWithText("SL < 12%").assertIsDisplayed()
         compose.onNodeWithText("Vol >= $100M").assertIsDisplayed()
+        compose.onNodeWithText("L/S > 1").assertIsDisplayed()
         compose.onNodeWithText("Risk $0.60").assertIsDisplayed()
         compose.onNodeWithText("Liquidation 18%").assertIsDisplayed()
 
@@ -573,11 +580,11 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("0.02815", substring = true).assertIsDisplayed()
         compose.onNodeWithText("+1.98R", substring = true).assertIsDisplayed()
         compose.onNodeWithText("1d 9h", substring = true).assertIsDisplayed()
-        // Tap Backtest to flip Setup win rate to 6y verified figures.
+        // Tap Backtest to flip Setup win rate to 5y verified figures.
         compose.onNodeWithContentDescription("Backtest").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("42%").assertIsDisplayed()
-        compose.onNodeWithText("834 trades").assertIsDisplayed()
+        compose.onNodeWithText("43%").assertIsDisplayed()
+        compose.onNodeWithText("467 trades").assertIsDisplayed()
         compare("brkt-full-history")
         assertNoForbiddenPunctuation()
 
@@ -611,7 +618,7 @@ class BrktScreensTest : Screenshots() {
                 r = 1.98,
                 slPct = 0.084,
                 time = at(2026, 12, 18, 8, 0),
-                confidenceScore = 3,
+                confidenceScore = 4,
                 confidenceTier = BrktConfidenceTier.HIGH,
                 openedAt = at(2026, 12, 18, 8, 0) - 27 * hour,
                 entry = 0.02420,
@@ -630,7 +637,7 @@ class BrktScreensTest : Screenshots() {
                 r = -1.03,
                 slPct = 0.120,
                 time = at(2026, 12, 17, 15, 0),
-                confidenceScore = 2,
+                confidenceScore = 3,
                 confidenceTier = BrktConfidenceTier.MED,
                 openedAt = at(2026, 12, 17, 15, 0) - 14 * hour,
                 entry = 0.01600,
@@ -649,7 +656,7 @@ class BrktScreensTest : Screenshots() {
                 r = 1.96,
                 slPct = 0.072,
                 time = at(2026, 12, 16, 21, 0),
-                confidenceScore = 3,
+                confidenceScore = 4,
                 confidenceTier = BrktConfidenceTier.HIGH,
                 openedAt = at(2026, 12, 16, 21, 0) - 18 * hour,
                 entry = 0.03100,
@@ -668,7 +675,7 @@ class BrktScreensTest : Screenshots() {
                 r = -1.02,
                 slPct = 0.065,
                 time = at(2026, 12, 15, 11, 0),
-                confidenceScore = 2,
+                confidenceScore = 3,
                 confidenceTier = BrktConfidenceTier.MED,
                 openedAt = at(2026, 12, 15, 11, 0) - 9 * hour,
                 entry = 0.2841,
@@ -784,6 +791,8 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Avg / month").assertIsDisplayed()
         compose.onNodeWithText("Calmar").assertIsDisplayed()
         compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
+        // Forward Health is strictly Backtest-only and never rendered on Live Results.
+        assertEquals(0, compose.onAllNodesWithText("Forward health").fetchSemanticsNodes().size)
 
         // Expand is allowed on Curve too and switches cleanly inside expanded mode.
         compose.onNodeWithContentDescription("Expand visuals").performClick()
@@ -853,15 +862,15 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
         compose.onNodeWithText("Avg hold").assertIsDisplayed()
 
-        // Switching to Day (0 active trades) shows View 6y Backtest CTA and keeps 365d By confidence visible.
+        // Switching to Day (0 active trades) shows View 5y Backtest CTA and keeps 365d By confidence visible.
         compose.onAllNodesWithText("Day")[0].performClick()
         compose.onNodeWithText("No active trades yet").assertIsDisplayed()
-        compose.onNodeWithText("View 6y Backtest").assertIsDisplayed()
+        compose.onNodeWithText("View 5y Backtest").assertIsDisplayed()
         compose.onNodeWithText("By confidence").assertIsDisplayed()
     }
 
     @Test
-    fun `brkt empty results screen offers one-tap switch into offline 6y Backtest visuals`() {
+    fun `brkt empty results screen offers one-tap switch into offline 5y Backtest visuals`() {
         val emptyPeriod = BrktPeriod(
             from = at(2026, 11, 18, 9, 0),
             won = 0,
@@ -903,7 +912,7 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-results-empty")
         assertNoForbiddenPunctuation()
         compose.onNodeWithText("No trades yet").assertIsDisplayed()
-        compose.onNodeWithContentDescription("View 6y Backtest").performClick()
+        compose.onNodeWithContentDescription("View 5y Backtest").performClick()
         compose.waitForIdle()
         // Unified Backtest screen: R1-C header (All, YTD, Range, floating Tier dropdown) + Wilson bar + Month Heatmap.
         compose.onNodeWithContentDescription("Range All").assertIsDisplayed()
@@ -911,10 +920,16 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Custom date range").assertIsDisplayed()
         compose.onNodeWithContentDescription("Tier filter, Med+").assertIsDisplayed()
         compose.onNodeWithText("Green months").assertIsDisplayed()
-        compose.onNodeWithText("50 / 72").assertIsDisplayed()
-        compose.onNodeWithText("6 / 6").assertIsDisplayed()
-        compose.onNodeWithText("Performance").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Q4 2026 (Oct to Dec)").assertIsDisplayed()
+        compose.onNodeWithText("43 / 60").assertIsDisplayed()
+        compose.onNodeWithText("5 / 5").assertIsDisplayed()
+        compose.onNodeWithText("Forward health").assertIsDisplayed()
+        compose.onNodeWithText("Dot: actual, Band: 95% expected").assertIsDisplayed()
+        // Auto-defaults to Last 100 on Day 1 (< 30 forward trades); user can switch to Since cutoff and back.
+        compose.onNodeWithContentDescription("Since cutoff").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Too early").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Last 100").performClick()
+        compose.waitForIdle()
         compare("brkt-results-backtest-month")
         assertNoForbiddenPunctuation()
 
@@ -924,12 +939,12 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Current").assertIsDisplayed()
         compose.onNodeWithContentDescription("Low+").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("47 / 72").assertIsDisplayed()
+        compose.onNodeWithText("39 / 60").assertIsDisplayed()
         compose.onNodeWithContentDescription("Tier filter, Low+").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("High").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("46 / 72").assertIsDisplayed()
+        compose.onNodeWithText("42 / 60").assertIsDisplayed()
         compose.onNodeWithContentDescription("Tier filter, High").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Med+").performClick()
@@ -940,6 +955,16 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithText("1 / 1").assertIsDisplayed()
         compose.onNodeWithContentDescription("Range All").performClick()
+        compose.waitForIdle()
+
+        // Scroll past Forward Health (slow drag, no fling) so BrktPerformanceCard fills the viewport cleanly.
+        compose.onRoot().performTouchInput {
+            swipe(
+                start = Offset(centerX, bottom * 0.78f),
+                end = Offset(centerX, bottom * 0.20f),
+                durationMillis = 800,
+            )
+        }
         compose.waitForIdle()
 
         // Switch Backtest Heatmap to lazy all-year Sunday-start Day Calendar (no separate Day year picker).
@@ -953,12 +978,12 @@ class BrktScreensTest : Screenshots() {
         // Expand Backtest Day Heatmap full-screen, switch to Curve inside Expanded, and collapse cleanly.
         compose.onNodeWithContentDescription("Expand visuals").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Brkt Heatmap").assertIsDisplayed()
+        compose.onNodeWithText("Brkt2 Heatmap").assertIsDisplayed()
         compare("brkt-results-backtest-expanded")
         assertNoForbiddenPunctuation()
         compose.onAllNodesWithContentDescription("Curve").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Brkt Curve").assertIsDisplayed()
+        compose.onNodeWithText("Brkt2 Curve").assertIsDisplayed()
         compose.onAllNodesWithContentDescription("Heatmap").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Close expanded view").performClick()
@@ -969,14 +994,14 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Month").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("100%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertIsDisplayed()
         compare("brkt-results-backtest-bars")
         compose.onNodeWithContentDescription("Zoom in").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("150%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("150%")).assertIsDisplayed()
         compose.onNodeWithContentDescription("Reset zoom").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("100%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 
@@ -995,10 +1020,18 @@ class BrktScreensTest : Screenshots() {
                 BottomBar(Tab.Results) {}
             }
         }
+        compose.onRoot().performTouchInput {
+            swipe(
+                start = Offset(centerX, bottom * 0.78f),
+                end = Offset(centerX, bottom * 0.20f),
+                durationMillis = 800,
+            )
+        }
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Bars").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Tap any bar to filter closed trades").assertIsDisplayed()
-        compose.onNodeWithText("100%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertIsDisplayed()
 
         // 1-finger swipe right scrolls toward older years instead of being swallowed by pinch zoom.
         compose.onNodeWithContentDescription("R bars chart").performTouchInput {
@@ -1024,7 +1057,7 @@ class BrktScreensTest : Screenshots() {
             )
         }
         compose.waitForIdle()
-        assertTrue(compose.onAllNodesWithText("100%").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasContentDescription("Reset zoom") and hasText("100%")).fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -1094,10 +1127,11 @@ class BrktScreensTest : Screenshots() {
                 text = null,
                 decimals = 5,
                 riskUsd = 0.6,
-                confidenceScore = 3,
+                confidenceScore = 4,
                 confidenceTier = BrktConfidenceTier.HIGH,
                 levelSweep = BrktSweep.LOW_90D,
                 filtered = false,
+                scoreMax = 5,
             ),
             BrktAlert(
                 id = "2",
@@ -1123,6 +1157,7 @@ class BrktScreensTest : Screenshots() {
                 confidenceScore = 1,
                 confidenceTier = BrktConfidenceTier.LOW,
                 filtered = true,
+                scoreMax = 5,
             ),
             BrktAlert(
                 id = "3",
@@ -1144,8 +1179,9 @@ class BrktScreensTest : Screenshots() {
                 won = true,
                 text = "Target hit",
                 decimals = 4,
-                confidenceScore = 2,
+                confidenceScore = 3,
                 confidenceTier = BrktConfidenceTier.MED,
+                scoreMax = 5,
             ),
             BrktAlert(
                 id = "4",
@@ -1180,8 +1216,8 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-alerts")
         assertNoForbiddenPunctuation()
         compose.onNodeWithText("Min: Med+").assertIsDisplayed()
-        compose.onNodeWithText("High 3/4").assertIsDisplayed()
-        compose.onNodeWithText("Low 1/4").assertIsDisplayed()
+        compose.onNodeWithText("High 4/5").assertIsDisplayed()
+        compose.onNodeWithText("Low 1/5").assertIsDisplayed()
         compose.onNodeWithText("Shadow logged (filtered)").assertIsDisplayed()
         compose.onNodeWithText("Breakout entry, SL 8.4%, $7.14, 90d Low").assertIsDisplayed()
         compose.onNodeWithText("+1.98R").assertIsDisplayed()
@@ -1227,7 +1263,7 @@ class BrktScreensTest : Screenshots() {
         }
         compose.waitForIdle()
         compose.onNodeWithText("\u25BC Low 30d").assertIsDisplayed()
-        compose.onNodeWithText("26% of 30d range (31% hist WR)").assertIsDisplayed()
+        compose.onNodeWithText("26% of 30d range (27% hist WR)").assertIsDisplayed()
         assertNoForbiddenPunctuation()
 
         // Young coin (< 30d listed) shows history notice and dashes with no header chip.
@@ -1272,8 +1308,8 @@ class BrktScreensTest : Screenshots() {
         }
         compare("brkt-coins-inactive")
         assertNoForbiddenPunctuation()
-        compose.onAllNodesWithText("Brkt")[0].assertIsDisplayed()
-        compose.onAllNodesWithContentDescription("Switch strategy, Brkt")[1].performClick()
+        compose.onAllNodesWithText("Brkt2")[0].assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Switch strategy, Brkt2")[1].performClick()
         compose.waitForIdle()
         assertEquals(Strategy.V5, current)
         compose.onNodeWithContentDescription("Switch strategy, V5").performClick()
@@ -1326,32 +1362,32 @@ class BrktScreensTest : Screenshots() {
                 initialBacktest = true,
             )
         }
-        compose.onNodeWithText("Binance 2021 to 2026, 3+0, 3x / 1.75R").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3x / 1.75R").assertIsDisplayed()
         compose.onNodeWithText("Above 37%").assertIsDisplayed()
-        compose.onNodeWithText("48 / 72").assertIsDisplayed()
+        compose.onNodeWithText("43 / 60").assertIsDisplayed()
         assertNoForbiddenPunctuation()
 
         brktSettings = BrktSettings(atrMult = 3.5, rr = 1.5)
         compose.waitForIdle()
-        compose.onNodeWithText("Binance 2021 to 2026, 3+0, 3.5x / 1.5R").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3.5x / 1.5R").assertIsDisplayed()
         compose.onNodeWithText("Above 41%").assertIsDisplayed()
-        compose.onNodeWithText("50 / 72").assertIsDisplayed()
+        compose.onNodeWithText("46 / 60").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 
     @Test
     fun `brkt backtest results display synced server delta date and merged totals`() {
         val delta = io.github.serogee.signal.data.BrktBacktestDelta(
-            throughDate = java.time.LocalDate.of(2026, 12, 20),
+            throughDate = java.time.LocalDate.of(2026, 12, 21),
             updatedAt = now,
             presets = mapOf(
                 io.github.serogee.signal.data.BrktPreset.ATR3_RR2 to io.github.serogee.signal.data.BrktBacktestPresetDelta(
-                    low = io.github.serogee.signal.data.BrktBacktestTierDelta(49.0, emptyList()),
+                    low = io.github.serogee.signal.data.BrktBacktestTierDelta(32.8, emptyList()),
                     med = io.github.serogee.signal.data.BrktBacktestTierDelta(
-                        maxDd = 29.3,
-                        days = listOf(io.github.serogee.signal.data.BrktDayBucket(java.time.LocalDate.of(2026, 12, 20), 2.00, 1, 0)),
+                        maxDd = 25.1,
+                        days = listOf(io.github.serogee.signal.data.BrktDayBucket(java.time.LocalDate.of(2026, 12, 21), 2.00, 1, 0)),
                     ),
-                    high = io.github.serogee.signal.data.BrktBacktestTierDelta(24.2, emptyList()),
+                    high = io.github.serogee.signal.data.BrktBacktestTierDelta(19.4, emptyList()),
                 ),
             ),
         )
@@ -1365,8 +1401,8 @@ class BrktScreensTest : Screenshots() {
                 initialBacktest = true,
             )
         }
-        compose.onNodeWithText("Binance 2021 to Dec 20, 3+0, 3x / 2R").assertIsDisplayed()
-        compose.onNodeWithText("+258.7R").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2022 to Dec 21, 3+0, 3x / 2R").assertIsDisplayed()
+        compose.onNodeWithText("+264.1R").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 
@@ -1404,9 +1440,9 @@ class BrktScreensTest : Screenshots() {
             takeProfit = 0.47173,
             slPct = 0.12,
             tpPct = 0.24,
-            score = 2,
+            score = 3,
             tier = BrktConfidenceTier.MED,
-            checksMask = 9,
+            checksMask = 25,
             priceR = 1.99,
             fundingR = -0.02,
             netR = 1.97,
@@ -1432,7 +1468,8 @@ class BrktScreensTest : Screenshots() {
         }
         compose.waitForIdle()
         compose.onNodeWithText("OUSDT.P").assertIsDisplayed()
-        compose.onNodeWithText("Med 2/4").assertIsDisplayed()
+        compose.onNodeWithText("Med 3/5").assertIsDisplayed()
+        compose.onNodeWithText("L/S > 1").assertIsDisplayed()
         compose.onNodeWithContentDescription("OUSDT trade snapshot chart").assertIsDisplayed()
         compose.onNodeWithText("0.6207").assertIsDisplayed()
         compose.onNodeWithText("Stop 12%").assertIsDisplayed()
@@ -1507,7 +1544,7 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Month").assertIsDisplayed()
         compose.onNodeWithText("Exact day").assertIsDisplayed()
         compose.onAllNodesWithText("Today")[0].assertIsDisplayed()
-        compose.onNodeWithText("+256.7R (1,723 trades)").assertIsDisplayed()
+        compose.onNodeWithText("+262.1R (1,207 trades)").assertIsDisplayed()
         compare("brkt-range-picker")
         assertNoForbiddenPunctuation()
 
@@ -1564,9 +1601,9 @@ class BrktScreensTest : Screenshots() {
         compose.onAllNodesWithContentDescription("Q4 2026 (Oct to Dec)").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription("Clear filter").let { it[it.fetchSemanticsNodes().lastIndex] }.assertIsDisplayed()
-        compose.onNodeWithText("EDENUSDT.P").performClick()
+        compose.onNodeWithText("OUSDT.P").performClick()
         compose.waitForIdle()
-        compose.onNodeWithContentDescription("EDENUSDT trade snapshot chart").assertIsDisplayed()
+        compose.onNodeWithContentDescription("OUSDT trade snapshot chart").assertIsDisplayed()
         compose.onNodeWithText("Backtest, UTC").assertIsDisplayed()
         assertNoForbiddenPunctuation()
         compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
@@ -1595,7 +1632,7 @@ class BrktScreensTest : Screenshots() {
 
     @Test
     fun `brkt range picker normalizes inverted month endpoints and compact same-month chip labels`() {
-        val latest = java.time.LocalDate.of(2026, 12, 17)
+        val latest = java.time.LocalDate.of(2026, 12, 20)
         var applied by mutableStateOf<BrktBacktestRange?>(null)
         show {
             val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -1658,8 +1695,198 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription("Q4 2026 (Oct to Dec)").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("EDENUSDT.P").performClick()
+        compose.onNodeWithText("OUSDT.P").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("SL < 12%").assertIsDisplayed()
+    }
+
+    @Test
+    fun `brkt order format dropdown supports Price, Offset, ROI bare positive copy and Signal vs Chase Enter now`() {
+        // Pure model verification across safe, pullback, mild, heavy, and near-SL edge cases.
+        val safePlan = bulla.enterNowPlan(0.02410, BrktSettings())!!
+        assertEquals(BrktChaseState.SAFE, safePlan.chaseState)
+        assertFalse(safePlan.nearStopWarning)
+        val signalOrder = safePlan.signalOrder!!
+        assertEquals(0.02623, signalOrder.stopLoss, 1e-6)
+        assertEquals(0.02013, signalOrder.takeProfit, 1e-6)
+        assertEquals(6.79, signalOrder.posUsd, 0.05)
+
+        val pullbackPlan = bulla.enterNowPlan(0.02480, BrktSettings())!!
+        assertEquals(BrktChaseState.PULLBACK, pullbackPlan.chaseState)
+        assertTrue(pullbackPlan.signalRr!! > 3.2)
+
+        val mildPlan = bulla.enterNowPlan(0.02355, BrktSettings())!!
+        assertEquals(BrktChaseState.MILD_EXTENDED, mildPlan.chaseState)
+
+        val heavyPlan = bulla.enterNowPlan(0.02302, BrktSettings())!!
+        assertEquals(BrktChaseState.HEAVY_EXTENDED, heavyPlan.chaseState)
+
+        val nearStopPlan = bulla.enterNowPlan(0.02610, BrktSettings())!!
+        assertTrue(nearStopPlan.nearStopWarning)
+
+        lateinit var panel: PanelState
+        var leverage by mutableIntStateOf(5)
+        var orderFormat by mutableStateOf(BrktOrderFormat.OFFSET)
+        var rememberMode by mutableStateOf(false)
+        var savedMode by mutableStateOf(BrktEnterNowMode.SIGNAL_TPSL)
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = bulla,
+                price = 0.02410,
+                h1Candles = sampleCandles(0.02410),
+                d1Candles = sampleCandles(0.02410, 86_400_000L),
+                history = Read(sampleHistory),
+                now = now,
+                settings = BrktSettings(),
+            ),
+        )
+        val copied = mutableListOf<String>()
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = leverage,
+                onLeverage = { leverage = it },
+                actions = CoinActions({}, {}, { copied += it }, {}, {}),
+                orderFormat = orderFormat,
+                onOrderFormat = { orderFormat = it },
+                rememberEnterNow = rememberMode,
+                savedEnterNowMode = savedMode,
+                onSaveEnterNowMode = { savedMode = it },
+            )
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+
+        // On Signal tab with Offset selected: displays -8.4% / +16.8% and copies bare positive numbers.
+        compose.onNodeWithText("-8.4%").assertIsDisplayed()
+        compose.onNodeWithText("+16.8%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Copy stop offset, 8.4").performClick()
+        compose.onNodeWithContentDescription("Copy target offset, 16.8").performClick()
+        assertEquals(listOf("8.4", "16.8"), copied)
+
+        // Switch dropdown to ROI (5x): shows -42.0% / +84.0% and scales live with leverage.
+        compose.onNodeWithContentDescription("Order display, Offset").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Select ROI (5x)").performClick()
+        compose.waitForIdle()
+        assertEquals(BrktOrderFormat.ROI, orderFormat)
+        compose.onNodeWithText("ROI 5x").assertIsDisplayed()
+        compose.onNodeWithText("-42.0%").assertIsDisplayed()
+        compose.onNodeWithText("+84.0%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Copy stop ROI, 42.0").performClick()
+        compose.onNodeWithContentDescription("Copy target ROI, 84.0").performClick()
+        assertEquals(listOf("8.4", "16.8", "42.0", "84.0"), copied)
+
+        // Entering Enter now defaults to Signal TP/SL, locks strip to Price, and grays out dropdown without lock icon.
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Signal TP/SL | Original levels, 1.9R").assertIsDisplayed()
+        compose.onNodeWithText("0.02623").assertIsDisplayed()
+        compose.onNodeWithText("0.02013").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Order display, ROI 5x, unavailable in Signal TP/SL").assertIsNotEnabled()
+        assertNoForbiddenPunctuation()
+
+        // Switch to Chase TP/SL: pill flips to Safe Chase and unlocks saved ROI 5x dropdown immediately.
+        compose.onNodeWithContentDescription("Switch to Chase TP/SL").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | Re-anchored, 2.0R").assertIsDisplayed()
+        compose.onNodeWithText("-41.9%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Order display, ROI 5x").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Extended price (+0.58R) shows amber heavy chase caution pill.
+        compose.runOnIdle { view = view.copy(price = 0.02302) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | +0.58R (+4.9%) past").assertIsDisplayed()
+        compare("brkt-panel-chase-extended")
+        assertNoForbiddenPunctuation()
+
+        // Pullback price (-0.30R) shows soft green Signal RR hint.
+        compose.runOnIdle { view = view.copy(price = 0.02480) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | Pullback, Signal gives 3.3R").assertIsDisplayed()
+
+        // With Remember Enter now OFF (default), leaving Enter now resets back to Signal TP/SL.
+        compose.onNodeWithContentDescription("Signal").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { view = view.copy(price = 0.02410) }
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Signal TP/SL | Original levels, 1.9R").assertIsDisplayed()
+
+        // With Remember Enter now ON, switching to Chase TP/SL persists across Signal -> Enter now.
+        compose.runOnIdle { rememberMode = true }
+        compose.onNodeWithContentDescription("Switch to Chase TP/SL").performClick()
+        compose.waitForIdle()
+        assertEquals(BrktEnterNowMode.CHASE_TPSL, savedMode)
+        compose.onNodeWithContentDescription("Signal").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | Re-anchored, 2.0R").assertIsDisplayed()
+    }
+
+    @Test
+    fun `brkt coin panel merges 30d 90d levels with Option 2 live Funding and collapses when hints off`() {
+        val fundedBulla = bulla.copy(
+            slPct = 0.12,
+            funding = LiveFunding(rate = -0.0176, intervalHours = 1, nextTime = now + 24 * 60_000L),
+        )
+        lateinit var panel: PanelState
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = fundedBulla,
+                price = fundedBulla.price,
+                h1Candles = sampleCandles(fundedBulla.price),
+                d1Candles = sampleCandles(fundedBulla.price, 86_400_000L),
+                history = Read(sampleHistory),
+                now = now,
+                levelHints = BrktLevelHints(showSweep = true, showLower30d = false),
+            ),
+        )
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = 5,
+                onLeverage = {},
+                actions = CoinActions({}, {}, {}, {}, {}),
+            )
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("30d / 90d levels").assertIsDisplayed()
+        compose.onNodeWithText("Funding").assertIsDisplayed()
+        compose.onNodeWithText("High funding (55% hist WR)").assertIsDisplayed()
+        compose.onNodeWithText("Rate -1.76%/1h").assertIsDisplayed()
+        compose.onNodeWithText("Next 24m").assertIsDisplayed()
+        compose.onNodeWithText("~Short -3.52R/d").assertIsDisplayed()
+        compare("brkt-panel-funding")
+        assertNoForbiddenPunctuation()
+
+        // Turning level hints OFF keeps standalone Funding card visible.
+        compose.runOnIdle {
+            view = view.copy(levelHints = BrktLevelHints(showSweep = false, showLower30d = false))
+            panel.resize(844f, view.previewHeight)
+        }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("30d / 90d levels").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Funding").assertIsDisplayed()
+        compose.onNodeWithText("High funding (55% hist WR)").assertIsDisplayed()
     }
 }

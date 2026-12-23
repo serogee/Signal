@@ -1,12 +1,5 @@
 package io.github.serogee.signal.ui.brkt
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -35,9 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -45,14 +35,14 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
 import io.github.serogee.signal.data.BRKT_BACKTEST_START
 import io.github.serogee.signal.data.BrktBacktestStats
 import io.github.serogee.signal.data.sliceBrktBacktest
+import io.github.serogee.signal.ui.AnimatedDropdownPopup
+import io.github.serogee.signal.ui.DragDismissSheet
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.theme.Colors
@@ -63,7 +53,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 
-private val PICKER_HANDLE = Color(0xFF4A505C)
 private val PICKER_CARD = Color(0xFF141822)
 private val PICKER_BORDER = Color(0xFF242B38)
 private val PICKER_POPUP = Color(0xFF131720)
@@ -87,9 +76,9 @@ internal data class BrktBacktestRange(
     val toToday: Boolean = true,
     val exactDay: Boolean = false,
 ) {
-    fun effectiveFrom(latestDate: LocalDate): LocalDate {
+    fun effectiveFrom(latestDate: LocalDate, minDate: LocalDate = BRKT_BACKTEST_START): LocalDate {
         val raw = when (preset) {
-            BrktRangePreset.All -> BRKT_BACKTEST_START
+            BrktRangePreset.All -> minDate
             BrktRangePreset.YTD -> LocalDate.of(latestDate.year, 1, 1)
             BrktRangePreset.OneYear -> latestDate.minusYears(1).plusDays(1)
             BrktRangePreset.TwoYears -> latestDate.minusYears(2).plusDays(1)
@@ -97,29 +86,29 @@ internal data class BrktBacktestRange(
             BrktRangePreset.Custom -> fromDate
         }
         return when {
-            raw.isBefore(BRKT_BACKTEST_START) -> BRKT_BACKTEST_START
+            raw.isBefore(minDate) -> minDate
             raw.isAfter(latestDate) -> latestDate
             else -> raw
         }
     }
 
-    fun effectiveTo(latestDate: LocalDate): LocalDate = when {
+    fun effectiveTo(latestDate: LocalDate, minDate: LocalDate = BRKT_BACKTEST_START): LocalDate = when {
         preset != BrktRangePreset.Custom || toToday -> latestDate
         toDate.isAfter(latestDate) -> latestDate
-        toDate.isBefore(BRKT_BACKTEST_START) -> BRKT_BACKTEST_START
+        toDate.isBefore(minDate) -> minDate
         else -> toDate
     }
 
     fun isRangeChipActive(): Boolean = preset != BrktRangePreset.All && preset != BrktRangePreset.YTD
 
-    fun rangeChipLabel(latestDate: LocalDate): String = when (preset) {
+    fun rangeChipLabel(latestDate: LocalDate, minDate: LocalDate = BRKT_BACKTEST_START): String = when (preset) {
         BrktRangePreset.All, BrktRangePreset.YTD -> "Range"
         BrktRangePreset.OneYear -> "1y"
         BrktRangePreset.TwoYears -> "2y"
         BrktRangePreset.ThreeYears -> "3y"
         BrktRangePreset.Custom -> {
-            val from = effectiveFrom(latestDate)
-            val to = effectiveTo(latestDate)
+            val from = effectiveFrom(latestDate, minDate)
+            val to = effectiveTo(latestDate, minDate)
             val sameMonth = YearMonth.from(from) == YearMonth.from(to)
             when {
                 !toToday && sameMonth && exactDay ->
@@ -138,16 +127,20 @@ internal data class BrktBacktestRange(
         }
     }
 
-    fun metaDescription(latestDate: LocalDate): String {
-        val from = effectiveFrom(latestDate)
-        val to = effectiveTo(latestDate)
+    fun metaDescription(
+        latestDate: LocalDate,
+        minDate: LocalDate = BRKT_BACKTEST_START,
+        staticEndDate: LocalDate = BRKT_BACKTEST_END,
+    ): String {
+        val from = effectiveFrom(latestDate, minDate)
+        val to = effectiveTo(latestDate, minDate)
         return when (preset) {
             BrktRangePreset.All -> when {
-                latestDate == BRKT_BACKTEST_END -> "2021 to 2026"
-                latestDate.year == BRKT_BACKTEST_END.year ->
-                    "2021 to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}"
+                latestDate == staticEndDate -> "${minDate.year} to ${staticEndDate.year}"
+                latestDate.year == staticEndDate.year ->
+                    "${minDate.year} to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}"
                 else ->
-                    "2021 to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}, ${latestDate.year}"
+                    "${minDate.year} to ${monthShort(latestDate.monthValue)} ${latestDate.dayOfMonth}, ${latestDate.year}"
             }
             BrktRangePreset.YTD -> "Jan 1, ${latestDate.year} to Today"
             else -> {
@@ -187,68 +180,81 @@ internal fun BrktRangePickerSheet(
     onApply: (BrktBacktestRange) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    BackHandler(enabled = visible, onBack = onDismiss)
-
-    AnimatedVisibility(
+    BacktestRangePickerSheet(
         visible = visible,
-        modifier = Modifier.fillMaxSize(),
-        enter = fadeIn(tween(180)),
-        exit = fadeOut(tween(150)),
+        initialRange = initialRange,
+        minDate = BRKT_BACKTEST_START,
+        latestDate = latestDate,
+        previewOf = { from, to ->
+            val sliced = sliceBrktBacktest(fullStats, from, to)
+            sliced.trades to sliced.totalR
+        },
+        onApply = onApply,
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+internal fun BacktestRangePickerSheet(
+    visible: Boolean,
+    initialRange: BrktBacktestRange,
+    minDate: LocalDate,
+    latestDate: LocalDate,
+    previewOf: (LocalDate, LocalDate) -> Pair<Int, Double>,
+    onApply: (BrktBacktestRange) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetScroll = rememberScrollState()
+    DragDismissSheet(
+        visible = visible,
+        onDismiss = onDismiss,
+        scrimLabel = "Close range picker",
+        paneTitleText = "Backtest range picker",
+        sheetBackground = Colors.Sheet,
+        isContentAtTop = { sheetScroll.value == 0 },
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.72f))
-                .press("Close range picker", onClick = onDismiss),
+        BrktRangePickerCard(
+            initialRange = initialRange,
+            minDate = minDate,
+            latestDate = latestDate,
+            previewOf = previewOf,
+            scrollModifier = Modifier.verticalScroll(sheetScroll),
+            onApply = onApply,
         )
-    }
-
-    AnimatedVisibility(
-        visible = visible,
-        modifier = Modifier.fillMaxSize(),
-        enter = slideInVertically(tween(240, easing = BrktEase)) { it / 2 } + fadeIn(tween(180)),
-        exit = slideOutVertically(tween(180, easing = BrktEase)) { it / 2 } + fadeOut(tween(140)),
-    ) {
-        Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
-            BrktRangePickerCard(
-                initialRange = initialRange,
-                fullStats = fullStats,
-                latestDate = latestDate,
-                onApply = onApply,
-            )
-        }
     }
 }
 
 @Composable
 private fun BrktRangePickerCard(
     initialRange: BrktBacktestRange,
-    fullStats: BrktBacktestStats,
+    minDate: LocalDate,
     latestDate: LocalDate,
+    previewOf: (LocalDate, LocalDate) -> Pair<Int, Double>,
+    scrollModifier: Modifier,
     onApply: (BrktBacktestRange) -> Unit,
 ) {
     var draft by remember(initialRange, latestDate) { mutableStateOf(initialRange) }
     var focus by remember(initialRange) { mutableStateOf(EndpointFocus.From) }
     var popup by remember { mutableStateOf(PickerPopup.None) }
     var viewYear by remember(initialRange, latestDate) {
-        val anchor = initialRange.effectiveTo(latestDate)
+        val anchor = initialRange.effectiveTo(latestDate, minDate)
         mutableIntStateOf(anchor.year)
     }
     var viewMonth by remember(initialRange, latestDate) {
-        val anchor = initialRange.effectiveTo(latestDate)
+        val anchor = initialRange.effectiveTo(latestDate, minDate)
         mutableIntStateOf(anchor.monthValue)
     }
 
     LaunchedEffect(draft.exactDay) { popup = PickerPopup.None }
 
-    val minYear = BRKT_BACKTEST_START.year
+    val minYear = minDate.year
     val maxYear = latestDate.year
     val descYears = remember(minYear, maxYear) { (minYear..maxYear).reversed().toList() }
 
-    val effFrom = draft.effectiveFrom(latestDate)
-    val effTo = draft.effectiveTo(latestDate)
-    val previewStats = remember(fullStats, effFrom, effTo) {
-        sliceBrktBacktest(fullStats, effFrom, effTo)
+    val effFrom = draft.effectiveFrom(latestDate, minDate)
+    val effTo = draft.effectiveTo(latestDate, minDate)
+    val (previewTrades, previewTotalR) = remember(previewOf, effFrom, effTo) {
+        previewOf(effFrom, effTo)
     }
 
     fun applyEndpoint(pickedFrom: LocalDate?, pickedTo: LocalDate?, keepToday: Boolean = false) {
@@ -258,7 +264,7 @@ private fun BrktRangePickerCard(
             if (!draft.exactDay) {
                 val monthStart = YearMonth.from(nextTo).atDay(1)
                 val monthEnd = YearMonth.from(nextFrom).atEndOfMonth()
-                val clampedLo = if (monthStart.isBefore(BRKT_BACKTEST_START)) BRKT_BACKTEST_START else monthStart
+                val clampedLo = if (monthStart.isBefore(minDate)) minDate else monthStart
                 val clampedHi = if (monthEnd.isAfter(latestDate)) latestDate else monthEnd
                 Triple(clampedLo, clampedHi, false)
             } else {
@@ -278,16 +284,9 @@ private fun BrktRangePickerCard(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
-            .background(Colors.Sheet)
-            .pointerInput(Unit) {}
-            .semantics { paneTitle = "Backtest range picker" }
+            .then(scrollModifier)
             .padding(start = 14.dp, end = 14.dp, bottom = 16.dp),
     ) {
-        Box(Modifier.fillMaxWidth().height(20.dp), Alignment.Center) {
-            Box(Modifier.size(36.dp, 4.dp).background(PICKER_HANDLE, RoundedCornerShape(2.dp)))
-        }
-
         // Header: Title + Explicit [ Month | Exact day ] segmented toggle.
         Row(
             Modifier.fillMaxWidth().padding(bottom = 10.dp),
@@ -340,7 +339,7 @@ private fun BrktRangePickerCard(
                             popup = PickerPopup.None
                             val next = draft.copy(preset = p, toToday = true)
                             draft = next.copy(
-                                fromDate = next.effectiveFrom(latestDate),
+                                fromDate = next.effectiveFrom(latestDate, minDate),
                                 toDate = latestDate,
                             )
                             viewYear = latestDate.year
@@ -364,7 +363,7 @@ private fun BrktRangePickerCard(
             Arrangement.spacedBy(7.dp),
         ) {
             val fromFocused = focus == EndpointFocus.From
-            val atStart = effFrom == BRKT_BACKTEST_START
+            val atStart = effFrom == minDate
             Column(
                 Modifier
                     .weight(1f)
@@ -393,7 +392,7 @@ private fun BrktRangePickerCard(
                             .press("Set Start date") {
                                 popup = PickerPopup.None
                                 applyEndpoint(
-                                    pickedFrom = BRKT_BACKTEST_START,
+                                    pickedFrom = minDate,
                                     pickedTo = effTo,
                                     keepToday = draft.toToday,
                                 )
@@ -448,10 +447,10 @@ private fun BrktRangePickerCard(
                             .background(if (isToday) Colors.GreenBack else VizPill)
                             .press("Lock To Today") {
                                 popup = PickerPopup.None
-                                if (effFrom == BRKT_BACKTEST_START) {
+                                if (effFrom == minDate) {
                                     draft = draft.copy(
                                         preset = BrktRangePreset.All,
-                                        fromDate = BRKT_BACKTEST_START,
+                                        fromDate = minDate,
                                         toDate = latestDate,
                                         toToday = true,
                                     )
@@ -483,7 +482,7 @@ private fun BrktRangePickerCard(
 
         // Navigation header with floating Popup Year & Month selectors (zero layout shift).
         val currentYm = YearMonth.of(viewYear, viewMonth)
-        val minYm = YearMonth.from(BRKT_BACKTEST_START)
+        val minYm = YearMonth.from(minDate)
         val maxYm = YearMonth.from(latestDate)
         val canStepPrev = if (draft.exactDay) currentYm.isAfter(minYm) else viewYear > minYear
         val canStepNext = if (draft.exactDay) currentYm.isBefore(maxYm) else viewYear < maxYear
@@ -518,18 +517,18 @@ private fun BrktRangePickerCard(
                         ) {
                             popup = if (popup == PickerPopup.Month) PickerPopup.None else PickerPopup.Month
                         }
-                        if (popup == PickerPopup.Month) {
-                            FloatingMonthOverlay(
-                                selectedMonth = viewMonth,
-                                viewYear = viewYear,
-                                latestDate = latestDate,
-                                onPick = { m ->
-                                    viewMonth = m
-                                    popup = PickerPopup.None
-                                },
-                                onDismiss = { popup = PickerPopup.None },
-                            )
-                        }
+                        FloatingMonthOverlay(
+                            expanded = popup == PickerPopup.Month,
+                            selectedMonth = viewMonth,
+                            viewYear = viewYear,
+                            minDate = minDate,
+                            latestDate = latestDate,
+                            onPick = { m ->
+                                viewMonth = m
+                                popup = PickerPopup.None
+                            },
+                            onDismiss = { popup = PickerPopup.None },
+                        )
                     }
                 }
                 Box {
@@ -540,20 +539,19 @@ private fun BrktRangePickerCard(
                     ) {
                         popup = if (popup == PickerPopup.Year) PickerPopup.None else PickerPopup.Year
                     }
-                    if (popup == PickerPopup.Year) {
-                        FloatingYearOverlay(
-                            years = descYears,
-                            selectedYear = viewYear,
-                            onPick = { yr ->
-                                viewYear = yr
-                                if (yr == maxYear && viewMonth > latestDate.monthValue) {
-                                    viewMonth = latestDate.monthValue
-                                }
-                                popup = PickerPopup.None
-                            },
-                            onDismiss = { popup = PickerPopup.None },
-                        )
-                    }
+                    FloatingYearOverlay(
+                        expanded = popup == PickerPopup.Year,
+                        years = descYears,
+                        selectedYear = viewYear,
+                        onPick = { yr ->
+                            viewYear = yr
+                            if (yr == maxYear && viewMonth > latestDate.monthValue) {
+                                viewMonth = latestDate.monthValue
+                            }
+                            popup = PickerPopup.None
+                        },
+                        onDismiss = { popup = PickerPopup.None },
+                    )
                 }
             }
 
@@ -676,7 +674,7 @@ private fun BrktRangePickerCard(
                                 Spacer(Modifier.weight(1f).height(28.dp))
                             } else {
                                 val date = currentYm.atDay(dayNum)
-                                val disabled = date.isBefore(BRKT_BACKTEST_START) || date.isAfter(latestDate)
+                                val disabled = date.isBefore(minDate) || date.isAfter(latestDate)
                                 val isEdge = !disabled && (date == effFrom || date == effTo)
                                 val inRange = !disabled && date.isAfter(effFrom) && date.isBefore(effTo)
                                 val bg = when {
@@ -741,7 +739,7 @@ private fun BrktRangePickerCard(
                         popup = PickerPopup.None
                         draft = BrktBacktestRange(
                             preset = BrktRangePreset.All,
-                            fromDate = BRKT_BACKTEST_START,
+                            fromDate = minDate,
                             toDate = latestDate,
                             toToday = true,
                             exactDay = draft.exactDay,
@@ -755,12 +753,12 @@ private fun BrktRangePickerCard(
                 Txt("Reset (All)", size = 11.5, color = Colors.Muted, weight = FontWeight.SemiBold)
             }
 
-            val previewColor = if (previewStats.totalR < 0) Colors.Red else Colors.Green
-            val tradeCountFmt = String.format(Locale.US, "%,d", previewStats.trades)
+            val previewColor = if (previewTotalR < 0) Colors.Red else Colors.Green
+            val tradeCountFmt = String.format(Locale.US, "%,d", previewTrades)
             Txt(
                 buildAnnotatedString {
                     withStyle(SpanStyle(previewColor, fontWeight = FontWeight.Bold)) {
-                        append("${signed(previewStats.totalR, 1)}R")
+                        append("${signed(previewTotalR, 1)}R")
                     }
                     append(" ($tradeCountFmt trades)")
                 },
@@ -817,6 +815,7 @@ private fun SelectorPill(
     description: String,
     onClick: () -> Unit,
 ) {
+    val chevronRot = animatedChevronRotation(open)
     Row(
         Modifier
             .clip(RoundedCornerShape(6.dp))
@@ -828,23 +827,29 @@ private fun SelectorPill(
         Alignment.CenterVertically,
     ) {
         Txt(label, size = 11.5, color = Colors.Text, weight = FontWeight.Bold)
-        IconView(Icon.Down, 11, Colors.Muted, 2.0)
+        IconView(
+            Icon.Down,
+            11,
+            Colors.Muted,
+            2.0,
+            Modifier.graphicsLayer { rotationZ = chevronRot },
+        )
     }
 }
 
 @Composable
 private fun FloatingYearOverlay(
+    expanded: Boolean,
     years: List<Int>,
     selectedYear: Int,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val yOff = with(LocalDensity.current) { 32.dp.roundToPx() }
-    Popup(
-        alignment = Alignment.TopCenter,
-        offset = IntOffset(0, yOff),
+    AnimatedDropdownPopup(
+        expanded = expanded,
         onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
+        alignment = Alignment.TopCenter,
+        yOffset = 32.dp,
     ) {
         Column(
             Modifier
@@ -888,20 +893,21 @@ private fun FloatingYearOverlay(
 
 @Composable
 private fun FloatingMonthOverlay(
+    expanded: Boolean,
     selectedMonth: Int,
     viewYear: Int,
+    minDate: LocalDate,
     latestDate: LocalDate,
     onPick: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val minYm = YearMonth.from(BRKT_BACKTEST_START)
+    val minYm = YearMonth.from(minDate)
     val maxYm = YearMonth.from(latestDate)
-    val yOff = with(LocalDensity.current) { 32.dp.roundToPx() }
-    Popup(
-        alignment = Alignment.TopCenter,
-        offset = IntOffset(0, yOff),
+    AnimatedDropdownPopup(
+        expanded = expanded,
         onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
+        alignment = Alignment.TopCenter,
+        yOffset = 32.dp,
     ) {
         Column(
             Modifier

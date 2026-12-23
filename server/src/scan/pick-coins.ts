@@ -90,7 +90,7 @@ export function pickCoins(coins: ScannedCoin[], spikeCoins: number, volCoins = 2
   const spikes = spikesOf(coins).slice(0, spikeCoins);
   const volatile = coins
     .filter((c) => !spikes.includes(c))
-    .sort((a, b) => b.swing - a.swing)
+    .sort((a, b) => b.swing - a.swing || a.symbol.localeCompare(b.symbol))
     .slice(0, volCoins + spikeCoins - spikes.length);
   const label = (kind: PickKind) => (c: ScannedCoin, i: number) => ({ symbol: c.symbol, kind, rank: i + 1 });
   return [...volatile.map(label('volatile')), ...spikes.map(label('spike'))];

@@ -57,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -84,10 +85,14 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BrktChaseState
 import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktEnterNowMode
+import io.github.serogee.signal.data.BrktEnterNowPlan
 import io.github.serogee.signal.data.BrktHistory
 import io.github.serogee.signal.data.BrktLevelHints
+import io.github.serogee.signal.data.BrktOrderFormat
 import io.github.serogee.signal.data.BrktPastSignal
 import io.github.serogee.signal.data.BrktResults
 import io.github.serogee.signal.data.BrktSettings
@@ -96,10 +101,15 @@ import io.github.serogee.signal.data.BrktSweep
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktTierStat
 import io.github.serogee.signal.data.Candle
+import io.github.serogee.signal.data.FundingTone
+import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.toDisplay
+import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.coins.ChartWindow
 import io.github.serogee.signal.ui.coins.CoinActions
 import io.github.serogee.signal.ui.coins.PanelState
@@ -120,6 +130,7 @@ import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.timeOf
 import kotlinx.coroutines.delay
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -142,18 +153,30 @@ data class BrktCoinView(
     val openDirection: OpenDirection = OpenDirection.ENTRY,
     val levelHints: BrktLevelHints = BrktLevelHints(),
 ) {
+    /** Client-side Enter now plan (Signal TP/SL + Chase TP/SL + drift classification), or null when locked. */
+    val enterNowPlan: BrktEnterNowPlan?
+        get() = coin.takeIf { isFresh && it.canEnterNow(price, now) }?.enterNowPlan(price, settings)
+
     /** Client-side Enter now recalculated prices, or null when locked or outside the 60-minute window. */
     val lateEntry: BrktCoin?
-        get() = coin.takeIf { isFresh && it.canEnterNow(price, now) }?.enteredAt(price, settings)
+        get() = enterNowPlan?.chaseOrder
 
     val showsLevelStrip: Boolean
         get() = yesterday == null && coin.levels != null && levelHints.anyEnabled
 
+    val showsFundingStrip: Boolean
+        get() = yesterday == null && coin.funding != null
+
     val previewHeight: Float
-        get() = when {
-            yesterday != null -> PanelState.SCANNED
-            coin.isActiveTrade -> 640f + if (showsLevelStrip) 58f else 0f
-            else -> 562f + if (showsLevelStrip) 58f else 0f
+        get() {
+            if (yesterday != null) return PanelState.SCANNED
+            val contextExtra = when {
+                showsLevelStrip && showsFundingStrip -> 108f
+                showsLevelStrip -> 58f
+                showsFundingStrip -> 56f
+                else -> 0f
+            }
+            return (if (coin.isActiveTrade) 648f else 562f) + contextExtra
         }
 }
 
@@ -181,6 +204,11 @@ fun BrktCoinPanel(
     leverage: Int,
     onLeverage: (Int) -> Unit,
     actions: CoinActions,
+    orderFormat: BrktOrderFormat = BrktOrderFormat.PRICE,
+    onOrderFormat: (BrktOrderFormat) -> Unit = {},
+    rememberEnterNow: Boolean = false,
+    savedEnterNowMode: BrktEnterNowMode = BrktEnterNowMode.SIGNAL_TPSL,
+    onSaveEnterNowMode: (BrktEnterNowMode) -> Unit = {},
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     val symbol = view.coin.symbol
@@ -195,11 +223,32 @@ fun BrktCoinPanel(
     val palette = brktPanelPalette(panel.progress)
 
     var entersNow by remember(symbol) { mutableStateOf(false) }
+    var enterNowMode by remember(symbol) {
+        mutableStateOf(if (rememberEnterNow) savedEnterNowMode else BrktEnterNowMode.SIGNAL_TPSL)
+    }
     var activeSnapshot by remember(symbol) { mutableStateOf<BrktTradeSnapshot?>(null) }
     LaunchedEffect(full) { if (!full) activeSnapshot = null }
-    val late = shown.lateEntry
-    LaunchedEffect(late == null) { if (late == null) entersNow = false }
-    val shownOrder = late?.takeIf { entersNow } ?: shown.coin
+    val enterNowPlan = shown.enterNowPlan
+    LaunchedEffect(enterNowPlan == null) {
+        if (enterNowPlan == null) {
+            entersNow = false
+            if (!rememberEnterNow) enterNowMode = BrktEnterNowMode.SIGNAL_TPSL
+        }
+    }
+    val isEnterNow = entersNow && enterNowPlan != null
+    val shownOrder = if (isEnterNow) enterNowPlan.orderFor(enterNowMode) else shown.coin
+
+    fun setEntersNow(next: Boolean) {
+        entersNow = next
+        if (!next && !rememberEnterNow) {
+            enterNowMode = BrktEnterNowMode.SIGNAL_TPSL
+        }
+    }
+
+    fun setEnterNowMode(next: BrktEnterNowMode) {
+        enterNowMode = next
+        if (rememberEnterNow) onSaveEnterNowMode(next)
+    }
 
     var toast by remember(symbol) { mutableStateOf<BrktToastMessage?>(null) }
     var toastSeq by remember(symbol) { mutableLongStateOf(0L) }
@@ -255,8 +304,13 @@ fun BrktCoinPanel(
                         panel = panel,
                         view = shown,
                         shownOrder = shownOrder,
-                        late = late,
-                        onEntersNow = { entersNow = it },
+                        isEnterNow = isEnterNow,
+                        enterNowPlan = enterNowPlan,
+                        enterNowMode = enterNowMode,
+                        onEntersNow = ::setEntersNow,
+                        onEnterNowMode = ::setEnterNowMode,
+                        orderFormat = orderFormat,
+                        onOrderFormat = onOrderFormat,
                         palette = palette,
                         leverage = leverage,
                         onLeverage = onLeverage,
@@ -416,8 +470,13 @@ private fun BrktBody(
     panel: PanelState,
     view: BrktCoinView,
     shownOrder: BrktCoin,
-    late: BrktCoin?,
+    isEnterNow: Boolean,
+    enterNowPlan: BrktEnterNowPlan?,
+    enterNowMode: BrktEnterNowMode,
     onEntersNow: (Boolean) -> Unit,
+    onEnterNowMode: (BrktEnterNowMode) -> Unit,
+    orderFormat: BrktOrderFormat,
+    onOrderFormat: (BrktOrderFormat) -> Unit,
     palette: BrktPanelPalette,
     leverage: Int,
     onLeverage: (Int) -> Unit,
@@ -523,28 +582,48 @@ private fun BrktBody(
         return
     }
 
+    val dropdownLocked = isEnterNow && enterNowMode == BrktEnterNowMode.SIGNAL_TPSL && enterNowPlan?.signalOrder != null
+
     if (coin.isActiveTrade) {
-        BrktSlidingSwitch(
-            firstLabel = "Signal",
-            secondLabel = "Enter now",
-            selectedSecond = shownOrder !== coin,
-            palette = palette,
-            secondLocked = late == null,
-            tapAnywhereFlips = true,
-            modifier = Modifier
+        Row(
+            Modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp),
-            onSelectSecond = onEntersNow,
-        )
+            Arrangement.spacedBy(6.dp),
+            Alignment.CenterVertically,
+        ) {
+            BrktSlidingSwitch(
+                firstLabel = "Signal",
+                secondLabel = "Enter now",
+                selectedSecond = isEnterNow,
+                palette = palette,
+                secondLocked = enterNowPlan == null,
+                tapAnywhereFlips = true,
+                modifier = Modifier.weight(1f),
+                onSelectSecond = onEntersNow,
+            )
+            BrktOrderFormatDropdown(
+                format = orderFormat,
+                leverage = leverage,
+                lockedToPrice = dropdownLocked,
+                palette = palette,
+                onSelect = onOrderFormat,
+            )
+        }
     } else {
         Spacer(Modifier.height(10.dp))
     }
 
     BrktOrderAndCalculator(
         coin = shownOrder,
-        isEnterNow = shownOrder !== coin,
+        isEnterNow = isEnterNow,
+        enterNowPlan = enterNowPlan,
+        enterNowMode = enterNowMode,
+        onEnterNowMode = onEnterNowMode,
+        effectiveOrderFormat = if (dropdownLocked) BrktOrderFormat.PRICE else orderFormat,
         settings = view.settings,
         levelHints = view.levelHints,
+        now = view.now,
         leverage = leverage,
         onLeverage = onLeverage,
         palette = palette,
@@ -625,8 +704,13 @@ private fun TimeFrameChoice(text: String, on: Boolean, onClick: () -> Unit) {
 private fun BrktOrderAndCalculator(
     coin: BrktCoin,
     isEnterNow: Boolean,
+    enterNowPlan: BrktEnterNowPlan?,
+    enterNowMode: BrktEnterNowMode,
+    onEnterNowMode: (BrktEnterNowMode) -> Unit,
+    effectiveOrderFormat: BrktOrderFormat,
     settings: BrktSettings,
     levelHints: BrktLevelHints,
+    now: Long,
     leverage: Int,
     onLeverage: (Int) -> Unit,
     palette: BrktPanelPalette,
@@ -648,10 +732,33 @@ private fun BrktOrderAndCalculator(
     if (coin.isActiveTrade) {
         val entryLabel = if (isEnterNow) "Entry now" else "Entry"
         val entryVal = price(coin.entry, coin.decimals)
-        val stopLabel = "Stop ${formatPctShare(coin.slPct)}"
-        val stopVal = price(coin.stopLoss, coin.decimals)
-        val tpLabel = "Target ${formatPctShare(coin.tpPct)}"
-        val tpVal = price(coin.takeProfit, coin.decimals)
+        val stopPrice = price(coin.stopLoss, coin.decimals)
+        val tpPrice = price(coin.takeProfit, coin.decimals)
+        val slBare = formatBarePct(coin.slPct * 100.0)
+        val tpBare = formatBarePct(coin.tpPct * 100.0)
+        val roiSlBare = formatBarePct(coin.slPct * 100.0 * leverage)
+        val roiTpBare = formatBarePct(coin.tpPct * 100.0 * leverage)
+
+        val (stopLabel, stopDisplay, stopClip, stopToastLabel) = when (effectiveOrderFormat) {
+            BrktOrderFormat.PRICE -> Quad("Stop ${formatPctShare(coin.slPct)}", stopPrice, stopPrice, "Stop")
+            BrktOrderFormat.OFFSET -> Quad("Stop $stopPrice", "-$slBare%", slBare, "Stop offset")
+            BrktOrderFormat.ROI -> Quad("Stop ${leverage}x", "-$roiSlBare%", roiSlBare, "Stop ROI")
+        }
+        val (tpLabel, tpDisplay, tpClip, tpToastLabel) = when (effectiveOrderFormat) {
+            BrktOrderFormat.PRICE -> Quad("Target ${formatPctShare(coin.tpPct)}", tpPrice, tpPrice, "Target")
+            BrktOrderFormat.OFFSET -> Quad("Target $tpPrice", "+$tpBare%", tpBare, "Target offset")
+            BrktOrderFormat.ROI -> Quad("Target ${leverage}x", "+$roiTpBare%", roiTpBare, "Target ROI")
+        }
+        val stopCopyDesc = when (effectiveOrderFormat) {
+            BrktOrderFormat.PRICE -> "Copy ${stopLabel.lowercase()}, $stopClip"
+            BrktOrderFormat.OFFSET -> "Copy stop offset, $stopClip"
+            BrktOrderFormat.ROI -> "Copy stop ROI, $stopClip"
+        }
+        val tpCopyDesc = when (effectiveOrderFormat) {
+            BrktOrderFormat.PRICE -> "Copy ${tpLabel.lowercase()}, $tpClip"
+            BrktOrderFormat.OFFSET -> "Copy target offset, $tpClip"
+            BrktOrderFormat.ROI -> "Copy target ROI, $tpClip"
+        }
 
         Row(
             Modifier
@@ -665,6 +772,7 @@ private fun BrktOrderAndCalculator(
             OrderStripCell(
                 label = entryLabel,
                 value = entryVal,
+                copyDesc = "Copy ${entryLabel.lowercase()}, $entryVal",
                 valueColor = Colors.Text,
                 isEnterNow = isEnterNow,
                 isCopied = copiedKey == "entry",
@@ -673,28 +781,55 @@ private fun BrktOrderAndCalculator(
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
             OrderStripCell(
                 label = stopLabel,
-                value = stopVal,
+                value = stopDisplay,
+                copyDesc = stopCopyDesc,
                 valueColor = Colors.Red,
                 isEnterNow = isEnterNow,
                 isCopied = copiedKey == "sl",
                 modifier = Modifier.weight(1f),
-            ) { triggerCopy("sl", "Stop", stopVal, stopVal) }
+            ) { triggerCopy("sl", stopToastLabel, stopClip, stopClip) }
             Box(Modifier.width(1.dp).fillMaxHeight().background(palette.divider))
             OrderStripCell(
                 label = tpLabel,
-                value = tpVal,
+                value = tpDisplay,
+                copyDesc = tpCopyDesc,
                 valueColor = Colors.Green,
                 isEnterNow = isEnterNow,
                 isCopied = copiedKey == "tp",
                 modifier = Modifier.weight(1f),
-            ) { triggerCopy("tp", "Target", tpVal, tpVal) }
+            ) { triggerCopy("tp", tpToastLabel, tpClip, tpClip) }
+        }
+
+        if (isEnterNow && enterNowPlan != null) {
+            BrktEnterNowModePill(
+                mode = enterNowMode,
+                plan = enterNowPlan,
+                palette = palette,
+                onSwitch = {
+                    val next = if (enterNowMode == BrktEnterNowMode.SIGNAL_TPSL) {
+                        BrktEnterNowMode.CHASE_TPSL
+                    } else {
+                        BrktEnterNowMode.SIGNAL_TPSL
+                    }
+                    onEnterNowMode(next)
+                },
+            )
         }
     }
 
-    // Soft Tinted borderless 4-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
-    BrktCheckStrip(coin.confidence, settings.maxSl, pendingSurface = palette.surface)
-    if (coin.levels != null && levelHints.anyEnabled) {
-        BrktLevelStrip(coin, levelHints, palette)
+    // Soft Tinted borderless 5-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
+    BrktCheckStrip(coin.confidence, settings.maxSl, side = coin.side, pendingSurface = palette.surface)
+    val showLevels = coin.levels != null && levelHints.anyEnabled
+    val showFunding = coin.funding != null
+    if (showLevels || showFunding) {
+        BrktContextCard(
+            coin = coin,
+            levelHints = levelHints,
+            showLevels = showLevels,
+            funding = coin.funding,
+            now = now,
+            palette = palette,
+        )
     }
 
     val risk = coin.effectiveRisk(settings)
@@ -837,10 +972,38 @@ private fun BrktOrderAndCalculator(
 }
 
 @Composable
-private fun BrktLevelStrip(
+private fun BrktContextCard(
     coin: BrktCoin,
     levelHints: BrktLevelHints,
+    showLevels: Boolean,
+    funding: LiveFunding?,
+    now: Long,
     palette: BrktPanelPalette,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .background(palette.surface, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(7.dp),
+    ) {
+        if (showLevels && coin.levels != null) {
+            BrktLevelRows(coin, levelHints)
+        }
+        if (showLevels && coin.levels != null && funding != null) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(palette.divider))
+        }
+        if (funding != null) {
+            BrktFundingRows(coin, funding, now)
+        }
+    }
+}
+
+@Composable
+private fun BrktLevelRows(
+    coin: BrktCoin,
+    levelHints: BrktLevelHints,
 ) {
     val levels = coin.levels ?: return
     val eval = coin.evaluateLevels()
@@ -850,9 +1013,9 @@ private fun BrktLevelStrip(
     val pctText = eval.pos30d?.let { "${(it * 100.0).roundToInt().coerceIn(0, 100)}% of 30d range" }
 
     val (rightText, rightColor, rightWeight) = when {
-        sweep90 -> Triple("TP crosses 90d L (58% hist WR)", Colors.Green, FontWeight.SemiBold)
-        sweep30 -> Triple("TP crosses 30d L (52% hist WR)", Colors.Green, FontWeight.SemiBold)
-        low30Long && pctText != null -> Triple("$pctText (31% hist WR)", Colors.Yellow, FontWeight.SemiBold)
+        sweep90 -> Triple("TP crosses 90d L (55% hist WR)", Colors.Green, FontWeight.SemiBold)
+        sweep30 -> Triple("TP crosses 30d L (47% hist WR)", Colors.Green, FontWeight.SemiBold)
+        low30Long && pctText != null -> Triple("$pctText (27% hist WR)", Colors.Yellow, FontWeight.SemiBold)
         levels.days < 30 -> Triple("Needs 30d history (${levels.days}d listed)", Colors.Muted, FontWeight.Medium)
         pctText != null -> Triple(pctText, Colors.Muted, FontWeight.Medium)
         else -> Triple("-", Colors.Muted, FontWeight.Medium)
@@ -876,14 +1039,7 @@ private fun BrktLevelStrip(
         )
     }
 
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
-            .background(palette.surface, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        Arrangement.spacedBy(4.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Txt("30d / 90d levels", size = 11, color = Colors.Muted)
             Txt(rightText, size = 11, color = rightColor, weight = rightWeight)
@@ -897,9 +1053,328 @@ private fun BrktLevelStrip(
 }
 
 @Composable
+private fun BrktFundingRows(
+    coin: BrktCoin,
+    funding: LiveFunding,
+    now: Long,
+) {
+    val activeSide = coin.side.takeIf { coin.isActiveTrade }
+    val display = funding.toDisplay(
+        side = activeSide,
+        slPct = coin.slPct.takeIf { activeSide != null && it > 0.0 },
+        now = now,
+    )
+    val rateColor = when (display.tone) {
+        FundingTone.HEAVY_PAYING -> Colors.Yellow
+        FundingTone.EARNING -> Colors.Green
+        FundingTone.MILD_PAYING -> Colors.Text
+        FundingTone.NORMAL -> Colors.Muted
+    }
+    val carryColor = when (display.tone) {
+        FundingTone.HEAVY_PAYING -> Colors.Yellow
+        FundingTone.EARNING -> Colors.Green
+        FundingTone.MILD_PAYING, FundingTone.NORMAL -> Colors.Muted
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt("Funding", size = 11, color = Colors.Muted)
+            Txt(
+                display.brktSignalText,
+                size = 11,
+                color = if (display.brktSignalPositive) Colors.Green else Colors.Muted,
+                weight = if (display.brktSignalPositive) FontWeight.SemiBold else FontWeight.Medium,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt(
+                buildAnnotatedString {
+                    append("Rate ")
+                    withStyle(SpanStyle(rateColor, fontWeight = FontWeight.SemiBold)) { append(display.rateText) }
+                },
+                size = 10.5,
+                color = Colors.Muted,
+            )
+            Txt(
+                buildAnnotatedString {
+                    append("Next ")
+                    withStyle(SpanStyle(Colors.Text, fontWeight = FontWeight.SemiBold)) {
+                        append(display.countdownText)
+                    }
+                },
+                size = 10.5,
+                color = Colors.Muted,
+            )
+            Txt(
+                display.carryText,
+                size = 10.5,
+                color = carryColor,
+                weight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+private data class Quad(val first: String, val second: String, val third: String, val fourth: String)
+
+private fun formatBarePct(pct: Double): String = String.format(Locale.US, "%.1f", abs(pct))
+private fun formatRr(rr: Double): String = String.format(Locale.US, "%.1f", rr)
+private fun formatDriftR(driftR: Double): String = String.format(Locale.US, "%+.2f", driftR)
+
+private val OrderMenuBg = Color(0xFF1A1E26)
+private val OrderMenuBorder = Color(0xFF2E3442)
+private val OrderMenuActiveBg = Color(0xFF232935)
+private val OrderMenuInactiveText = Color(0xFFC5CBD6)
+private val MildAmberBg = Color(0xFF221D14)
+
+@Composable
+private fun BrktOrderFormatDropdown(
+    format: BrktOrderFormat,
+    leverage: Int,
+    lockedToPrice: Boolean,
+    palette: BrktPanelPalette,
+    onSelect: (BrktOrderFormat) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(lockedToPrice) { if (lockedToPrice) open = false }
+    val chevronRot = animatedChevronRotation(open && !lockedToPrice)
+    val triggerText = format.triggerLabel(leverage)
+    val contentDesc = if (lockedToPrice) {
+        "Order display, $triggerText, unavailable in Signal TP/SL"
+    } else {
+        "Order display, $triggerText"
+    }
+
+    Box {
+        Row(
+            Modifier
+                .height(34.dp)
+                .widthIn(min = 76.dp)
+                .graphicsLayer { alpha = if (lockedToPrice) 0.42f else 1f }
+                .clip(RoundedCornerShape(8.dp))
+                .background(palette.surface)
+                .border(
+                    1.dp,
+                    if (open && !lockedToPrice) OrderMenuBorder else palette.divider,
+                    RoundedCornerShape(8.dp),
+                )
+                .press(contentDesc, enabled = !lockedToPrice) { open = !open }
+                .padding(horizontal = 10.dp),
+            Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+            Alignment.CenterVertically,
+        ) {
+            Txt(
+                triggerText,
+                size = 11.5,
+                color = if (lockedToPrice) Colors.Muted else Colors.Text,
+                weight = FontWeight.SemiBold,
+            )
+            IconView(
+                Icon.Down,
+                11,
+                Colors.Muted,
+                2.1,
+                Modifier.graphicsLayer { rotationZ = chevronRot },
+            )
+        }
+        AnimatedDropdownPopup(
+            expanded = open && !lockedToPrice,
+            onDismissRequest = { open = false },
+            alignment = Alignment.TopEnd,
+            yOffset = 38.dp,
+        ) {
+            Column(
+                Modifier
+                    .width(214.dp)
+                    .shadow(14.dp, RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(OrderMenuBg)
+                    .border(1.dp, OrderMenuBorder, RoundedCornerShape(11.dp))
+                    .padding(4.dp),
+                Arrangement.spacedBy(2.dp),
+            ) {
+                val items = listOf(
+                    Triple(BrktOrderFormat.PRICE, "Price", "Exact stop and target prices"),
+                    Triple(BrktOrderFormat.OFFSET, "Offset", "% move from entry (any lev)"),
+                    Triple(BrktOrderFormat.ROI, "ROI (${leverage}x)", "Matches ${leverage}x calc leverage"),
+                )
+                for ((choice, title, sub) in items) {
+                    val active = choice == format
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (active) OrderMenuActiveBg else Color.Transparent)
+                            .semantics { selected = active }
+                            .press("Select $title") {
+                                open = false
+                                onSelect(choice)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Txt(
+                                title,
+                                size = 12.5,
+                                color = if (active) Colors.Text else OrderMenuInactiveText,
+                                weight = FontWeight.SemiBold,
+                            )
+                            Txt(sub, size = 10.5, color = Colors.Muted)
+                        }
+                        if (active) IconView(Icon.Check, 14, Colors.Green, 2.5)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class EnterNowPillStyle(
+    val bg: Color,
+    val border: Color,
+    val headColor: Color,
+    val detailColor: Color,
+    val btnBg: Color,
+    val btnTextColor: Color,
+    val showWarn: Boolean,
+)
+
+@Composable
+private fun BrktEnterNowModePill(
+    mode: BrktEnterNowMode,
+    plan: BrktEnterNowPlan,
+    palette: BrktPanelPalette,
+    onSwitch: () -> Unit,
+) {
+    val isSignal = mode == BrktEnterNowMode.SIGNAL_TPSL
+    val style = when {
+        isSignal && (plan.signalOrder == null || plan.nearStopWarning) -> EnterNowPillStyle(
+            bg = Colors.YellowBack,
+            border = Colors.Yellow.copy(alpha = 0.50f),
+            headColor = Colors.Yellow,
+            detailColor = Colors.Yellow,
+            btnBg = Colors.Yellow.copy(alpha = 0.20f),
+            btnTextColor = Colors.Yellow,
+            showWarn = true,
+        )
+        isSignal -> EnterNowPillStyle(
+            bg = palette.surface,
+            border = palette.divider,
+            headColor = Colors.Text,
+            detailColor = Colors.Muted,
+            btnBg = palette.control,
+            btnTextColor = Colors.Text,
+            showWarn = false,
+        )
+        plan.chaseState == BrktChaseState.PULLBACK -> EnterNowPillStyle(
+            bg = Colors.GreenBack,
+            border = Colors.Green.copy(alpha = 0.38f),
+            headColor = Colors.Text,
+            detailColor = Colors.Green,
+            btnBg = Colors.Green.copy(alpha = 0.16f),
+            btnTextColor = Colors.Green,
+            showWarn = false,
+        )
+        plan.chaseState == BrktChaseState.MILD_EXTENDED -> EnterNowPillStyle(
+            bg = MildAmberBg,
+            border = Colors.Yellow.copy(alpha = 0.32f),
+            headColor = Colors.Yellow,
+            detailColor = Colors.Muted,
+            btnBg = Colors.Yellow.copy(alpha = 0.14f),
+            btnTextColor = Colors.Yellow,
+            showWarn = false,
+        )
+        plan.chaseState == BrktChaseState.HEAVY_EXTENDED -> EnterNowPillStyle(
+            bg = Colors.YellowBack,
+            border = Colors.Yellow.copy(alpha = 0.55f),
+            headColor = Colors.Yellow,
+            detailColor = Colors.Yellow,
+            btnBg = Colors.Yellow.copy(alpha = 0.20f),
+            btnTextColor = Colors.Yellow,
+            showWarn = true,
+        )
+        else -> EnterNowPillStyle(
+            bg = palette.surface,
+            border = palette.divider,
+            headColor = Colors.Text,
+            detailColor = Colors.Muted,
+            btnBg = palette.control,
+            btnTextColor = Colors.Text,
+            showWarn = false,
+        )
+    }
+
+    val prefix = if (isSignal) "Signal TP/SL" else "Chase TP/SL"
+    val detail = when {
+        isSignal && plan.signalOrder == null -> "Past original level"
+        isSignal && plan.nearStopWarning -> "Stop < 1% (${formatPctShare(plan.actualSlPct ?: 0.0)}), high size"
+        isSignal -> "Original levels, ${formatRr(plan.signalRr ?: plan.chaseRr)}R"
+        plan.chaseState == BrktChaseState.PULLBACK ->
+            "Pullback, Signal gives ${formatRr(plan.signalRr ?: plan.chaseRr)}R"
+        plan.chaseState == BrktChaseState.MILD_EXTENDED || plan.chaseState == BrktChaseState.HEAVY_EXTENDED ->
+            "${formatDriftR(plan.driftR)}R (+${formatBarePct(plan.movePct * 100.0)}%) past"
+        else -> "Re-anchored, ${formatRr(plan.chaseRr)}R"
+    }
+    val actionLabel = if (isSignal) "Chase" else "Signal"
+    val actionDesc = if (isSignal) "Switch to Chase TP/SL" else "Switch to Signal TP/SL"
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .height(34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(style.bg)
+            .border(1.dp, style.border, RoundedCornerShape(8.dp))
+            .padding(start = 10.dp, end = 6.dp),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).padding(end = 6.dp),
+            Arrangement.spacedBy(5.dp),
+            Alignment.CenterVertically,
+        ) {
+            if (style.showWarn) {
+                IconView(Icon.Warning, 12, Colors.Yellow, 2.0)
+            }
+            Txt(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(style.headColor, fontWeight = FontWeight.SemiBold)) {
+                        append(prefix)
+                    }
+                    withStyle(SpanStyle(Colors.Faint)) { append(" | ") }
+                    withStyle(SpanStyle(style.detailColor, fontWeight = FontWeight.Medium)) {
+                        append(detail)
+                    }
+                },
+                size = 11,
+                color = Colors.Muted,
+            )
+        }
+        Row(
+            Modifier
+                .height(22.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(style.btnBg)
+                .press(actionDesc, onClick = onSwitch)
+                .padding(horizontal = 7.dp),
+            Arrangement.spacedBy(4.dp),
+            Alignment.CenterVertically,
+        ) {
+            IconView(Icon.Swap, 10, style.btnTextColor, 2.1)
+            Txt(actionLabel, size = 10.5, color = style.btnTextColor, weight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
 private fun OrderStripCell(
     label: String,
     value: String,
+    copyDesc: String,
     valueColor: Color,
     isEnterNow: Boolean,
     isCopied: Boolean,
@@ -912,7 +1387,7 @@ private fun OrderStripCell(
         modifier
             .fillMaxHeight()
             .scale(scale)
-            .press("Copy ${label.lowercase()}, $value", touches = touches, onClick = onClick)
+            .press(copyDesc, touches = touches, onClick = onClick)
             .padding(horizontal = 10.dp),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
@@ -1174,7 +1649,7 @@ private fun BrktSetupWinRate(
             }
         }
         if (customRef) {
-            Txt("6y Binance 3+0 reference", Modifier.padding(top = 4.dp), 11, Colors.Muted)
+            Txt("5y Binance 3+0 Cap 5 reference", Modifier.padding(top = 4.dp), 11, Colors.Muted)
         }
         Spacer(Modifier.height(14.dp))
         Box(Modifier.height(24.dp)) {

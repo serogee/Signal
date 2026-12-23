@@ -55,7 +55,7 @@ fun BrktAlertsScreen(
         Txt("Min: ${minConfidence.filterLabel}", size = 12, color = Colors.Muted)
     }
     if (alerts == null) return@Column
-    if (alerts.isEmpty()) return@Column Message("No Brkt alerts yet")
+    if (alerts.isEmpty()) return@Column Message("No Brkt2 alerts yet")
     val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {
@@ -99,7 +99,7 @@ private fun BrktAlertRow(alert: BrktAlert, levelHints: BrktLevelHints) {
                     Txt(symbolText(symbol), weight = FontWeight.SemiBold)
                     if (alert.side != null) SideTag(alert.side, active = !alert.filtered)
                     if (alert.confidenceTier != null && alert.confidenceScore != null) {
-                        BrktTierBadge(alert.confidenceTier, alert.confidenceScore, compact = true)
+                        BrktTierBadge(alert.confidenceTier, alert.confidenceScore, compact = true, maxScore = alert.effectiveScoreMax)
                     }
                 }
             }

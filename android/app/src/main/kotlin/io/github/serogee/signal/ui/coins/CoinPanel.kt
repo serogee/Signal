@@ -53,17 +53,28 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Coin
 import io.github.serogee.signal.data.CoinStatus
+import io.github.serogee.signal.data.FundingTone
 import io.github.serogee.signal.data.History
+import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.data.toDisplay
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.brkt.BrktTradeSnapshot
+import io.github.serogee.signal.ui.brkt.BrktTradeSnapshotSheet
+import io.github.serogee.signal.ui.brkt.toSnapshot
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
@@ -101,12 +112,15 @@ data class CoinView(
     val lateEntry
         get() = settings?.takeIf { isFresh && coin.canEnterNow(price, now) }?.let { coin.enteredAt(price, it) }
 
-    val previewHeight
-        get() = when {
-            yesterday != null -> PanelState.SCANNED
-            coin.hasLateEntry -> PanelState.PREVIEW + PanelState.ORDER + PanelState.LATE_ENTRY
-            coin.hasOrder -> PanelState.PREVIEW + PanelState.ORDER
-            else -> PanelState.PREVIEW
+    val previewHeight: Float
+        get() {
+            if (yesterday != null) return PanelState.SCANNED
+            val fundingExtra = if (coin.funding != null) 58f else 0f
+            return when {
+                coin.hasLateEntry -> PanelState.PREVIEW + PanelState.ORDER + PanelState.LATE_ENTRY + fundingExtra
+                coin.hasOrder -> PanelState.PREVIEW + PanelState.ORDER + fundingExtra
+                else -> PanelState.PREVIEW + fundingExtra
+            }
         }
 }
 
@@ -131,7 +145,14 @@ private val PanelState.early get() = 1 - ease(progress / 0.6f)
  * they are measured or drawn, so that nothing is built again while it moves.
  */
 @Composable
-fun CoinPanel(panel: PanelState, view: CoinView, muted: Boolean, watched: Boolean, actions: CoinActions) {
+fun CoinPanel(
+    panel: PanelState,
+    view: CoinView,
+    muted: Boolean,
+    watched: Boolean,
+    actions: CoinActions,
+    loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _, _ -> emptyList() },
+) {
     val symbol = view.coin.symbol
     // New prices wait until the panel rests.
     val held = remember(symbol) { Held(view) }
@@ -142,51 +163,76 @@ fun CoinPanel(panel: PanelState, view: CoinView, muted: Boolean, watched: Boolea
     val scroll = remember(symbol) { LazyListState() }
     LaunchedEffect(scroll, full) { if (!full) scroll.animateScrollToItem(0) }
     val pull = remember(panel, scroll) { PullFromTop(panel, density) { !scroll.canScrollBackward } }
+    var activeSnapshot by remember(symbol) { mutableStateOf<BrktTradeSnapshot?>(null) }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawBehind { drawRect(Color.Black, alpha = panel.shade) }
-            .press("Close") { panel.go(Place.CLOSED) },
-    )
-    Column(
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer { translationY = panel.y * density }
-            .semantics { paneTitle = symbol }
-            .drawBehind {
-                val corner = CornerRadius(mix(18f, 0f, panel.progress).dp.toPx())
-                // It goes on below the buttons, behind the navigation bar of the phone.
-                val color = lerp(Colors.Sheet, Colors.Black, panel.progress)
-                drawRoundRect(color, size = Size(size.width, size.height + 200.dp.toPx()), cornerRadius = corner)
-            }
-            .draggable(
-                rememberDraggableState { panel.dragBy(it / density) },
-                Orientation.Vertical,
-                onDragStarted = { panel.grab() },
-                onDragStopped = { panel.release(it / density) },
-            ),
-    ) {
-        Box(Modifier.fillMaxWidth().part({ mix(20f, 0f, panel.progress) }) { panel.early }.height(20.dp), Alignment.Center) {
-            Box(Modifier.size(36.dp, 4.dp).background(Handle, RoundedCornerShape(2.dp)))
-        }
-        Head(panel, shown.coin, muted.takeIf { shown.followed }, watched, actions)
-        LazyColumn(
+    Box(Modifier.fillMaxSize()) {
+        Box(
             Modifier
-                .fillMaxWidth()
-                .tall { viewport(panel) }
-                .pointerInput(pull) { pull.watchStart(this) }
-                .nestedScroll(pull),
-            scroll,
-            userScrollEnabled = full,
+                .fillMaxSize()
+                .drawBehind { drawRect(Color.Black, alpha = panel.shade) }
+                .press("Close") { panel.go(Place.CLOSED) },
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationY = panel.y * density }
+                .semantics { paneTitle = symbol }
+                .drawBehind {
+                    val corner = CornerRadius(mix(18f, 0f, panel.progress).dp.toPx())
+                    // It goes on below the buttons, behind the navigation bar of the phone.
+                    val color = lerp(Colors.Sheet, Colors.Black, panel.progress)
+                    drawRoundRect(color, size = Size(size.width, size.height + 200.dp.toPx()), cornerRadius = corner)
+                }
+                .draggable(
+                    rememberDraggableState { panel.dragBy(it / density) },
+                    Orientation.Vertical,
+                    onDragStarted = { panel.grab() },
+                    onDragStopped = { panel.release(it / density) },
+                ),
         ) {
-            item { Column { Body(panel, shown, actions) } }
-            if (shown.yesterday == null) coinHistory(shown.history, shown.coin.decimals, shown.now, Modifier.fade { panel.late })
+            Box(Modifier.fillMaxWidth().part({ mix(20f, 0f, panel.progress) }) { panel.early }.height(20.dp), Alignment.Center) {
+                Box(Modifier.size(36.dp, 4.dp).background(Handle, RoundedCornerShape(2.dp)))
+            }
+            Head(panel, shown.coin, muted.takeIf { shown.followed }, watched, actions)
+            LazyColumn(
+                Modifier
+                    .fillMaxWidth()
+                    .tall { viewport(panel) }
+                    .pointerInput(pull) { pull.watchStart(this) }
+                    .nestedScroll(pull),
+                scroll,
+                userScrollEnabled = full,
+            ) {
+                item { Column { Body(panel, shown, actions) } }
+                if (shown.yesterday == null) {
+                    coinHistory(
+                        read = shown.history,
+                        decimals = shown.coin.decimals,
+                        now = shown.now,
+                        modifier = Modifier.fade { panel.late },
+                        onSelectSignal = { signal ->
+                            val sl = (shown.settings?.stopLoss ?: 4.0) / 100.0
+                            val tp = (shown.settings?.takeProfit ?: 8.0) / 100.0
+                            activeSnapshot = signal.toSnapshot(
+                                symbol = shown.coin.symbol,
+                                decimals = shown.coin.decimals,
+                                defaultSlPct = sl,
+                                defaultTpPct = tp,
+                            )
+                        },
+                    )
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), Arrangement.spacedBy(8.dp)) {
+                LinkButton("Binance", Modifier.weight(1f), actions.onBinance)
+                LinkButton("TradingView", Modifier.weight(1f), actions.onTradingView)
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), Arrangement.spacedBy(8.dp)) {
-            LinkButton("Binance", Modifier.weight(1f), actions.onBinance)
-            LinkButton("TradingView", Modifier.weight(1f), actions.onTradingView)
-        }
+        BrktTradeSnapshotSheet(
+            snapshot = activeSnapshot,
+            loadCandlesWithInterval = loadSnapshotCandles,
+            onDismiss = { activeSnapshot = null },
+        )
     }
 }
 
@@ -341,6 +387,11 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
             Txt("Could not load the chart", size = 12, color = Colors.Muted)
         } else if (chart != null) {
             val label = "${coin.symbol} candles, ${if (isBigger) view.bigger else view.current}"
+            val anchorTime = if (!isBigger && order === coin && coin.status == CoinStatus.IN_TRADE) {
+                coin.openedAt
+            } else {
+                null
+            }
             PriceChart(
                 chart,
                 order,
@@ -348,6 +399,7 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
                 !isBigger,
                 { panel.late },
                 Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.semantics { contentDescription = label },
+                anchorTime = anchorTime,
             )
         }
     }
@@ -371,6 +423,20 @@ private fun Body(panel: PanelState, view: CoinView, actions: CoinActions) {
     }
     if (coin.hasLateEntry) LateEntrySwitch(order !== coin, late != null) { entersNow = it } else Spacer(Modifier.height(12.dp))
     if (coin.hasOrder) Order(order, if (order === coin) "Entry" else "Entry now", actions.onCopy)
+    val funding = coin.funding
+    if (funding != null) {
+        val slPct = if (order.entry > 0 && order.stopLoss > 0 && coin.hasOrder) {
+            kotlin.math.abs(order.entry - order.stopLoss) / order.entry
+        } else {
+            (view.settings?.stopLoss ?: 4.0) / 100.0
+        }
+        V5FundingCard(
+            funding = funding,
+            side = coin.side,
+            slPct = slPct,
+            now = view.now,
+        )
+    }
     Checks(view)
 }
 
@@ -464,6 +530,62 @@ private fun Order(coin: Coin, entry: String, onCopy: (String) -> Unit) {
                 }
                 IconView(Icon.Copy, 14, Colors.Muted)
             }
+        }
+    }
+}
+
+/** Standalone borderless 2-row V5 live Funding card (Option 2: ~-42.2%/d top-right, Rate | Next | ~Side R/d bottom). */
+@Composable
+private fun V5FundingCard(
+    funding: LiveFunding,
+    side: Side?,
+    slPct: Double,
+    now: Long,
+) {
+    val display = funding.toDisplay(side = side, slPct = slPct.takeIf { it > 0.0 }, now = now)
+    val rateColor = when (display.tone) {
+        FundingTone.HEAVY_PAYING -> Colors.Yellow
+        FundingTone.EARNING -> Colors.Green
+        FundingTone.MILD_PAYING -> Colors.Text
+        FundingTone.NORMAL -> Colors.Muted
+    }
+    val carryColor = when (display.tone) {
+        FundingTone.HEAVY_PAYING -> Colors.Yellow
+        FundingTone.EARNING -> Colors.Green
+        FundingTone.MILD_PAYING, FundingTone.NORMAL -> Colors.Muted
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .background(Colors.SheetRaised, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        Arrangement.spacedBy(4.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt("Funding", size = 11, color = Colors.Muted)
+            Txt(display.dailyText, size = 11, color = rateColor, weight = FontWeight.SemiBold)
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt(
+                buildAnnotatedString {
+                    append("Rate ")
+                    withStyle(SpanStyle(rateColor, fontWeight = FontWeight.SemiBold)) { append(display.rateText) }
+                },
+                size = 10.5,
+                color = Colors.Muted,
+            )
+            Txt(
+                buildAnnotatedString {
+                    append("Next ")
+                    withStyle(SpanStyle(Colors.Text, fontWeight = FontWeight.SemiBold)) {
+                        append(display.countdownText)
+                    }
+                },
+                size = 10.5,
+                color = Colors.Muted,
+            )
+            Txt(display.carryText, size = 10.5, color = carryColor, weight = FontWeight.SemiBold)
         }
     }
 }

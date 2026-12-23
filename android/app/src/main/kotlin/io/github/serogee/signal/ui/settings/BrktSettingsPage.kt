@@ -27,22 +27,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktPreset
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Stopped
+import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.BackBar
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.coins.color
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
@@ -80,8 +78,10 @@ fun BrktSettingsPage(
     onBack: () -> Unit,
     levelHints: BrktLevelHints = BrktLevelHints(),
     onLevelHints: (BrktLevelHints) -> Unit = {},
+    rememberEnterNow: Boolean = false,
+    onRememberEnterNow: (Boolean) -> Unit = {},
 ) = Column(Modifier.fillMaxSize()) {
-    BackBar("Brkt", onBack)
+    BackBar("Brkt2", onBack)
     val defaults = BrktSettings()
     Column(
         Modifier
@@ -104,7 +104,7 @@ fun BrktSettingsPage(
             resetActive = strategyDirty,
         ) {
             Line("Active") {
-                Toggle(settings.enabled, "Brkt active") { on -> onChange { it.copy(enabled = on) } }
+                Toggle(settings.enabled, "Brkt2 active") { on -> onChange { it.copy(enabled = on) } }
             }
             Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
             StopTargetDropdownRow(settings.preset) { picked ->
@@ -230,6 +230,28 @@ fun BrktSettingsPage(
                 Toggle(levelHints.showLower30d, "Lower 30d long") { on ->
                     onLevelHints(levelHints.copy(showLower30d = on))
                 }
+            }
+        }
+
+        Group(
+            "Enter now",
+            onReset = { onRememberEnterNow(false) },
+            resetActive = rememberEnterNow,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().height(50.dp),
+                Arrangement.SpaceBetween,
+                Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Txt("Remember Enter now")
+                    Txt(
+                        if (rememberEnterNow) "Keep Signal or Chase TP/SL" else "Reset to Signal TP/SL each time",
+                        size = 11,
+                        color = Colors.Muted,
+                    )
+                }
+                Toggle(rememberEnterNow, "Remember Enter now", onRememberEnterNow)
             }
         }
 
@@ -393,7 +415,7 @@ private fun StopTargetDropdownRow(
     onSelect: (BrktPreset) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    val menuOffsetPx = with(LocalDensity.current) { 36.dp.roundToPx() }
+    val chevronRot = animatedChevronRotation(open)
     Row(
         Modifier.fillMaxWidth().height(50.dp),
         Arrangement.SpaceBetween,
@@ -420,56 +442,54 @@ private fun StopTargetDropdownRow(
                     12,
                     Colors.Muted,
                     2.2,
-                    Modifier.graphicsLayer { rotationZ = if (open) 180f else 0f },
+                    Modifier.graphicsLayer { rotationZ = chevronRot },
                 )
             }
-            if (open) {
-                Popup(
-                    alignment = Alignment.TopEnd,
-                    offset = IntOffset(0, menuOffsetPx),
-                    onDismissRequest = { open = false },
-                    properties = PopupProperties(focusable = true),
+            AnimatedDropdownPopup(
+                expanded = open,
+                onDismissRequest = { open = false },
+                alignment = Alignment.TopEnd,
+                yOffset = 36.dp,
+            ) {
+                Column(
+                    Modifier
+                        .width(232.dp)
+                        .shadow(14.dp, RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(MenuBg)
+                        .border(1.dp, MenuBorder, RoundedCornerShape(11.dp))
+                        .padding(4.dp),
+                    Arrangement.spacedBy(2.dp),
                 ) {
-                    Column(
-                        Modifier
-                            .width(232.dp)
-                            .shadow(14.dp, RoundedCornerShape(11.dp))
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(MenuBg)
-                            .border(1.dp, MenuBorder, RoundedCornerShape(11.dp))
-                            .padding(4.dp),
-                        Arrangement.spacedBy(2.dp),
-                    ) {
-                        for (option in BrktPreset.entries) {
-                            val active = option == preset
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (active) MenuActiveBg else Color.Transparent)
-                                    .press("Select ${option.label}") {
-                                        open = false
-                                        onSelect(option)
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                                Arrangement.SpaceBetween,
-                                Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Txt(
-                                        option.label,
-                                        size = 12.5,
-                                        color = if (active) Colors.Text else MenuInactiveText,
-                                        weight = FontWeight.SemiBold,
-                                    )
-                                    Txt(
-                                        "${option.tag}, BE ${option.breakEvenPct}% (Med+ ${option.medWrPct}%)",
-                                        size = 10.5,
-                                        color = Colors.Muted,
-                                    )
+                    for (option in BrktPreset.entries) {
+                        val active = option == preset
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (active) MenuActiveBg else Color.Transparent)
+                                .press("Select ${option.label}") {
+                                    open = false
+                                    onSelect(option)
                                 }
-                                if (active) IconView(Icon.Check, 14, Colors.Green, 2.5)
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Txt(
+                                    option.label,
+                                    size = 12.5,
+                                    color = if (active) Colors.Text else MenuInactiveText,
+                                    weight = FontWeight.SemiBold,
+                                )
+                                Txt(
+                                    "${option.tag}, BE ${option.breakEvenPct}% (Med+ ${option.medWrPct}%)",
+                                    size = 10.5,
+                                    color = Colors.Muted,
+                                )
                             }
+                            if (active) IconView(Icon.Check, 14, Colors.Green, 2.5)
                         }
                     }
                 }

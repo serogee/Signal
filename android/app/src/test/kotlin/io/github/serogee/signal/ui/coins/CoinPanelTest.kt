@@ -13,15 +13,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Check
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
+import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
@@ -39,7 +43,11 @@ class CoinPanelTest : Screenshots() {
     private var view by mutableStateOf(Samples.view("KAIA"))
     private val done = mutableListOf<String>()
 
-    private fun open(name: String, place: Place = Place.PREVIEW) {
+    private fun open(
+        name: String,
+        place: Place = Place.PREVIEW,
+        loadSnapshotCandles: suspend (String, String, Long, Long) -> List<Candle> = { _, _, _, _ -> emptyList() },
+    ) {
         view = Samples.view(name)
         show {
             val scope = rememberCoroutineScope()
@@ -57,7 +65,14 @@ class CoinPanelTest : Screenshots() {
                 onBinance = { done += "binance" },
                 onTradingView = { done += "tradingview" },
             )
-            CoinPanel(panel, view, muted = false, watched = view.coin.kind == Kind.WATCHED, actions)
+            CoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = view.coin.kind == Kind.WATCHED,
+                actions = actions,
+                loadSnapshotCandles = loadSnapshotCandles,
+            )
         }
         compose.runOnIdle {
             panel.resize(844f, view.previewHeight)
@@ -135,7 +150,10 @@ class CoinPanelTest : Screenshots() {
         open("ENA")
         val open = PastSignal(Side.SHORT, 0.2841, view.coin.openedAt!!, null)
         compose.runOnIdle {
-            view = view.copy(history = view.history!!.let { Read(it.value!!.copy(signals = listOf(open) + it.value!!.signals)) })
+            val currentHistory = view.history?.value
+            if (currentHistory != null) {
+                view = view.copy(history = Read(currentHistory.copy(signals = listOf(open) + currentHistory.signals)))
+            }
             panel.go(Place.FULL)
         }
         compose.waitForIdle()
@@ -241,5 +259,52 @@ class CoinPanelTest : Screenshots() {
         compose.runOnIdle { view = view.copy(chart = ChartData(emptyList(), null)) }
         compose.onNodeWithText("Could not load the chart").assertIsDisplayed()
         compare("panel-no-chart")
+    }
+
+    @Test
+    fun `v5 coin panel shows standalone Option 2 live Funding card with daily rate and side carry`() {
+        open("ENA")
+        val funding = LiveFunding(rate = -0.0176, intervalHours = 1, nextTime = Samples.now + 24 * 60_000L)
+        compose.runOnIdle {
+            view = view.copy(coin = view.coin.copy(funding = funding))
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Funding").assertIsDisplayed()
+        compose.onNodeWithText("~-42.2%/d").assertIsDisplayed()
+        compose.onNodeWithText("Rate -1.76%/1h").assertIsDisplayed()
+        compose.onNodeWithText("Next 24m").assertIsDisplayed()
+        compose.onNodeWithText("~Short -10.62R/d").assertIsDisplayed()
+        compare("panel-in-trade-funding")
+    }
+
+    @Test
+    fun `clicking a closed past signal in v5 coin history opens snapshot sheet without confidence strip`() {
+        open(
+            "KAIA",
+            Place.FULL,
+            loadSnapshotCandles = { _, _, start, end ->
+                List(30) { i ->
+                    val t = start + ((end - start).coerceAtLeast(60_000L) * i) / 29
+                    val mid = 0.02544 + (i - 15) * 0.00004
+                    Candle(t, mid - 0.0001, mid + 0.0002, mid - 0.0002, mid + 0.0001)
+                }
+            },
+        )
+        swipe(Offset(195f, 700f), Offset(195f, 100f), 400)
+        compose.waitForIdle()
+        compose.onNodeWithText("December 2026").assertIsDisplayed()
+        compose.onNodeWithText("0.02544").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("History").assertIsDisplayed()
+        // Both the 1m timeframe button and the snapshot interval pill display "1m".
+        assertEquals(2, compose.onAllNodesWithText("1m").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Outcome").assertIsDisplayed()
+        compose.onNodeWithText("Hold").assertIsDisplayed()
+        compose.onNodeWithText("Net R").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("L/S").fetchSemanticsNodes().size)
+        compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
     }
 }

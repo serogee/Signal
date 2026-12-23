@@ -12,8 +12,14 @@ import {
   joinBrktChanges,
   type BrktChanges,
   type BrktInputs,
+  type BrktMemory,
   type BrktSaved,
 } from '../brkt/watcher.ts';
+import {
+  V5BacktestSync,
+  type V5BacktestDeltaDocument,
+  type V5BacktestMemory,
+} from '../results/backtest-sync.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
 import type { Alert } from './alerts.ts';
 import type { CoinHistory } from './coin-history.ts';
@@ -41,6 +47,8 @@ export interface BrktStore {
   watchTests?(asked: () => void): void;
   loadBacktest?(): Promise<BrktBacktestMemory | null>;
   saveBacktest?(memory: BrktBacktestMemory, delta: BrktBacktestDeltaDocument): Promise<void>;
+  /** Atomically upgrades legacy v0.4.x config/brktSettings defaults once and records brkt2SettingsMigrated in memory/brkt. */
+  migrateBrkt2Settings?(memory: BrktMemory | null): Promise<BrktMemory>;
 }
 
 /** Where everything is saved. Firestore in real use, and memory in tests. */
@@ -51,6 +59,8 @@ export interface Store {
   save(changes: Changes): Promise<void>;
   saveProgress(progress: ScanProgress): Promise<void>;
   deleteOld(now: number): Promise<void>;
+  loadV5Backtest?(): Promise<V5BacktestMemory | null>;
+  saveV5Backtest?(memory: V5BacktestMemory, delta: V5BacktestDeltaDocument): Promise<void>;
   brkt?: BrktStore;
 }
 
@@ -75,6 +85,7 @@ export class Server {
   private readonly history: CoinHistory | null;
   private readonly brktHistory: BrktCoinHistory | null;
   private watcher: Watcher | null = null;
+  private v5BacktestSync: V5BacktestSync | null = null;
   private brktWatcher: BrktWatcher | null = null;
   private brktBacktestSync: BrktBacktestSync | null = null;
   private inputs: LiveInputs | null = null;
@@ -92,6 +103,7 @@ export class Server {
   private waiting: Alert[] = [];
   private brktWaiting: BrktAlert[] = [];
   private brktCleanedDay = 0;
+  private v5BacktestRetryAt = 0;
   private brktBacktestRetryAt = 0;
   /** How far Binance's clock is ahead of ours. */
   private offset = 0;
@@ -127,9 +139,20 @@ export class Server {
     this.waiting = this.watcher.takeUnsent(this.now());
     this.scannedFor = saved.scan?.scan.time ?? 0;
 
+    if (this.store.loadV5Backtest && this.store.saveV5Backtest) {
+      const v5BtMemory = await this.store.loadV5Backtest().catch((error) => {
+        this.log(`V5 backtest memory could not be loaded: ${messageOf(error)}`);
+        return null;
+      });
+      this.v5BacktestSync = new V5BacktestSync(v5BtMemory);
+    }
+
     if (this.store.brkt) {
       try {
         const brktSaved = await this.store.brkt.load(this.now());
+        if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
+          brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
+        }
         this.brktWatcher = new BrktWatcher(brktSaved, this.stream, this.log, this.brktHistory);
         this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
         if (this.store.brkt.loadBacktest && this.store.brkt.saveBacktest) {
@@ -218,7 +241,26 @@ export class Server {
       this.log(`The check failed: ${messageOf(error)}`);
     }
     await this.saveAndSend();
+    const scan = this.watcher.currentScan;
+    if (scan) await this.runV5BacktestSync(scan.scan.symbols);
     await this.runBrkt();
+  }
+
+  /** Steps the 2 shadow V5 backtest books (2+2 and 2+1) once per completed UTC day, isolated from live checks. */
+  private async runV5BacktestSync(symbols: string[]): Promise<void> {
+    if (!this.store.saveV5Backtest || !this.v5BacktestSync) return;
+    const now = this.now();
+    if (now < this.v5BacktestRetryAt) return;
+    if (V5BacktestSync.targetDayFor(now) <= this.v5BacktestSync.lastDay) return;
+    try {
+      const result = await this.v5BacktestSync.sync(symbols, now);
+      if (!result) return;
+      await this.store.saveV5Backtest(result.memory, result.delta);
+      this.log(`V5 backtest synced through ${result.delta.throughDate}`);
+    } catch (error) {
+      this.v5BacktestRetryAt = now + 10 * MINUTE;
+      this.log(`V5 backtest sync failed: ${messageOf(error)}`);
+    }
   }
 
   /** Runs Brkt in complete isolation so any Brkt error can never interrupt V5 checks, saves, or alerts. */
