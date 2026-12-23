@@ -13,7 +13,9 @@ import io.github.serogee.signal.alerts.OfflineAlert
 import io.github.serogee.signal.alerts.OfflineCheck
 import io.github.serogee.signal.data.Account
 import io.github.serogee.signal.data.AccountState
+import io.github.serogee.signal.data.BrktEnterNowMode
 import io.github.serogee.signal.data.BrktLevelHints
+import io.github.serogee.signal.data.BrktOrderFormat
 import io.github.serogee.signal.data.Candles
 import io.github.serogee.signal.data.Database
 import io.github.serogee.signal.data.FirebaseScans
@@ -93,6 +95,37 @@ class SignalApp : Application() {
         }
     }
 
+    /** Phone-local Brkt2 Coin Panel Stop/Target display format (Price, Offset, or ROI). */
+    val brktOrderFormat by lazy {
+        MutableStateFlow(BrktOrderFormat.of(screen.getString(BRKT_ORDER_FORMAT_KEY, null)))
+    }
+
+    fun setBrktOrderFormat(next: BrktOrderFormat) {
+        brktOrderFormat.value = next
+        screen.edit { putString(BRKT_ORDER_FORMAT_KEY, next.key) }
+    }
+
+    /** Phone-local setting controlling whether Enter now remembers Signal vs Chase TP/SL across coins (default Off). */
+    val brktRememberEnterNow by lazy {
+        MutableStateFlow(screen.getBoolean(BRKT_REMEMBER_ENTER_NOW_KEY, false))
+    }
+
+    fun setBrktRememberEnterNow(enabled: Boolean) {
+        brktRememberEnterNow.value = enabled
+        screen.edit { putBoolean(BRKT_REMEMBER_ENTER_NOW_KEY, enabled) }
+        if (!enabled) setBrktSavedEnterNowMode(BrktEnterNowMode.SIGNAL_TPSL)
+    }
+
+    /** Phone-local remembered Enter now TP/SL mode, used only when [brktRememberEnterNow] is enabled. */
+    val brktSavedEnterNowMode by lazy {
+        MutableStateFlow(BrktEnterNowMode.of(screen.getString(BRKT_ENTER_NOW_MODE_KEY, null)))
+    }
+
+    fun setBrktSavedEnterNowMode(next: BrktEnterNowMode) {
+        brktSavedEnterNowMode.value = next
+        screen.edit { putString(BRKT_ENTER_NOW_MODE_KEY, next.key) }
+    }
+
     private val phone by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -119,6 +152,9 @@ class SignalApp : Application() {
         const val OPEN_DIRECTION_KEY = "open_direction"
         const val BRKT_HINT_SWEEP_KEY = "brkt_hint_sweep"
         const val BRKT_HINT_LOW30_KEY = "brkt_hint_low30"
+        const val BRKT_ORDER_FORMAT_KEY = "brkt_order_format"
+        const val BRKT_REMEMBER_ENTER_NOW_KEY = "brkt_remember_enter_now"
+        const val BRKT_ENTER_NOW_MODE_KEY = "brkt_enter_now_mode"
     }
 }
 

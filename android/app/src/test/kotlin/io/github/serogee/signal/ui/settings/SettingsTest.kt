@@ -40,6 +40,7 @@ class SettingsTest : Screenshots() {
     private var settings by mutableStateOf(Settings())
     private var brktSettings by mutableStateOf(BrktSettings())
     private var brktLevelHints by mutableStateOf(BrktLevelHints())
+    private var brktRememberEnterNow by mutableStateOf(false)
     private var openDirection by mutableStateOf(OpenDirection.ENTRY)
     private val pressed = mutableListOf<String>()
 
@@ -87,6 +88,8 @@ class SettingsTest : Screenshots() {
         onBack = { pressed += "back" },
         levelHints = brktLevelHints,
         onLevelHints = { brktLevelHints = it },
+        rememberEnterNow = brktRememberEnterNow,
+        onRememberEnterNow = { brktRememberEnterNow = it },
     )
 
     @Test
@@ -255,6 +258,11 @@ class SettingsTest : Screenshots() {
         assertEquals(BrktLevelHints(showSweep = false, showLower30d = true), brktLevelHints)
         compose.onNodeWithContentDescription("Reset Level hints to default").performScrollTo().performClick()
         assertEquals(BrktLevelHints(showSweep = true, showLower30d = false), brktLevelHints)
+
+        compose.onNodeWithContentDescription("Remember Enter now").performScrollTo().performClick()
+        assertEquals(true, brktRememberEnterNow)
+        compose.onNodeWithContentDescription("Reset Enter now to default").performScrollTo().performClick()
+        assertEquals(false, brktRememberEnterNow)
 
         compose.onNodeWithContentDescription("Max stop loss 8%").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Max open cap 3").performScrollTo().performClick()

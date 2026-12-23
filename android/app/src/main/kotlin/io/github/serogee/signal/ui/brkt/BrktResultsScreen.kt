@@ -36,8 +36,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -46,10 +46,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
 import io.github.serogee.signal.data.BRKT_BACKTEST_START
 import io.github.serogee.signal.data.BrktBacktestData
@@ -77,8 +74,10 @@ import io.github.serogee.signal.data.brktGroupByYearQuarters
 import io.github.serogee.signal.data.brktLiveDayBuckets
 import io.github.serogee.signal.data.mergeBrktBacktest
 import io.github.serogee.signal.data.sliceBrktBacktest
+import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.StrategyTitleBar
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.dayOf
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.lineBelow
@@ -901,6 +900,7 @@ private fun BrktBacktestHeaderBar(
         }
 
         Box {
+            val chevronRot = animatedChevronRotation(tierMenuOpen)
             Row(
                 Modifier
                     .height(30.dp)
@@ -913,71 +913,74 @@ private fun BrktBacktestHeaderBar(
                 Alignment.CenterVertically,
             ) {
                 Txt(selectedTier.filterLabel, size = 11.5, color = Colors.Text, weight = FontWeight.SemiBold)
-                IconView(Icon.Down, 11, Colors.Muted, 2.0)
+                IconView(
+                    Icon.Down,
+                    11,
+                    Colors.Muted,
+                    2.0,
+                    Modifier.graphicsLayer { rotationZ = chevronRot },
+                )
             }
-            if (tierMenuOpen) {
-                val yOff = with(LocalDensity.current) { 35.dp.roundToPx() }
-                Popup(
-                    alignment = Alignment.TopEnd,
-                    offset = IntOffset(0, yOff),
-                    onDismissRequest = { tierMenuOpen = false },
-                    properties = PopupProperties(focusable = true),
+            AnimatedDropdownPopup(
+                expanded = tierMenuOpen,
+                onDismissRequest = { tierMenuOpen = false },
+                alignment = Alignment.TopEnd,
+                yOffset = 35.dp,
+            ) {
+                Column(
+                    Modifier
+                        .width(194.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(TIER_MENU_BG)
+                        .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
+                        .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Column(
-                        Modifier
-                            .width(194.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(TIER_MENU_BG)
-                            .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
-                            .padding(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        for (choice in BrktConfidenceTier.entries) {
-                            val isSelected = choice == selectedTier
-                            val isConfigured = choice == configuredTier
-                            val rangeDesc = when (choice) {
-                                BrktConfidenceTier.LOW -> "0-5/5"
-                                BrktConfidenceTier.MED -> "3-5/5"
-                                BrktConfidenceTier.HIGH -> "4-5/5"
-                            }
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(if (isSelected) TIER_MENU_SELECTED else Color.Transparent)
-                                    .semantics { selected = isSelected }
-                                    .press(choice.filterLabel) {
-                                        tierMenuOpen = false
-                                        onSelectTier(choice)
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                                Arrangement.SpaceBetween,
-                                Alignment.CenterVertically,
-                            ) {
-                                Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                                    Txt(
-                                        choice.filterLabel,
-                                        size = 12,
-                                        color = Colors.Text,
-                                        weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    )
-                                    Txt(rangeDesc, size = 10.5, color = Colors.Muted)
+                    for (choice in BrktConfidenceTier.entries) {
+                        val isSelected = choice == selectedTier
+                        val isConfigured = choice == configuredTier
+                        val rangeDesc = when (choice) {
+                            BrktConfidenceTier.LOW -> "0-5/5"
+                            BrktConfidenceTier.MED -> "3-5/5"
+                            BrktConfidenceTier.HIGH -> "4-5/5"
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isSelected) TIER_MENU_SELECTED else Color.Transparent)
+                                .semantics { selected = isSelected }
+                                .press(choice.filterLabel) {
+                                    tierMenuOpen = false
+                                    onSelectTier(choice)
                                 }
-                                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                                    if (isConfigured) {
-                                        Box(
-                                            Modifier
-                                                .clip(RoundedCornerShape(5.dp))
-                                                .background(Colors.GreenBack)
-                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                            Alignment.Center,
-                                        ) {
-                                            Txt("Current", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
-                                        }
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                                Txt(
+                                    choice.filterLabel,
+                                    size = 12,
+                                    color = Colors.Text,
+                                    weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                )
+                                Txt(rangeDesc, size = 10.5, color = Colors.Muted)
+                            }
+                            Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                                if (isConfigured) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(Colors.GreenBack)
+                                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                        Alignment.Center,
+                                    ) {
+                                        Txt("Current", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
                                     }
-                                    if (isSelected) {
-                                        IconView(Icon.Check, 12, Colors.Green, 2.5)
-                                    }
+                                }
+                                if (isSelected) {
+                                    IconView(Icon.Check, 12, Colors.Green, 2.5)
                                 }
                             }
                         }

@@ -27,16 +27,19 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktChaseState
 import io.github.serogee.signal.data.BrktClosedTrade
 import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktConfidence
 import io.github.serogee.signal.data.BrktConfidenceChecks
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktDailyStat
+import io.github.serogee.signal.data.BrktEnterNowMode
 import io.github.serogee.signal.data.BrktHistory
 import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktLevels
 import io.github.serogee.signal.data.BrktLive
+import io.github.serogee.signal.data.BrktOrderFormat
 import io.github.serogee.signal.data.BrktPastSignal
 import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktResults
@@ -1666,5 +1669,139 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("OUSDT.P").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("SL < 12%").assertIsDisplayed()
+    }
+
+    @Test
+    fun `brkt order format dropdown supports Price, Offset, ROI bare positive copy and Signal vs Chase Enter now`() {
+        // Pure model verification across safe, pullback, mild, heavy, and near-SL edge cases.
+        val safePlan = bulla.enterNowPlan(0.02410, BrktSettings())!!
+        assertEquals(BrktChaseState.SAFE, safePlan.chaseState)
+        assertFalse(safePlan.nearStopWarning)
+        val signalOrder = safePlan.signalOrder!!
+        assertEquals(0.02623, signalOrder.stopLoss, 1e-6)
+        assertEquals(0.02013, signalOrder.takeProfit, 1e-6)
+        assertEquals(6.79, signalOrder.posUsd, 0.05)
+
+        val pullbackPlan = bulla.enterNowPlan(0.02480, BrktSettings())!!
+        assertEquals(BrktChaseState.PULLBACK, pullbackPlan.chaseState)
+        assertTrue(pullbackPlan.signalRr!! > 3.2)
+
+        val mildPlan = bulla.enterNowPlan(0.02355, BrktSettings())!!
+        assertEquals(BrktChaseState.MILD_EXTENDED, mildPlan.chaseState)
+
+        val heavyPlan = bulla.enterNowPlan(0.02302, BrktSettings())!!
+        assertEquals(BrktChaseState.HEAVY_EXTENDED, heavyPlan.chaseState)
+
+        val nearStopPlan = bulla.enterNowPlan(0.02610, BrktSettings())!!
+        assertTrue(nearStopPlan.nearStopWarning)
+
+        lateinit var panel: PanelState
+        var leverage by mutableIntStateOf(5)
+        var orderFormat by mutableStateOf(BrktOrderFormat.OFFSET)
+        var rememberMode by mutableStateOf(false)
+        var savedMode by mutableStateOf(BrktEnterNowMode.SIGNAL_TPSL)
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = bulla,
+                price = 0.02410,
+                h1Candles = sampleCandles(0.02410),
+                d1Candles = sampleCandles(0.02410, 86_400_000L),
+                history = Read(sampleHistory),
+                now = now,
+                settings = BrktSettings(),
+            ),
+        )
+        val copied = mutableListOf<String>()
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = leverage,
+                onLeverage = { leverage = it },
+                actions = CoinActions({}, {}, { copied += it }, {}, {}),
+                orderFormat = orderFormat,
+                onOrderFormat = { orderFormat = it },
+                rememberEnterNow = rememberMode,
+                savedEnterNowMode = savedMode,
+                onSaveEnterNowMode = { savedMode = it },
+            )
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+
+        // On Signal tab with Offset selected: displays -8.4% / +16.8% and copies bare positive numbers.
+        compose.onNodeWithText("-8.4%").assertIsDisplayed()
+        compose.onNodeWithText("+16.8%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Copy stop offset, 8.4").performClick()
+        compose.onNodeWithContentDescription("Copy target offset, 16.8").performClick()
+        assertEquals(listOf("8.4", "16.8"), copied)
+
+        // Switch dropdown to ROI (5x): shows -42.0% / +84.0% and scales live with leverage.
+        compose.onNodeWithContentDescription("Order display, Offset").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Select ROI (5x)").performClick()
+        compose.waitForIdle()
+        assertEquals(BrktOrderFormat.ROI, orderFormat)
+        compose.onNodeWithText("ROI 5x").assertIsDisplayed()
+        compose.onNodeWithText("-42.0%").assertIsDisplayed()
+        compose.onNodeWithText("+84.0%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Copy stop ROI, 42.0").performClick()
+        compose.onNodeWithContentDescription("Copy target ROI, 84.0").performClick()
+        assertEquals(listOf("8.4", "16.8", "42.0", "84.0"), copied)
+
+        // Entering Enter now defaults to Signal TP/SL, locks strip to Price, and grays out dropdown without lock icon.
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Signal TP/SL | Original levels, 1.9R").assertIsDisplayed()
+        compose.onNodeWithText("0.02623").assertIsDisplayed()
+        compose.onNodeWithText("0.02013").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Order display, ROI 5x, unavailable in Signal TP/SL").assertIsNotEnabled()
+        assertNoForbiddenPunctuation()
+
+        // Switch to Chase TP/SL: pill flips to Safe Chase and unlocks saved ROI 5x dropdown immediately.
+        compose.onNodeWithContentDescription("Switch to Chase TP/SL").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | Re-anchored, 2.0R").assertIsDisplayed()
+        compose.onNodeWithText("-41.9%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Order display, ROI 5x").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Extended price (+0.58R) shows amber heavy chase caution pill.
+        compose.runOnIdle { view = view.copy(price = 0.02302) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | +0.58R (+4.9%) past").assertIsDisplayed()
+        compare("brkt-panel-chase-extended")
+        assertNoForbiddenPunctuation()
+
+        // Pullback price (-0.30R) shows soft green Signal RR hint.
+        compose.runOnIdle { view = view.copy(price = 0.02480) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | Pullback, Signal gives 3.3R").assertIsDisplayed()
+
+        // With Remember Enter now OFF (default), leaving Enter now resets back to Signal TP/SL.
+        compose.onNodeWithContentDescription("Signal").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { view = view.copy(price = 0.02410) }
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Signal TP/SL | Original levels, 1.9R").assertIsDisplayed()
+
+        // With Remember Enter now ON, switching to Chase TP/SL persists across Signal -> Enter now.
+        compose.runOnIdle { rememberMode = true }
+        compose.onNodeWithContentDescription("Switch to Chase TP/SL").performClick()
+        compose.waitForIdle()
+        assertEquals(BrktEnterNowMode.CHASE_TPSL, savedMode)
+        compose.onNodeWithContentDescription("Signal").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Chase TP/SL | Re-anchored, 2.0R").assertIsDisplayed()
     }
 }
