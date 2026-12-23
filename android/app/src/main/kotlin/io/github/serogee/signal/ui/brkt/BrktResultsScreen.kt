@@ -111,13 +111,13 @@ enum class BrktSpan(val of: (BrktResults) -> BrktPeriod) {
     All({ it.all }),
 }
 
-private enum class BrktPerfMode(val label: String) {
+internal enum class BrktPerfMode(val label: String) {
     Curve("Curve"),
     Bars("Bars"),
     Heatmap("Heatmap"),
 }
 
-private enum class VisualGranularity { Month, Day }
+internal enum class VisualGranularity { Month, Day }
 
 private const val CURVE_ROOM = 0.375f
 private const val MAX_CURVE_POINTS = 360
@@ -143,7 +143,7 @@ private fun money(value: Double, plus: Boolean = true): String =
 private fun localDateOf(timeMillis: Long): LocalDate =
     Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()).toLocalDate()
 
-private data class BrktKpiTile(
+internal data class BrktKpiTile(
     val name: String,
     val value: String,
     val valueColor: Color = Colors.Text,
@@ -1015,7 +1015,7 @@ private fun BrktBacktestHeaderBar(
 }
 
 @Composable
-private fun HeaderChip(
+internal fun HeaderChip(
     label: String,
     active: Boolean,
     greenTint: Boolean,
@@ -1061,7 +1061,7 @@ private fun HeaderChip(
 }
 
 @Composable
-private fun BrktPerformanceCard(
+internal fun BrktPerformanceCard(
     mode: BrktPerfMode,
     gran: VisualGranularity,
     zoom: Float,
@@ -1212,7 +1212,7 @@ private fun BrktPerformanceCard(
 }
 
 @Composable
-private fun BrktUnifiedExpandedOverlay(
+internal fun BrktUnifiedExpandedOverlay(
     visible: Boolean,
     isBacktest: Boolean,
     badgeText: String,
@@ -1240,12 +1240,12 @@ private fun BrktUnifiedExpandedOverlay(
     onClear: () -> Unit,
     onClose: () -> Unit,
     lazyTradeTray: (LazyListScope.() -> Unit)?,
+    titlePrefix: String = if (isBacktest) "Brkt2" else "Live",
 ) {
-    val prefix = if (isBacktest) "Brkt2" else "Live"
     val title = when (mode) {
-        BrktPerfMode.Curve -> "$prefix Curve"
-        BrktPerfMode.Bars -> "$prefix R bars"
-        BrktPerfMode.Heatmap -> "$prefix Heatmap"
+        BrktPerfMode.Curve -> "$titlePrefix Curve"
+        BrktPerfMode.Bars -> "$titlePrefix R bars"
+        BrktPerfMode.Heatmap -> "$titlePrefix Heatmap"
     }
     val activeDays = days.filter { it.trades > 0 }
     val greenDays = activeDays.count { it.r > 1e-6 }
@@ -1441,7 +1441,7 @@ private fun buildBacktestKpiTiles(stats: BrktBacktestStats): List<BrktKpiTile> {
 }
 
 @Composable
-private fun BrktKpiGrid(tiles: List<BrktKpiTile>) {
+internal fun BrktKpiGrid(tiles: List<BrktKpiTile>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (row in tiles.chunked(3)) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp)) {
@@ -1460,7 +1460,7 @@ private fun BrktKpiGrid(tiles: List<BrktKpiTile>) {
 }
 
 @Composable
-private fun BrktClosedTradesHeader(count: Int, selectedLabel: String?) {
+internal fun BrktClosedTradesHeader(count: Int, selectedLabel: String?) {
     Box(Modifier.fillMaxWidth().height(1.dp).lineBelow())
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
@@ -1621,7 +1621,7 @@ private fun BrktBacktestHeroTotals(
 }
 
 @Composable
-private fun BigText(text: String, color: Color) =
+internal fun BigText(text: String, color: Color) =
     Txt(text, Modifier.height(30.dp).wrapContentHeight(unbounded = true), 25, color, FontWeight.SemiBold)
 
 @Composable
@@ -1728,7 +1728,7 @@ private fun BrktConfidenceAudit(
 }
 
 @Composable
-private fun BrktSplit(
+internal fun BrktSplit(
     name: String,
     count: Count,
     breakEven: Double,

@@ -27,10 +27,16 @@ import io.github.serogee.signal.data.History
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.brkt.BrktGroupedItem
+import io.github.serogee.signal.ui.brkt.BrktMonthSeparator
+import io.github.serogee.signal.ui.brkt.brktYearMonthOf
+import io.github.serogee.signal.ui.brkt.groupByBrktMonth
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.pastTime
+import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.shortTime
+import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
@@ -66,11 +72,35 @@ fun winRateColor(percent: Int?, breakEven: Int): Color = when {
     else -> Colors.Red
 }
 
-/** Win rates and past signals, below the checks of the full view. */
-fun LazyListScope.coinHistory(read: Read<History>?, decimals: Int, now: Long, modifier: Modifier) {
+/** Win rates and monthly-separated past signals, below the checks of the full view. */
+fun LazyListScope.coinHistory(
+    read: Read<History>?,
+    decimals: Int,
+    now: Long,
+    modifier: Modifier,
+    onSelectSignal: ((PastSignal) -> Unit)? = null,
+) {
     if (read == null) return
     item { WinRates(read.value, now, modifier) }
-    items(read.value?.signals.orEmpty()) { SignalRow(it, decimals, now, modifier) }
+    val grouped = groupByBrktMonth(
+        items = read.value?.signals.orEmpty(),
+        yearMonthOf = { brktYearMonthOf(it.time, useUtc = false) },
+        keyOf = { idx, s -> "v5-sig-${s.time}-$idx" },
+    )
+    items(grouped, key = { it.key }) { entry ->
+        when (entry) {
+            is BrktGroupedItem.Header -> BrktMonthSeparator(entry.label, modifier.padding(horizontal = 16.dp))
+            is BrktGroupedItem.Entry -> SignalRow(
+                signal = entry.item,
+                decimals = entry.item.decimals ?: decimals,
+                now = now,
+                modifier = modifier,
+                showDivider = entry.showDivider,
+                onClick = onSelectSignal?.takeIf { entry.item.won != null && entry.item.closedAt != null }
+                    ?.let { cb -> { cb(entry.item) } },
+            )
+        }
+    }
 }
 
 @Composable
@@ -112,25 +142,54 @@ private fun WinRates(history: History?, now: Long, modifier: Modifier) {
 }
 
 @Composable
-private fun SignalRow(signal: PastSignal, decimals: Int, now: Long, modifier: Modifier) {
+private fun SignalRow(
+    signal: PastSignal,
+    decimals: Int,
+    now: Long,
+    modifier: Modifier,
+    showDivider: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val clickMod = if (onClick != null) Modifier.press(onClick = onClick) else Modifier
     Column(modifier.padding(horizontal = 16.dp).semantics(mergeDescendants = true) {}) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 43.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(clickMod)
+                .heightIn(min = 48.dp)
+                .padding(vertical = 6.dp),
+            Arrangement.spacedBy(10.dp),
+            Alignment.CenterVertically,
+        ) {
             when (signal.won) {
                 true -> IconView(Icon.Check, 18, Colors.Green, 2.7, label = "Won")
                 false -> IconView(Icon.Cross, 18, Colors.Red, 2.7, label = "Lost")
                 null -> IconView(Icon.Clock, 18, Colors.Muted, 2, label = "Open")
             }
-            SideTag(signal.side)
-            Txt(price(signal.entry, decimals), Modifier.weight(1f), weight = FontWeight.SemiBold)
-            Column(horizontalAlignment = Alignment.End) {
-                if (signal.won == null) {
-                    Txt("Open", size = 13, color = Colors.Muted, weight = FontWeight.Medium, lineHeight = 16.0 / 13)
-                } else if (signal.closedAt != null) {
-                    Txt(duration(signal.closedAt - signal.time), size = 13, weight = FontWeight.Medium, lineHeight = 16.0 / 13)
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Txt(price(signal.entry, decimals), weight = FontWeight.SemiBold)
+                    SideTag(signal.side)
                 }
                 Txt(pastTime(signal.time, now), size = 11.5, color = Colors.Muted, lineHeight = 16.0 / 11.5)
             }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                when {
+                    signal.won == null -> {
+                        Txt("Open", size = 13, color = Colors.Muted, weight = FontWeight.SemiBold, lineHeight = 16.0 / 13)
+                    }
+                    signal.r != null -> {
+                        val color = if (signal.r < 0) Colors.Red else Colors.Green
+                        Txt("${signed(signal.r, 2)}R", size = 13.5, color = color, weight = FontWeight.SemiBold, lineHeight = 16.0 / 13.5)
+                    }
+                }
+                if (signal.won != null && signal.closedAt != null) {
+                    Txt(duration((signal.closedAt - signal.time).coerceAtLeast(0L)), size = 11.5, color = Colors.Muted, lineHeight = 15.0 / 11.5)
+                }
+            }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
+        if (showDivider) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
+        }
     }
 }
