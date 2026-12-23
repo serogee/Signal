@@ -65,6 +65,7 @@ import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktYearQuarterBlock
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Count
+import io.github.serogee.signal.data.HealthWindow
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.brktGreenMonths
@@ -72,8 +73,12 @@ import io.github.serogee.signal.data.brktGroupByMonthBars
 import io.github.serogee.signal.data.brktGroupBySundayCalendar
 import io.github.serogee.signal.data.brktGroupByYearQuarters
 import io.github.serogee.signal.data.brktLiveDayBuckets
+import io.github.serogee.signal.data.computeStrategyHealth
+import io.github.serogee.signal.data.defaultHealthWindow
 import io.github.serogee.signal.data.mergeBrktBacktest
 import io.github.serogee.signal.data.sliceBrktBacktest
+import io.github.serogee.signal.data.toHealthBaseline
+import io.github.serogee.signal.data.toHealthTrade
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.StrategyTitleBar
@@ -556,10 +561,25 @@ private fun BrktBacktestResultsSection(
     }
 
     val fullStats: BrktBacktestStats = bundle.of(tier)
+    val staticTierStats: BrktBacktestStats = staticBundle.of(tier)
     val effFrom = range.effectiveFrom(latestDate)
     val effTo = range.effectiveTo(latestDate)
     val stats: BrktBacktestStats = remember(fullStats, effFrom, effTo) {
         sliceBrktBacktest(fullStats, effFrom, effTo)
+    }
+
+    val breakEven = preset.breakEvenPct / 100.0
+    val healthTrades = remember(fullStats) { fullStats.closedTrades.map { it.toHealthTrade() } }
+    val healthBaseline = remember(staticTierStats, breakEven) {
+        staticTierStats.toHealthBaseline(breakEven = breakEven, cutoffDate = BRKT_BACKTEST_END)
+    }
+    val forwardTradesCount = remember(healthTrades) {
+        healthTrades.count { it.closedDate.isAfter(BRKT_BACKTEST_END) }
+    }
+    var healthWindowOverride by remember(preset, tier) { mutableStateOf<HealthWindow?>(null) }
+    val activeHealthWindow = healthWindowOverride ?: defaultHealthWindow(forwardTradesCount)
+    val healthReport = remember(healthTrades, healthBaseline, activeHealthWindow) {
+        computeStrategyHealth(healthTrades, healthBaseline, activeHealthWindow)
     }
 
     var selectedPeriod by remember(preset, latestDate, tier, chartMode, gran, effFrom, effTo) {
@@ -609,7 +629,6 @@ private fun BrktBacktestResultsSection(
         )
     }
     val backtestKpis = remember(stats) { buildBacktestKpiTiles(stats) }
-    val breakEven = preset.breakEvenPct / 100.0
     val curveFromLabel = formatRangeEndpoint(stats.startDate, exactDay = stats.spanDays < 90L)
     val curveToLabel = if (range.preset != BrktRangePreset.Custom || range.toToday) {
         "Today"
@@ -716,6 +735,10 @@ private fun BrktBacktestResultsSection(
                             trailingLabel = sampleLabel,
                         )
                         BrktKpiGrid(backtestKpis)
+                        StrategyHealthCard(
+                            report = healthReport,
+                            onSelectWindow = { healthWindowOverride = it },
+                        )
                         BrktPerformanceCard(
                             mode = chartMode,
                             gran = gran,
