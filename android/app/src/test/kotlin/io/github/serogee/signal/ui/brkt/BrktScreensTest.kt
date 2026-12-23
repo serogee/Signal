@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -789,6 +791,8 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Avg / month").assertIsDisplayed()
         compose.onNodeWithText("Calmar").assertIsDisplayed()
         compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
+        // Forward Health is strictly Backtest-only and never rendered on Live Results.
+        assertEquals(0, compose.onAllNodesWithText("Forward health").fetchSemanticsNodes().size)
 
         // Expand is allowed on Curve too and switches cleanly inside expanded mode.
         compose.onNodeWithContentDescription("Expand visuals").performClick()
@@ -918,8 +922,14 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Green months").assertIsDisplayed()
         compose.onNodeWithText("43 / 60").assertIsDisplayed()
         compose.onNodeWithText("5 / 5").assertIsDisplayed()
-        compose.onNodeWithText("Performance").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Q4 2026 (Oct to Dec)").assertIsDisplayed()
+        compose.onNodeWithText("Forward health").assertIsDisplayed()
+        compose.onNodeWithText("Dot: actual, Band: 95% expected").assertIsDisplayed()
+        // Auto-defaults to Last 100 on Day 1 (< 30 forward trades); user can switch to Since cutoff and back.
+        compose.onNodeWithContentDescription("Since cutoff").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Too early").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Last 100").performClick()
+        compose.waitForIdle()
         compare("brkt-results-backtest-month")
         assertNoForbiddenPunctuation()
 
@@ -945,6 +955,16 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithText("1 / 1").assertIsDisplayed()
         compose.onNodeWithContentDescription("Range All").performClick()
+        compose.waitForIdle()
+
+        // Scroll past Forward Health (slow drag, no fling) so BrktPerformanceCard fills the viewport cleanly.
+        compose.onRoot().performTouchInput {
+            swipe(
+                start = Offset(centerX, bottom * 0.78f),
+                end = Offset(centerX, bottom * 0.20f),
+                durationMillis = 800,
+            )
+        }
         compose.waitForIdle()
 
         // Switch Backtest Heatmap to lazy all-year Sunday-start Day Calendar (no separate Day year picker).
@@ -974,14 +994,14 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Month").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("100%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertIsDisplayed()
         compare("brkt-results-backtest-bars")
         compose.onNodeWithContentDescription("Zoom in").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("150%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("150%")).assertIsDisplayed()
         compose.onNodeWithContentDescription("Reset zoom").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("100%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 
@@ -1000,10 +1020,18 @@ class BrktScreensTest : Screenshots() {
                 BottomBar(Tab.Results) {}
             }
         }
+        compose.onRoot().performTouchInput {
+            swipe(
+                start = Offset(centerX, bottom * 0.78f),
+                end = Offset(centerX, bottom * 0.20f),
+                durationMillis = 800,
+            )
+        }
+        compose.waitForIdle()
         compose.onNodeWithContentDescription("Bars").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Tap any bar to filter closed trades").assertIsDisplayed()
-        compose.onNodeWithText("100%").assertIsDisplayed()
+        compose.onNode(hasContentDescription("Reset zoom") and hasText("100%")).assertIsDisplayed()
 
         // 1-finger swipe right scrolls toward older years instead of being swallowed by pinch zoom.
         compose.onNodeWithContentDescription("R bars chart").performTouchInput {
@@ -1029,7 +1057,7 @@ class BrktScreensTest : Screenshots() {
             )
         }
         compose.waitForIdle()
-        assertTrue(compose.onAllNodesWithText("100%").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasContentDescription("Reset zoom") and hasText("100%")).fetchSemanticsNodes().isEmpty())
     }
 
     @Test
