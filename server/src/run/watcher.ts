@@ -322,8 +322,15 @@ export class Watcher {
 
   private addTrade(changed: Map<string, TradeRecord>, trade: TradeRecord): void {
     const opened = this.trades.find((t) => t.id === trade.id);
-    // The coin may have moved to another group since, so the first pick and inputs are kept.
-    const record = opened ? { ...trade, pick: opened.pick, inputs: opened.inputs ?? null } : trade;
+    // The coin may have moved to another group since, so the first pick, decimals, and inputs are kept.
+    const record = opened
+      ? {
+          ...trade,
+          pick: opened.pick,
+          decimals: opened.decimals ?? trade.decimals,
+          inputs: opened.inputs ?? null,
+        }
+      : trade;
     this.trades = [...this.trades.filter((t) => t.id !== trade.id), record];
     changed.set(trade.id, record);
   }
@@ -414,5 +421,14 @@ const recordOf = (
   { chart, ...trade }: NonNullable<CoinMemory['trade']>,
   inputs: TradeRecord['inputs'],
 ): TradeRecord => ({
-  ...{ ...trade, id: tradeId(symbol, trade), symbol, pick: coin.pick, closedAt: null, won: null, inputs },
+  ...{
+    ...trade,
+    id: tradeId(symbol, trade),
+    symbol,
+    pick: coin.pick,
+    closedAt: null,
+    won: null,
+    decimals: coin.rules.decimals,
+    inputs,
+  },
 });

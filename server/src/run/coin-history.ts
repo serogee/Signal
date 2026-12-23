@@ -6,7 +6,7 @@ import { fetchCandles, pool, waitForRoom } from '../binance/client.ts';
 import { roundPrice, type PriceRules } from '../price.ts';
 import type { PastTrade, Replay, ReplaySettings } from '../results/replay.ts';
 import type { ReplayJob } from '../results/replay-worker.ts';
-import { breakEven } from '../results/trades.ts';
+import { breakEven, resultOf } from '../results/trades.ts';
 import { ALTCOINS } from '../scan/market.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
 import type { Candle } from '../strategy/candles.ts';
@@ -27,8 +27,18 @@ export interface HistoryDocument {
   /** The first moment that was checked. Less than a year ago for a young coin. */
   since: number;
   breakEven: number;
-  /** [closedAt] and [won] are null while a trade is open. */
-  trades: { side: Side; entry: number; time: number; closedAt: number | null; won: boolean | null }[];
+  /** [closedAt], [won], and [r] are null while a trade is open. */
+  trades: {
+    side: Side;
+    entry: number;
+    stopLoss: number;
+    takeProfit: number;
+    time: number;
+    closedAt: number | null;
+    won: boolean | null;
+    r: number | null;
+    decimals: number;
+  }[];
 }
 
 export type ReplayCoin = (symbol: string, settings: ReplaySettings, now: number) => Promise<Replay | null>;
@@ -154,7 +164,19 @@ function documentOf(
       .filter(({ trade }) => trade.openedAt >= now - YEAR)
       .map(({ trade, closedAt, won }) => {
         const { side, openedAt: time } = trade;
-        return { side, entry: roundPrice(trade.entry, rules), time, closedAt, won };
+        const r =
+          closedAt !== null && won !== null ? Math.round(resultOf(won, trade.terms) * 100) / 100 : null;
+        return {
+          side,
+          entry: roundPrice(trade.entry, rules),
+          stopLoss: roundPrice(trade.stopLoss, rules),
+          takeProfit: roundPrice(trade.takeProfit, rules),
+          time,
+          closedAt,
+          won,
+          r,
+          decimals: rules.decimals,
+        };
       })
       .reverse(),
   };

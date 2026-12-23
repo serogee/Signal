@@ -1,0 +1,60 @@
+{
+  "throughDate": "2026-12-23",
+  "updatedAt": 1797402603000,
+  "lists": {
+    "2_2": {
+      "maxDd": 130.15,
+      "days": [
+        {
+          "day": "2026-12-23",
+          "r": 1.95,
+          "won": 1,
+          "lost": 0
+        }
+      ],
+      "trades": [
+        {
+          "symbol": "SKYAIUSDT",
+          "side": "LONG",
+          "kind": "volatile",
+          "openedAt": 1797983639999,
+          "closedAt": 1798014659999,
+          "entry": 0.12635,
+          "slPct": 0.04,
+          "priceR": 1.97,
+          "fundingR": -0.02,
+          "netR": 1.95,
+          "won": true,
+          "exitWon": true
+        }
+      ]
+    },
+    "2_1": {
+      "maxDd": 110.87,
+      "days": [
+        {
+          "day": "2026-12-23",
+          "r": 1.95,
+          "won": 1,
+          "lost": 0
+        }
+      ],
+      "trades": [
+        {
+          "symbol": "SKYAIUSDT",
+          "side": "LONG",
+          "kind": "volatile",
+          "openedAt": 1797983639999,
+          "closedAt": 1798014659999,
+          "entry": 0.12635,
+          "slPct": 0.04,
+          "priceR": 1.97,
+          "fundingR": -0.02,
+          "netR": 1.95,
+          "won": true,
+          "exitWon": true
+        }
+      ]
+    }
+  }
+}

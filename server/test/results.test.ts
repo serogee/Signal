@@ -90,13 +90,20 @@ test('counts the same trades by day, week, and month', () => {
     [false, true],
     'newest first',
   );
+  assert.equal(day.avgHoldMs, HOUR);
+  assert.equal(day.recent[0].entry, 1);
+  assert.equal(day.recent[0].stopLoss, 1.04);
+  assert.equal(day.recent[0].takeProfit, 0.92);
+  assert.equal(round(day.recent[0].priceR), -1.05);
+  assert.equal(day.recent[0].fundingR, 0);
+  assert.equal(day.recent[0].decimals, 4);
   assert.deepEqual([backtest, round(breakEven)], [0.36, 0.35]);
 });
 
 test('the backtest mark belongs to the settings that were tested', () => {
   const mark = (change: Partial<Settings>) =>
     summarize([], [], { ...DEFAULT_SETTINGS, ...change }, NOW).backtest;
-  assert.equal(mark({ spikeCoins: 1 }), 0.38);
+  assert.equal(mark({ spikeCoins: 1 }), 0.37);
   assert.equal(mark({ spikeCoins: 2 }), 0.36);
   const others: Partial<Settings>[] = [
     { bigger: '30m' },

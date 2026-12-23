@@ -17,6 +17,8 @@ export interface TradeRecord extends Omit<Trade, 'chart'> {
   /** Null while the trade is open. */
   closedAt: number | null;
   won: boolean | null;
+  /** Price decimals for snapshot formatting. Missing in older trades. */
+  decimals?: number;
   /** Recorded only. Missing in a trade of an older server, and null when its order had no chart inputs. */
   inputs?: SignalInputs | null;
 }
