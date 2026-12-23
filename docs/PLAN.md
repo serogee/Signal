@@ -347,6 +347,7 @@ Until this phase, an alert opens its coin in the preview.
 - [x] 0.4.0: Brkt Stop / Target presets with auto-syncing daily backtest, phone-local 30d/90d level hints, and split TP/SL notifications with Sparkle and Sink tones
 - [x] 0.4.1: full 686-symbol zero-survivorship refresh of all three Brkt 6y backtest bundles and automatic daily sync re-seeding
 - [x] 0.4.2: unified Brkt Live and Backtest Results, hybrid Backtest range picker, entry-anchored TP/SL charts, trade snapshot bottom sheet, and monthly-separated trade history
+- [x] 0.5.0: Brkt2 5-point L/S strategy and order UX, live Coin Panel funding strips, drag-to-dismiss sheets, Forward health on Backtest Results, and full V5 0.4.2 parity with 6y V52 trade binary and daily sync
 
 **Updates:** the version row in Settings asks GitHub for the latest release only when it is pressed. It downloads the app, checks its name, version, and signing key, and opens Android's installer. A version from `npm run app:dev` has another key, so it has to be uninstalled once before the first release.
 
