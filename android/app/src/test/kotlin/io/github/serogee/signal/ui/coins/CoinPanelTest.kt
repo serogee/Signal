@@ -22,6 +22,7 @@ import androidx.compose.ui.test.swipe
 import io.github.serogee.signal.data.Check
 import io.github.serogee.signal.data.CoinStatus
 import io.github.serogee.signal.data.Kind
+import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
@@ -241,5 +242,23 @@ class CoinPanelTest : Screenshots() {
         compose.runOnIdle { view = view.copy(chart = ChartData(emptyList(), null)) }
         compose.onNodeWithText("Could not load the chart").assertIsDisplayed()
         compare("panel-no-chart")
+    }
+
+    @Test
+    fun `v5 coin panel shows standalone Option 2 live Funding card with daily rate and side carry`() {
+        open("ENA")
+        val funding = LiveFunding(rate = -0.0176, intervalHours = 1, nextTime = Samples.now + 24 * 60_000L)
+        compose.runOnIdle {
+            view = view.copy(coin = view.coin.copy(funding = funding))
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Funding").assertIsDisplayed()
+        compose.onNodeWithText("~-42.2%/d").assertIsDisplayed()
+        compose.onNodeWithText("Rate -1.76%/1h").assertIsDisplayed()
+        compose.onNodeWithText("Next 24m").assertIsDisplayed()
+        compose.onNodeWithText("~Short -10.62R/d").assertIsDisplayed()
+        compare("panel-in-trade-funding")
     }
 }

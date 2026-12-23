@@ -3,6 +3,7 @@ package io.github.serogee.signal
 import android.app.Application
 import android.content.Context
 import android.util.Log
+import android.widget.Toast
 import androidx.core.content.edit
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -38,7 +39,13 @@ class SignalApp : Application() {
     val account by lazy { Account(FirebaseAuth.getInstance(), getSharedPreferences("account", MODE_PRIVATE)) }
     val candles = Candles()
     val database by lazy {
-        Database(FirebaseFirestore.getInstance(), onRefused = { scope.launch { account.checkAccess() } })
+        Database(
+            firestore = FirebaseFirestore.getInstance(),
+            onRefused = { scope.launch { account.checkAccess() } },
+            onWriteFailed = { message ->
+                scope.launch { Toast.makeText(this@SignalApp, message, Toast.LENGTH_SHORT).show() }
+            },
+        )
     }
     val notifier by lazy {
         Notifier(this, getSharedPreferences("alerts", MODE_PRIVATE)) { brktLevelHints.value }

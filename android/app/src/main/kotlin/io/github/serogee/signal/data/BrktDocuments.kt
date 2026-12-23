@@ -43,6 +43,7 @@ private fun Fields.toBrktCoin() = BrktCoin(
     belowMinNotional = booleanOrNull("belowMinNotional") ?: false,
     confidence = mapOrNull("confidence")?.toBrktConfidence(),
     levels = mapOrNull("levels")?.toBrktLevels(),
+    funding = mapOrNull("funding")?.toLiveFunding(),
     filtered = booleanOrNull("filtered") ?: false,
 )
 

@@ -17,11 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -31,6 +26,7 @@ import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.UpdateState
+import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.StatusDot
 import io.github.serogee.signal.ui.TitleBar
 import io.github.serogee.signal.ui.WideButton
@@ -214,25 +210,18 @@ private fun Arrow() = IconView(Icon.Next, 15, Colors.Muted, 2)
 /** Picks the bigger time frame, at the bottom of the screen. */
 @Composable
 fun TimeFrameSheet(bigger: String, onPick: (String) -> Unit, onClose: () -> Unit) {
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawBehind { drawRect(Colors.Black, alpha = 0.72f) }
-            .press("Close", onClick = onClose),
-    )
-    Column(Modifier.fillMaxSize(), Arrangement.Bottom) {
+    DragDismissSheet(
+        visible = true,
+        onDismiss = onClose,
+        scrimLabel = "Close",
+        paneTitleText = "Bigger time frame",
+        sheetBackground = Colors.Raised,
+        topCornerRadius = 16.dp,
+    ) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .semantics { paneTitle = "Bigger time frame" }
-                // A press between the buttons must not close it.
-                .pointerInput(Unit) {}
-                .drawBehind {
-                    // Also behind the navigation bar of the phone.
-                    val all = Size(size.width, size.height + 200.dp.toPx())
-                    drawRoundRect(Colors.Raised, size = all, cornerRadius = CornerRadius(16.dp.toPx()))
-                }
-                .padding(horizontal = 16.dp, vertical = 20.dp),
+                .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
             Arrangement.spacedBy(22.dp),
         ) {
             Txt("Bigger time frame", size = 17, weight = FontWeight.SemiBold)

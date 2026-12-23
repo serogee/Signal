@@ -41,6 +41,8 @@ data class Coin(
     val openedAt: Long? = null,
     /** The smallest price step that Binance accepts. Null until the server is updated. */
     val tick: Double? = null,
+    /** Latest Binance live funding snapshot. Null until the server is updated or when unavailable. */
+    val funding: LiveFunding? = null,
 ) {
     /** A waiting order or an open trade, with prices to copy. */
     val hasOrder get() = status == CoinStatus.READY || status == CoinStatus.IN_TRADE
