@@ -151,7 +151,7 @@ fun BrktCoinsScreen(
     val data = live?.value
     BrktHomeBar(data, now, view, onView, strategyActive, onSwitchStrategy)
     if (data == null) {
-        if (live != null) Message("No Brkt coins yet", "Start the server")
+        if (live != null) Message("No Brkt2 coins yet", "Start the server")
         return@Column
     }
     val offline = isOffline(data.checkedAt, now)

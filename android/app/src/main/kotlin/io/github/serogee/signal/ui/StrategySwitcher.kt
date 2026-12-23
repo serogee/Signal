@@ -208,8 +208,8 @@ private fun FlipStrategyContent(
     val fontSize = if (isPill) 12 else 18
     val density = LocalDensity.current
     val targetWidth = with(density) {
-        if (isPill) 30.sp.toDp()
-        else (if (strategy == Strategy.V5) 24.sp else 39.sp).toDp()
+        if (isPill) (if (strategy == Strategy.V5) 30.sp else 38.sp).toDp()
+        else (if (strategy == Strategy.V5) 24.sp else 50.sp).toDp()
     }
     val boxWidth by animateDpAsState(targetWidth, tween(FLIP_MS, easing = SlotEase), label = "strategyWidth")
     val boxHeight = with(density) { (if (isPill) 18.sp else 24.sp).toDp() }

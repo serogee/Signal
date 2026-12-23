@@ -3,7 +3,7 @@
   "rr": 2,
   "breakEven": 0.3390957446808511,
   "minConfidence": "MED",
-  "backtest": 0.39,
+  "backtest": 0.413,
   "allByTier": {
     "high": {
       "won": 2,
@@ -105,13 +105,14 @@
         "priceR": 1.9857142857142855,
         "fundingR": 0.015,
         "decimals": 5,
-        "confidenceScore": 3,
+        "confidenceScore": 4,
         "confidenceTier": "HIGH",
         "checks": {
           "isShort": true,
           "decisiveBreak": true,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       }
     ]
@@ -207,13 +208,14 @@
         "priceR": 1.9857142857142855,
         "fundingR": 0.015,
         "decimals": 5,
-        "confidenceScore": 3,
+        "confidenceScore": 4,
         "confidenceTier": "HIGH",
         "checks": {
           "isShort": true,
           "decisiveBreak": true,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       {
@@ -231,13 +233,14 @@
         "priceR": -1.0166666666666666,
         "fundingR": -0.005,
         "decimals": 5,
-        "confidenceScore": 2,
+        "confidenceScore": 3,
         "confidenceTier": "MED",
         "checks": {
           "isShort": true,
           "decisiveBreak": false,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       }
     ]
@@ -343,13 +346,14 @@
         "priceR": 1.9857142857142855,
         "fundingR": 0.015,
         "decimals": 5,
-        "confidenceScore": 3,
+        "confidenceScore": 4,
         "confidenceTier": "HIGH",
         "checks": {
           "isShort": true,
           "decisiveBreak": true,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       {
@@ -367,13 +371,14 @@
         "priceR": -1.0166666666666666,
         "fundingR": -0.005,
         "decimals": 5,
-        "confidenceScore": 2,
+        "confidenceScore": 3,
         "confidenceTier": "MED",
         "checks": {
           "isShort": true,
           "decisiveBreak": false,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       {
@@ -391,13 +396,14 @@
         "priceR": 1.988,
         "fundingR": 0.01,
         "decimals": 5,
-        "confidenceScore": 3,
+        "confidenceScore": 4,
         "confidenceTier": "HIGH",
         "checks": {
           "isShort": true,
           "decisiveBreak": true,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       }
     ]
@@ -513,13 +519,14 @@
         "priceR": 1.9857142857142855,
         "fundingR": 0.015,
         "decimals": 5,
-        "confidenceScore": 3,
+        "confidenceScore": 4,
         "confidenceTier": "HIGH",
         "checks": {
           "isShort": true,
           "decisiveBreak": true,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       {
@@ -537,13 +544,14 @@
         "priceR": -1.0166666666666666,
         "fundingR": -0.005,
         "decimals": 5,
-        "confidenceScore": 2,
+        "confidenceScore": 3,
         "confidenceTier": "MED",
         "checks": {
           "isShort": true,
           "decisiveBreak": false,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       {
@@ -561,13 +569,14 @@
         "priceR": 1.988,
         "fundingR": 0.01,
         "decimals": 5,
-        "confidenceScore": 3,
+        "confidenceScore": 4,
         "confidenceTier": "HIGH",
         "checks": {
           "isShort": true,
           "decisiveBreak": true,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       {
@@ -585,13 +594,14 @@
         "priceR": 1.988,
         "fundingR": 0.008,
         "decimals": 5,
-        "confidenceScore": 2,
+        "confidenceScore": 3,
         "confidenceTier": "MED",
         "checks": {
           "isShort": true,
           "decisiveBreak": false,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       }
     ]

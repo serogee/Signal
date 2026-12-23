@@ -14,6 +14,7 @@ export interface BrktConfidenceChecks {
   decisiveBreak: boolean;
   slUncapped: boolean;
   highLiquidity: boolean;
+  retailTrapped: boolean;
 }
 
 export interface BrktConfidenceInputs {
@@ -23,12 +24,13 @@ export interface BrktConfidenceInputs {
   yestQuoteVolume: number;
   bodyRatio: number;
   rank: number;
+  globAcc: number | null;
 }
 
 export interface BrktConfidenceResult {
-  score: 0 | 1 | 2 | 3 | 4;
+  score: 0 | 1 | 2 | 3 | 4 | 5;
   tier: BrktConfidenceTier;
-  /** Exact 4-rule quality percentage: 0, 25, 50, 75, or 100. */
+  /** Exact 5-rule quality percentage: 0, 20, 40, 60, 80, or 100. */
   pct: number;
   checks: BrktConfidenceChecks;
   inputs: BrktConfidenceInputs;
@@ -44,13 +46,14 @@ export interface BrktLiveConfidence {
     decisiveBreak: boolean | null;
     slUncapped: boolean;
     highLiquidity: boolean;
+    retailTrapped: boolean | null;
   };
 }
 
 export const HIGH_LIQUIDITY_USD = 100_000_000;
 export const DECISIVE_BREAK_ATR = 0.5;
 
-export const DEFAULT_TIER_MULT: BrktTierMult = { low: 0.5, med: 1.0, high: 1.5 };
+export const DEFAULT_TIER_MULT: BrktTierMult = { low: 0.5, med: 0.75, high: 1.25 };
 
 export interface ScoreConfidenceParams {
   side: Side;
@@ -65,11 +68,19 @@ export interface ScoreConfidenceParams {
   maxSl: number;
   yestQuoteVolume: number;
   rank: number;
+  /** Lagged (t - 1h) Binance Global Account Long/Short ratio; missing or non-positive fails closed. */
+  globAcc?: number | null;
+}
+
+/** Evaluates Retail_Trapped strictly from lagged Global Account L/S ratio (fail-closed when unavailable). */
+export function isRetailTrapped(side: Side, globAcc: number | null | undefined): boolean {
+  if (typeof globAcc !== 'number' || !Number.isFinite(globAcc) || globAcc <= 0) return false;
+  return side === 'SHORT' ? globAcc > 1 : globAcc < 1;
 }
 
 /**
- * Pure 4-point zero-lookahead Brkt confidence score evaluated on a closed 1h breakout bar.
- * 0-1/4 -> LOW, 2/4 -> MED, 3-4/4 -> HIGH.
+ * Pure 5-point zero-lookahead Brkt2 confidence score evaluated on a closed 1h breakout bar.
+ * 0-2/5 -> LOW, 3/5 -> MED, 4-5/5 -> HIGH.
  */
 export function scoreBrktConfidence(params: ScoreConfidenceParams): BrktConfidenceResult {
   const isShort = params.side === 'SHORT';
@@ -81,21 +92,27 @@ export function scoreBrktConfidence(params: ScoreConfidenceParams): BrktConfiden
       : Number.POSITIVE_INFINITY;
   const barRange = params.barHigh - params.barLow;
   const bodyRatio = barRange > 0 ? Math.abs(params.barClose - params.barOpen) / barRange : 0.5;
+  const validGlobAcc =
+    typeof params.globAcc === 'number' && Number.isFinite(params.globAcc) && params.globAcc > 0
+      ? params.globAcc
+      : null;
 
   const checks: BrktConfidenceChecks = {
     isShort,
     decisiveBreak: overshootAtr > DECISIVE_BREAK_ATR,
     slUncapped: rawSlPct < params.maxSl,
     highLiquidity: params.yestQuoteVolume >= HIGH_LIQUIDITY_USD,
+    retailTrapped: isRetailTrapped(params.side, validGlobAcc),
   };
 
   const score = ((checks.isShort ? 1 : 0) +
     (checks.decisiveBreak ? 1 : 0) +
     (checks.slUncapped ? 1 : 0) +
-    (checks.highLiquidity ? 1 : 0)) as 0 | 1 | 2 | 3 | 4;
+    (checks.highLiquidity ? 1 : 0) +
+    (checks.retailTrapped ? 1 : 0)) as 0 | 1 | 2 | 3 | 4 | 5;
 
-  const tier: BrktConfidenceTier = score <= 1 ? 'LOW' : score === 2 ? 'MED' : 'HIGH';
-  const pct = score * 25;
+  const tier: BrktConfidenceTier = score <= 2 ? 'LOW' : score === 3 ? 'MED' : 'HIGH';
+  const pct = score * 20;
 
   return {
     score,
@@ -109,6 +126,7 @@ export function scoreBrktConfidence(params: ScoreConfidenceParams): BrktConfiden
       yestQuoteVolume: params.yestQuoteVolume,
       bodyRatio,
       rank: params.rank,
+      globAcc: validGlobAcc,
     },
   };
 }
@@ -118,12 +136,13 @@ const TIER_RANK: Record<BrktConfidenceTier, number> = { LOW: 0, MED: 1, HIGH: 2 
 export const meetsMinConfidence = (tier: BrktConfidenceTier, min: BrktMinConfidence): boolean =>
   TIER_RANK[tier] >= TIER_RANK[min];
 
-/** Packs the 4 boolean confidence checks into a 4-bit mask (bit0=isShort, bit1=decisiveBreak, bit2=slUncapped, bit3=highLiquidity). */
+/** Packs the 5 confidence checks into a 5-bit mask (bit0=isShort, bit1=decisiveBreak, bit2=slUncapped, bit3=highLiquidity, bit4=retailTrapped). */
 export const encodeBrktChecksMask = (checks: BrktConfidenceChecks): number =>
   (checks.isShort ? 1 : 0) |
   (checks.decisiveBreak ? 2 : 0) |
   (checks.slUncapped ? 4 : 0) |
-  (checks.highLiquidity ? 8 : 0);
+  (checks.highLiquidity ? 8 : 0) |
+  (checks.retailTrapped ? 16 : 0);
 
 export interface ConfidenceSizingConfig {
   risk: number;
@@ -166,6 +185,7 @@ export function waitingConfidence(
       decisiveBreak: null,
       slUncapped: Number.isFinite(rawSlPct) && rawSlPct < maxSl,
       highLiquidity: yestQuoteVolume >= HIGH_LIQUIDITY_USD,
+      retailTrapped: null,
     },
   };
 }

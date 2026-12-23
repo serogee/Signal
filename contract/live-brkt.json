@@ -9,7 +9,7 @@
   "longsBlocked": false,
   "shortsBlocked": false,
   "openCount": 2,
-  "maxOpen": 0,
+  "maxOpen": 5,
   "minConfidence": "MED",
   "confidenceSizing": false,
   "coins": [
@@ -32,14 +32,15 @@
       "posUsd": 7.14,
       "belowMinNotional": false,
       "confidence": {
-        "score": 3,
+        "score": 4,
         "tier": "HIGH",
-        "pct": 75,
+        "pct": 80,
         "checks": {
           "isShort": true,
           "decisiveBreak": true,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       "levels": {
@@ -73,14 +74,15 @@
       "posUsd": 5,
       "belowMinNotional": false,
       "confidence": {
-        "score": 2,
+        "score": 3,
         "tier": "MED",
-        "pct": 50,
+        "pct": 60,
         "checks": {
           "isShort": true,
           "decisiveBreak": false,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": true
         }
       },
       "levels": {
@@ -121,7 +123,8 @@
           "isShort": null,
           "decisiveBreak": null,
           "slUncapped": false,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": null
         }
       },
       "levels": {
@@ -157,12 +160,13 @@
       "confidence": {
         "score": 1,
         "tier": "LOW",
-        "pct": 25,
+        "pct": 20,
         "checks": {
           "isShort": false,
           "decisiveBreak": false,
           "slUncapped": true,
-          "highLiquidity": false
+          "highLiquidity": false,
+          "retailTrapped": false
         }
       },
       "levels": {

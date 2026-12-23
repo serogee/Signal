@@ -87,9 +87,9 @@ private fun usdText(amount: Double?, plus: Boolean = false): String {
     return if (formatted[0].isDigit()) "$$formatted" else "${formatted[0]}$${formatted.drop(1)}"
 }
 
-/** Notification copy for isolated Brkt alerts. Uses Copy entry, Copy SL, Copy TP and zero middle dots or em dashes. */
+/** Notification copy for isolated Brkt2 alerts. Uses Copy entry, Copy SL, Copy TP and zero middle dots or em dashes. */
 fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertText {
-    if (alert.type == BrktAlertType.TEST) return AlertText("Brkt: Test alert", listOf("Brkt alerts reach this phone"))
+    if (alert.type == BrktAlertType.TEST) return AlertText("Brkt2: Test alert", listOf("Brkt2 alerts reach this phone"))
     val side = if (alert.side == Side.LONG) "long" else "short"
     val sym = symbolText(alert.symbol.orEmpty()).toString()
     fun text(price: Double?) = price?.let { price(it, alert.decimals) }.orEmpty()
@@ -101,7 +101,7 @@ fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertTex
     val hintTag = if (alert.filtered) null else brktAlertHintTag(alert.levelSweep, alert.lower30dLong, hints)
     val metaParts = buildList {
         if (alert.confidenceTier != null && alert.confidenceScore != null) {
-            add("${alert.confidenceTier.label} ${alert.confidenceScore}/4")
+            add("${alert.confidenceTier.label} ${alert.confidenceScore}/${alert.effectiveScoreMax}")
         }
         if (hintTag != null) add(hintTag)
     }
@@ -110,7 +110,7 @@ fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertTex
     val copyAll = listOf(CopyButton("Copy entry", entry), CopyButton("Copy SL", stop), CopyButton("Copy TP", target))
     return when (alert.type) {
         BrktAlertType.ENTRY -> AlertText(
-            "Brkt: $sym $side$tierSuffix",
+            "Brkt2: $sym $side$tierSuffix",
             listOf("Entry $entry, SL $stop ($slPct)", "TP $target ($tpPct)$riskPart, Size ${usdText(alert.sizeUsd)}"),
             copyAll,
         )
@@ -120,14 +120,14 @@ fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertTex
             val hitLabel = if (won) "take profit hit" else "stop loss hit"
             val rText = "${signed(alert.r ?: 0.0, 2)}R"
             AlertText(
-                "Brkt: $sym $side, $hitLabel",
+                "Brkt2: $sym $side, $hitLabel",
                 listOf("$outcome ($rText, ${usdText(alert.dollars, plus = true)})"),
             )
         }
         BrktAlertType.FORMING -> AlertText(
-            "Brkt: $sym $side forming$tierSuffix",
+            "Brkt2: $sym $side forming$tierSuffix",
             listOf("Entry $entry, SL $stop ($slPct)", alert.text ?: "10 minutes to 1h close"),
         )
-        else -> AlertText("Brkt: ${alert.type.label}", listOf(alert.text ?: percent(0.0, 0, plus = false)))
+        else -> AlertText("Brkt2: ${alert.type.label}", listOf(alert.text ?: percent(0.0, 0, plus = false)))
     }
 }

@@ -174,9 +174,9 @@ data class BrktBacktestDelta(
     val presets: Map<BrktPreset, BrktBacktestPresetDelta>,
 )
 
-val BRKT_BACKTEST_START: LocalDate = LocalDate.of(2021, 1, 1)
-val BRKT_BACKTEST_END: LocalDate = LocalDate.of(2026, 12, 17)
-val BRKT_BACKTEST_YEARS: List<Int> = (2021..2026).toList()
+val BRKT_BACKTEST_START: LocalDate = LocalDate.of(2022, 1, 1)
+val BRKT_BACKTEST_END: LocalDate = LocalDate.of(2026, 12, 20)
+val BRKT_BACKTEST_YEARS: List<Int> = (2022..2026).toList()
 
 private val BRKT_BACKTEST_START_MS: Long =
     BRKT_BACKTEST_START.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()

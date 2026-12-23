@@ -184,18 +184,22 @@ class NotifierTest {
         assertEquals(2, context.notifications.activeNotifications.size)
         val brktNotif = assertNotNull(shown("brkt:KAIAUSDT"))
         assertEquals(AlertChannel.BrktEntry.id, brktNotif.channelId)
-        assertEquals("Brkt: KAIAUSDT.P short (High 3/4)", brktNotif.title())
+        assertEquals("Brkt2: KAIAUSDT.P short (High 3/4)", brktNotif.title())
         assertEquals("Entry 0.04940, SL 0.05355 (8.4%)\nTP 0.04110 (16.8%), Risk $0.90, Size $10.71", brktNotif.text())
         assertEquals(listOf("Copy entry", "Copy SL", "Copy TP"), brktNotif.actions.map { it.title.toString() })
         assertEquals(Strategy.BRKT.key, shadowOf(brktNotif.contentIntent).savedIntent.getStringExtra(MainActivity.STRATEGY))
 
-        // Phone-local level hint toggles append 90d Low / Low 30d to Brkt entry titles only when enabled.
-        val sweepEntry = brktEntry.copy(levelSweep = BrktSweep.LOW_90D)
-        assertEquals("Brkt: KAIAUSDT.P short (High 3/4, 90d Low)", textOf(sweepEntry, BrktLevelHints(showSweep = true)).title)
-        assertEquals("Brkt: KAIAUSDT.P short (High 3/4)", textOf(sweepEntry, BrktLevelHints(showSweep = false)).title)
-        val low30Long = brktEntry.copy(side = Side.LONG, lower30dLong = true)
-        assertEquals("Brkt: KAIAUSDT.P long (High 3/4)", textOf(low30Long, BrktLevelHints(showLower30d = false)).title)
-        assertEquals("Brkt: KAIAUSDT.P long (High 3/4, Low 30d)", textOf(low30Long, BrktLevelHints(showLower30d = true)).title)
+        // Brkt2 5-point entry shows High 4/5 while legacy pre-upgrade High 3 without scoreMax stays High 3/4.
+        val brkt2Entry = brktEntry.copy(confidenceScore = 4, scoreMax = 5)
+        assertEquals("Brkt2: KAIAUSDT.P short (High 4/5)", textOf(brkt2Entry).title)
+
+        // Phone-local level hint toggles append 90d Low / Low 30d to Brkt2 entry titles only when enabled.
+        val sweepEntry = brkt2Entry.copy(levelSweep = BrktSweep.LOW_90D)
+        assertEquals("Brkt2: KAIAUSDT.P short (High 4/5, 90d Low)", textOf(sweepEntry, BrktLevelHints(showSweep = true)).title)
+        assertEquals("Brkt2: KAIAUSDT.P short (High 4/5)", textOf(sweepEntry, BrktLevelHints(showSweep = false)).title)
+        val low30Long = brkt2Entry.copy(side = Side.LONG, lower30dLong = true)
+        assertEquals("Brkt2: KAIAUSDT.P long (High 4/5)", textOf(low30Long, BrktLevelHints(showLower30d = false)).title)
+        assertEquals("Brkt2: KAIAUSDT.P long (High 4/5, Low 30d)", textOf(low30Long, BrktLevelHints(showLower30d = true)).title)
 
         val brktTexts = Contract.list("brkt-alerts").map { it.toBrktAlert() }
             .filter { it.type != BrktAlertType.NEW_LIST }
@@ -208,14 +212,14 @@ class NotifierTest {
         }
 
         // Closed trades route to dedicated Take profit hit (Sparkle) and Stop loss hit (Sink) channels.
-        val brktTp = brktEntry.copy(id = "b2", number = 11, type = BrktAlertType.CLOSED, won = true, r = 1.98, dollars = 1.19, text = "Target hit")
+        val brktTp = brkt2Entry.copy(id = "b2", number = 11, type = BrktAlertType.CLOSED, won = true, r = 1.98, dollars = 1.19, text = "Target hit")
         assertTrue(notifier.showBrkt(brktTp, now))
         assertEquals(AlertChannel.BrktTakeProfit.id, shown("brkt:KAIAUSDT")?.channelId)
-        assertEquals("Brkt: KAIAUSDT.P short, take profit hit", shown("brkt:KAIAUSDT")?.title())
+        assertEquals("Brkt2: KAIAUSDT.P short, take profit hit", shown("brkt:KAIAUSDT")?.title())
         val brktSl = brktTp.copy(id = "b3", number = 12, won = false, r = -1.03, dollars = -0.62, text = "Stop hit")
         assertTrue(notifier.showBrkt(brktSl, now))
         assertEquals(AlertChannel.BrktStopLoss.id, shown("brkt:KAIAUSDT")?.channelId)
-        assertEquals("Brkt: KAIAUSDT.P short, stop loss hit", shown("brkt:KAIAUSDT")?.title())
+        assertEquals("Brkt2: KAIAUSDT.P short, stop loss hit", shown("brkt:KAIAUSDT")?.title())
 
         val v5Tp = place.copy(id = "v2", number = 11, type = AlertType.TAKE_PROFIT, r = 1.97, dollars = 0.79, won = true, text = "Target hit")
         assertTrue(notifier.show(v5Tp, now))

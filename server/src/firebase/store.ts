@@ -1,8 +1,20 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
 import type { BrktBacktestDeltaDocument, BrktBacktestMemory } from '../brkt/backtest-sync.ts';
-import { DEFAULT_BRKT_SETTINGS, readBrktSettings, type BrktSettings } from '../brkt/settings.ts';
+import {
+  DEFAULT_BRKT_SETTINGS,
+  migrateLegacyBrktSettings,
+  readBrktSettings,
+  writeBrktSettings,
+  type BrktSettings,
+} from '../brkt/settings.ts';
 import type { BrktTradeRecord } from '../brkt/trades.ts';
-import { BRKT_KEEP_TRADES, type BrktChanges, type BrktInputs, type BrktSaved } from '../brkt/watcher.ts';
+import {
+  BRKT_KEEP_TRADES,
+  type BrktChanges,
+  type BrktInputs,
+  type BrktMemory,
+  type BrktSaved,
+} from '../brkt/watcher.ts';
 import type { TradeRecord } from '../results/trades.ts';
 import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
 import type { ScanProgress } from '../run/scan-progress.ts';
@@ -196,6 +208,30 @@ export class FirestoreStore implements Store {
       batch.set(this.db.doc('memory/brktBacktest'), { json: JSON.stringify(memory) });
       batch.set(this.db.doc('brktResults/backtestDelta'), delta);
       await inTime(batch.commit());
+    },
+
+    migrateBrkt2Settings: async (memory: BrktMemory | null): Promise<BrktMemory> => {
+      if (memory?.brkt2SettingsMigrated) return memory;
+      const doc = await inTime(this.db.doc('config/brktSettings').get());
+      const batch = this.db.batch();
+      if (doc.exists) {
+        try {
+          const current = readBrktSettings(doc.data());
+          const upgraded = migrateLegacyBrktSettings(current);
+          if (upgraded) {
+            batch.set(this.db.doc('config/brktSettings'), writeBrktSettings(upgraded));
+            this.log('Upgraded legacy Brkt settings defaults to Brkt2 (Cap 5, tierMult 0.5/0.75/1.25)');
+          }
+        } catch {
+          // Leave invalid user settings untouched; watch() logs the validation error.
+        }
+      }
+      const nextMemory: BrktMemory = memory
+        ? { ...memory, brkt2SettingsMigrated: true }
+        : { alertNumber: 0, lastScanDay: 0, coins: {}, unsent: [], brkt2SettingsMigrated: true };
+      batch.set(this.db.doc('memory/brkt'), { json: JSON.stringify(nextMemory) });
+      await inTime(batch.commit());
+      return nextMemory;
     },
   };
 

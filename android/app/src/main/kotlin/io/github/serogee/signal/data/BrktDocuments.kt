@@ -58,6 +58,7 @@ private fun Fields.toBrktConfidenceChecks() = BrktConfidenceChecks(
     decisiveBreak = booleanOrNull("decisiveBreak"),
     slUncapped = boolean("slUncapped"),
     highLiquidity = boolean("highLiquidity"),
+    retailTrapped = booleanOrNull("retailTrapped"),
 )
 
 private fun Fields.toBrktConfidence(): BrktConfidence = BrktConfidence(
@@ -272,6 +273,7 @@ fun Fields.toBrktAlert() = BrktAlert(
     riskUsd = doubleOrNull("riskUsd"),
     confidenceScore = doubleOrNull("confidenceScore")?.toInt(),
     confidenceTier = enumOrNull<BrktConfidenceTier>("confidenceTier"),
+    scoreMax = doubleOrNull("scoreMax")?.toInt(),
     levelSweep = BrktSweep.of(stringOrNull("levelSweep")),
     lower30dLong = booleanOrNull("lower30dLong") ?: false,
     filtered = booleanOrNull("filtered") ?: false,
