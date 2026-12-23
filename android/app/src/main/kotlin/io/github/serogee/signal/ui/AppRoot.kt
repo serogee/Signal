@@ -209,6 +209,7 @@ private fun MainScreens(app: SignalApp) {
                             backtestDelta = app.database.brktBacktestDelta.collectAsStateWithLifecycle(null).value?.value,
                             strategyActive = brktValue.enabled,
                             onSwitchStrategy = toggleStrategy,
+                            loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                         )
                     }
                     Tab.Alerts -> when (strategy) {

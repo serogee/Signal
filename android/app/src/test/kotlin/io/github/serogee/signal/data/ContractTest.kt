@@ -199,6 +199,10 @@ class ContractTest {
         assertTrue(history.breakEven in 0.3..0.4)
         assertEquals(3, history.signals.first().confidenceScore)
         assertEquals(BrktConfidenceTier.HIGH, history.signals.first().confidenceTier)
+        assertEquals(0.05355, assertNotNull(history.signals.first().stopLoss), 0.00001)
+        assertEquals(0.0411, assertNotNull(history.signals.first().takeProfit), 0.00001)
+        assertEquals(0.168, assertNotNull(history.signals.first().tpPct), 0.0001)
+        assertEquals(true, history.signals.first().checks?.isShort)
 
         val results = Contract.fields("brkt-results-summary").toBrktResults()
         assertEquals(3.0, results.atrMult)
@@ -210,6 +214,15 @@ class ContractTest {
         assertEquals(5, results.allByTier.totalTrades)
         assertEquals(1, results.allByTier.low.trades)
         assertNotNull(results.month.avgStopPct)
+        assertTrue((results.all.avgHoldMs ?: 0L) > 0L)
+        val firstRecent = results.all.recent.first()
+        assertNotNull(firstRecent.openedAt)
+        assertEquals(0.052, assertNotNull(firstRecent.entry), 0.0001)
+        assertEquals(0.05637, assertNotNull(firstRecent.stopLoss), 0.00001)
+        assertEquals(0.04326, assertNotNull(firstRecent.takeProfit), 0.00001)
+        assertEquals(0.015, assertNotNull(firstRecent.fundingR), 0.0001)
+        assertEquals(5, firstRecent.decimals)
+        assertEquals(true, firstRecent.checks?.decisiveBreak)
         assertTrue(results.all.daily.isNotEmpty())
         assertEquals(results.all.trades, results.all.daily.sumOf { it.trades })
         assertEquals(results.all.r, results.all.daily.sumOf { it.r }, 0.001)
@@ -250,8 +263,14 @@ class ContractTest {
 
         val delta = Contract.fields("brkt-backtest-delta").toBrktBacktestDelta()
         assertEquals(java.time.LocalDate.of(2026, 12, 20), delta.throughDate)
-        assertEquals(2, delta.presets.getValue(BrktPreset.ATR3_RR2).med.days.size)
+        val med32 = delta.presets.getValue(BrktPreset.ATR3_RR2).med
+        assertEquals(2, med32.days.size)
+        assertEquals(2, med32.trades.size)
+        assertEquals("OUSDT", med32.trades.first().symbol)
+        assertEquals(java.time.LocalDate.of(2026, 12, 18), med32.trades.first().closedDate)
+        assertEquals(true, med32.trades.first().checks.highLiquidity)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.days.size)
+        assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.trades.size)
     }
 
     @Test

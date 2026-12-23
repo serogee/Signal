@@ -60,6 +60,14 @@ data class BrktConfidenceChecks(
     val highLiquidity: Boolean,
 )
 
+/** Unpacks the 4-bit checks mask (bit0=isShort, bit1=decisiveBreak, bit2=slUncapped, bit3=highLiquidity). */
+fun decodeBrktChecksMask(mask: Int): BrktConfidenceChecks = BrktConfidenceChecks(
+    isShort = (mask and 1) != 0,
+    decisiveBreak = (mask and 2) != 0,
+    slUncapped = (mask and 4) != 0,
+    highLiquidity = (mask and 8) != 0,
+)
+
 data class BrktConfidence(
     val score: Int?,
     val tier: BrktConfidenceTier?,
@@ -336,6 +344,10 @@ data class BrktPastSignal(
     val r: Double?,
     val confidenceScore: Int? = null,
     val confidenceTier: BrktConfidenceTier? = null,
+    val stopLoss: Double? = null,
+    val takeProfit: Double? = null,
+    val tpPct: Double? = null,
+    val checks: BrktConfidenceChecks? = null,
 )
 
 data class BrktHistory(
@@ -353,6 +365,15 @@ data class BrktClosedTrade(
     val time: Long,
     val confidenceScore: Int? = null,
     val confidenceTier: BrktConfidenceTier? = null,
+    val openedAt: Long? = null,
+    val entry: Double? = null,
+    val stopLoss: Double? = null,
+    val takeProfit: Double? = null,
+    val tpPct: Double? = null,
+    val priceR: Double? = null,
+    val fundingR: Double? = null,
+    val decimals: Int? = null,
+    val checks: BrktConfidenceChecks? = null,
 )
 
 data class BrktDailyStat(
@@ -383,6 +404,7 @@ data class BrktPeriod(
     val recent: List<BrktClosedTrade>,
     val byTier: BrktTierBreakdown = BrktTierBreakdown(),
     val daily: List<BrktDailyStat> = emptyList(),
+    val avgHoldMs: Long? = null,
 )
 
 /** 95% Wilson score interval for a live win rate, clamped to [0, 1]. */

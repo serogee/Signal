@@ -32,6 +32,7 @@
     "dollars": 1.2004285714285712,
     "risk": 0.6,
     "avgStopPct": 0.084,
+    "avgHoldMs": 97200000,
     "losingStreak": 0,
     "deepestDrop": 0,
     "curve": [
@@ -96,8 +97,22 @@
         "r": 2.0007142857142854,
         "slPct": 0.084,
         "time": 1797395403000,
+        "openedAt": 1797298203000,
+        "entry": 0.052,
+        "stopLoss": 0.05637,
+        "takeProfit": 0.04326,
+        "tpPct": 0.168,
+        "priceR": 1.9857142857142855,
+        "fundingR": 0.015,
+        "decimals": 5,
         "confidenceScore": 3,
-        "confidenceTier": "HIGH"
+        "confidenceTier": "HIGH",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": true,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       }
     ]
   },
@@ -109,6 +124,7 @@
     "dollars": 0.5874285714285713,
     "risk": 0.6,
     "avgStopPct": 0.10200000000000001,
+    "avgHoldMs": 90000000,
     "losingStreak": 1,
     "deepestDrop": -1.0216666666666665,
     "curve": [
@@ -183,8 +199,22 @@
         "r": 2.0007142857142854,
         "slPct": 0.084,
         "time": 1797395403000,
+        "openedAt": 1797298203000,
+        "entry": 0.052,
+        "stopLoss": 0.05637,
+        "takeProfit": 0.04326,
+        "tpPct": 0.168,
+        "priceR": 1.9857142857142855,
+        "fundingR": 0.015,
+        "decimals": 5,
         "confidenceScore": 3,
-        "confidenceTier": "HIGH"
+        "confidenceTier": "HIGH",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": true,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       },
       {
         "symbol": "SIRENUSDT",
@@ -193,8 +223,22 @@
         "r": -1.0216666666666665,
         "slPct": 0.12,
         "time": 1797273003000,
+        "openedAt": 1797190203000,
+        "entry": 0.016,
+        "stopLoss": 0.01408,
+        "takeProfit": 0.01984,
+        "tpPct": 0.24,
+        "priceR": -1.0166666666666666,
+        "fundingR": -0.005,
+        "decimals": 5,
         "confidenceScore": 2,
-        "confidenceTier": "MED"
+        "confidenceTier": "MED",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": false,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       }
     ]
   },
@@ -206,6 +250,7 @@
     "dollars": 1.786228571428571,
     "risk": 0.6,
     "avgStopPct": 0.10133333333333333,
+    "avgHoldMs": 87600000,
     "losingStreak": 1,
     "deepestDrop": -1.0216666666666665,
     "curve": [
@@ -290,8 +335,22 @@
         "r": 2.0007142857142854,
         "slPct": 0.084,
         "time": 1797395403000,
+        "openedAt": 1797298203000,
+        "entry": 0.052,
+        "stopLoss": 0.05637,
+        "takeProfit": 0.04326,
+        "tpPct": 0.168,
+        "priceR": 1.9857142857142855,
+        "fundingR": 0.015,
+        "decimals": 5,
         "confidenceScore": 3,
-        "confidenceTier": "HIGH"
+        "confidenceTier": "HIGH",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": true,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       },
       {
         "symbol": "SIRENUSDT",
@@ -300,8 +359,22 @@
         "r": -1.0216666666666665,
         "slPct": 0.12,
         "time": 1797273003000,
+        "openedAt": 1797190203000,
+        "entry": 0.016,
+        "stopLoss": 0.01408,
+        "takeProfit": 0.01984,
+        "tpPct": 0.24,
+        "priceR": -1.0166666666666666,
+        "fundingR": -0.005,
+        "decimals": 5,
         "confidenceScore": 2,
-        "confidenceTier": "MED"
+        "confidenceTier": "MED",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": false,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       },
       {
         "symbol": "PIPPINUSDT",
@@ -310,8 +383,22 @@
         "r": 1.998,
         "slPct": 0.1,
         "time": 1796625003000,
+        "openedAt": 1796542203000,
+        "entry": 0.031,
+        "stopLoss": 0.0341,
+        "takeProfit": 0.0248,
+        "tpPct": 0.2,
+        "priceR": 1.988,
+        "fundingR": 0.01,
+        "decimals": 5,
         "confidenceScore": 3,
-        "confidenceTier": "HIGH"
+        "confidenceTier": "HIGH",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": true,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       }
     ]
   },
@@ -323,6 +410,7 @@
     "dollars": 2.983828571428571,
     "risk": 0.6,
     "avgStopPct": 0.101,
+    "avgHoldMs": 86400000,
     "losingStreak": 1,
     "deepestDrop": -1.0216666666666665,
     "curve": [
@@ -417,8 +505,22 @@
         "r": 2.0007142857142854,
         "slPct": 0.084,
         "time": 1797395403000,
+        "openedAt": 1797298203000,
+        "entry": 0.052,
+        "stopLoss": 0.05637,
+        "takeProfit": 0.04326,
+        "tpPct": 0.168,
+        "priceR": 1.9857142857142855,
+        "fundingR": 0.015,
+        "decimals": 5,
         "confidenceScore": 3,
-        "confidenceTier": "HIGH"
+        "confidenceTier": "HIGH",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": true,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       },
       {
         "symbol": "SIRENUSDT",
@@ -427,8 +529,22 @@
         "r": -1.0216666666666665,
         "slPct": 0.12,
         "time": 1797273003000,
+        "openedAt": 1797190203000,
+        "entry": 0.016,
+        "stopLoss": 0.01408,
+        "takeProfit": 0.01984,
+        "tpPct": 0.24,
+        "priceR": -1.0166666666666666,
+        "fundingR": -0.005,
+        "decimals": 5,
         "confidenceScore": 2,
-        "confidenceTier": "MED"
+        "confidenceTier": "MED",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": false,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       },
       {
         "symbol": "PIPPINUSDT",
@@ -437,8 +553,22 @@
         "r": 1.998,
         "slPct": 0.1,
         "time": 1796625003000,
+        "openedAt": 1796542203000,
+        "entry": 0.031,
+        "stopLoss": 0.0341,
+        "takeProfit": 0.0248,
+        "tpPct": 0.2,
+        "priceR": 1.988,
+        "fundingR": 0.01,
+        "decimals": 5,
         "confidenceScore": 3,
-        "confidenceTier": "HIGH"
+        "confidenceTier": "HIGH",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": true,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       },
       {
         "symbol": "PIPPINUSDT",
@@ -447,8 +577,22 @@
         "r": 1.996,
         "slPct": 0.1,
         "time": 1792305003000,
+        "openedAt": 1792222203000,
+        "entry": 0.029,
+        "stopLoss": 0.0319,
+        "takeProfit": 0.0232,
+        "tpPct": 0.2,
+        "priceR": 1.988,
+        "fundingR": 0.008,
+        "decimals": 5,
         "confidenceScore": 2,
-        "confidenceTier": "MED"
+        "confidenceTier": "MED",
+        "checks": {
+          "isShort": true,
+          "decisiveBreak": false,
+          "slUncapped": true,
+          "highLiquidity": false
+        }
       }
     ]
   }
