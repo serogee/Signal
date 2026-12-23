@@ -160,7 +160,7 @@ internal fun BrktUnifiedTradeRow(
             }
             Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
                 Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                    Txt(primaryLabel, weight = FontWeight.SemiBold)
+                    Txt(primaryLabel, Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold)
                     SideTag(side)
                     if (confidenceTier != null && confidenceScore != null) {
                         BrktTierBadge(confidenceTier, confidenceScore, compact = true)

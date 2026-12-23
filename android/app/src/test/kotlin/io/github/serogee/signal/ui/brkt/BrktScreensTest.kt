@@ -1574,4 +1574,92 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Close expanded view").performClick()
         compose.waitForIdle()
     }
+
+    @Test
+    fun `resolveAxisTagY separates crowded price tags and keeps well-spaced tags unchanged`() {
+        // Well-spaced tags stay at their exact Y coordinates.
+        assertEquals(listOf(30f, 80f, 140f), resolveAxisTagY(listOf(30f, 80f, 140f), minGap = 19f, minY = 9f, maxY = 180f))
+
+        // Crowded tags (e.g. pre-entry wick compressing Stop/Entry) separate by at least minGap within chart bounds.
+        val resolved = resolveAxisTagY(listOf(102f, 110f, 170f), minGap = 19f, minY = 9f, maxY = 180f)
+        assertEquals(102f, resolved[0])
+        assertEquals(121f, resolved[1])
+        assertEquals(170f, resolved[2])
+
+        // Bottom-crowded tags push upward so none overflow past maxY.
+        val bottom = resolveAxisTagY(listOf(165f, 174f, 179f), minGap = 19f, minY = 9f, maxY = 180f)
+        assertTrue(bottom[0] >= 9f && bottom[2] <= 180f)
+        assertTrue(bottom[1] - bottom[0] >= 18.9f)
+        assertTrue(bottom[2] - bottom[1] >= 18.9f)
+    }
+
+    @Test
+    fun `brkt range picker normalizes inverted month endpoints and compact same-month chip labels`() {
+        val latest = java.time.LocalDate.of(2026, 12, 17)
+        var applied by mutableStateOf<BrktBacktestRange?>(null)
+        show {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val fullMed = remember(ctx) { io.github.serogee.signal.data.BrktBacktestData.load(ctx).med }
+            Box(Modifier.fillMaxSize()) {
+                BrktRangePickerSheet(
+                    visible = true,
+                    initialRange = BrktBacktestRange(),
+                    fullStats = fullMed,
+                    latestDate = latest,
+                    onApply = { applied = it },
+                    onDismiss = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Pick Mar 2026 as From, then pick Jan 2026 as To (inverted) -> must span full Jan 1..Mar 31, 2026.
+        compose.onNodeWithContentDescription("Mar 2026").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Jan 2026").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Apply range").performClick()
+        compose.waitForIdle()
+        assertEquals(java.time.LocalDate.of(2026, 1, 1), applied?.fromDate)
+        assertEquals(java.time.LocalDate.of(2026, 3, 31), applied?.toDate)
+        assertFalse(applied?.toToday ?: true)
+
+        // Same-month custom ranges render concise labels instead of repeating the month name.
+        val oneMonth = BrktBacktestRange(
+            preset = BrktRangePreset.Custom,
+            fromDate = java.time.LocalDate.of(2025, 3, 1),
+            toDate = java.time.LocalDate.of(2025, 3, 31),
+            toToday = false,
+            exactDay = false,
+        )
+        assertEquals("Mar 2025", oneMonth.rangeChipLabel(latest))
+
+        val sameMonthDays = oneMonth.copy(
+            fromDate = java.time.LocalDate.of(2025, 3, 5),
+            toDate = java.time.LocalDate.of(2025, 3, 20),
+            exactDay = true,
+        )
+        assertEquals("Mar 5 to 20, 2025", sameMonthDays.rangeChipLabel(latest))
+    }
+
+    @Test
+    fun `backtest trade snapshot keeps frozen 12 percent SL check even when live maxSl is 8 percent`() {
+        show {
+            BrktResultsScreen(
+                results = null,
+                now = now,
+                settings = BrktSettings(maxSl = 8.0),
+                onSwitchStrategy = {},
+                initialBacktest = true,
+                loadSnapshotCandles = { _, _, _ -> sampleCandles(0.11273) },
+            )
+        }
+        compose.onNodeWithContentDescription("Expand visuals").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Q4 2026 (Oct to Dec)").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("EDENUSDT.P").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("SL < 12%").assertIsDisplayed()
+    }
 }

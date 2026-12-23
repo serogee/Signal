@@ -10,6 +10,7 @@ import org.json.JSONException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
 data class Candle(val openTime: Long, val open: Double, val high: Double, val low: Double, val close: Double)
@@ -30,9 +31,10 @@ class Candles(private val get: suspend (path: String) -> String = ::fromBinance)
         val collected = linkedMapOf<Long, Candle>()
         var cursor = startTime
         var pages = 0
+        val encodedSymbol = URLEncoder.encode(symbol, "UTF-8")
         try {
             while (cursor <= endTime && pages < MAX_RANGE_PAGES) {
-                val path = "/fapi/v1/klines?symbol=$symbol&interval=$interval&startTime=$cursor&endTime=$endTime&limit=$RANGE_LIMIT"
+                val path = "/fapi/v1/klines?symbol=$encodedSymbol&interval=$interval&startTime=$cursor&endTime=$endTime&limit=$RANGE_LIMIT"
                 val rows = JSONArray(get(path))
                 if (rows.length() == 0) break
                 var lastOpen = cursor
@@ -94,7 +96,8 @@ class Candles(private val get: suspend (path: String) -> String = ::fromBinance)
     }
 
     private suspend fun request(symbol: String, interval: String, limit: Int): List<Candle> {
-        val rows = JSONArray(get("/fapi/v1/klines?symbol=$symbol&interval=$interval&limit=$limit"))
+        val encodedSymbol = URLEncoder.encode(symbol, "UTF-8")
+        val rows = JSONArray(get("/fapi/v1/klines?symbol=$encodedSymbol&interval=$interval&limit=$limit"))
         return List(rows.length()) {
             val row = rows.getJSONArray(it)
             Candle(row.getLong(0), row.getDouble(1), row.getDouble(2), row.getDouble(3), row.getDouble(4))
