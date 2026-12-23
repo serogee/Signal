@@ -90,6 +90,23 @@ export interface FundingRate {
   fundingRate: number;
 }
 
+export interface LiveFunding {
+  rate: number;
+  intervalHours: number;
+  nextTime: number;
+}
+
+interface RawPremiumIndex {
+  symbol: string;
+  lastFundingRate?: string;
+  nextFundingTime?: number;
+}
+
+interface RawFundingInfo {
+  symbol: string;
+  fundingIntervalHours?: number;
+}
+
 export async function fetchFundingRates(
   symbol: string,
   startTime: number,
@@ -257,6 +274,79 @@ export const fetchSymbols = async (): Promise<SymbolInfo[]> =>
 
 export const fetchTime = async (): Promise<number> =>
   (await get<{ serverTime: number }>('/fapi/v1/time')).serverTime;
+
+const PREMIUM_INDEX_TTL = 55_000;
+const FUNDING_INFO_TTL = 6 * HOUR;
+const DEFAULT_FUNDING_INTERVAL_HOURS = 8;
+
+let cachedPremiumAt = 0;
+let cachedPremium: Map<string, { rate: number; nextTime: number }> = new Map();
+let cachedFundingInfoAt = 0;
+let cachedFundingInfo: Map<string, number> = new Map();
+
+export function clearLiveFundingCache(): void {
+  cachedPremiumAt = 0;
+  cachedPremium = new Map();
+  cachedFundingInfoAt = 0;
+  cachedFundingInfo = new Map();
+}
+
+/** Fetches live funding rate and next funding timestamp for all USDT-M symbols in one weight-10 call. */
+export async function fetchPremiumIndex(): Promise<Map<string, { rate: number; nextTime: number }>> {
+  const rows = await get<RawPremiumIndex[]>('/fapi/v1/premiumIndex');
+  const out = new Map<string, { rate: number; nextTime: number }>();
+  for (const row of rows) {
+    const rate = Number(row.lastFundingRate);
+    const nextTime = Number(row.nextFundingTime);
+    if (!row.symbol || !Number.isFinite(rate) || !Number.isFinite(nextTime) || nextTime <= 0) continue;
+    out.set(row.symbol, { rate, nextTime });
+  }
+  return out;
+}
+
+/** Fetches non-default funding settlement intervals (1h, 4h, 8h) for all USDT-M symbols in one weight-1 call. */
+export async function fetchFundingInfo(): Promise<Map<string, number>> {
+  const rows = await get<RawFundingInfo[]>('/fapi/v1/fundingInfo');
+  const out = new Map<string, number>();
+  for (const row of rows) {
+    const hours = Number(row.fundingIntervalHours);
+    if (!row.symbol || !Number.isFinite(hours) || hours <= 0) continue;
+    out.set(row.symbol, hours);
+  }
+  return out;
+}
+
+/**
+ * Returns a cached map of live funding snapshots across all USDT-M perpetuals (premiumIndex ~60s, fundingInfo ~6h,
+ * defaulting absent symbols to 8h). Never throws so transient Binance funding hiccups cannot block strategy checks.
+ */
+export async function fetchLiveFundingMap(now = Date.now()): Promise<Map<string, LiveFunding>> {
+  if (cachedFundingInfoAt === 0 || Math.abs(now - cachedFundingInfoAt) >= FUNDING_INFO_TTL) {
+    try {
+      cachedFundingInfo = await fetchFundingInfo();
+      cachedFundingInfoAt = now;
+    } catch {
+      // Keep last cached intervals (or empty map defaulting to 8h).
+    }
+  }
+  if (cachedPremiumAt === 0 || Math.abs(now - cachedPremiumAt) >= PREMIUM_INDEX_TTL) {
+    try {
+      cachedPremium = await fetchPremiumIndex();
+      cachedPremiumAt = now;
+    } catch {
+      // Keep last cached rates (or empty map).
+    }
+  }
+  const out = new Map<string, LiveFunding>();
+  for (const [symbol, { rate, nextTime }] of cachedPremium) {
+    out.set(symbol, {
+      rate,
+      intervalHours: cachedFundingInfo.get(symbol) ?? DEFAULT_FUNDING_INTERVAL_HOURS,
+      nextTime,
+    });
+  }
+  return out;
+}
 
 /** Runs [work] on every item, at most [size] at a time, and keeps the order of the results. A failure stops it. */
 export async function pool<T, R>(items: T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {

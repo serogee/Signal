@@ -145,6 +145,19 @@ export class FakeBinance {
         return Response.json(this.klines(searchParams));
       case '/fapi/v1/fundingRate':
         return Response.json([]);
+      case '/fapi/v1/fundingInfo':
+        return Response.json([{ symbol: 'COIN0USDT', fundingIntervalHours: 4 }]);
+      case '/fapi/v1/premiumIndex': {
+        const next8h = Math.ceil(this.now / (8 * 3_600_000)) * (8 * 3_600_000);
+        const next4h = Math.ceil(this.now / (4 * 3_600_000)) * (4 * 3_600_000);
+        return Response.json(
+          this.symbols.map((symbol) => ({
+            symbol,
+            lastFundingRate: symbol === 'COIN0USDT' ? '-0.00140000' : '0.00010000',
+            nextFundingTime: symbol === 'COIN0USDT' ? next4h : next8h,
+          })),
+        );
+      }
       case '/fapi/v1/time':
         return Response.json({ serverTime: this.now });
       case '/fapi/v1/exchangeInfo':

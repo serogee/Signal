@@ -1,3 +1,4 @@
+import type { LiveFunding } from '../binance/client.ts';
 import { roundPrice, type PriceRules } from '../price.ts';
 import type { Picked } from '../results/trades.ts';
 import { blocks, type Market } from '../scan/market.ts';
@@ -44,6 +45,8 @@ export interface BrktCoinView {
   confidence: BrktLiveConfidence | null;
   /** Prior closed-UTC-day 30d and 90d price levels (null while loading or unavailable). */
   levels: BrktLevels | null;
+  /** Latest Binance live funding snapshot, or null when unavailable. */
+  funding?: LiveFunding | null;
   /** True when showing a recent below-minConfidence shadow breakout. */
   filtered: boolean;
   entry: number;
@@ -141,6 +144,7 @@ export interface BrktCoinViewInput {
   trade: BrktTradeRecord | null;
   shadowTrade?: BrktTradeRecord | null;
   levels?: BrktLevels | null;
+  funding?: LiveFunding | null;
   allBlocked: boolean;
   now: number;
 }
@@ -160,6 +164,7 @@ export function brktCoinView({
   trade,
   shadowTrade = null,
   levels = null,
+  funding = null,
   allBlocked,
   now,
 }: BrktCoinViewInput): BrktCoinView {
@@ -173,6 +178,7 @@ export function brktCoinView({
     atrSlPct,
     decimals: rules.decimals,
     tick: rules.tick,
+    funding,
   };
   if (price === null) {
     const slPct = atrSlPct;

@@ -1,5 +1,6 @@
 import type { TestContext } from 'node:test';
 import { fetchRange } from '../../src/binance/candle-cache.ts';
+import { clearLiveFundingCache } from '../../src/binance/client.ts';
 import { replay } from '../../src/results/replay.ts';
 import { CoinHistory, type ReplayCoin } from '../../src/run/coin-history.ts';
 import { Watcher, type Changes } from '../../src/run/watcher.ts';
@@ -18,6 +19,7 @@ export const sampleReplay: ReplayCoin = async (symbol, settings, now) => {
 
 /** Two made-up hours, with everything that was saved joined into one. They are the same in every run. */
 export async function sampleChanges(t: TestContext): Promise<Changes> {
+  clearLiveFundingCache();
   const coins = Array.from({ length: 12 }, (_, i) => `COIN${i}USDT`);
   const binance = new FakeBinance(SAMPLE_TIME, ['BTCUSDT', ...ALTCOINS, ...coins], 3);
   t.mock.method(globalThis, 'fetch', binance.fetch);
