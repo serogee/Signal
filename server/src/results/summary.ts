@@ -4,13 +4,28 @@ import { breakEven, resultOf, type PlacedOrder, type TradeRecord } from './trade
 
 const DAY = 86_400_000;
 const RETAINED = 91 * DAY;
-const RECENT = 50;
+const RECENT = 200;
 
 /**
- * Win rates for each number of volume spike coins, from a replay of January 2021 to November 2026 with these rules.
+ * Win rates for each number of volume spike coins, from the verified 2021 to 2026 Binance 1m replay with these rules.
  * They count only for the settings that it used.
  */
-const BACKTEST: Partial<Record<Settings['spikeCoins'], number>> = { 1: 0.38, 2: 0.36 };
+const BACKTEST: Partial<Record<Settings['spikeCoins'], number>> = { 1: 0.37, 2: 0.36 };
+
+export interface RecentTrade {
+  symbol: string;
+  side: Side;
+  won: boolean;
+  r: number;
+  time: number;
+  openedAt: number;
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  priceR: number;
+  fundingR: number;
+  decimals: number;
+}
 
 export interface Count {
   won: number;
@@ -35,6 +50,7 @@ export interface Period {
   risk: number | null;
   orders: number;
   triggered: number;
+  avgHoldMs: number | null;
   losingStreak: number;
   /** The largest fall of the sum from a high, as a number of 0 or less. */
   deepestDrop: number;
@@ -47,7 +63,7 @@ export interface Period {
   volatile: Count;
   spike: Count;
   watched: Count;
-  recent: { symbol: string; side: Side; won: boolean; r: number; time: number }[];
+  recent: RecentTrade[];
 }
 
 export interface Summary {
@@ -119,11 +135,13 @@ function periodOf(trades: TradeRecord[], orders: PlacedOrder[], from: number): P
   let deepestDrop = 0;
   let streak = 0;
   let losingStreak = 0;
+  let holdSum = 0;
   const byDay = new Map<string, DailyStat>();
   const curve = listed.map((t) => {
     const r = resultOf(t.won!, t.terms);
     sum += r;
     dollars += r * t.terms.risk;
+    holdSum += Math.max(0, t.closedAt! - t.openedAt);
     high = Math.max(high, sum);
     deepestDrop = Math.min(deepestDrop, sum - high);
     streak = t.won ? 0 : streak + 1;
@@ -146,6 +164,7 @@ function periodOf(trades: TradeRecord[], orders: PlacedOrder[], from: number): P
     risk: risks.size === 1 ? [...risks][0] : null,
     orders: orders.filter((o) => o.time >= from).length,
     triggered: trades.filter((t) => t.openedAt >= from && t.pick.kind !== 'watched').length,
+    avgHoldMs: listed.length > 0 ? Math.round(holdSum / listed.length) : null,
     losingStreak,
     deepestDrop,
     curve,
@@ -158,8 +177,31 @@ function periodOf(trades: TradeRecord[], orders: PlacedOrder[], from: number): P
     recent: listed
       .slice(-RECENT)
       .reverse()
-      .map((t) => ({
-        ...{ symbol: t.symbol, side: t.side, won: t.won!, r: resultOf(t.won!, t.terms), time: t.closedAt! },
-      })),
+      .map((t) => {
+        const priceR = resultOf(t.won!, t.terms);
+        return {
+          symbol: t.symbol,
+          side: t.side,
+          won: t.won!,
+          r: priceR,
+          time: t.closedAt!,
+          openedAt: t.openedAt,
+          entry: t.entry,
+          stopLoss: t.stopLoss,
+          takeProfit: t.takeProfit,
+          priceR,
+          fundingR: 0,
+          decimals: t.decimals ?? decimalsOfPrice(t.entry),
+        };
+      }),
   };
+}
+
+function decimalsOfPrice(price: number): number {
+  const abs = Math.abs(price);
+  if (abs >= 1000) return 1;
+  if (abs >= 100) return 2;
+  if (abs >= 1) return 4;
+  if (abs >= 0.01) return 5;
+  return 6;
 }

@@ -31,6 +31,7 @@ class Database(
     val scan = document("scan/latest") { Fields(it).toScan() }
     val scanProgress = document(SCAN_PROGRESS) { Fields(it).toScanProgress() }.mapNotNull { it.value }
     val results = document("results/summary") { Fields(it).toResults() }
+    val v5BacktestDelta = document("results/backtestDelta") { Fields(it).toV5BacktestDelta() }
     val brktResults = document("brktResults/summary") { Fields(it).toBrktResults() }
     val brktBacktestDelta = document("brktResults/backtestDelta") { Fields(it).toBrktBacktestDelta() }
     val settings = document("config/settings") { settingsOf(it) }

@@ -126,6 +126,25 @@ fun BrktBacktestStats.toHealthBaseline(breakEven: Double, cutoffDate: LocalDate 
         cutoffDate = cutoffDate,
     )
 
+fun V5BacktestTrade.toHealthTrade(): HealthTrade = HealthTrade(
+    closedDate = closedDate,
+    won = won,
+    exitWon = exitWon,
+    netR = netR,
+    fundingR = fundingR,
+)
+
+fun V5BacktestStats.toHealthBaseline(breakEven: Double, cutoffDate: LocalDate = V5_BACKTEST_END): HealthBaseline =
+    HealthBaseline(
+        wins = wins,
+        trades = trades,
+        totalR = totalR,
+        maxDd = maxDd,
+        breakEven = breakEven,
+        totalYears = totalYears.coerceAtLeast(1),
+        cutoffDate = cutoffDate,
+    )
+
 private fun pct1(share: Double): String = String.format(Locale.US, "%.1f%%", share * 100.0)
 private fun signedR(value: Double, digits: Int): String = String.format(Locale.US, "%+.${digits}fR", value)
 private fun fmt1(value: Double): String = String.format(Locale.US, "%.1f", value)

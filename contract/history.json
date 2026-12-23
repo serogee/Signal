@@ -7,44 +7,68 @@
     {
       "side": "SHORT",
       "entry": 3.6041,
+      "stopLoss": 3.7483,
+      "takeProfit": 3.3158,
       "time": 1797021779999,
       "closedAt": 1797043919999,
-      "won": false
+      "won": false,
+      "r": -1.05,
+      "decimals": 4
     },
     {
       "side": "SHORT",
       "entry": 3.5498,
+      "stopLoss": 3.6918,
+      "takeProfit": 3.2658,
       "time": 1796903159999,
       "closedAt": 1796947079999,
-      "won": false
+      "won": false,
+      "r": -1.05,
+      "decimals": 4
     },
     {
       "side": "SHORT",
       "entry": 3.4862,
+      "stopLoss": 3.6256,
+      "takeProfit": 3.2073,
       "time": 1796827739999,
       "closedAt": 1796835839999,
-      "won": false
+      "won": false,
+      "r": -1.05,
+      "decimals": 4
     },
     {
       "side": "SHORT",
       "entry": 3.6016,
+      "stopLoss": 3.7457,
+      "takeProfit": 3.3135,
       "time": 1796717759999,
       "closedAt": 1796734739999,
-      "won": false
+      "won": false,
+      "r": -1.05,
+      "decimals": 4
     },
     {
       "side": "SHORT",
       "entry": 3.1892,
+      "stopLoss": 3.3167,
+      "takeProfit": 2.934,
       "time": 1796263379999,
       "closedAt": 1796278379999,
-      "won": false
+      "won": false,
+      "r": -1.05,
+      "decimals": 4
     },
     {
       "side": "LONG",
       "entry": 3.6534,
+      "stopLoss": 3.5073,
+      "takeProfit": 3.9457,
       "time": 1796001839999,
       "closedAt": 1796081999999,
-      "won": true
+      "won": true,
+      "r": 1.97,
+      "decimals": 4
     }
   ]
 }

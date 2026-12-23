@@ -15,6 +15,7 @@ import {
   type BrktMemory,
   type BrktSaved,
 } from '../brkt/watcher.ts';
+import type { V5BacktestDeltaDocument, V5BacktestMemory } from '../results/backtest-sync.ts';
 import type { TradeRecord } from '../results/trades.ts';
 import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
 import type { ScanProgress } from '../run/scan-progress.ts';
@@ -85,6 +86,18 @@ export class FirestoreStore implements Store {
     const [alerts, histories] = await Promise.all([old('alerts', 'time'), old('history', 'updatedAt')]);
     const batch = this.db.batch();
     for (const { ref } of [...alerts.docs, ...histories.docs]) batch.delete(ref);
+    await inTime(batch.commit());
+  }
+
+  async loadV5Backtest(): Promise<V5BacktestMemory | null> {
+    const doc = await inTime(this.db.doc('memory/v5Backtest').get());
+    return (read(doc) as V5BacktestMemory | null) ?? null;
+  }
+
+  async saveV5Backtest(memory: V5BacktestMemory, delta: V5BacktestDeltaDocument): Promise<void> {
+    const batch = this.db.batch();
+    batch.set(this.db.doc('memory/v5Backtest'), { json: JSON.stringify(memory) });
+    batch.set(this.db.doc('results/backtestDelta'), delta);
     await inTime(batch.commit());
   }
 

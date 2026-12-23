@@ -96,6 +96,8 @@ class ContractTest {
         assertTrue(history.signals.isNotEmpty())
         assertTrue(history.signals.all { it.entry > 0 && it.time >= history.since })
         assertTrue(history.signals.all { (it.closedAt == null) == (it.won == null) && (it.closedAt ?: it.time) >= it.time })
+        assertTrue(history.signals.all { it.stopLoss != null && it.takeProfit != null && it.decimals != null })
+        assertTrue(history.signals.filter { it.won != null }.all { it.r != null })
         // The newest first.
         assertEquals(history.signals.sortedByDescending { it.time }, history.signals)
     }
@@ -119,6 +121,14 @@ class ContractTest {
         val legacy = Fields(legacyMap).toResults()
         assertEquals(legacy.month, legacy.all)
         assertTrue(legacy.month.daily.isEmpty())
+
+        val v5Delta = Contract.fields("v5-backtest-delta").toV5BacktestDelta()
+        assertEquals(java.time.LocalDate.of(2026, 12, 23), v5Delta.throughDate)
+        assertEquals(130.15, v5Delta.list22.maxDd, 0.01)
+        assertEquals(110.87, v5Delta.list21.maxDd, 0.01)
+        assertEquals(1, v5Delta.list22.trades.size)
+        assertEquals("SKYAIUSDT", v5Delta.list22.trades.first().symbol)
+        assertEquals(Kind.VOLATILE, v5Delta.list22.trades.first().kind)
     }
 
     @Test

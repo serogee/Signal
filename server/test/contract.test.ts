@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import type { V5BacktestDeltaDocument } from '../src/results/backtest-sync.ts';
 import type { ScanProgress } from '../src/run/scan-progress.ts';
 import { sampleBrktDocuments } from './support/sample-brkt.ts';
 import { SAMPLE_TIME, sampleChanges } from './support/sample-changes.ts';
@@ -24,12 +25,59 @@ test('the documents for the app match contract/', async (t) => {
   const [symbol, lines] = Object.entries(charts.get(1)!.coins)[0];
   const types = new Map(alerts.map((alert) => [alert.type, alert]));
   const progress: ScanProgress = { request: SAMPLE_TIME, state: 'SCANNING', done: 12, total: 21 };
+  const v5BacktestDelta: V5BacktestDeltaDocument = {
+    throughDate: '2026-12-23',
+    updatedAt: SAMPLE_TIME,
+    lists: {
+      '2_2': {
+        maxDd: 130.15,
+        days: [{ day: '2026-12-23', r: 1.95, won: 1, lost: 0 }],
+        trades: [
+          {
+            symbol: 'SKYAIUSDT',
+            side: 'LONG',
+            kind: 'volatile',
+            openedAt: 1_797_983_639_999,
+            closedAt: 1_798_014_659_999,
+            entry: 0.12635,
+            slPct: 0.04,
+            priceR: 1.97,
+            fundingR: -0.02,
+            netR: 1.95,
+            won: true,
+            exitWon: true,
+          },
+        ],
+      },
+      '2_1': {
+        maxDd: 110.87,
+        days: [{ day: '2026-12-23', r: 1.95, won: 1, lost: 0 }],
+        trades: [
+          {
+            symbol: 'SKYAIUSDT',
+            side: 'LONG',
+            kind: 'volatile',
+            openedAt: 1_797_983_639_999,
+            closedAt: 1_798_014_659_999,
+            entry: 0.12635,
+            slPct: 0.04,
+            priceR: 1.97,
+            fundingR: -0.02,
+            netR: 1.95,
+            won: true,
+            exitWon: true,
+          },
+        ],
+      },
+    },
+  };
   const documents = {
     'live-coins': live,
     'charts-1': { ...charts.get(1), coins: { [symbol]: lines } },
     'scan-latest': scan!.document,
     'scan-progress': progress,
     'results-summary': results!,
+    'v5-backtest-delta': v5BacktestDelta,
     history: history.get('COIN0USDT')!,
     alerts: [...types.values()],
   };
