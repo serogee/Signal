@@ -141,6 +141,7 @@ data class BrktBacktestBundle(
     val high: BrktBacktestStats,
     val endDate: LocalDate = BRKT_BACKTEST_END,
     val years: List<Int> = BRKT_BACKTEST_YEARS,
+    val syncedThrough: LocalDate? = null,
 ) {
     fun of(tier: BrktConfidenceTier): BrktBacktestStats = when (tier) {
         BrktConfidenceTier.LOW -> low
@@ -498,6 +499,7 @@ fun mergeBrktBacktest(
         high = mergeTier(BrktConfidenceTier.HIGH),
         endDate = endDate,
         years = years,
+        syncedThrough = endDate,
     )
 }
 

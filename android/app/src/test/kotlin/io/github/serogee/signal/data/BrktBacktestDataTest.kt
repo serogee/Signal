@@ -169,6 +169,7 @@ class BrktBacktestDataTest {
     @Test
     fun `mergeBrktBacktest appends post-2026-12-24 days, deduplicates, handles 2027 rollover, and falls back when null`() {
         val base = loadBundled(BrktPreset.ATR3_RR2)
+        assertNull(base.syncedThrough)
         assertEquals(base, mergeBrktBacktest(base, null, BrktPreset.ATR3_RR2))
         val stale = BrktBacktestDelta(
             throughDate = LocalDate.of(2026, 12, 24),
@@ -198,6 +199,7 @@ class BrktBacktestDataTest {
         )
         val merged = mergeBrktBacktest(base, delta, BrktPreset.ATR3_RR2)
         assertEquals(LocalDate.of(2027, 1, 5), merged.endDate)
+        assertEquals(LocalDate.of(2027, 1, 5), merged.syncedThrough)
         assertEquals((2022..2027).toList(), merged.years)
         assertEquals(base.med.trades + 2, merged.med.trades)
         assertEquals(base.med.wins + 2, merged.med.wins)
