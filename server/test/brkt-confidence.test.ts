@@ -4,6 +4,7 @@ import {
   encodeBrktChecksMask,
   isRetailTrapped,
   liveConfidenceFromResult,
+  meetsBrkt3Confidence,
   meetsMinConfidence,
   riskMultForTier,
   riskUsdForTier,
@@ -12,10 +13,15 @@ import {
 } from '../src/brkt/confidence.ts';
 import {
   DEFAULT_BRKT_SETTINGS,
+  LOCKED_BRKT3_ALT_FILTER,
+  LOCKED_BRKT3_BTC_FILTER,
+  LOCKED_BRKT3_BTC_RISE_FILTER,
+  LOCKED_BRKT3_MAX_SL,
   migrateLegacyBrktSettings,
   readBrktSettings,
   writeBrktSettings,
 } from '../src/brkt/settings.ts';
+import { passesContractOiGate, passesTakerFlowGate, rolling24hLevels } from '../src/brkt/strategy.ts';
 import { brktResultOf, brktScaledR } from '../src/brkt/trades.ts';
 
 test('pure 5-point Brkt2 confidence maps 0-2/5 to LOW, 3/5 to MED, and 4-5/5 to HIGH with fail-closed L/S', () => {
@@ -190,6 +196,82 @@ test('Brkt2 defaults (Cap 5, 0.5/0.75/1.25), legacy migration, waiting checks, a
   // Custom maxOpen: 3 and custom tierMult stay untouched.
   const custom = readBrktSettings({ maxOpen: 3, tierMult: { low: 0.5, med: 0.9, high: 1.4 } });
   assert.equal(migrateLegacyBrktSettings(custom), null);
+
+  // Legacy Firestore parity-breaking settings are silently coerced to locked Brkt3 invariants without throwing.
+  const coerced = readBrktSettings({
+    maxSl: 8,
+    altFilter: false,
+    btcFilter: false,
+    btcRiseFilter: true,
+  });
+  assert.equal(coerced.maxSl, LOCKED_BRKT3_MAX_SL);
+  assert.equal(coerced.altFilter, LOCKED_BRKT3_ALT_FILTER);
+  assert.equal(coerced.btcFilter, LOCKED_BRKT3_BTC_FILTER);
+  assert.equal(coerced.btcRiseFilter, LOCKED_BRKT3_BTC_RISE_FILTER);
+  const written = writeBrktSettings({
+    ...coerced,
+    maxSl: 0.08,
+    altFilter: false,
+    btcFilter: false,
+    btcRiseFilter: true,
+  });
+  assert.deepEqual(
+    [written.maxSl, written.altFilter, written.btcFilter, written.btcRiseFilter],
+    [12, true, true, false],
+  );
+
+  // Brkt3 Rule C confidence gate: score 3 requires retailTrapped under MED+; score >= 4 always passes.
+  const score3NoTrap = {
+    score: 3 as const,
+    checks: {
+      isShort: true,
+      decisiveBreak: true,
+      slUncapped: true,
+      highLiquidity: false,
+      retailTrapped: false,
+    },
+  };
+  const score3Trap = {
+    score: 3 as const,
+    checks: { ...score3NoTrap.checks, decisiveBreak: false, retailTrapped: true },
+  };
+  const score4NoTrap = {
+    score: 4 as const,
+    checks: { ...score3NoTrap.checks, highLiquidity: true, retailTrapped: false },
+  };
+  assert.equal(meetsBrkt3Confidence(score3NoTrap, 'MED'), false);
+  assert.equal(meetsBrkt3Confidence(score3NoTrap, 'LOW'), true);
+  assert.equal(meetsBrkt3Confidence(score3Trap, 'MED'), true);
+  assert.equal(meetsBrkt3Confidence(score3Trap, 'HIGH'), false);
+  assert.equal(meetsBrkt3Confidence(score4NoTrap, 'MED'), true);
+  assert.equal(meetsBrkt3Confidence(score4NoTrap, 'HIGH'), true);
+
+  // Brkt3 Contract OI 12h >= -5% gate (fail-closed)
+  assert.deepEqual(passesContractOiGate(95, 100), { passed: true, oiChange12h: -0.05 });
+  assert.equal(passesContractOiGate(94.9, 100).passed, false);
+  assert.deepEqual(passesContractOiGate(null, 100), { passed: false, oiChange12h: null });
+  assert.deepEqual(passesContractOiGate(100, 0), { passed: false, oiChange12h: null });
+
+  // Brkt3 Taker 52% directional flow gate (fail-closed)
+  assert.equal(passesTakerFlowGate('LONG', { quoteVolume: 100, takerBuyQuoteVolume: 52 }).passed, true);
+  assert.equal(passesTakerFlowGate('LONG', { quoteVolume: 100, takerBuyQuoteVolume: 51.9 }).passed, false);
+  assert.equal(passesTakerFlowGate('SHORT', { quoteVolume: 100, takerBuyQuoteVolume: 48 }).passed, true);
+  assert.equal(passesTakerFlowGate('SHORT', { quoteVolume: 100, takerBuyQuoteVolume: 48.1 }).passed, false);
+  assert.deepEqual(passesTakerFlowGate('LONG', { quoteVolume: 100 }), {
+    passed: false,
+    takerBuyRatio: null,
+  });
+
+  // Rolling 24h levels exclude bar [index]
+  const r24Bars = Array.from({ length: 25 }, (_, i) => ({
+    high: i === 24 ? 999 : 10 + i * 0.1,
+    low: i === 24 ? 1 : 9 - i * 0.05,
+  }));
+  assert.equal(rolling24hLevels(r24Bars, 23), null);
+  const lvl = rolling24hLevels(r24Bars, 24);
+  assert.ok(lvl);
+  assert.ok(Math.abs(lvl.high - 12.3) < 1e-12);
+  assert.ok(Math.abs(lvl.low - (9 - 23 * 0.05)) < 1e-12);
 
   // Scaled net R parity fixture matching backtest costs
   const rawWinR = brktResultOf(true, 0.084, 0.168);

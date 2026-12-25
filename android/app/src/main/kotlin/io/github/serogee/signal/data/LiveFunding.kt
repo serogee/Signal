@@ -22,7 +22,7 @@ enum class FundingTone {
     NORMAL,
 }
 
-/** Pre-formatted carry and signal summary shared by Brkt2 and V5 Coin Panel Funding cards. */
+/** Pre-formatted carry and signal summary shared by Brkt3 and V5 Coin Panel Funding cards. */
 data class FundingDisplay(
     val dailyPct: Double,
     val signedDailyPct: Double?,
@@ -59,7 +59,7 @@ fun formatFundingCountdown(nextTime: Long, now: Long): String {
 }
 
 /**
- * Computes empirical funding carry and Brkt2 signal hints from [LiveFunding].
+ * Computes empirical funding carry and Brkt3 signal hints from [LiveFunding].
  * Positive Binance funding pays shorts and charges longs; negative funding charges shorts and pays longs.
  */
 fun LiveFunding.toDisplay(
@@ -91,7 +91,7 @@ fun LiveFunding.toDisplay(
         "${formatDailyShare(dailyPct)}/d"
     }
 
-    // Verified Brkt2 (3_2 Cap 5) empirical win rates under high adverse funding (never colored red).
+    // Verified Brkt3 (3_2 Cap 5) empirical win rates under high adverse funding (never colored red).
     val (brktSignalText, brktSignalPositive) = when {
         side != null && adverseDailyPct >= 0.01 -> "High funding (55% hist WR)" to true
         side != null && adverseDailyPct >= 0.0025 -> "High funding (44% hist WR)" to true

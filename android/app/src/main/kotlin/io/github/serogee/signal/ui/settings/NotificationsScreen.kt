@@ -75,9 +75,9 @@ private fun AlertChannel.iconLook(): Pair<Icon, Color> = when (this) {
 }
 
 private fun AlertChannel.toggleLabel(): String = when (this) {
-    AlertChannel.BrktTakeProfit -> "Brkt2 take profit hit"
-    AlertChannel.BrktStopLoss -> "Brkt2 stop loss hit"
-    AlertChannel.BrktForming -> "Brkt2 almost ready"
+    AlertChannel.BrktTakeProfit -> "Brkt3 take profit hit"
+    AlertChannel.BrktStopLoss -> "Brkt3 stop loss hit"
+    AlertChannel.BrktForming -> "Brkt3 almost ready"
     AlertChannel.V5TakeProfit -> "V5 take profit hit"
     AlertChannel.V5StopLoss -> "V5 stop loss hit"
     AlertChannel.Almost -> "V5 almost ready"
@@ -115,13 +115,13 @@ fun NotificationsScreen(
         val brktDirty = brktSettings.alertsEnabled != defaultBrkt.alertsEnabled ||
             brktSettings.alertsOff != defaultBrkt.alertsOff
         Group(
-            "Brkt2 (1h breakout)",
+            "Brkt3 (1h breakout)",
             onReset = {
                 onBrktChange { it.copy(alertsEnabled = defaultBrkt.alertsEnabled, alertsOff = defaultBrkt.alertsOff) }
             },
             resetActive = brktDirty,
             headerEnd = {
-                Toggle(brktSettings.alertsEnabled, "Brkt2 notifications") { on ->
+                Toggle(brktSettings.alertsEnabled, "Brkt3 notifications") { on ->
                     onBrktChange { it.copy(alertsEnabled = on) }
                 }
             },
@@ -204,7 +204,7 @@ fun NotificationsScreen(
         }
 
         if (brktSettings.muted.isNotEmpty()) {
-            Group("Brkt2 muted coins") {
+            Group("Brkt3 muted coins") {
                 for (symbol in brktSettings.muted.sorted()) {
                     MutedCoin(symbol) { onBrktChange { it.copy(muted = it.muted - symbol) } }
                 }

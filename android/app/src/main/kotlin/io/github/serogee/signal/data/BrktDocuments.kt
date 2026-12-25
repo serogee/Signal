@@ -42,9 +42,19 @@ private fun Fields.toBrktCoin() = BrktCoin(
     riskMult = doubleOrNull("riskMult") ?: 1.0,
     belowMinNotional = booleanOrNull("belowMinNotional") ?: false,
     confidence = mapOrNull("confidence")?.toBrktConfidence(),
+    brkt3 = mapOrNull("brkt3")?.toBrkt3Gates(),
     levels = mapOrNull("levels")?.toBrktLevels(),
     funding = mapOrNull("funding")?.toLiveFunding(),
     filtered = booleanOrNull("filtered") ?: false,
+)
+
+private fun Fields.toBrkt3Gates() = Brkt3Gates(
+    oiChange12h = doubleOrNull("oiChange12h"),
+    oiPassed = booleanOrNull("oiPassed"),
+    takerBuyRatio = doubleOrNull("takerBuyRatio"),
+    takerPassed = booleanOrNull("takerPassed"),
+    vol50Passed = booleanOrNull("vol50Passed") ?: true,
+    ruleCPassed = booleanOrNull("ruleCPassed"),
 )
 
 private fun Fields.toBrktLevels() = BrktLevels(
@@ -310,7 +320,7 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
         atrMult = fields.doubleOrNull("atrMult") ?: default.atrMult,
         rr = fields.doubleOrNull("rr") ?: default.rr,
         minSl = fields.doubleOrNull("minSl") ?: default.minSl,
-        maxSl = fields.doubleOrNull("maxSl") ?: default.maxSl,
+        maxSl = BrktSettings.LOCKED_MAX_SL,
         risk = fields.doubleOrNull("risk") ?: default.risk,
         maxOpen = fields.doubleOrNull("maxOpen")?.toInt() ?: default.maxOpen,
         minConfidence = fields.enumOrNull<BrktConfidenceTier>("minConfidence") ?: default.minConfidence,
@@ -318,9 +328,9 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
         tierMult = tierMult,
         volCoins = fields.doubleOrNull("volCoins")?.toInt() ?: default.volCoins,
         spikeCoins = fields.doubleOrNull("spikeCoins")?.toInt() ?: default.spikeCoins,
-        altFilter = values["altFilter"] as? Boolean ?: default.altFilter,
-        btcFilter = values["btcFilter"] as? Boolean ?: default.btcFilter,
-        btcRiseFilter = values["btcRiseFilter"] as? Boolean ?: default.btcRiseFilter,
+        altFilter = BrktSettings.LOCKED_ALT_FILTER,
+        btcFilter = BrktSettings.LOCKED_BTC_FILTER,
+        btcRiseFilter = BrktSettings.LOCKED_BTC_RISE_FILTER,
         alertsEnabled = alerts?.get("enabled") as? Boolean ?: default.alertsEnabled,
         alertsOff = alertsOff,
         muted = (values["muted"] as? List<*>).orEmpty().filterIsInstance<String>().toSet(),
@@ -333,7 +343,7 @@ fun BrktSettings.toMap(): Map<String, Any> = mapOf(
     "atrMult" to atrMult,
     "rr" to rr,
     "minSl" to minSl,
-    "maxSl" to maxSl,
+    "maxSl" to BrktSettings.LOCKED_MAX_SL,
     "risk" to risk,
     "maxOpen" to maxOpen,
     "minConfidence" to minConfidence.name,
@@ -345,9 +355,9 @@ fun BrktSettings.toMap(): Map<String, Any> = mapOf(
     ),
     "volCoins" to volCoins,
     "spikeCoins" to spikeCoins,
-    "altFilter" to altFilter,
-    "btcFilter" to btcFilter,
-    "btcRiseFilter" to btcRiseFilter,
+    "altFilter" to BrktSettings.LOCKED_ALT_FILTER,
+    "btcFilter" to BrktSettings.LOCKED_BTC_FILTER,
+    "btcRiseFilter" to BrktSettings.LOCKED_BTC_RISE_FILTER,
     "alerts" to (mapOf("enabled" to alertsEnabled) + BRKT_SWITCHES.entries.associate { (type, name) -> name to (type !in alertsOff) }),
     "muted" to muted.sorted(),
 )

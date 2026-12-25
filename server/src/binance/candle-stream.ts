@@ -14,7 +14,18 @@ interface Update {
 interface Message {
   data?: {
     s: string;
-    k: { i: string; t: number; T: number; o: string; h: string; l: string; c: string; q: string; x: boolean };
+    k: {
+      i: string;
+      t: number;
+      T: number;
+      o: string;
+      h: string;
+      l: string;
+      c: string;
+      q: string;
+      Q?: string;
+      x: boolean;
+    };
   };
 }
 
@@ -114,11 +125,15 @@ export class CandleStream {
     const list = data?.k && this.updates.get(nameOf(data.s, data.k.i));
     if (!list) return;
     const { k } = data;
+    const takerBuyQuoteVolume = k.Q !== undefined ? Number(k.Q) : undefined;
     const update: Update = {
       final: k.x,
       candle: {
         ...{ openTime: k.t, closeTime: k.T, open: +k.o, high: +k.h, low: +k.l, close: +k.c },
         quoteVolume: +k.q,
+        ...(takerBuyQuoteVolume !== undefined && Number.isFinite(takerBuyQuoteVolume)
+          ? { takerBuyQuoteVolume }
+          : {}),
       },
     };
     const last = list.at(-1);

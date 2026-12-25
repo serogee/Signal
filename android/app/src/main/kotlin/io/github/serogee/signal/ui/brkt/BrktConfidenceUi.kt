@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.serogee.signal.data.Brkt3Gates
 import io.github.serogee.signal.data.BrktConfidence
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.Side
@@ -28,6 +29,7 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.theme.textStyle
+import java.util.Locale
 
 internal fun tierColors(tier: BrktConfidenceTier): Pair<Color, Color> = when (tier) {
     BrktConfidenceTier.HIGH -> Colors.Green to Colors.GreenBack
@@ -117,6 +119,72 @@ fun BrktCheckStrip(
                         maxLines = 1,
                         autoSize = TextAutoSize.StepBased(7.0.sp, 9.0.sp, 0.5.sp),
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Dedicated 2-pill Brkt3 hard-gate strip (Contract OI 12h >= -5% and Taker flow >= 52%) shown below BrktCheckStrip. */
+@Composable
+fun Brkt3GateStrip(
+    gates: Brkt3Gates?,
+    side: Side? = null,
+    pendingSurface: Color = Colors.Surface,
+) {
+    if (gates == null) return
+    val oiValue = gates.oiChange12h?.let { String.format(Locale.US, "%+.1f%%", it * 100.0) } ?: "-"
+    val takerValue = gates.takerBuyRatio?.let { buyRatio ->
+        when (side) {
+            Side.SHORT -> "${formatPctShare(1.0 - buyRatio)} S"
+            Side.LONG -> "${formatPctShare(buyRatio)} B"
+            null -> formatPctShare(buyRatio)
+        }
+    } ?: "-"
+    val pills = listOf(
+        Triple("OI 12h (>= -5%)", oiValue, gates.oiPassed),
+        Triple("Taker (>= 52%)", takerValue, gates.takerPassed),
+    )
+    LimitText(1f) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            Arrangement.spacedBy(6.dp),
+        ) {
+            for ((label, value, passed) in pills) {
+                val bg = when (passed) {
+                    true -> SoftGreenBack
+                    false -> SoftRedBack
+                    null -> pendingSurface
+                }
+                val fg = when (passed) {
+                    true -> Colors.Green
+                    false -> Colors.Red
+                    null -> Colors.Muted
+                }
+                Row(
+                    Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .background(bg, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 9.dp),
+                    Arrangement.SpaceBetween,
+                    Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        label,
+                        Modifier.weight(1f, fill = false).padding(end = 6.dp),
+                        style = textStyle(size = 10.0, color = fg, weight = FontWeight.Medium),
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(7.5.sp, 10.0.sp, 0.5.sp),
+                    )
+                    Row(Modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                        Txt(value, size = 10.5, color = fg, weight = FontWeight.SemiBold)
+                        when (passed) {
+                            true -> IconView(Icon.Check, 11, Colors.Green, 2.7)
+                            false -> IconView(Icon.Cross, 11, Colors.Red, 2.6)
+                            null -> Unit
+                        }
+                    }
                 }
             }
         }

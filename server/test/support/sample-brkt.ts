@@ -116,6 +116,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     riskMult: 1,
     shadow: false,
     confidence: arcConf,
+    brkt3: {
+      oiChange12h: 0.042,
+      oiPassed: true,
+      takerBuyRatio: 0.39,
+      takerPassed: true,
+      vol50Passed: true,
+      ruleCPassed: true,
+    },
     levels: arcLevels,
     levelContext: { sweep: '90d', pos30d: 0.1033, lower30dLong: false },
     r: null,
@@ -142,6 +150,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     riskMult: 1,
     shadow: false,
     confidence: pippinConf,
+    brkt3: {
+      oiChange12h: 0.018,
+      oiPassed: true,
+      takerBuyRatio: 0.44,
+      takerPassed: true,
+      vol50Passed: true,
+      ruleCPassed: true,
+    },
     levels: pippinLevels,
     levelContext: { sweep: '30d', pos30d: 0.1123, lower30dLong: false },
     r: null,
@@ -168,6 +184,15 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     riskMult: 1,
     shadow: true,
     confidence: wifLowConf,
+    brkt3: {
+      oiChange12h: -0.068,
+      oiPassed: false,
+      takerBuyRatio: 0.505,
+      takerPassed: false,
+      vol50Passed: true,
+      ruleCPassed: false,
+    },
+    rejectReasons: ['OI_12H', 'TAKER_52', 'SCORE'],
     levels: wifLevels,
     levelContext: { sweep: null, pos30d: 0.3541, lower30dLong: true },
     r: null,
@@ -225,6 +250,13 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       rawSlPct: 0.145,
       yestVolume: 61_000_000,
       trade: null,
+      brkt3: {
+        oiChange12h: 0.025,
+        oiPassed: true,
+        takerBuyRatio: null,
+        takerPassed: null,
+        vol50Passed: true,
+      },
       levels: sirenLevels,
       funding: { rate: 0.0001, intervalHours: 8, nextTime: now + 192 * 60_000 },
       allBlocked: false,
@@ -510,17 +542,17 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
   ];
 
   const btMem = initialBrktBacktestMemory();
-  btMem.lastDay = Date.UTC(2026, 11, 22);
+  btMem.lastDay = Date.UTC(2026, 11, 26);
   btMem.books['3_2'].MED.days.push(
-    { day: '2026-12-21', r: 1.97, won: 1, lost: 0 },
-    { day: '2026-12-22', r: -1.02, won: 0, lost: 1 },
+    { day: '2026-12-25', r: 1.97, won: 1, lost: 0 },
+    { day: '2026-12-26', r: -1.02, won: 0, lost: 1 },
   );
   btMem.books['3_2'].MED.trades!.push(
     {
       symbol: 'OUSDT',
       side: 'SHORT',
-      openedAt: Date.UTC(2026, 11, 21, 2, 0),
-      closedAt: Date.UTC(2026, 11, 21, 16, 0),
+      openedAt: Date.UTC(2026, 11, 25, 2, 0),
+      closedAt: Date.UTC(2026, 11, 25, 16, 0),
       entry: 0.6207,
       slPct: 0.12,
       tpPct: 0.24,
@@ -535,8 +567,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     {
       symbol: 'POWERUSDT',
       side: 'SHORT',
-      openedAt: Date.UTC(2026, 11, 22, 1, 0),
-      closedAt: Date.UTC(2026, 11, 22, 8, 0),
+      openedAt: Date.UTC(2026, 11, 26, 1, 0),
+      closedAt: Date.UTC(2026, 11, 26, 8, 0),
       entry: 0.1068,
       slPct: 0.12,
       tpPct: 0.24,
@@ -549,12 +581,12 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       won: false,
     },
   );
-  btMem.books['3_175'].MED.days.push({ day: '2026-12-21', r: 1.72, won: 1, lost: 0 });
+  btMem.books['3_175'].MED.days.push({ day: '2026-12-25', r: 1.72, won: 1, lost: 0 });
   btMem.books['3_175'].MED.trades!.push({
     symbol: 'OUSDT',
     side: 'SHORT',
-    openedAt: Date.UTC(2026, 11, 21, 2, 0),
-    closedAt: Date.UTC(2026, 11, 21, 12, 0),
+    openedAt: Date.UTC(2026, 11, 25, 2, 0),
+    closedAt: Date.UTC(2026, 11, 25, 12, 0),
     entry: 0.6207,
     slPct: 0.12,
     tpPct: 0.21,

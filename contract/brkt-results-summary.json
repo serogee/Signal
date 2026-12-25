@@ -3,7 +3,7 @@
   "rr": 2,
   "breakEven": 0.3390957446808511,
   "minConfidence": "MED",
-  "backtest": 0.413,
+  "backtest": 0.445,
   "allByTier": {
     "high": {
       "won": 2,

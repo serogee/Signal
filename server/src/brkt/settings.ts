@@ -40,13 +40,18 @@ export interface BrktSettings {
   muted: string[];
 }
 
+export const LOCKED_BRKT3_MAX_SL = 0.12;
+export const LOCKED_BRKT3_ALT_FILTER = true;
+export const LOCKED_BRKT3_BTC_FILTER = true;
+export const LOCKED_BRKT3_BTC_RISE_FILTER = false;
+
 export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   enabled: true,
   atrLen: 14,
   atrMult: 3,
   rr: 2,
   minSl: 0.02,
-  maxSl: 0.12,
+  maxSl: LOCKED_BRKT3_MAX_SL,
   risk: 0.6,
   maxOpen: 5,
   minConfidence: 'MED',
@@ -54,14 +59,14 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   tierMult: { ...DEFAULT_TIER_MULT },
   volCoins: 3,
   spikeCoins: 0,
-  altFilter: true,
-  btcFilter: true,
-  btcRiseFilter: false,
+  altFilter: LOCKED_BRKT3_ALT_FILTER,
+  btcFilter: LOCKED_BRKT3_BTC_FILTER,
+  btcRiseFilter: LOCKED_BRKT3_BTC_RISE_FILTER,
   alerts: { enabled: true, entry: true, takeProfit: true, stopLoss: true, forming: false },
   muted: [],
 };
 
-/** Serializes Brkt2 settings into the exact 18-key Firestore config/brktSettings shape. */
+/** Serializes Brkt3 settings into the exact 18-key Firestore config/brktSettings shape with locked invariants. */
 export function writeBrktSettings(settings: BrktSettings): Record<string, unknown> {
   return {
     enabled: settings.enabled,
@@ -69,7 +74,7 @@ export function writeBrktSettings(settings: BrktSettings): Record<string, unknow
     atrMult: settings.atrMult,
     rr: settings.rr,
     minSl: Math.round(settings.minSl * 100 * 1e6) / 1e6,
-    maxSl: Math.round(settings.maxSl * 100 * 1e6) / 1e6,
+    maxSl: Math.round(LOCKED_BRKT3_MAX_SL * 100 * 1e6) / 1e6,
     risk: settings.risk,
     maxOpen: settings.maxOpen,
     minConfidence: settings.minConfidence,
@@ -77,9 +82,9 @@ export function writeBrktSettings(settings: BrktSettings): Record<string, unknow
     tierMult: { ...settings.tierMult },
     volCoins: settings.volCoins,
     spikeCoins: settings.spikeCoins,
-    altFilter: settings.altFilter,
-    btcFilter: settings.btcFilter,
-    btcRiseFilter: settings.btcRiseFilter,
+    altFilter: LOCKED_BRKT3_ALT_FILTER,
+    btcFilter: LOCKED_BRKT3_BTC_FILTER,
+    btcRiseFilter: LOCKED_BRKT3_BTC_RISE_FILTER,
     alerts: { ...settings.alerts },
     muted: [...settings.muted],
   };
@@ -130,7 +135,9 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
     return allowed.includes(value) ? value : fail(name);
   };
   const minSl = amount('minSl', 2, 20) / 100;
-  const maxSl = amount('maxSl', 12, 25) / 100;
+  // Silently coerce legacy Firestore values for parity-critical Brkt3 invariants rather than throwing on boot.
+  if (raw.maxSl !== undefined) amount('maxSl', 12, 25);
+  const maxSl = LOCKED_BRKT3_MAX_SL;
   if (minSl > maxSl) fail('minSl');
   const rawMult = raw.tierMult;
   if (rawMult !== undefined && (typeof rawMult !== 'object' || rawMult === null || Array.isArray(rawMult))) {
@@ -160,9 +167,10 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
     },
     volCoins: oneOf('volCoins', d.volCoins, [1, 2, 3]),
     spikeCoins: oneOf('spikeCoins', d.spikeCoins, [0, 1, 2]),
-    altFilter: flag('altFilter', d.altFilter),
-    btcFilter: flag('btcFilter', d.btcFilter),
-    btcRiseFilter: flag('btcRiseFilter', d.btcRiseFilter),
+    // Validate legacy boolean types if present, then silently coerce to locked Brkt3 regime invariants.
+    altFilter: (flag('altFilter', d.altFilter), LOCKED_BRKT3_ALT_FILTER),
+    btcFilter: (flag('btcFilter', d.btcFilter), LOCKED_BRKT3_BTC_FILTER),
+    btcRiseFilter: (flag('btcRiseFilter', d.btcRiseFilter), LOCKED_BRKT3_BTC_RISE_FILTER),
     alerts: {
       enabled: flag('enabled', true, alerts),
       entry: flag('entry', true, alerts),

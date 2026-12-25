@@ -1,10 +1,12 @@
 import { fetchRange } from '../binance/candle-cache.ts';
 import {
+  fetchBrktMetricsForSignalBars,
   fetchCandles,
   fetchFundingRates,
   fetchLongShortForSignalBars,
   pool,
   waitForRoom,
+  type BrktSignalMetrics,
   type FundingRate,
 } from '../binance/client.ts';
 import { priceRules } from '../price.ts';
@@ -14,13 +16,21 @@ import type { Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
 import {
   encodeBrktChecksMask,
-  meetsMinConfidence,
+  meetsBrkt3Confidence,
   scoreBrktConfidence,
   type BrktConfidenceTier,
   type BrktMinConfidence,
 } from './confidence.ts';
 import { DEFAULT_BRKT_SETTINGS, type BrktSettings } from './settings.ts';
-import { checkOpenTradeExit, evaluateBrktBar, smaAtr } from './strategy.ts';
+import {
+  BRKT3_MIN_VOLUME_USD,
+  BRKT3_OI_LOOKBACK_HOURS,
+  checkOpenTradeExit,
+  evaluateBrktBar,
+  passesContractOiGate,
+  passesTakerFlowGate,
+  smaAtr,
+} from './strategy.ts';
 import type { BrktDailyStat, BrktPresetKey } from './summary.ts';
 import { brktFundingR, brktResultOf } from './trades.ts';
 
@@ -31,11 +41,11 @@ const WARMUP_HOURS = 48 * HOUR;
 const MAX_DAYS_PER_PASS = 90;
 const FINE = priceRules('0.00000001');
 
-/** Last completed UTC day baked into the static 2022 to 2026 bundled Brkt2 binaries (2026-12-20). */
-export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 20);
+/** Last completed UTC day baked into the static 2022 to 2026-12-24 bundled Brkt3 binaries. */
+export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 24);
 
 /** Bumped whenever the bundled static baseline or delta schema changes so older checkpoints re-seed cleanly. */
-export const BACKTEST_SEED_VERSION = 4;
+export const BACKTEST_SEED_VERSION = 5;
 
 const PRESET_SPECS: readonly { key: BrktPresetKey; atrMult: number; rr: number }[] = [
   { key: '3_2', atrMult: 3, rr: 2 },
@@ -129,7 +139,9 @@ export interface BacktestDataSource {
   fetchDaily(symbol: string, limit: number): Promise<Candle[]>;
   fetchHourly(symbol: string, startTime: number, endTime: number): Promise<Candle[]>;
   fetchFunding(symbol: string, startTime: number, endTime: number): Promise<FundingRate[]>;
-  /** Returns Global Account L/S ratios keyed by signal bar open time [t] (REST @ t or Vision bucket t - 1h). */
+  /** Returns both L/S ratios (at t) and Contract OI (at t and t - 12h) keyed by signal bar open time. */
+  fetchMetrics?(symbol: string, barOpenTimes: number[], now: number): Promise<BrktSignalMetrics>;
+  /** Legacy L/S-only hook retained for compatibility with older mocks. */
   fetchLongShort?(symbol: string, barOpenTimes: number[], now: number): Promise<Map<number, number>>;
 }
 
@@ -146,6 +158,9 @@ const DEFAULT_SOURCE: BacktestDataSource = {
     await waitForRoom();
     return fetchFundingRates(symbol, startTime, endTime);
   },
+  async fetchMetrics(symbol, barOpenTimes, now) {
+    return fetchBrktMetricsForSignalBars(symbol, barOpenTimes, now);
+  },
   async fetchLongShort(symbol, barOpenTimes, now) {
     return fetchLongShortForSignalBars(symbol, barOpenTimes, now);
   },
@@ -158,18 +173,23 @@ const round3 = (value: number): number => Math.round(value * 1_000) / 1_000;
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
 const round6 = (value: number): number => Math.round(value * 1_000_000) / 1_000_000;
 
-const ATUSDT_CARRY_3_2: BrktBacktestOpenTrade = {
-  symbol: 'ATUSDT',
-  side: 'SHORT',
-  openedAt: 1_797_235_200_000,
-  entry: 0.05764,
-  stopLoss: 0.0645568,
-  takeProfit: 0.0438064,
-  slPct: 0.12,
-  tpPct: 0.24,
-  tier: 'HIGH',
-  score: 4,
-  checksMask: 27,
+const notusdtCarry = (rr: number): BrktBacktestOpenTrade => {
+  const entry = 0.000283;
+  const slPct = 0.12;
+  const tpPct = slPct * rr;
+  return {
+    symbol: 'NOTUSDT',
+    side: 'SHORT',
+    openedAt: 1_797_573_600_000,
+    entry,
+    stopLoss: entry * (1 + slPct),
+    takeProfit: entry * (1 - tpPct),
+    slPct,
+    tpPct,
+    tier: 'LOW',
+    score: 2,
+    checksMask: 9,
+  };
 };
 
 const makeBook = (
@@ -187,26 +207,26 @@ const makeBook = (
   trades: [],
 });
 
-/** Exact verified end-of-day 2026-12-20 state matching the full 686-symbol 2022 to 2026 Cap 5 Brkt2 binaries. */
+/** Exact verified end-of-day 2026-12-24 state matching the full 2022 to 2026-12-24 Cap 5 Brkt3 binaries. */
 export function initialBrktBacktestMemory(): BrktBacktestMemory {
   return {
     version: BACKTEST_SEED_VERSION,
     lastDay: BACKTEST_STATIC_END_DAY,
     books: {
       '3_2': {
-        LOW: makeBook(192.7294, 192.7294, 32.7906, ATUSDT_CARRY_3_2),
-        MED: makeBook(262.0978, 263.1216, 25.1187, ATUSDT_CARRY_3_2),
-        HIGH: makeBook(179.0662, 179.0662, 19.3504, ATUSDT_CARRY_3_2),
+        LOW: makeBook(276.8198, 278.9692, 20.5376, notusdtCarry(2)),
+        MED: makeBook(304.5119, 306.6613, 15.4718, null),
+        HIGH: makeBook(166.543, 166.543, 12.3369, null),
       },
       '3_175': {
-        LOW: makeBook(168.3203, 168.3203, 30.4725, null),
-        MED: makeBook(223.1335, 223.1335, 22.3817, null),
-        HIGH: makeBook(167.427, 167.4812, 16.9851, null),
+        LOW: makeBook(246.2966, 248.4459, 21.415, notusdtCarry(1.75)),
+        MED: makeBook(270.5088, 272.6582, 13.7188, null),
+        HIGH: makeBook(144.1927, 144.1927, 12.5486, null),
       },
       '35_15': {
-        LOW: makeBook(177.658, 177.658, 33.5365, null),
-        MED: makeBook(207.9876, 207.9876, 18.1748, null),
-        HIGH: makeBook(122.8522, 126.2745, 15.5354, null),
+        LOW: makeBook(233.7242, 235.8735, 17.3553, notusdtCarry(1.5)),
+        MED: makeBook(255.4402, 257.5896, 11.9378, null),
+        HIGH: makeBook(124.6863, 124.6863, 13.5409, null),
       },
     },
   };
@@ -266,16 +286,18 @@ interface DayPlan {
 }
 
 interface HourlySeries {
+  status: 'ok' | 'empty' | 'error';
   candles: Candle[];
   atr: number[];
   indexByTime: Map<number, number>;
   lastNonZeroTime: number;
   lsByBarTime: Map<number, number>;
+  oiByBarTime: Map<number, number>;
 }
 
 /**
- * Steps 9 flat-1x default Brkt2 (3+0, Cap 5, btc30 OFF, 5-point L/S) shadow backtest books
- * (3 presets x Low+/Med+/High) through completed UTC days after 2026-12-20.
+ * Steps 9 flat-1x default Brkt3 (3+0, Cap 5, R24, V50, Rule C, CTOI12M5, Taker52) shadow backtest books
+ * (3 presets x Low+/Med+/High) through completed UTC days after 2026-12-24.
  */
 export class BrktBacktestSync {
   private memory: BrktBacktestMemory;
@@ -454,6 +476,18 @@ export class BrktBacktestSync {
     await pool(symbols, 6, async (sym) => {
       try {
         const candles = await this.source.fetchHourly(sym, startTime, endTime);
+        if (candles.length === 0) {
+          out.set(sym, {
+            status: 'empty',
+            candles: [],
+            atr: [],
+            indexByTime: new Map(),
+            lastNonZeroTime: 0,
+            lsByBarTime: new Map(),
+            oiByBarTime: new Map(),
+          });
+          return;
+        }
         const indexByTime = new Map<number, number>();
         let lastNonZeroTime = 0;
         candles.forEach((c, idx) => {
@@ -461,23 +495,43 @@ export class BrktBacktestSync {
           if (c.quoteVolume > 0) lastNonZeroTime = c.openTime;
         });
         let lsByBarTime = new Map<number, number>();
+        let oiByBarTime = new Map<number, number>();
         const pickedDays = pickedDaysBySymbol.get(sym);
-        if (pickedDays && pickedDays.length > 0 && this.source.fetchLongShort) {
+        if (pickedDays && pickedDays.length > 0) {
           const barTimes: number[] = [];
           for (const d of pickedDays) {
             for (let h = 0; h < 24; h++) barTimes.push(d + h * HOUR);
           }
-          lsByBarTime = await this.source.fetchLongShort(sym, barTimes, now).catch(() => new Map());
+          if (this.source.fetchMetrics) {
+            const metrics = await this.source
+              .fetchMetrics(sym, barTimes, now)
+              .catch(() => ({ ls: new Map<number, number>(), oi: new Map<number, number>() }));
+            lsByBarTime = metrics.ls;
+            oiByBarTime = metrics.oi;
+          } else if (this.source.fetchLongShort) {
+            lsByBarTime = await this.source.fetchLongShort(sym, barTimes, now).catch(() => new Map());
+          }
         }
         out.set(sym, {
+          status: 'ok',
           candles,
           atr: smaAtr(candles, DEFAULT_BRKT_SETTINGS.atrLen),
           indexByTime,
           lastNonZeroTime,
           lsByBarTime,
+          oiByBarTime,
         });
       } catch {
-        // Missing or delisted coin: keep out without aborting the daily sync.
+        // Distinguish transient network errors from confirmed HTTP-200 empty delisted responses.
+        out.set(sym, {
+          status: 'error',
+          candles: [],
+          atr: [],
+          indexByTime: new Map(),
+          lastNonZeroTime: 0,
+          lsByBarTime: new Map(),
+          oiByBarTime: new Map(),
+        });
       }
     });
     return out;
@@ -549,8 +603,72 @@ export class BrktBacktestSync {
           for (const symbol of Object.keys(book.open).sort()) {
             const trade = book.open[symbol];
             const series = hourlyBySymbol.get(symbol);
-            const ix = series?.indexByTime.get(t);
-            if (!series || ix === undefined) continue;
+            // Never force-settle on a transient network error; retry cleanly on the next sync pass.
+            if (!series || series.status === 'error') continue;
+
+            const recordClose = (priceR: number, fundingR: number, closedAt: number) => {
+              const netR = priceR + fundingR;
+              const won = netR > 0;
+              book.equity = round4(book.equity + netR);
+              if (book.equity > book.peak) book.peak = book.equity;
+              if (book.peak - book.equity > book.maxDd) book.maxDd = round4(book.peak - book.equity);
+              dayR += netR;
+              if (won) dayWon++;
+              else dayLost++;
+              book.trades ??= [];
+              book.trades.push({
+                symbol,
+                side: trade.side,
+                openedAt: trade.openedAt,
+                closedAt,
+                entry: trade.entry,
+                slPct: round6(trade.slPct),
+                tpPct: round6(trade.tpPct),
+                score: trade.score ?? (trade.tier === 'HIGH' ? 4 : trade.tier === 'MED' ? 3 : 2),
+                tier: trade.tier,
+                checksMask: trade.checksMask ?? 0,
+                priceR: round3(priceR),
+                fundingR: round3(fundingR),
+                netR: round3(netR),
+                won,
+              });
+              delete book.open[symbol];
+            };
+
+            if (series.status === 'empty') {
+              // Confirmed HTTP-200 empty kline response on a delisted symbol: settle conservatively at SL after 24h.
+              if (!activeSymbols.has(symbol) && t >= trade.openedAt + DAY) {
+                recordClose(brktResultOf(false, trade.slPct, trade.tpPct), 0, t + HOUR);
+              }
+              continue;
+            }
+
+            const ix = series.indexByTime.get(t);
+            if (ix === undefined) {
+              // Delisted contract whose bars stopped before plan.day: settle at the final non-zero volume bar.
+              if (
+                !activeSymbols.has(symbol) &&
+                (series.lastNonZeroTime === 0 || t >= series.lastNonZeroTime)
+              ) {
+                const settleIx =
+                  series.lastNonZeroTime > 0 ? series.indexByTime.get(series.lastNonZeroTime) : undefined;
+                const settleBar = settleIx !== undefined ? series.candles[settleIx] : series.candles.at(-1);
+                if (settleBar) {
+                  const rates = await this.fundingRatesFor(
+                    fundingCache,
+                    symbol,
+                    trade.openedAt,
+                    settleBar.openTime,
+                  );
+                  const dir = trade.side === 'LONG' ? 1 : -1;
+                  const priceR = (dir * (settleBar.close / trade.entry - 1) - 0.002) / trade.slPct;
+                  const fundingR = brktFundingR(trade.side, rates, trade.slPct);
+                  recordClose(priceR, fundingR, settleBar.openTime + HOUR);
+                }
+              }
+              continue;
+            }
+
             const bar = series.candles[ix];
             const exit = checkOpenTradeExit(trade, bar);
             const delistForce =
@@ -558,58 +676,44 @@ export class BrktBacktestSync {
               !activeSymbols.has(symbol) &&
               (series.lastNonZeroTime === 0 || t >= series.lastNonZeroTime);
             if (!exit && !delistForce) continue;
-            const rates = await this.fundingRatesFor(fundingCache, symbol, trade.openedAt, t);
+
+            // Anchor delist force-settlement strictly to lastNonZeroTime so trailing zero-vol SETTLING bars do not skew funding.
+            const settleIx =
+              delistForce && series.lastNonZeroTime > 0
+                ? series.indexByTime.get(series.lastNonZeroTime)
+                : undefined;
+            const settleBar = delistForce && settleIx !== undefined ? series.candles[settleIx] : bar;
+            const settleTime = exit ? t : settleBar.openTime;
+            const rates = await this.fundingRatesFor(fundingCache, symbol, trade.openedAt, settleTime);
             const dir = trade.side === 'LONG' ? 1 : -1;
             const priceR = exit
               ? brktResultOf(exit.won, trade.slPct, trade.tpPct)
-              : (dir * (bar.close / trade.entry - 1) - 0.002) / trade.slPct;
+              : (dir * (settleBar.close / trade.entry - 1) - 0.002) / trade.slPct;
             const fundingR = brktFundingR(trade.side, rates, trade.slPct);
-            const netR = priceR + fundingR;
-            const won = netR > 0;
-            book.equity = round4(book.equity + netR);
-            if (book.equity > book.peak) book.peak = book.equity;
-            if (book.peak - book.equity > book.maxDd) book.maxDd = round4(book.peak - book.equity);
-            dayR += netR;
-            if (won) dayWon++;
-            else dayLost++;
-            book.trades ??= [];
-            book.trades.push({
-              symbol,
-              side: trade.side,
-              openedAt: trade.openedAt,
-              closedAt: t + HOUR,
-              entry: trade.entry,
-              slPct: round6(trade.slPct),
-              tpPct: round6(trade.tpPct),
-              score: trade.score ?? (trade.tier === 'HIGH' ? 4 : trade.tier === 'MED' ? 3 : 2),
-              tier: trade.tier,
-              checksMask: trade.checksMask ?? 0,
-              priceR: round3(priceR),
-              fundingR: round3(fundingR),
-              netR: round3(netR),
-              won,
-            });
-            delete book.open[symbol];
+            recordClose(priceR, fundingR, settleTime + HOUR);
           }
 
-          // 3. Evaluate new signals on bar t to fill at t + 1h open (persisted in book.pending across midnight).
+          // 3. Evaluate new Brkt3 signals on bar t to fill at t + 1h open (persisted in book.pending across midnight).
           const nextPending: BrktBacktestPending[] = [];
           for (const pick of plan.picks) {
             if (book.open[pick.symbol]) continue;
+            if (pick.volume < BRKT3_MIN_VOLUME_USD) continue;
             const series = hourlyBySymbol.get(pick.symbol);
-            const ix = series?.indexByTime.get(t);
+            const ix = series?.status === 'ok' ? series.indexByTime.get(t) : undefined;
             if (!series || ix === undefined) continue;
             const signal = evaluateBrktBar({
               candles: series.candles,
               index: ix,
-              prevHigh: pick.prevHigh,
-              prevLow: pick.prevLow,
               market: plan.market,
               settings,
               rules: FINE,
               atr: series.atr,
             });
             if (!signal) continue;
+            if (!passesTakerFlowGate(signal.side, signal.bar).passed) continue;
+            const oiNow = series.oiByBarTime.get(t) ?? null;
+            const oiPrev = series.oiByBarTime.get(t - BRKT3_OI_LOOKBACK_HOURS * HOUR) ?? null;
+            if (!passesContractOiGate(oiNow, oiPrev).passed) continue;
             const conf = scoreBrktConfidence({
               side: signal.side,
               barOpen: signal.bar.open,
@@ -624,7 +728,7 @@ export class BrktBacktestSync {
               rank: pick.rank,
               globAcc: series.lsByBarTime.get(t) ?? null,
             });
-            if (!meetsMinConfidence(conf.tier, minConf)) continue;
+            if (!meetsBrkt3Confidence(conf, minConf)) continue;
             nextPending.push({
               symbol: pick.symbol,
               side: signal.side,
