@@ -17,6 +17,7 @@
     "server:run": "node server/src/main.ts run",
     "server:stop": "node server/src/main.ts stop",
     "server:alert": "node server/src/main.ts alert",
+    "brkt:reset": "node scripts/reset-brkt3.ts",
     "server:install": "node scripts/server.ts install",
     "firebase:emulators": "node scripts/firebase.ts emulators",
     "firebase:deploy": "node scripts/firebase.ts deploy",
