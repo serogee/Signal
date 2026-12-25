@@ -5,9 +5,11 @@ import {
   fetchFundingRates,
   fetchGlobalLongShortRatio,
   fetchLiveFundingMap,
+  fetchOpenInterestHist,
   pool,
   type GlobalLongShortRatio,
   type LiveFunding,
+  type OpenInterestPoint,
 } from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
 import type { Picked } from '../results/trades.ts';
@@ -23,7 +25,7 @@ import {
   type BrktAlert,
   type BrktAlertDraft,
 } from './alerts.ts';
-import { meetsMinConfidence, riskMultForTier, scoreBrktConfidence } from './confidence.ts';
+import { meetsBrkt3Confidence, riskMultForTier, scoreBrktConfidence } from './confidence.ts';
 import {
   brktCoinChart,
   brktCoinView,
@@ -36,14 +38,28 @@ import type { BrktCoinHistory, BrktHistoryDocument } from './history.ts';
 import { computeBrktLevels, evaluateBrktLevelContext, roundBrktLevels, type BrktLevels } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
 import {
+  BRKT3_MIN_BARS,
+  BRKT3_MIN_VOLUME_USD,
+  BRKT3_OI_LOOKBACK_HOURS,
+  BRKT3_R24_BARS,
   adaptiveSlPct,
   checkFormingBreakout,
   checkOpenTradeExit,
   evaluateBrktBar,
+  passesContractOiGate,
+  passesTakerFlowGate,
+  rolling24hLevels,
   smaAtr,
 } from './strategy.ts';
 import { summarizeBrkt, type BrktSummary } from './summary.ts';
-import { BRKT_STRATEGY_VERSION, brktFundingR, brktResultOf, type BrktTradeRecord } from './trades.ts';
+import {
+  BRKT_STRATEGY_VERSION,
+  brktFundingR,
+  brktResultOf,
+  type Brkt3GateState,
+  type Brkt3RejectReason,
+  type BrktTradeRecord,
+} from './trades.ts';
 
 const MAX_WATCHED = 20;
 const CHART_COINS = 4;
@@ -122,18 +138,23 @@ interface BrktCoin extends BrktCoinRecord {
   yestVolume: number;
   /** Cached REST period=1h Global Account L/S ratios keyed by signal bar openTime [t]. */
   lsByBarTime: Map<number, number>;
+  /** Cached REST period=1h Contract Open Interest keyed by signal bar openTime [t]. */
+  oiByBarTime: Map<number, number>;
   last: {
     price: number;
+    r24High: number;
+    r24Low: number;
     atrSlPct: number;
     rawSlPct: number;
+    brkt3: Brkt3GateState | null;
     h1: Candle[];
     d1: Candle[];
   } | null;
 }
 
 /**
- * Isolated hourly breakout watcher. Never touches V5 collections, memory, trades, or settings.
- * Deterministic :00 close entries are always logged to brktTrades/{id} across all confidence tiers.
+ * Isolated hourly Brkt3 breakout watcher. Never touches V5 collections, memory, trades, or settings.
+ * Deterministic :00 close entries are logged to brktTrades/{id} with Brkt3-only shadow auditing.
  */
 export class BrktWatcher {
   private readonly coins = new Map<string, BrktCoin>();
@@ -154,6 +175,12 @@ export class BrktWatcher {
     endTime?: number,
     limit?: number,
   ) => Promise<GlobalLongShortRatio[]>;
+  private readonly fetchOpenInterest: (
+    symbol: string,
+    startTime?: number,
+    endTime?: number,
+    limit?: number,
+  ) => Promise<OpenInterestPoint[]>;
 
   constructor(
     saved: BrktSaved,
@@ -166,11 +193,18 @@ export class BrktWatcher {
       endTime?: number,
       limit?: number,
     ) => Promise<GlobalLongShortRatio[]> = fetchGlobalLongShortRatio,
+    fetchOpenInterest: (
+      symbol: string,
+      startTime?: number,
+      endTime?: number,
+      limit?: number,
+    ) => Promise<OpenInterestPoint[]> = fetchOpenInterestHist,
   ) {
     this.stream = stream;
     this.history = history;
     this.log = log;
     this.fetchLongShort = fetchLongShort;
+    this.fetchOpenInterest = fetchOpenInterest;
     this.trades = saved.trades;
     this.alertNumber = saved.memory?.alertNumber ?? 0;
     this.lastScanDay = saved.memory?.lastScanDay ?? 0;
@@ -189,6 +223,7 @@ export class BrktWatcher {
         prevLow: 0,
         yestVolume: 0,
         lsByBarTime: new Map(),
+        oiByBarTime: new Map(),
         last: null,
       });
     }
@@ -306,7 +341,7 @@ export class BrktWatcher {
         const idx = data.indexByTime.get(barTime);
         if (idx === undefined) continue;
         coin.memory.candle = barTime;
-        if (idx < 15) continue;
+        if (idx < BRKT3_MIN_BARS - 1) continue;
         if (
           await this.checkBarEntry(
             coin,
@@ -362,22 +397,54 @@ export class BrktWatcher {
         currentPrice !== null && Number.isFinite(atrValue) && currentPrice > 0
           ? (settings.atrMult * atrValue) / currentPrice
           : settings.maxSl;
+      const liveR24 =
+        data.closed.length >= BRKT3_R24_BARS ? rolling24hLevels(data.closed, data.closed.length) : null;
+      const todayLevels = this.dailyLevelsFor(coin, startOfDay(now), scan.day);
+      const yestVol = todayLevels?.yestVolume ?? coin.yestVolume;
+      const vol50Passed = yestVol >= BRKT3_MIN_VOLUME_USD;
+      let waitingOiChange: number | null = null;
+      let waitingOiPassed: boolean | null = null;
+      const latestBarTime = data.live?.openTime ?? data.closed.at(-1)?.openTime;
+      if (isListed && vol50Passed && latestBarTime !== undefined && !coin.memory.trade) {
+        const oiPair = await this.oiForBar(coin, latestBarTime);
+        if (oiPair.now !== null && oiPair.prev12h !== null) {
+          const oiGate = passesContractOiGate(oiPair.now, oiPair.prev12h);
+          waitingOiChange = oiGate.oiChange12h;
+          waitingOiPassed = oiGate.passed;
+        }
+      }
       if (currentPrice !== null) {
-        coin.last = { price: currentPrice, atrSlPct, rawSlPct, h1: data.all, d1: coin.d1 };
+        coin.last = {
+          price: currentPrice,
+          r24High: liveR24?.high ?? coin.prevHigh,
+          r24Low: liveR24?.low ?? coin.prevLow,
+          atrSlPct,
+          rawSlPct,
+          brkt3: {
+            oiChange12h: waitingOiChange,
+            oiPassed: waitingOiPassed,
+            takerBuyRatio: null,
+            takerPassed: null,
+            vol50Passed,
+          },
+          h1: data.all,
+          d1: coin.d1,
+        };
       }
 
-      if (isListed && data.closed.length >= 16) {
+      if (isListed && data.closed.length >= BRKT3_MIN_BARS) {
         const doc = this.history?.update({
           symbol,
           closed1h: data.closed,
-          prevHigh: coin.prevHigh,
-          prevLow: coin.prevLow,
+          prevHigh: liveR24?.high ?? coin.prevHigh,
+          prevLow: liveR24?.low ?? coin.prevLow,
           yestVolume: coin.yestVolume,
           daily: coin.d1.filter((c) => c.closeTime < coin.d1FetchedAt),
           scanDay: scan.day,
           marketForDay: (day) => this.marketFor(day, scan),
           market: scan.market,
           lsByBarTime: coin.lsByBarTime,
+          oiByBarTime: coin.oiByBarTime,
           rules: coin.rules,
           settings,
           now,
@@ -437,6 +504,7 @@ export class BrktWatcher {
           prevLow: 0,
           yestVolume: 0,
           lsByBarTime: new Map(),
+          oiByBarTime: new Map(),
           last: null,
         });
       }
@@ -582,9 +650,42 @@ export class BrktWatcher {
       return coin.lsByBarTime.get(barOpenTime) ?? null;
     } catch (error) {
       this.log(
-        `Brkt2 L/S lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
+        `Brkt3 L/S lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
       );
       return null;
+    }
+  }
+
+  /**
+   * Lazily loads REST period=1h Contract Open Interest for both barOpenTime (t) and barOpenTime - 12h.
+   * Requires BOTH timestamps in cache before returning a cache hit; fails closed on network error.
+   */
+  private async oiForBar(
+    coin: BrktCoin,
+    barOpenTime: number,
+  ): Promise<{ now: number | null; prev12h: number | null }> {
+    const prevTime = barOpenTime - BRKT3_OI_LOOKBACK_HOURS * HOUR;
+    const cachedNow = coin.oiByBarTime.get(barOpenTime);
+    const cachedPrev = coin.oiByBarTime.get(prevTime);
+    if (cachedNow !== undefined && cachedPrev !== undefined) {
+      return { now: cachedNow, prev12h: cachedPrev };
+    }
+    try {
+      const rows = await this.fetchOpenInterest(coin.symbol, barOpenTime - 24 * HOUR, barOpenTime, 48);
+      for (const row of rows) coin.oiByBarTime.set(row.timestamp, row.sumOpenInterest);
+      if (coin.oiByBarTime.size > 200) {
+        const keys = [...coin.oiByBarTime.keys()].sort((a, b) => a - b);
+        for (const k of keys.slice(0, keys.length - 120)) coin.oiByBarTime.delete(k);
+      }
+      return {
+        now: coin.oiByBarTime.get(barOpenTime) ?? null,
+        prev12h: coin.oiByBarTime.get(prevTime) ?? null,
+      };
+    } catch (error) {
+      this.log(
+        `Brkt3 OI lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
+      );
+      return { now: null, prev12h: null };
     }
   }
 
@@ -602,7 +703,7 @@ export class BrktWatcher {
     addAlert: (draft: BrktAlertDraft | null) => void,
   ): Promise<boolean> {
     if (coin.memory.trade || !listed || !settings.enabled) return false;
-    // Gate maxOpen BEFORE confidence scoring so full slots never over-sample LOW shadow trades into byTier.
+    // Gate maxOpen BEFORE confidence/gate scoring so full slots never over-sample shadow trades into byTier.
     if (settings.maxOpen > 0 && openCount >= settings.maxOpen) return false;
     // On historical catch-up bars, skip entries whose next 1h bar is missing or zero-volume (delisted or halted).
     if (index < closed.length - 1) {
@@ -617,8 +718,6 @@ export class BrktWatcher {
     const signal = evaluateBrktBar({
       candles: closed,
       index,
-      prevHigh: levels.prevHigh,
-      prevLow: levels.prevLow,
       market: this.marketFor(barDay, scan),
       settings,
       rules: coin.rules,
@@ -626,7 +725,16 @@ export class BrktWatcher {
     });
     if (!signal) return false;
 
-    const globAcc = await this.globAccForBar(coin, signal.bar.openTime);
+    const vol50Passed = levels.yestVolume >= BRKT3_MIN_VOLUME_USD;
+    const takerGate = passesTakerFlowGate(signal.side, signal.bar);
+    if (signal.bar.takerBuyQuoteVolume === undefined) {
+      this.log(`Brkt3 takerBuyQuoteVolume missing on closed bar ${coin.symbol} @ ${signal.bar.openTime}`);
+    }
+    const [globAcc, oiPair] = await Promise.all([
+      this.globAccForBar(coin, signal.bar.openTime),
+      this.oiForBar(coin, signal.bar.openTime),
+    ]);
+    const oiGate = passesContractOiGate(oiPair.now, oiPair.prev12h);
     const confidence = scoreBrktConfidence({
       side: signal.side,
       barOpen: signal.bar.open,
@@ -641,12 +749,22 @@ export class BrktWatcher {
       rank: coin.pick.rank,
       globAcc,
     });
+    const confPassed = meetsBrkt3Confidence(confidence, settings.minConfidence);
+    const ruleCPassed = confidence.score >= 4 || (confidence.score === 3 && confidence.checks.retailTrapped);
+    const brkt3: Brkt3GateState = {
+      oiChange12h: oiGate.oiChange12h,
+      oiPassed: oiGate.passed,
+      takerBuyRatio: takerGate.takerBuyRatio,
+      takerPassed: takerGate.passed,
+      vol50Passed,
+      ruleCPassed,
+    };
     const periodLevels = this.periodLevelsFor(coin, barDay);
     const levelContext = periodLevels
       ? evaluateBrktLevelContext(signal.side, signal.prices.entry, signal.prices.takeProfit, periodLevels)
       : undefined;
 
-    if (meetsMinConfidence(confidence.tier, settings.minConfidence)) {
+    if (vol50Passed && oiGate.passed && takerGate.passed && confPassed) {
       const riskMult = riskMultForTier(confidence.tier, settings);
       const record: BrktTradeRecord = {
         id: `${coin.symbol}-${signal.candle}`,
@@ -669,6 +787,7 @@ export class BrktWatcher {
         riskMult,
         shadow: false,
         confidence,
+        brkt3,
         ...(periodLevels ? { levels: periodLevels, levelContext } : {}),
         r: null,
         fundingR: 0,
@@ -680,8 +799,20 @@ export class BrktWatcher {
       return true;
     }
 
+    const rejectReasons: Brkt3RejectReason[] = [];
+    if (!vol50Passed) rejectReasons.push('VOL50');
+    if (!oiGate.passed) rejectReasons.push('OI_12H');
+    if (!takerGate.passed) rejectReasons.push('TAKER_52');
+    if (!confPassed) {
+      if (settings.minConfidence === 'MED' && confidence.score === 3 && !confidence.checks.retailTrapped) {
+        rejectReasons.push('RULE_C');
+      } else {
+        rejectReasons.push('SCORE');
+      }
+    }
+
     if (!coin.memory.shadowTrade) {
-      // Log filtered-out tiers unconditionally for live audit without blocking active slots or sending a push.
+      // Log Brkt3-filtered breakouts silently for unbiased live gate auditing without blocking active slots.
       const shadowRecord: BrktTradeRecord = {
         id: `${coin.symbol}-${signal.candle}`,
         strategyVersion: BRKT_STRATEGY_VERSION,
@@ -703,6 +834,8 @@ export class BrktWatcher {
         riskMult: 1,
         shadow: true,
         confidence,
+        brkt3,
+        rejectReasons,
         ...(periodLevels ? { levels: periodLevels, levelContext } : {}),
         r: null,
         fundingR: 0,
@@ -710,7 +843,8 @@ export class BrktWatcher {
       };
       coin.memory.shadowTrade = shadowRecord;
       this.upsertTrade(changed, shadowRecord);
-      addAlert(brktEntryAlert(shadowRecord, settings, now));
+      // Sub-$50M picks are non-triggering and emit zero alerts; >=$50M rejects emit a silent in-app filtered log.
+      if (vol50Passed) addAlert(brktEntryAlert(shadowRecord, settings, now));
     }
     return false;
   }
@@ -741,7 +875,7 @@ export class BrktWatcher {
 
     const liveDay = startOfDay(live.openTime);
     const levels = this.dailyLevelsFor(coin, liveDay, scan.day);
-    if (!levels) return;
+    if (!levels || levels.yestVolume < BRKT3_MIN_VOLUME_USD) return;
 
     const forming = checkFormingBreakout(
       closed,
@@ -754,9 +888,14 @@ export class BrktWatcher {
       now,
     );
     if (!forming) return;
+    if (!passesTakerFlowGate(forming.side, forming.bar).passed) return;
 
     // At :50 of hour t, REST period=1h @ live.openTime (t) is already 50 minutes old and finalized (zero lookahead).
-    const globAcc = await this.globAccForBar(coin, live.openTime);
+    const [globAcc, oiPair] = await Promise.all([
+      this.globAccForBar(coin, live.openTime),
+      this.oiForBar(coin, live.openTime),
+    ]);
+    if (!passesContractOiGate(oiPair.now, oiPair.prev12h).passed) return;
     const confidence = scoreBrktConfidence({
       side: forming.side,
       barOpen: forming.bar.open,
@@ -771,7 +910,7 @@ export class BrktWatcher {
       rank: coin.pick.rank,
       globAcc,
     });
-    if (!meetsMinConfidence(confidence.tier, settings.minConfidence)) return;
+    if (!meetsBrkt3Confidence(confidence, settings.minConfidence)) return;
 
     const periodLevels = this.periodLevelsFor(coin, liveDay);
     const levelContext = periodLevels
@@ -840,13 +979,14 @@ export class BrktWatcher {
           rules: coin.rules,
           settings,
           price: coin.last?.price ?? null,
-          prevHigh: levels?.prevHigh ?? coin.prevHigh,
-          prevLow: levels?.prevLow ?? coin.prevLow,
+          prevHigh: coin.last?.r24High ?? levels?.prevHigh ?? coin.prevHigh,
+          prevLow: coin.last?.r24Low ?? levels?.prevLow ?? coin.prevLow,
           atrSlPct: coin.last?.atrSlPct ?? settings.maxSl,
           rawSlPct: coin.last?.rawSlPct ?? settings.maxSl,
           yestVolume: levels?.yestVolume ?? coin.yestVolume,
           trade: coin.memory.trade,
           shadowTrade: coin.memory.shadowTrade ?? null,
+          brkt3: coin.last?.brkt3 ?? null,
           levels: this.periodLevelsFor(coin, today),
           funding: funding.get(symbol) ?? null,
           allBlocked,

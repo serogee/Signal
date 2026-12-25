@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import {
+  fetchBrktMetricsForSignalBars,
   fetchLongShortForSignalBars,
+  parseVisionDailyMetricsAll,
   parseVisionDailyMetricsCsv,
   resetLimits,
 } from '../src/binance/client.ts';
 import { brktEntryAlert, sampleBrktAlert, type BrktAlert } from '../src/brkt/alerts.ts';
-import { BrktCoinHistory, replayBrktCandles } from '../src/brkt/history.ts';
+import { BrktCoinHistory, collectBrkt3CandidateBarTimes, replayBrktCandles } from '../src/brkt/history.ts';
 import { DEFAULT_BRKT_SETTINGS, readBrktSettings } from '../src/brkt/settings.ts';
 import {
   adaptiveSlPct,
@@ -47,8 +49,19 @@ function candle(
   low: number,
   close: number,
   step = HOUR,
+  takerBuyShare = 0.5,
 ): Candle {
-  return { openTime, closeTime: openTime + step - 1, open, high, low, close, quoteVolume: 5e6 };
+  const quoteVolume = 5e6;
+  return {
+    openTime,
+    closeTime: openTime + step - 1,
+    open,
+    high,
+    low,
+    close,
+    quoteVolume,
+    takerBuyQuoteVolume: quoteVolume * takerBuyShare,
+  };
 }
 
 function rawCandle(c: Candle): RawCandle {
@@ -61,6 +74,9 @@ function rawCandle(c: Candle): RawCandle {
     '1',
     c.closeTime,
     `${c.quoteVolume}`,
+    10,
+    '0.5',
+    c.takerBuyQuoteVolume !== undefined ? `${c.takerBuyQuoteVolume}` : `${c.quoteVolume * 0.5}`,
   ];
 }
 
@@ -95,7 +111,8 @@ test('Brkt defaults match the frozen 3+0 handoff and validate bounds', () => {
       custom.alerts.takeProfit,
       custom.alerts.stopLoss,
     ],
-    [0.03, 0.08, 5, true, true, false],
+    // Legacy maxSl: 8 is silently coerced to the locked Brkt3 invariant 12% (0.12).
+    [0.03, 0.12, 5, true, true, false],
   );
   const legacyClosed = readBrktSettings({ alerts: { closed: false } });
   assert.deepEqual([legacyClosed.alerts.takeProfit, legacyClosed.alerts.stopLoss], [false, false]);
@@ -118,40 +135,37 @@ test('Brkt defaults match the frozen 3+0 handoff and validate bounds', () => {
   }
 });
 
-test('SMA ATR(14) and zero-lookahead 1h 24h breakout match backtest math to 1e-12', () => {
-  // 16 closed bars before breakout: flat range [1.00, 1.03], close 1.01 -> TR = 0.03 every bar -> SMA ATR = 0.03
+test('SMA ATR(14) and zero-lookahead 1h rolling-24h breakout match backtest math to 1e-12', () => {
+  // 24 closed bars before breakout: flat range [1.00, 1.03], close 1.01 -> TR = 0.03 every bar -> SMA ATR = 0.03
   const bars: Candle[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 24; i++) {
     bars.push(candle(DAY0 + i * HOUR, 1.01, 1.03, 1.0, 1.01));
   }
-  // Bar 16 closes above prevHigh (1.05): open 1.01, high 1.08, low 1.01, close 1.06 -> TR = 0.07
-  bars.push(candle(DAY0 + 16 * HOUR, 1.01, 1.08, 1.01, 1.06));
+  // Bar 24 closes above rolling 24h high (1.03): open 1.01, high 1.08, low 1.01, close 1.06 -> TR = 0.07
+  bars.push(candle(DAY0 + 24 * HOUR, 1.01, 1.08, 1.01, 1.06, HOUR, 0.6));
   const atr = smaAtr(bars, 14);
   const expectedAtr = (13 * 0.03 + 0.07) / 14;
-  assert.ok(Math.abs(atr[16] - expectedAtr) < 1e-12);
+  assert.ok(Math.abs(atr[24] - expectedAtr) < 1e-12);
 
   const signal = evaluateBrktBar({
     candles: bars,
-    prevHigh: 1.05,
-    prevLow: 0.95,
     market: NEUTRAL,
     settings: DEFAULT_BRKT_SETTINGS,
     rules: RULES,
   });
   assert.ok(signal);
   assert.equal(signal.side, 'LONG');
+  assert.equal(signal.level, 1.03);
   const expectedSl = (3 * expectedAtr) / 1.06;
   assert.ok(Math.abs(signal.slPct - expectedSl) < 1e-12);
   assert.ok(Math.abs(signal.tpPct - expectedSl * 2) < 1e-12);
-  assert.equal(signal.openedAt, DAY0 + 17 * HOUR);
+  assert.equal(signal.openedAt, DAY0 + 25 * HOUR);
 
-  // Staying above prevHigh on the next bar must NOT re-trigger (requires crossover from <= prevHigh).
-  bars.push(candle(DAY0 + 17 * HOUR, 1.06, 1.09, 1.05, 1.08));
+  // Staying below the new rolling 24h high (1.08) on bar 25 must NOT trigger.
+  bars.push(candle(DAY0 + 25 * HOUR, 1.06, 1.075, 1.05, 1.07, HOUR, 0.6));
   assert.equal(
     evaluateBrktBar({
       candles: bars,
-      prevHigh: 1.05,
-      prevLow: 0.95,
       market: NEUTRAL,
       settings: DEFAULT_BRKT_SETTINGS,
       rules: RULES,
@@ -165,26 +179,22 @@ test('SMA ATR(14) and zero-lookahead 1h 24h breakout match backtest math to 1e-1
 });
 
 test('daily market filters allow BTC bull longs when btc30 is off and block crash days', () => {
-  const bars: Candle[] = Array.from({ length: 16 }, (_, i) => candle(DAY0 + i * HOUR, 1, 1.02, 0.98, 1));
-  bars.push(candle(DAY0 + 16 * HOUR, 1, 1.07, 1, 1.06));
+  const bars: Candle[] = Array.from({ length: 24 }, (_, i) => candle(DAY0 + i * HOUR, 1, 1.02, 0.98, 1));
+  bars.push(candle(DAY0 + 24 * HOUR, 1, 1.07, 1, 1.06, HOUR, 0.6));
 
-  // btc30 > +15% does NOT block longs under default Brkt settings (btcRiseFilter: false).
+  // btc30 > +15% does NOT block longs under default Brkt3 settings (btcRiseFilter: false).
   assert.ok(
     evaluateBrktBar({
       candles: bars,
-      prevHigh: 1.05,
-      prevLow: 0.95,
       market: { alt14: 0.05, btc7: 0.02, btc30: 0.25 },
       settings: DEFAULT_BRKT_SETTINGS,
       rules: RULES,
     }),
   );
-  // Turning btcRiseFilter on blocks longs.
+  // Turning btcRiseFilter on directly on settings blocks longs.
   assert.equal(
     evaluateBrktBar({
       candles: bars,
-      prevHigh: 1.05,
-      prevLow: 0.95,
       market: { alt14: 0.05, btc7: 0.02, btc30: 0.25 },
       settings: { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true },
       rules: RULES,
@@ -195,8 +205,6 @@ test('daily market filters allow BTC bull longs when btc30 is off and block cras
   assert.equal(
     evaluateBrktBar({
       candles: bars,
-      prevHigh: 1.05,
-      prevLow: 0.95,
       market: { alt14: 0, btc7: -0.06, btc30: 0 },
       settings: DEFAULT_BRKT_SETTINGS,
       rules: RULES,
@@ -207,8 +215,6 @@ test('daily market filters allow BTC bull longs when btc30 is off and block cras
   assert.equal(
     evaluateBrktBar({
       candles: bars,
-      prevHigh: 1.05,
-      prevLow: 0.95,
       market: { alt14: -0.1, btc7: 0, btc30: 0 },
       settings: DEFAULT_BRKT_SETTINGS,
       rules: RULES,
@@ -313,7 +319,7 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
     },
   ];
   const summary = summarizeBrkt(closed, DEFAULT_BRKT_SETTINGS, now);
-  assert.equal(summary.backtest, 0.413);
+  assert.equal(summary.backtest, 0.445);
   assert.equal(summary.minConfidence, 'MED');
   assert.equal(summary.day.trades, 2);
   assert.equal(summary.day.won, 1);
@@ -347,7 +353,7 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
   assert.equal(summary.allByTier.high.trades, 0);
   assert.equal(
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'LOW' }, now).backtest,
-    0.377,
+    0.414,
   );
   assert.equal(
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'HIGH' }, now).backtest,
@@ -359,8 +365,8 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
 });
 
 test('forming breakout fires only at or after minute 50', () => {
-  const closed = Array.from({ length: 16 }, (_, i) => candle(DAY0 + i * HOUR, 1, 1.02, 0.98, 1));
-  const live = candle(DAY0 + 16 * HOUR, 1, 1.08, 1, 1.06);
+  const closed = Array.from({ length: 24 }, (_, i) => candle(DAY0 + i * HOUR, 1, 1.02, 0.98, 1));
+  const live = candle(DAY0 + 24 * HOUR, 1, 1.08, 1, 1.06, HOUR, 0.6);
   assert.equal(
     checkFormingBreakout(
       closed,
@@ -370,7 +376,7 @@ test('forming breakout fires only at or after minute 50', () => {
       NEUTRAL,
       DEFAULT_BRKT_SETTINGS,
       RULES,
-      DAY0 + 16 * HOUR + 49 * 60_000,
+      DAY0 + 24 * HOUR + 49 * 60_000,
     ),
     null,
   );
@@ -382,7 +388,7 @@ test('forming breakout fires only at or after minute 50', () => {
     NEUTRAL,
     DEFAULT_BRKT_SETTINGS,
     RULES,
-    DAY0 + 16 * HOUR + 50 * 60_000,
+    DAY0 + 24 * HOUR + 50 * 60_000,
   );
   assert.equal(forming?.side, 'LONG');
 });
@@ -398,7 +404,9 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
         h1.push(candle(openTime, 1, 1.015, 0.985, 1));
       } else if (i === breakHour) {
         h1.push(
-          breakDir === 'LONG' ? candle(openTime, 1, 1.08, 1, 1.07) : candle(openTime, 1, 1, 0.92, 0.93),
+          breakDir === 'LONG'
+            ? candle(openTime, 1, 1.08, 1, 1.07, HOUR, 0.6)
+            : candle(openTime, 1, 1, 0.92, 0.93, HOUR, 0.4),
         );
       } else if (i === breakHour + 3) {
         // Hits TP on bar breakHour + 3
@@ -442,10 +450,18 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
       const ratio = sym === 'ARCUSDT' ? '1.85' : '0.65';
       return Response.json([{ timestamp: DAY0 + HOUR, longShortRatio: ratio }]);
     }
+    if (pathname === '/futures/data/openInterestHist') {
+      return Response.json([
+        { timestamp: DAY0 - 11 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: DAY0 - 12 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: DAY0, sumOpenInterest: '1040' },
+        { timestamp: DAY0 + HOUR, sumOpenInterest: '1050' },
+      ]);
+    }
     return new Response('', { status: 404 });
   });
 
-  // Intentionally omit prevHigh/prevLow on ARCUSDT to test day-1 fallback!
+  // Intentionally omit prevHigh/prevLow on ARCUSDT to test day-1 fallback; PIPPINUSDT at $60M passes V50!
   const scan: SavedScan = {
     scan: {
       time: DAY0 + 30_000,
@@ -456,7 +472,7 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
         { symbol: 'ARCUSDT', volume: 5e7, volumeRatio: 1.5, change: 0.05, swing: 0.25 },
         {
           symbol: 'PIPPINUSDT',
-          volume: 4e7,
+          volume: 6e7,
           volumeRatio: 1.2,
           change: 0.03,
           swing: 0.2,
@@ -469,13 +485,14 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
   };
 
   const watcher = new BrktWatcher({ memory: null, trades: [] });
-  // Cap at 1 open trade via custom settings check? Test maxOpen: 3 vs 0; here use maxOpen: 3, both open -> or test cap using watchlist.
   const inputs: BrktInputs = { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] };
 
-  // Check 1 at 00:30: baselines without retroactive entries, resolves day-1 prevHigh/prevLow fallback.
+  // Check 1 at 00:30: baselines without retroactive entries, publishes live R24 range (1.015 / 0.985) + OI gate!
   const c0 = await watcher.check(scan, inputs, now);
-  assert.equal(c0.live.coins[0].prevHigh, 1.05);
-  assert.equal(c0.live.coins[0].prevLow, 0.95);
+  assert.equal(c0.live.coins[0].prevHigh, 1.015);
+  assert.equal(c0.live.coins[0].prevLow, 0.985);
+  assert.equal(c0.live.coins[0].brkt3?.vol50Passed, true);
+  assert.equal(c0.live.coins[0].brkt3?.oiPassed, true);
   assert.equal(c0.trades.length, 0);
 
   // Check 2 at 02:00:03 UTC: bar 01:00 closed -> ARCUSDT SHORT (4/5 HIGH) and PIPPINUSDT LONG (3/5 MED) trigger under Med+.
@@ -572,24 +589,60 @@ test('a failing Brkt store never interrupts V5 checks, saves, or alerts', async 
   assert.ok(log.some((line) => line.includes('Brkt Firebase did not answer')));
 });
 
-test('Brkt history replay enforces the 20M volume floor and alerts contain zero forbidden punctuation', () => {
+test('Brkt history replay enforces the 50M volume floor, R24, Taker52, CTOI12M5, and unmasked Pass 1', () => {
   const h1: Candle[] = [];
-  const d1: Candle[] = [{ ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 30_000_000 }];
-  for (let i = 0; i < 20; i++) {
+  const d1: Candle[] = [
+    { ...candle(DAY0 - 2 * DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 60_000_000 },
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 60_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 60_000_000 },
+  ];
+  // 24 warmup bars [0..23], bar 24 breaks LONG (taker 60%), bar 26 hits TP; bar 28 breaks LONG again!
+  for (let i = 0; i < 32; i++) {
     const openTime = DAY0 + i * HOUR;
-    if (i < 16) h1.push(candle(openTime, 1, 1.02, 0.98, 1));
-    else if (i === 16) h1.push(candle(openTime, 1, 1.08, 1, 1.07));
-    else if (i === 18) h1.push(candle(openTime, 1.07, 1.35, 1.06, 1.3));
-    else h1.push(candle(openTime, 1.07, 1.09, 1.05, 1.07));
+    if (i < 24) h1.push(candle(openTime, 1, 1.02, 0.98, 1, HOUR, 0.5));
+    else if (i === 24) h1.push(candle(openTime, 1, 1.08, 1, 1.07, HOUR, 0.6));
+    else if (i === 25) h1.push(candle(openTime, 1.07, 1.09, 1.05, 1.07, HOUR, 0.5));
+    else if (i === 26) h1.push(candle(openTime, 1.07, 1.11, 1.06, 1.1, HOUR, 0.6));
+    else if (i === 27) h1.push(candle(openTime, 1.1, 1.11, 1.08, 1.09, HOUR, 0.5));
+    else if (i === 28) h1.push(candle(openTime, 1.09, 1.5, 1.08, 1.45, HOUR, 0.5));
+    else h1.push(candle(openTime, 1.45, 1.46, 1.44, 1.45, HOUR, 0.5));
   }
-  const replay = replayBrktCandles(h1, d1, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0);
+  const bar24 = DAY0 + 24 * HOUR;
+  const bar26 = DAY0 + 26 * HOUR;
+  // Pass-1 unmasked candidate scan collects BOTH bar 24 and bar 26 (even though bar 26 sits inside bar 24's trade!).
+  const cands = collectBrkt3CandidateBarTimes(h1, d1, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0);
+  assert.deepEqual(cands, [bar24, bar26]);
+
+  // If bar 24 fails OI (-10% < -5%) while bar 26 passes OI (+2%), Pass 2 MUST enter on bar 26 (unmasked!).
+  const oiMap = new Map<number, number>([
+    [bar24 - 12 * HOUR, 1000],
+    [bar24, 900],
+    [bar26 - 12 * HOUR, 1000],
+    [bar26, 1020],
+  ]);
+  const replay = replayBrktCandles(h1, d1, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0, undefined, oiMap);
   assert.ok(replay);
   assert.equal(replay.closed.length, 1);
+  assert.equal(replay.closed[0].time, bar26 + HOUR);
   assert.equal(replay.closed[0].won, true);
 
-  // Days below the $20M volume floor are skipped in 1-year coin replay.
-  const thinD1: Candle[] = [{ ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 10_000_000 }];
-  const thinReplay = replayBrktCandles(h1, thinD1, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0);
+  // Days below the $50M volume floor ($40M) are skipped in 1-year coin replay.
+  const thinD1: Candle[] = [
+    { ...candle(DAY0 - 2 * DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 40_000_000 },
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 40_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 40_000_000 },
+  ];
+  const thinReplay = replayBrktCandles(
+    h1,
+    thinD1,
+    [],
+    [],
+    DEFAULT_BRKT_SETTINGS,
+    RULES,
+    DAY0,
+    undefined,
+    oiMap,
+  );
   assert.ok(thinReplay);
   assert.equal(thinReplay.closed.length, 0);
   assert.equal(thinReplay.open, null);
@@ -632,20 +685,19 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
   // Hour 1: weak thin LONG (1/4 LOW -> shadowTrade); Hour 3: strong SHORT on the same coin (3/4 HIGH -> active trade).
   // Hour 4: hits shadow LONG SL (0.91) while SHORT stays open; Hour 5: hits SHORT TP (0.70).
   const h1: Candle[] = [];
-  for (let i = -24; i < 10; i++) {
+  for (let i = -25; i < 10; i++) {
     const openTime = DAY0 + i * HOUR;
     if (i < 1) {
       h1.push(candle(openTime, 1, 1.01, 0.99, 1));
     } else if (i === 1) {
-      // Weak LONG poke above prevHigh 1.05 -> close 1.055, ATR ~0.024 -> overshoot ~0.21 ATR (<= 0.5), rawSl ~6.8% (< 12%), vol $50M -> 1/4 LOW
-      h1.push(candle(openTime, 1.0, 1.06, 1.0, 1.055));
+      // Weak LONG poke above R24 high (1.01 -> 1.015) with valid taker 60% -> 1/5 LOW (shadowTrade)
+      h1.push(candle(openTime, 1.0, 1.02, 1.0, 1.015, HOUR, 0.6));
     } else if (i === 2) {
-      // Pulls back inside range without hitting shadow SL (~0.983)
-      h1.push(candle(openTime, 1.05, 1.05, 0.99, 1.0));
+      // Pulls back inside range without hitting shadow SL (~0.954)
+      h1.push(candle(openTime, 1.01, 1.01, 0.99, 1.0));
     } else if (i === 3) {
-      // Decisive SHORT break below prevLow 0.95 -> close 0.925, ATR ~0.030 -> overshoot ~0.83 ATR (> 0.5), rawSl ~9.7% (< 12%) -> 3/4 HIGH
-      // Also low 0.92 hits shadow LONG stopLoss (~0.983)! Wait: keep low > 0.985 on bar 2, then bar 3 closes 0.925 hitting shadow SL during bar 3 exit check at hour 4!
-      h1.push(candle(openTime, 0.99, 0.995, 0.92, 0.925));
+      // Decisive SHORT break below R24 low (0.99 -> 0.925) with taker 38% -> 4/5 HIGH active trade & hits shadow LONG SL!
+      h1.push(candle(openTime, 0.99, 0.995, 0.92, 0.925, HOUR, 0.38));
     } else if (i === 4) {
       // Active SHORT hits TP (below ~0.74)
       h1.push(candle(openTime, 0.92, 0.93, 0.7, 0.72));
@@ -672,6 +724,14 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
         { timestamp: DAY0 + HOUR, longShortRatio: '1.35' },
         { timestamp: DAY0 + 3 * HOUR, longShortRatio: '1.85' },
       ]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      return Response.json(
+        Array.from({ length: 36 }, (_, k) => ({
+          timestamp: DAY0 + (k - 20) * HOUR,
+          sumOpenInterest: '1000',
+        })),
+      );
     }
     return new Response('', { status: 404 });
   });
@@ -777,17 +837,17 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
   for (let i = -24; i < 8; i++) {
     const openTime = DAY0 + i * HOUR;
     if (i < 1) h1A.push(candle(openTime, 1, 1.02, 0.98, 1));
-    else if (i === 1) h1A.push(candle(openTime, 1.0, 1.06, 1.0, 1.055));
-    else if (i === 2) h1A.push(candle(openTime, 1.05, 1.05, 0.985, 0.99));
-    else if (i === 3) h1A.push(candle(openTime, 0.99, 0.995, 0.95, 0.955));
-    else if (i === 4) h1A.push(candle(openTime, 0.955, 0.96, 0.945, 0.95));
-    else if (i === 5) h1A.push(candle(openTime, 0.95, 0.955, 0.92, 0.925));
-    else h1A.push(candle(openTime, 0.925, 0.94, 0.92, 0.93));
+    else if (i === 1) h1A.push(candle(openTime, 1.0, 1.03, 1.0, 1.025, HOUR, 0.6));
+    else if (i === 2) h1A.push(candle(openTime, 1.02, 1.02, 0.985, 0.99));
+    else if (i === 3) h1A.push(candle(openTime, 0.99, 0.995, 0.945, 0.95, HOUR, 0.4));
+    else if (i === 4) h1A.push(candle(openTime, 0.95, 0.96, 0.945, 0.95));
+    else if (i === 5) h1A.push(candle(openTime, 0.95, 0.955, 0.88, 0.89));
+    else h1A.push(candle(openTime, 0.89, 0.9, 0.88, 0.89));
   }
   const d1A: Candle[] = [
     candle(DAY0 - 2 * DAY, 1, 1.04, 0.96, 1, DAY),
     { ...candle(DAY0 - DAY, 1, 1.05, 0.98, 1, DAY), quoteVolume: 50_000_000 },
-    candle(DAY0, 1, 1.06, 0.92, 0.93, DAY),
+    candle(DAY0, 1, 1.06, 0.88, 0.89, DAY),
   ];
 
   let now = DAY0 + 30 * 60_000;
@@ -803,6 +863,14 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
         { timestamp: DAY0 + HOUR, longShortRatio: '1.35' },
         { timestamp: DAY0 + 3 * HOUR, longShortRatio: '1.85' },
       ]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      return Response.json(
+        Array.from({ length: 36 }, (_, k) => ({
+          timestamp: DAY0 + (k - 20) * HOUR,
+          sumOpenInterest: '1000',
+        })),
+      );
     }
     return new Response('', { status: 404 });
   });
@@ -970,7 +1038,7 @@ test('multi-hour outage catch-up closes active and shadow trades on intervening 
 
   const makeFlat = (endHour: number, extra: Record<number, Candle>) => {
     const out: Candle[] = [];
-    for (let i = 0; i <= endHour; i++) {
+    for (let i = -24; i <= endHour; i++) {
       const openTime = DAY0 + i * HOUR;
       out.push(extra[i] ?? candle(openTime, 100, 101, 99, 100));
     }
@@ -983,7 +1051,7 @@ test('multi-hour outage catch-up closes active and shadow trades on intervening 
   h1BySymbol.set(
     'ACTIVEUSDT',
     makeFlat(23, {
-      20: candle(DAY0 + 20 * HOUR, 100, 100, 91.5, 92),
+      20: candle(DAY0 + 20 * HOUR, 100, 100, 91.5, 92, HOUR, 0.4),
       21: candle(DAY0 + 21 * HOUR, 92, 105, 91.5, 93),
       22: candle(DAY0 + 22 * HOUR, 93, 94, 92, 93),
       23: candle(DAY0 + 23 * HOUR, 93, 94, 92, 93),
@@ -992,16 +1060,16 @@ test('multi-hour outage catch-up closes active and shadow trades on intervening 
   h1BySymbol.set(
     'SHADOWUSDT',
     makeFlat(23, {
-      20: candle(DAY0 + 20 * HOUR, 100, 106, 100, 105.5),
-      21: candle(DAY0 + 21 * HOUR, 105.5, 105.5, 90, 104),
-      22: candle(DAY0 + 22 * HOUR, 104, 105, 103, 104),
-      23: candle(DAY0 + 23 * HOUR, 104, 105, 103, 104),
+      20: candle(DAY0 + 20 * HOUR, 100, 102, 100, 101.5, HOUR, 0.6),
+      21: candle(DAY0 + 21 * HOUR, 101.5, 101.5, 90, 100),
+      22: candle(DAY0 + 22 * HOUR, 100, 101, 99, 100),
+      23: candle(DAY0 + 23 * HOUR, 100, 101, 99, 100),
     }),
   );
   h1BySymbol.set(
     'LATERUSDT',
     makeFlat(23, {
-      22: candle(DAY0 + 22 * HOUR, 100, 100, 91.5, 92),
+      22: candle(DAY0 + 22 * HOUR, 100, 100, 91.5, 92, HOUR, 0.4),
       23: candle(DAY0 + 23 * HOUR, 92, 93, 91.5, 92.5),
     }),
   );
@@ -1028,6 +1096,14 @@ test('multi-hour outage catch-up closes active and shadow trades on intervening 
         { timestamp: DAY0 + 20 * HOUR, longShortRatio: '1.85' },
         { timestamp: DAY0 + 22 * HOUR, longShortRatio: '1.85' },
       ]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      return Response.json(
+        Array.from({ length: 48 }, (_, k) => ({
+          timestamp: DAY0 + (k - 12) * HOUR,
+          sumOpenInterest: '1000',
+        })),
+      );
     }
     return new Response('', { status: 404 });
   });
@@ -1140,15 +1216,16 @@ test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatche
   // Day 1 market is neutral (btc7 = 0); Day 2 market is a crash day (btc7 = -0.08, blocking entries on Day 2).
   // Missed 00:00:03 tick -> next check runs at Day 2 00:00:30 with Day 2 scan.
   const h1: Candle[] = [];
-  for (let i = 0; i < 24; i++) {
+  for (let i = -24; i < 24; i++) {
     const openTime = DAY0 + i * HOUR;
-    if (i === 23) h1.push(candle(openTime, 100, 100, 91.5, 92));
+    if (i === 23) h1.push(candle(openTime, 100, 100, 91.5, 92, HOUR, 0.4));
     else h1.push(candle(openTime, 100, 101, 99, 100));
   }
   // Live candle on Day 2 00:00
   h1.push(candle(DAY0 + DAY, 92, 93, 91.5, 92.5));
 
   const d1: Candle[] = [
+    { ...candle(DAY0 - 2 * DAY, 100, 105, 95, 100, DAY), quoteVolume: 50_000_000 },
     { ...candle(DAY0 - DAY, 100, 105, 95, 100, DAY), quoteVolume: 50_000_000 },
     { ...candle(DAY0, 100, 120, 80, 92, DAY), quoteVolume: 50_000_000 },
     { ...candle(DAY0 + DAY, 92, 93, 91.5, 92.5, DAY), quoteVolume: 50_000_000 },
@@ -1164,6 +1241,14 @@ test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatche
     if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
     if (pathname === '/futures/data/globalLongShortAccountRatio') {
       return Response.json([{ timestamp: DAY0 + 23 * HOUR, longShortRatio: '1.85' }]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      return Response.json(
+        Array.from({ length: 48 }, (_, k) => ({
+          timestamp: DAY0 + (k - 12) * HOUR,
+          sumOpenInterest: '1000',
+        })),
+      );
     }
     return new Response('', { status: 404 });
   });
@@ -1253,7 +1338,7 @@ test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatche
   const staleDoc = history.update({
     symbol: 'MIDUSDT',
     closed1h: [
-      ...h1.slice(0, 24),
+      ...h1.slice(0, 48),
       candle(DAY0 + DAY, 92, 93, 91.5, 92.5),
       candle(DAY0 + 3 * DAY, 92.5, 94, 92, 93),
     ],
@@ -1274,19 +1359,17 @@ test('cross-midnight catch-up uses prior UTC day levels and market in BrktWatche
 
 test('smaAtr and evaluateBrktBar reset across >6h exchange outages and skip gap crosses', () => {
   const bars: Candle[] = [];
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 24; i++) {
     bars.push(candle(DAY0 + i * HOUR, 1.01, 1.03, 1.0, 1.01));
   }
-  // 8-hour exchange halt followed by a breakout bar above prevHigh (1.05): must reset ATR and reject cross.
-  bars.push(candle(DAY0 + 24 * HOUR, 1.01, 1.08, 1.01, 1.06));
+  // 8-hour exchange halt followed by a breakout bar above R24 high (1.03): must reset ATR and reject cross.
+  bars.push(candle(DAY0 + 32 * HOUR, 1.01, 1.08, 1.01, 1.06, HOUR, 0.6));
   const atr = smaAtr(bars, 14);
-  assert.ok(Number.isFinite(atr[15]));
-  assert.ok(Number.isNaN(atr[16]), 'ATR resets after >6h gap until 14 fresh bars form');
+  assert.ok(Number.isFinite(atr[23]));
+  assert.ok(Number.isNaN(atr[24]), 'ATR resets after >6h gap until 14 fresh bars form');
   assert.equal(
     evaluateBrktBar({
       candles: bars,
-      prevHigh: 1.05,
-      prevLow: 0.95,
       market: NEUTRAL,
       settings: DEFAULT_BRKT_SETTINGS,
       rules: RULES,
@@ -1299,8 +1382,6 @@ test('smaAtr and evaluateBrktBar reset across >6h exchange outages and skip gap 
   assert.equal(
     evaluateBrktBar({
       candles: bars,
-      prevHigh: 1.05,
-      prevLow: 0.95,
       market: NEUTRAL,
       settings: DEFAULT_BRKT_SETTINGS,
       rules: RULES,
@@ -1416,47 +1497,188 @@ test('BrktWatcher skips delisted zero-volume catch-up bars and isolates live sum
 
   assert.equal(s32.all.trades, 1);
   assert.equal(s32.allByTier.high.trades, 1);
-  assert.equal(s32.backtest, 0.413);
+  assert.equal(s32.backtest, 0.445);
   assert.equal(s175.all.trades, 1);
   assert.equal(s175.all.won, 1);
-  assert.equal(s175.backtest, 0.435);
+  assert.equal(s175.backtest, 0.47);
   assert.equal(s3515.all.trades, 1);
   assert.equal(s3515.all.won, 0);
-  assert.equal(s3515.backtest, 0.476);
+  assert.equal(s3515.backtest, 0.51);
   assert.equal(sCustom.all.trades, 0);
   assert.equal(sCustom.backtest, null);
+
+  // Non-confidence shadow rejects (VOL50, OI_12H, TAKER_52) must NEVER contaminate allByTier.high/med.
+  const withGateRejects: BrktTradeRecord[] = [
+    baseTrade,
+    { ...baseTrade, id: 'oi-rej', shadow: true, rejectReasons: ['OI_12H'], won: false },
+    { ...baseTrade, id: 'tkr-rej', shadow: true, rejectReasons: ['TAKER_52'], won: false },
+    { ...baseTrade, id: 'v50-rej', shadow: true, rejectReasons: ['VOL50'], won: false },
+    {
+      ...baseTrade,
+      id: 'rulec-rej',
+      shadow: true,
+      rejectReasons: ['RULE_C'],
+      won: false,
+      confidence: { ...baseTrade.confidence!, score: 3, tier: 'MED', pct: 60 },
+    },
+  ];
+  const cleanSummary = summarizeBrkt(withGateRejects, DEFAULT_BRKT_SETTINGS, tradeTime + HOUR);
+  assert.equal(cleanSummary.allByTier.high.trades, 1, 'OI_12H/TAKER_52/VOL50 HIGH rejects excluded');
+  assert.equal(cleanSummary.allByTier.med.trades, 1, 'pure RULE_C shadow reject included in allByTier');
 });
 
-test('Vision metrics CSV parser handles unsorted rows, aligns bucket+1h to signal bar, and handles 00:00 UTC midnight boundary', async () => {
+test('Vision metrics parser extracts OI + L/S, paginates REST in <=500h chunks, and crosses UTC midnight for t-12h', async () => {
   const csv = [
     'create_time,symbol,sum_open_interest,sum_open_interest_value,count_toptrader_long_short_ratio,sum_toptrader_long_short_ratio,count_long_short_ratio,sum_taker_long_short_vol_ratio',
-    '2026-08-15 23:55:00,BTCUSDT,1,1,1,1,1.87897,1',
-    '2026-08-15 23:05:00,BTCUSDT,1,1,1,1,1.11111,1',
-    '2026-08-15 23:50:00,BTCUSDT,1,1,1,1,1.50000,1',
+    '2026-08-15 23:55:00,BTCUSDT,82500.5,1,1,1,1.87897,1',
+    '2026-08-15 23:05:00,BTCUSDT,81000.0,1,1,1,1.11111,1',
+    '2026-08-15 23:50:00,BTCUSDT,82000.0,1,1,1,1.50000,1',
+    '2026-08-15 11:55:00,BTCUSDT,80000.0,1,1,1,1.40000,1',
   ].join('\n');
   const parsed = parseVisionDailyMetricsCsv(csv);
+  const parsedAll = parseVisionDailyMetricsAll(csv);
   const midnightBar = Date.UTC(2026, 7, 16, 0, 0, 0);
+  const noonBar = Date.UTC(2026, 7, 15, 12, 0, 0);
   assert.equal(parsed.get(midnightBar), 1.87897);
+  assert.deepEqual(parsedAll.get(midnightBar), { ls: 1.87897, oi: 82500.5 });
+  assert.deepEqual(parsedAll.get(noonBar), { ls: 1.4, oi: 80000 });
 
-  const now = Date.UTC(2026, 11, 20, 12, 0, 0);
-  const recentBar = Date.UTC(2026, 11, 20, 1, 0, 0);
-  const fetchedDays: string[] = [];
-  const restCalls: [number | undefined, number | undefined][] = [];
-  const combined = await fetchLongShortForSignalBars(
+  const now = Date.UTC(2026, 11, 24, 12, 0, 0);
+  // Two recent bars 26 days apart (>500h!) + one Vision bar at 02:00 UTC (whose t-12h crosses midnight to previous day!)
+  const recentEarly = now - 26 * DAY;
+  const recentLate = now - 2 * HOUR;
+  const visionBar = Date.UTC(2026, 7, 16, 2, 0, 0); // t-1h=Aug 16 01:00, t-13h=Aug 15 13:00 (2 UTC days!)
+
+  const lsWindows: [number | undefined, number | undefined][] = [];
+  const oiWindows: [number | undefined, number | undefined][] = [];
+  const visionDays: string[] = [];
+  const metrics = await fetchBrktMetricsForSignalBars(
     'BTCUSDT',
-    [midnightBar, recentBar],
+    [visionBar, recentEarly, recentLate],
     now,
     async (_sym, start, end) => {
-      restCalls.push([start, end]);
-      return [{ timestamp: recentBar, longShortRatio: 1.8769 }];
+      lsWindows.push([start, end]);
+      return [
+        { timestamp: recentEarly, longShortRatio: 1.5 },
+        { timestamp: recentLate, longShortRatio: 1.8 },
+      ];
+    },
+    async (_sym, start, end) => {
+      oiWindows.push([start, end]);
+      return [
+        { timestamp: recentEarly - 12 * HOUR, sumOpenInterest: 900 },
+        { timestamp: recentEarly, sumOpenInterest: 950 },
+        { timestamp: recentLate - 12 * HOUR, sumOpenInterest: 1000 },
+        { timestamp: recentLate, sumOpenInterest: 1050 },
+      ];
     },
     async (_sym, dayStr) => {
-      fetchedDays.push(dayStr);
-      return parsed;
+      visionDays.push(dayStr);
+      return new Map([
+        [visionBar, { ls: 1.6, oi: 84000 }],
+        [visionBar - 12 * HOUR, { ls: 1.3, oi: 82000 }],
+      ]);
     },
   );
-  assert.deepEqual(fetchedDays, ['2026-08-15']);
-  assert.deepEqual(restCalls, [[recentBar, recentBar]]);
+  // 26-day span MUST paginate into 2 separate <=500h REST calls so recentLate is never truncated!
+  assert.equal(lsWindows.length, 2, 'REST L/S paginated across >500h span');
+  assert.equal(oiWindows.length, 2, 'REST OI paginated across >500h span');
+  assert.ok(visionDays.includes('2026-08-15') && visionDays.includes('2026-08-16'), 't-12h crosses midnight');
+  assert.equal(metrics.oi.get(recentLate), 1050);
+  assert.equal(metrics.oi.get(recentLate - 12 * HOUR), 1000);
+  assert.equal(metrics.oi.get(visionBar), 84000);
+  assert.equal(metrics.oi.get(visionBar - 12 * HOUR), 82000);
+
+  // Legacy fetchLongShortForSignalBars continues working cleanly too.
+  const combined = await fetchLongShortForSignalBars(
+    'BTCUSDT',
+    [midnightBar, recentLate],
+    now,
+    async () => [{ timestamp: recentLate, longShortRatio: 1.8769 }],
+    async () => parsed,
+  );
   assert.equal(combined.get(midnightBar), 1.87897);
-  assert.equal(combined.get(recentBar), 1.8769);
+  assert.equal(combined.get(recentLate), 1.8769);
+});
+
+test('BrktWatcher enforces V50_SKIP with zero alerts, checks both OI cache keys, and logs Brkt3 rejectReasons', async (t) => {
+  const h1: Candle[] = [];
+  for (let i = -24; i < 6; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i === 1) h1.push(candle(openTime, 1, 1.0, 0.91, 0.92, HOUR, 0.4));
+    else h1.push(candle(openTime, 1, 1.01, 0.99, 1));
+  }
+  const d1Thin: Candle[] = [
+    { ...candle(DAY0 - 2 * DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 35_000_000 },
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 35_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.91, 0.92, DAY), quoteVolume: 35_000_000 },
+  ];
+  const d1Liquid: Candle[] = d1Thin.map((c) => ({ ...c, quoteVolume: 80_000_000 }));
+
+  let now = DAY0 + 30 * 60_000;
+  let oiFetches = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    const sym = searchParams.get('symbol') ?? '';
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? (sym === 'THINUSDT' ? d1Thin : d1Liquid) : h1;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      return Response.json([{ timestamp: DAY0 + HOUR, longShortRatio: '1.85' }]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      oiFetches++;
+      // Return only the current bar on the very first call, then return both t and t-12h on subsequent calls
+      // to verify the two-key cache check refetches when t-12h is missing!
+      if (oiFetches === 1) return Response.json([{ timestamp: DAY0 + HOUR, sumOpenInterest: '1000' }]);
+      return Response.json([
+        { timestamp: DAY0 - 11 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: DAY0 + HOUR, sumOpenInterest: '1040' },
+      ]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['THINUSDT', 'LIQUIDUSDT'],
+      coins: [
+        { symbol: 'THINUSDT', volume: 35_000_000, volumeRatio: 1.5, change: 0.05, swing: 0.3 },
+        { symbol: 'LIQUIDUSDT', volume: 80_000_000, volumeRatio: 1.5, change: 0.05, swing: 0.25 },
+      ],
+    },
+    rules: { THINUSDT: RULES, LIQUIDUSDT: RULES },
+  };
+  const watcher = new BrktWatcher({ memory: null, trades: [] });
+  const inputs: BrktInputs = { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] };
+
+  // Baseline at 00:30 (first OI fetch for LIQUIDUSDT returns only t, missing t-12h!)
+  const base = await watcher.check(scan, inputs, now);
+  const thinView = base.live.coins.find((c) => c.symbol === 'THINUSDT')!;
+  assert.equal(thinView.status, 'WAITING');
+  assert.equal(thinView.brkt3?.vol50Passed, false);
+
+  // 02:00:03 -> bar 01:00 closes:
+  // THINUSDT (<$50M) is non-triggering, zero ENTRY alerts, logged as shadow with rejectReasons=['VOL50'].
+  // LIQUIDUSDT refetches OI (two-key cache check!) and opens an active Brkt3 trade!
+  now = DAY0 + 2 * HOUR + 3000;
+  const c1 = await watcher.check(scan, inputs, now);
+  assert.equal(c1.memory.coins.THINUSDT.memory.trade, null);
+  assert.deepEqual(c1.memory.coins.THINUSDT.memory.shadowTrade?.rejectReasons, ['VOL50']);
+  assert.equal(
+    c1.alerts.filter((a) => a.symbol === 'THINUSDT' && a.type === 'ENTRY').length,
+    0,
+    'sub-$50M pick emits zero alerts',
+  );
+  assert.equal(c1.live.coins.find((c) => c.symbol === 'THINUSDT')?.status, 'WAITING');
+  assert.equal(c1.live.coins.find((c) => c.symbol === 'THINUSDT')?.filtered, false);
+  assert.ok(c1.memory.coins.LIQUIDUSDT.memory.trade, 'two-key OI cache refetched t-12h and opened trade');
+  assert.equal(c1.memory.coins.LIQUIDUSDT.memory.trade?.brkt3?.oiPassed, true);
+  assert.equal(c1.memory.coins.LIQUIDUSDT.memory.trade?.brkt3?.takerPassed, true);
+  assert.ok(oiFetches >= 2);
 });

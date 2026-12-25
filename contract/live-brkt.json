@@ -48,6 +48,14 @@
           "retailTrapped": true
         }
       },
+      "brkt3": {
+        "oiChange12h": 0.042,
+        "oiPassed": true,
+        "takerBuyRatio": 0.39,
+        "takerPassed": true,
+        "vol50Passed": true,
+        "ruleCPassed": true
+      },
       "levels": {
         "low30": 0.0472,
         "high30": 0.0685,
@@ -94,6 +102,14 @@
           "highLiquidity": false,
           "retailTrapped": true
         }
+      },
+      "brkt3": {
+        "oiChange12h": 0.018,
+        "oiPassed": true,
+        "takerBuyRatio": 0.44,
+        "takerPassed": true,
+        "vol50Passed": true,
+        "ruleCPassed": true
       },
       "levels": {
         "low30": 0.0238,
@@ -142,6 +158,13 @@
           "retailTrapped": null
         }
       },
+      "brkt3": {
+        "oiChange12h": 0.025,
+        "oiPassed": true,
+        "takerBuyRatio": null,
+        "takerPassed": null,
+        "vol50Passed": true
+      },
       "levels": {
         "low30": 0.009,
         "high30": 0.024,
@@ -188,6 +211,14 @@
           "highLiquidity": false,
           "retailTrapped": false
         }
+      },
+      "brkt3": {
+        "oiChange12h": -0.068,
+        "oiPassed": false,
+        "takerBuyRatio": 0.505,
+        "takerPassed": false,
+        "vol50Passed": true,
+        "ruleCPassed": false
       },
       "levels": {
         "low30": 1.25,

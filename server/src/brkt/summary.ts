@@ -25,13 +25,13 @@ export function brktPresetKey(atrMult: number, rr: number): BrktPresetKey | null
 }
 
 /**
- * Verified 2022 to 2026 Binance FULL win rates for frozen Brkt2 defaults
- * (3+0, btc30 OFF, Cap 5, 2-12%, pure 5-point L/S confidence) keyed by Stop / Target preset.
+ * Verified 2022-01-01 to 2026-12-24 Binance FULL win rates for frozen Brkt3 defaults
+ * (3+0, Cap 5, R24, V50, Rule C, CTOI12M5, Taker52, locked Alt14 + BTC7, 2-12%) keyed by preset.
  */
 const BACKTEST_WIN_RATE: Record<BrktPresetKey, Record<BrktMinConfidence, number>> = {
-  '3_2': { LOW: 0.377, MED: 0.413, HIGH: 0.444 },
-  '3_175': { LOW: 0.404, MED: 0.435, HIGH: 0.475 },
-  '35_15': { LOW: 0.445, MED: 0.476, HIGH: 0.506 },
+  '3_2': { LOW: 0.414, MED: 0.445, HIGH: 0.444 },
+  '3_175': { LOW: 0.438, MED: 0.47, HIGH: 0.469 },
+  '35_15': { LOW: 0.476, MED: 0.51, HIGH: 0.513 },
 };
 
 export interface BrktTierStat {
@@ -125,7 +125,7 @@ const frozenPresetKey = (s: BrktSettings): BrktPresetKey | null =>
     ? brktPresetKey(s.atrMult, s.rr)
     : null;
 
-/** Builds brktResults/summary strictly from closed Brkt2 trades (strategyVersion === 2) for the active preset. */
+/** Builds brktResults/summary strictly from closed Brkt3 trades (strategyVersion === 3) for the active preset. */
 export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings, now: number): BrktSummary {
   const midnight = new Date(now).setHours(0, 0, 0, 0);
   const allClosed = trades.filter(
@@ -152,9 +152,17 @@ export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings,
   };
 }
 
+const NON_CONFIDENCE_REJECTS = new Set(['VOL50', 'OI_12H', 'TAKER_52']);
+
 function tierBreakdownOf(closed: BrktTradeRecord[]): BrktTierBreakdown {
-  // Include all non-watched closed trades (active + shadow) that have a confidence score; skip legacy unscored trades.
-  const scored = closed.filter((t) => t.pick.kind !== 'watched' && t.confidence !== undefined);
+  // Include active trades plus pure confidence/Rule-C shadow rejects only; exclude VOL50/OI_12H/TAKER_52 rejects
+  // so non-confidence Brkt3 gate filters never contaminate allByTier.high / allByTier.med live tier auditing.
+  const scored = closed.filter(
+    (t) =>
+      t.pick.kind !== 'watched' &&
+      t.confidence !== undefined &&
+      (!t.shadow || !(t.rejectReasons ?? []).some((r) => NON_CONFIDENCE_REJECTS.has(r))),
+  );
   const stat = (tier: BrktConfidenceTier): BrktTierStat => {
     const group = scored.filter((t) => t.confidence!.tier === tier);
     const won = group.filter((t) => t.won).length;

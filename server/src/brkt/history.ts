@@ -1,5 +1,5 @@
 import { fetchRange } from '../binance/candle-cache.ts';
-import { fetchCandles, fetchLongShortForSignalBars, pool, waitForRoom } from '../binance/client.ts';
+import { fetchBrktMetricsForSignalBars, fetchCandles, pool, waitForRoom } from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
 import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
@@ -7,14 +7,24 @@ import { splitLive, type Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
 import { scoreBrktConfidence, type BrktConfidenceChecks, type BrktConfidenceTier } from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
-import { checkOpenTradeExit, evaluateBrktBar, smaAtr } from './strategy.ts';
+import {
+  BRKT3_MIN_BARS,
+  BRKT3_MIN_VOLUME_USD,
+  BRKT3_OI_LOOKBACK_HOURS,
+  checkOpenTradeExit,
+  evaluateBrktBar,
+  passesContractOiGate,
+  passesTakerFlowGate,
+  smaAtr,
+} from './strategy.ts';
 import { brktBreakEven, brktResultOf } from './trades.ts';
 
+const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const YEAR = 365 * DAY;
-const WARMUP_HOURS = 48 * 3_600_000;
+const WARMUP_HOURS = 48 * HOUR;
 const TRY_AGAIN = 10 * 60_000;
-const MIN_HISTORY_VOLUME = 20_000_000;
+const MIN_HISTORY_VOLUME = BRKT3_MIN_VOLUME_USD;
 
 export interface BrktPastTrade {
   side: Side;
@@ -67,10 +77,10 @@ export type ReplayBrktCoin = (
 ) => Promise<BrktReplayResult | null>;
 
 // Keep replay key independent of minConfidence / confidenceSizing / tierMult so toggling confidence avoids a full REST replay.
-// Bump prefix to v2 so Brkt2 5-point L/S histories cleanly replace legacy 4-point brktHistory docs.
+// Bump prefix to v3 so Brkt3 (R24 + V50 + CTOI12M5 + Taker52) histories cleanly replace legacy Brkt2 docs.
 const keyOf = (s: BrktSettings): string =>
   JSON.stringify([
-    'v2',
+    'v3',
     s.atrLen,
     s.atrMult,
     s.rr,
@@ -81,7 +91,43 @@ const keyOf = (s: BrktSettings): string =>
     s.btcRiseFilter,
   ]);
 
-/** Replays a coin's 1h candles against yesterday's UTC daily High/Low, historical market filters, and lagged L/S ratios. */
+/**
+ * Unmasked Pass-1 scan collecting every raw R24 + V50 + Taker52 breakout bar openTime (ignoring open-trade masking)
+ * so OI-rejected bars in Pass 2 never starve subsequent breakout bars of L/S and Contract OI data.
+ */
+export function collectBrkt3CandidateBarTimes(
+  candles1h: Candle[],
+  daily: Candle[],
+  btcDaily: Candle[],
+  altDaily: Candle[][],
+  settings: BrktSettings,
+  rules: PriceRules,
+  from: number,
+): number[] {
+  if (candles1h.length < BRKT3_MIN_BARS) return [];
+  const dayByStart = new Map<number, Candle>();
+  for (const c of daily) dayByStart.set(startOfDay(c.openTime), c);
+  const marketByDay = buildMarketByDay(btcDaily, altDaily);
+  const neutralMarket: Market = { alt14: 0, btc7: 0, btc30: 0 };
+  const atr = smaAtr(candles1h, settings.atrLen);
+
+  const out: number[] = [];
+  for (let i = BRKT3_MIN_BARS - 1; i < candles1h.length; i++) {
+    const bar = candles1h[i];
+    if (bar.openTime < from) continue;
+    const day = startOfDay(bar.openTime);
+    const yest = dayByStart.get(day - DAY);
+    if (!yest || yest.quoteVolume < MIN_HISTORY_VOLUME) continue;
+    const market = marketByDay.get(day) ?? neutralMarket;
+    const signal = evaluateBrktBar({ candles: candles1h, index: i, market, settings, rules, atr });
+    if (!signal) continue;
+    if (!passesTakerFlowGate(signal.side, signal.bar).passed) continue;
+    out.push(bar.openTime);
+  }
+  return out;
+}
+
+/** Replays a coin's 1h candles under Brkt3 rules (R24, V50, Taker52, CTOI12M5, and lagged L/S ratios). */
 export function replayBrktCandles(
   candles1h: Candle[],
   daily: Candle[],
@@ -91,8 +137,9 @@ export function replayBrktCandles(
   rules: PriceRules,
   from: number,
   lsByBarTime?: Map<number, number>,
+  oiByBarTime?: Map<number, number>,
 ): BrktReplayResult | null {
-  if (candles1h.length < 20) return null;
+  if (candles1h.length < BRKT3_MIN_BARS) return null;
   const dayByStart = new Map<number, Candle>();
   for (const c of daily) dayByStart.set(startOfDay(c.openTime), c);
 
@@ -104,10 +151,10 @@ export function replayBrktCandles(
   const closed: BrktPastTrade[] = [];
   let since = from;
 
-  for (let i = 15; i < candles1h.length; i++) {
+  for (let i = BRKT3_MIN_BARS - 1; i < candles1h.length; i++) {
     const bar = candles1h[i];
     if (bar.openTime < from) continue;
-    if (since === from && i === 15) since = Math.max(from, bar.openTime);
+    if (since === from && i === BRKT3_MIN_BARS - 1) since = Math.max(from, bar.openTime);
 
     if (open) {
       const exit = checkOpenTradeExit(open, bar);
@@ -140,14 +187,16 @@ export function replayBrktCandles(
       const signal = evaluateBrktBar({
         candles: candles1h,
         index: i,
-        prevHigh: yest.high,
-        prevLow: yest.low,
         market,
         settings,
         rules,
         atr,
       });
       if (signal) {
+        if (!passesTakerFlowGate(signal.side, signal.bar).passed) continue;
+        const oiNow = oiByBarTime?.get(bar.openTime) ?? null;
+        const oiPrev = oiByBarTime?.get(bar.openTime - BRKT3_OI_LOOKBACK_HOURS * HOUR) ?? null;
+        if (!passesContractOiGate(oiNow, oiPrev).passed) continue;
         const conf = scoreBrktConfidence({
           side: signal.side,
           barOpen: signal.bar.open,
@@ -234,12 +283,14 @@ export interface BrktHistoryCheck {
   market: Market;
   /** Optional Global Account L/S ratios keyed by signal bar open time [t] for incremental live updates. */
   lsByBarTime?: Map<number, number>;
+  /** Optional Contract Open Interest keyed by signal bar open time [t] for incremental live updates. */
+  oiByBarTime?: Map<number, number>;
   rules: PriceRules;
   settings: BrktSettings;
   now: number;
 }
 
-/** Maintains 1-year Brkt coin history for every listed or watched Brkt coin. */
+/** Maintains 1-year Brkt3 coin history for every listed or watched Brkt coin. */
 export class BrktCoinHistory {
   private readonly states = new Map<string, State>();
   private readonly waiting = new Map<string, { settings: BrktSettings; rules: PriceRules }>();
@@ -257,14 +308,13 @@ export class BrktCoinHistory {
   update({
     symbol,
     closed1h,
-    prevHigh,
-    prevLow,
     yestVolume,
     daily,
     scanDay,
     marketForDay,
     market,
     lsByBarTime,
+    oiByBarTime,
     rules,
     settings,
     now,
@@ -286,7 +336,7 @@ export class BrktCoinHistory {
     let changed = false;
     const atr = smaAtr(closed1h, settings.atrLen);
     const dayByStart = daily ? new Map(daily.map((c) => [startOfDay(c.openTime), c])) : null;
-    for (let i = 15; i < closed1h.length; i++) {
+    for (let i = BRKT3_MIN_BARS - 1; i < closed1h.length; i++) {
       const bar = closed1h[i];
       if (bar.openTime <= state.replay.lastCandle) continue;
       if (state.replay.open) {
@@ -315,55 +365,53 @@ export class BrktCoinHistory {
       }
       if (!state.replay.open) {
         const barDay = startOfDay(bar.openTime);
-        let barPrevHigh = prevHigh;
-        let barPrevLow = prevLow;
         let barYestVolume = yestVolume;
         if (scanDay !== undefined && barDay !== scanDay && dayByStart) {
           const yest = dayByStart.get(barDay - DAY);
-          barPrevHigh = yest?.high ?? 0;
-          barPrevLow = yest?.low ?? 0;
           barYestVolume = yest?.quoteVolume ?? 0;
         }
         const barMarket = marketForDay ? marketForDay(barDay) : market;
-        if (barPrevHigh > 0 && barPrevLow > 0 && barYestVolume >= MIN_HISTORY_VOLUME) {
+        if (barYestVolume >= MIN_HISTORY_VOLUME) {
           const signal = evaluateBrktBar({
             candles: closed1h,
             index: i,
-            prevHigh: barPrevHigh,
-            prevLow: barPrevLow,
             market: barMarket,
             settings,
             rules,
             atr,
           });
-          if (signal) {
-            const conf = scoreBrktConfidence({
-              side: signal.side,
-              barOpen: signal.bar.open,
-              barHigh: signal.bar.high,
-              barLow: signal.bar.low,
-              barClose: signal.bar.close,
-              level: signal.level,
-              atr: signal.atrValue,
-              atrMult: settings.atrMult,
-              maxSl: settings.maxSl,
-              yestQuoteVolume: barYestVolume,
-              rank: 0,
-              globAcc: lsByBarTime?.get(bar.openTime) ?? null,
-            });
-            state.replay.open = {
-              side: signal.side,
-              entry: signal.prices.entry,
-              stopLoss: signal.prices.stopLoss,
-              takeProfit: signal.prices.takeProfit,
-              slPct: signal.slPct,
-              tpPct: signal.tpPct,
-              openedAt: signal.openedAt,
-              confidenceScore: conf.score,
-              confidenceTier: conf.tier,
-              checks: { ...conf.checks },
-            };
-            changed = true;
+          if (signal && passesTakerFlowGate(signal.side, signal.bar).passed) {
+            const oiNow = oiByBarTime?.get(bar.openTime) ?? null;
+            const oiPrev = oiByBarTime?.get(bar.openTime - BRKT3_OI_LOOKBACK_HOURS * HOUR) ?? null;
+            if (passesContractOiGate(oiNow, oiPrev).passed) {
+              const conf = scoreBrktConfidence({
+                side: signal.side,
+                barOpen: signal.bar.open,
+                barHigh: signal.bar.high,
+                barLow: signal.bar.low,
+                barClose: signal.bar.close,
+                level: signal.level,
+                atr: signal.atrValue,
+                atrMult: settings.atrMult,
+                maxSl: settings.maxSl,
+                yestQuoteVolume: barYestVolume,
+                rank: 0,
+                globAcc: lsByBarTime?.get(bar.openTime) ?? null,
+              });
+              state.replay.open = {
+                side: signal.side,
+                entry: signal.prices.entry,
+                stopLoss: signal.prices.stopLoss,
+                takeProfit: signal.prices.takeProfit,
+                slPct: signal.slPct,
+                tpPct: signal.tpPct,
+                openedAt: signal.openedAt,
+                confidenceScore: conf.score,
+                confidenceTier: conf.tier,
+                checks: { ...conf.checks },
+              };
+              changed = true;
+            }
           }
         }
       }
@@ -467,15 +515,9 @@ export function binanceBrktReplay(): ReplayBrktCoin {
       const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 3, (s) => closedDays(s, now));
       dailyMarket = { day: startOfDay(now), btc, alts };
     }
-    // Pass 1: locate candidate breakout bar openTimes (typically 2-12/year) so we only fetch L/S for needed hours.
-    const prelim = replayBrktCandles(h1, daily, dailyMarket.btc, dailyMarket.alts, settings, rules, from);
-    if (!prelim) return null;
-    const candidateBarTimes: number[] = [];
-    for (const tr of prelim.closed) candidateBarTimes.push(tr.time - 3_600_000);
-    if (prelim.open) candidateBarTimes.push(prelim.open.openedAt - 3_600_000);
-    if (candidateBarTimes.length === 0) return prelim;
-    const lsByBarTime = await fetchLongShortForSignalBars(symbol, candidateBarTimes, now);
-    return replayBrktCandles(
+    // Pass 1 (unmasked): locate every raw R24 + V50 + Taker52 breakout bar openTime so OI rejects never mask later bars.
+    if (h1.length < BRKT3_MIN_BARS) return null;
+    const candidateBarTimes = collectBrkt3CandidateBarTimes(
       h1,
       daily,
       dailyMarket.btc,
@@ -483,7 +525,17 @@ export function binanceBrktReplay(): ReplayBrktCoin {
       settings,
       rules,
       from,
-      lsByBarTime,
     );
+    if (candidateBarTimes.length === 0) {
+      const firstChecked = h1.find((c) => c.openTime >= from)?.openTime ?? from;
+      return {
+        since: Math.max(from, firstChecked),
+        lastCandle: h1.at(-1)!.openTime,
+        open: null,
+        closed: [],
+      };
+    }
+    const { ls, oi } = await fetchBrktMetricsForSignalBars(symbol, candidateBarTimes, now);
+    return replayBrktCandles(h1, daily, dailyMarket.btc, dailyMarket.alts, settings, rules, from, ls, oi);
   };
 }

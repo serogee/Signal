@@ -136,6 +136,21 @@ const TIER_RANK: Record<BrktConfidenceTier, number> = { LOW: 0, MED: 1, HIGH: 2 
 export const meetsMinConfidence = (tier: BrktConfidenceTier, min: BrktMinConfidence): boolean =>
   TIER_RANK[tier] >= TIER_RANK[min];
 
+/**
+ * Brkt3 confidence gate with Rule C:
+ * - LOW: admits all scores (0-5)
+ * - MED: requires score >= 4 OR (score === 3 && retailTrapped)
+ * - HIGH: requires score >= 4
+ */
+export function meetsBrkt3Confidence(
+  conf: Pick<BrktConfidenceResult, 'score' | 'checks'>,
+  min: BrktMinConfidence,
+): boolean {
+  if (min === 'LOW') return true;
+  if (min === 'HIGH') return conf.score >= 4;
+  return conf.score >= 4 || (conf.score === 3 && conf.checks.retailTrapped);
+}
+
 /** Packs the 5 confidence checks into a 5-bit mask (bit0=isShort, bit1=decisiveBreak, bit2=slUncapped, bit3=highLiquidity, bit4=retailTrapped). */
 export const encodeBrktChecksMask = (checks: BrktConfidenceChecks): number =>
   (checks.isShort ? 1 : 0) |

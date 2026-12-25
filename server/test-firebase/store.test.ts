@@ -246,9 +246,17 @@ test('Brkt persistence, alerts, and settings stay completely isolated from V5 co
   assert.equal((await db.doc('config/brktSettings').get()).data()!.maxOpen, 0);
 
   arrived = next();
-  await db.doc('config/brktSettings').set({ maxOpen: 5, btcRiseFilter: true });
+  await db.doc('config/brktSettings').set({ maxOpen: 5, btcRiseFilter: true, maxSl: 8, altFilter: false });
   await arrived;
-  assert.deepEqual([latest!.settings.maxOpen, latest!.settings.btcRiseFilter], [5, true]);
+  assert.deepEqual(
+    [
+      latest!.settings.maxOpen,
+      latest!.settings.btcRiseFilter,
+      latest!.settings.maxSl,
+      latest!.settings.altFilter,
+    ],
+    [5, false, 0.12, true],
+  );
 
   arrived = next();
   await db.doc('config/brktSettings').set({ maxOpen: 9 });
@@ -295,7 +303,7 @@ test('Brkt persistence, alerts, and settings stay completely isolated from V5 co
   // Confirm Brkt backtest sync checkpoint and public delta persist cleanly in memory/brktBacktest and brktResults/backtestDelta.
   assert.equal(await open().brkt.loadBacktest!(), null);
   const btMem = initialBrktBacktestMemory();
-  btMem.lastDay = Date.UTC(2026, 11, 20);
+  btMem.lastDay = Date.UTC(2026, 11, 24);
   await open().brkt.saveBacktest!(btMem, sample.backtestDelta);
   assert.deepEqual(await open().brkt.loadBacktest!(), btMem);
   assert.deepEqual((await db.doc('brktResults/backtestDelta').get()).data(), sample.backtestDelta);

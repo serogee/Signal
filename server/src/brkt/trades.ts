@@ -4,12 +4,24 @@ import type { BrktConfidenceResult } from './confidence.ts';
 import type { BrktLevelContext, BrktLevels } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
 
-export const BRKT_STRATEGY_VERSION = 2;
+export const BRKT_STRATEGY_VERSION = 3;
 
-/** Deterministic :00 UTC candle-close Brkt2 trade record (server-only collection brktTrades/{id}). */
+export type Brkt3RejectReason = 'VOL50' | 'SCORE' | 'RULE_C' | 'OI_12H' | 'TAKER_52';
+
+/** Live and trade-level Brkt3 execution gate diagnostics. */
+export interface Brkt3GateState {
+  oiChange12h: number | null;
+  oiPassed: boolean | null;
+  takerBuyRatio: number | null;
+  takerPassed: boolean | null;
+  vol50Passed: boolean;
+  ruleCPassed?: boolean | null;
+}
+
+/** Deterministic :00 UTC candle-close Brkt3 trade record (server-only collection brktTrades/{id}). */
 export interface BrktTradeRecord {
   id: string;
-  /** Strategy version (2 = Brkt2 5-point L/S + Cap 5; absent/1 = legacy v0.4.x Brkt). */
+  /** Strategy version (3 = Brkt3 R24 + V50 + Rule C + CTOI12M5 + Taker52; 2 = Brkt2; 1 = legacy). */
   strategyVersion?: number;
   symbol: string;
   side: Side;
@@ -34,10 +46,14 @@ export interface BrktTradeRecord {
   risk: number;
   /** Tier risk multiplier applied when opened (1 for flat or shadow). */
   riskMult?: number;
-  /** True when filtered out by minConfidence or zero tier multiplier and tracked only for live tier auditing. */
+  /** True when filtered out by Brkt3 gates or minConfidence and tracked silently for live auditing. */
   shadow?: boolean;
-  /** Pure 4-point confidence score and inputs captured at trigger close. */
+  /** Pure 5-point confidence score and inputs captured at trigger close. */
   confidence?: BrktConfidenceResult;
+  /** Brkt3 execution gate outcomes captured at trigger close. */
+  brkt3?: Brkt3GateState;
+  /** Explicit reasons this shadow breakout was filtered out (absent/empty on active trades). */
+  rejectReasons?: Brkt3RejectReason[];
   /** Passive prior-day 30d and 90d levels captured at trigger close. */
   levels?: BrktLevels;
   /** Passive multi-week level context evaluated at trigger close. */
