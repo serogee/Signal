@@ -104,7 +104,7 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithContentDescription("Open direction Entry").performClick()
         assertEquals(OpenDirection.ENTRY, openDirection)
         compose.onNodeWithContentDescription("Open V5 settings").performClick()
-        compose.onNodeWithContentDescription("Open Brkt2 settings").performClick()
+        compose.onNodeWithContentDescription("Open Brkt3 settings").performClick()
         for (row in listOf("Notifications", "Phone setup")) {
             compose.onNodeWithText(row).performScrollTo().performClick()
         }
@@ -264,11 +264,8 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithContentDescription("Reset Enter now to default").performScrollTo().performClick()
         assertEquals(false, brktRememberEnterNow)
 
-        compose.onNodeWithContentDescription("Max stop loss 8%").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Max open cap 3").performScrollTo().performClick()
-        assertEquals(8.0, brktSettings.maxSl)
         assertEquals(3, brktSettings.maxOpen)
-        compose.onNodeWithText("$7.50").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Reset Order to default").performScrollTo().performClick()
         assertEquals(12.0, brktSettings.maxSl)
         assertEquals(5, brktSettings.maxOpen)
@@ -279,10 +276,10 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithContentDescription("Reset Coins a day to default").performScrollTo().performClick()
         assertEquals(3, brktSettings.volCoins)
         assertEquals(0, brktSettings.spikeCoins)
-        compose.onNodeWithContentDescription("BTC rise").performScrollTo().performClick()
-        assertEquals(true, brktSettings.btcRiseFilter)
-        compose.onNodeWithContentDescription("Reset Filters to default").performScrollTo().performClick()
-        assertEquals(false, brktSettings.btcRiseFilter)
+        compose.onNodeWithText("Brkt3 rules").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("OI 12h >= -5%, Taker >= 52%").performScrollTo().assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Max stop loss").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("BTC rise").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -319,11 +316,11 @@ class SettingsTest : Screenshots() {
         settings = Settings(muted = setOf("WIFUSDT"))
         show { Notifications() }
         compare("notifications")
-        compose.onNodeWithContentDescription("Brkt2 almost ready").performClick()
+        compose.onNodeWithContentDescription("Brkt3 almost ready").performClick()
         assertEquals(emptySet(), brktSettings.alertsOff)
-        compose.onNodeWithContentDescription("Brkt2 stop loss hit").performClick()
+        compose.onNodeWithContentDescription("Brkt3 stop loss hit").performClick()
         assertEquals(setOf(BrktAlertType.STOP_LOSS), brktSettings.alertsOff)
-        compose.onNodeWithContentDescription("Reset Brkt2 (1h breakout) to default").performClick()
+        compose.onNodeWithContentDescription("Reset Brkt3 (1h breakout) to default").performClick()
         assertEquals(setOf(BrktAlertType.FORMING), brktSettings.alertsOff)
         compose.onNodeWithContentDescription("Triggered").performScrollTo().performClick()
         compose.onNodeWithContentDescription("V5 take profit hit").performScrollTo().performClick()

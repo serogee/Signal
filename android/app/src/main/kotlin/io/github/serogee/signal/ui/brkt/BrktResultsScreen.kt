@@ -278,7 +278,7 @@ fun BrktResultsScreen(
     if (value == null) {
         Column(Modifier.fillMaxSize()) {
             titleBar()
-            if (results != null) Message("No Brkt2 results yet", "Start the server")
+            if (results != null) Message("No Brkt3 results yet", "Start the server")
         }
         return
     }
@@ -1240,7 +1240,7 @@ internal fun BrktUnifiedExpandedOverlay(
     onClear: () -> Unit,
     onClose: () -> Unit,
     lazyTradeTray: (LazyListScope.() -> Unit)?,
-    titlePrefix: String = if (isBacktest) "Brkt2" else "Live",
+    titlePrefix: String = if (isBacktest) "Brkt3" else "Live",
 ) {
     val title = when (mode) {
         BrktPerfMode.Curve -> "$titlePrefix Curve"

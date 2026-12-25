@@ -102,7 +102,7 @@ class SignalApp : Application() {
         }
     }
 
-    /** Phone-local Brkt2 Coin Panel Stop/Target display format (Price, Offset, or ROI). */
+    /** Phone-local Brkt3 Coin Panel Stop/Target display format (Price, Offset, or ROI). */
     val brktOrderFormat by lazy {
         MutableStateFlow(BrktOrderFormat.of(screen.getString(BRKT_ORDER_FORMAT_KEY, null)))
     }

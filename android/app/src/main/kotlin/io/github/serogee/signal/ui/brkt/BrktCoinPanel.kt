@@ -167,6 +167,9 @@ data class BrktCoinView(
     val showsFundingStrip: Boolean
         get() = yesterday == null && coin.funding != null
 
+    val showsBrkt3Strip: Boolean
+        get() = yesterday == null && coin.brkt3 != null
+
     val previewHeight: Float
         get() {
             if (yesterday != null) return PanelState.SCANNED
@@ -176,7 +179,8 @@ data class BrktCoinView(
                 showsFundingStrip -> 56f
                 else -> 0f
             }
-            return (if (coin.isActiveTrade) 648f else 562f) + contextExtra
+            val brkt3Extra = if (showsBrkt3Strip) 38f else 0f
+            return (if (coin.isActiveTrade) 648f else 562f) + contextExtra + brkt3Extra
         }
 }
 
@@ -649,6 +653,7 @@ private fun BrktPriceBlock(view: BrktCoinView) {
                 val label = when {
                     !view.followed -> "Not picked"
                     coin.filtered -> "Filtered"
+                    coin.brkt3?.vol50Passed == false && !coin.isActiveTrade -> "Vol < $50M"
                     else -> coin.status.label
                 }
                 Txt(label, size = 12, color = color, weight = FontWeight.SemiBold)
@@ -658,6 +663,9 @@ private fun BrktPriceBlock(view: BrktCoinView) {
             coin.filtered -> {
                 val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
                 Txt("Shadow logged$age", size = 12, color = Colors.Muted)
+            }
+            coin.brkt3?.vol50Passed == false && !coin.isActiveTrade -> {
+                Txt("Skipped under $50M daily volume floor", size = 12, color = Colors.Muted)
             }
             coin.isActiveTrade && coin.entry > 0 && view.price > 0 -> {
                 val move = coin.moveAt(view.price, view.openDirection)
@@ -819,6 +827,7 @@ private fun BrktOrderAndCalculator(
 
     // Soft Tinted borderless 5-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
     BrktCheckStrip(coin.confidence, settings.maxSl, side = coin.side, pendingSurface = palette.surface)
+    Brkt3GateStrip(coin.brkt3, side = coin.side, pendingSurface = palette.surface)
     val showLevels = coin.levels != null && levelHints.anyEnabled
     val showFunding = coin.funding != null
     if (showLevels || showFunding) {

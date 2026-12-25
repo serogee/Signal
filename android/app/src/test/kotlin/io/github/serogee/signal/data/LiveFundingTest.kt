@@ -10,7 +10,7 @@ class LiveFundingTest {
     private val now = 1_766_049_240_000L
 
     @Test
-    fun `heavy adverse short funding formats carry, signals 55 pct hist WR on Brkt2, and uses yellow not red`() {
+    fun `heavy adverse short funding formats carry, signals 55 pct hist WR on Brkt3, and uses yellow not red`() {
         val funding = LiveFunding(rate = -0.0176, intervalHours = 1, nextTime = now + 24 * 60_000L)
         val brkt = funding.toDisplay(side = Side.SHORT, slPct = 0.12, now = now)
         assertEquals("-1.76%/1h", brkt.rateText)

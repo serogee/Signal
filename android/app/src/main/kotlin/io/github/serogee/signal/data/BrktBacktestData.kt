@@ -167,7 +167,7 @@ data class BrktBacktestPresetDelta(
     }
 }
 
-/** Appended post-2026-12-17 shadow backtest days synced daily by the server to brktResults/backtestDelta. */
+/** Appended post-2026-12-24 shadow backtest days synced daily by the server to brktResults/backtestDelta. */
 data class BrktBacktestDelta(
     val throughDate: LocalDate,
     val updatedAt: Long,
@@ -175,7 +175,7 @@ data class BrktBacktestDelta(
 )
 
 val BRKT_BACKTEST_START: LocalDate = LocalDate.of(2022, 1, 1)
-val BRKT_BACKTEST_END: LocalDate = LocalDate.of(2026, 12, 20)
+val BRKT_BACKTEST_END: LocalDate = LocalDate.of(2026, 12, 24)
 val BRKT_BACKTEST_YEARS: List<Int> = (2022..2026).toList()
 
 private val BRKT_BACKTEST_START_MS: Long =

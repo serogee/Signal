@@ -323,7 +323,7 @@ private enum class SnapshotChartState { Loading, Loaded, Unavailable }
 
 /**
  * Reusable bottom sheet showing a closed trade's bounded candlestick chart, Entry/Stop/Target strip,
- * optional Brkt2 5-pill confidence checks, and Price / Funding / Net R breakdown.
+ * optional Brkt3 5-pill confidence checks, and Price / Funding / Net R breakdown.
  */
 @Composable
 fun BrktTradeSnapshotSheet(
