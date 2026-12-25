@@ -687,12 +687,25 @@ private fun BrktBacktestResultsSection(
                             size = 11,
                             color = Colors.Muted,
                         )
-                        Txt(
-                            if (customRef) "Default ref" else "Flat 1x",
-                            size = 11,
-                            color = Colors.Text,
-                            weight = FontWeight.SemiBold,
-                        )
+                        Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                            if (bundle.syncedThrough != null) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Colors.GreenBack)
+                                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                    Alignment.Center,
+                                ) {
+                                    Txt("Synced", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                }
+                            }
+                            Txt(
+                                if (customRef) "Default ref" else "Flat 1x",
+                                size = 11,
+                                color = Colors.Text,
+                                weight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
                 if (stats.trades == 0) {

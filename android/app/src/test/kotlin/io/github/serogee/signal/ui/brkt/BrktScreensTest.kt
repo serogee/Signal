@@ -1418,6 +1418,7 @@ class BrktScreensTest : Screenshots() {
             )
         }
         compose.onNodeWithText("Binance 2022 to Dec 25, 3+0, 3x / 2R").assertIsDisplayed()
+        compose.onNodeWithText("Synced").assertIsDisplayed()
         compose.onNodeWithText("+306.5R").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
@@ -1984,6 +1985,75 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("-7.2%").assertIsDisplayed()
         compose.onNodeWithText("Taker (>= 52%)").assertIsDisplayed()
         compose.onNodeWithText("50.5% B").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+    }
+
+    @Test
+    fun `brkt enter now dynamically expands preview height, keeps footer unclipped, and labels past-level fallback as Chase`() {
+        val fundedBulla = bulla.copy(
+            funding = LiveFunding(rate = -0.0176, intervalHours = 1, nextTime = now + 24 * 60_000L),
+        )
+        lateinit var panel: PanelState
+        var reportedEnterNow by mutableStateOf(false)
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = fundedBulla,
+                price = fundedBulla.price,
+                h1Candles = sampleCandles(fundedBulla.price),
+                d1Candles = sampleCandles(fundedBulla.price, 86_400_000L),
+                history = Read(sampleHistory),
+                now = now,
+                levelHints = BrktLevelHints(showSweep = true, showLower30d = false),
+            ),
+        )
+        assertEquals(view.previewHeight + 42f, view.previewHeightFor(true))
+        assertEquals(view.previewHeight, view.previewHeightFor(false))
+
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = 5,
+                onLeverage = {},
+                actions = CoinActions({}, {}, {}, {}, {}),
+                onEnterNowChanged = { reportedEnterNow = it },
+            )
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+
+        // Toggling Enter now reports active state, resizes preview upward, and keeps Risk / Liquidation reachable.
+        val beforeY = panel.y
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        assertTrue(reportedEnterNow)
+        assertTrue(panel.y < beforeY)
+        compose.onNodeWithText("Signal TP/SL | Original levels, 1.9R").assertIsDisplayed()
+        // Scroll preview if viewport clamped at MIN_MIDDLE so Risk / Liquidation footer is always reachable.
+        compose.onRoot().performTouchInput {
+            swipe(Offset(centerX, bottom * 0.70f), Offset(centerX, bottom * 0.35f), 250)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Risk $0.60").assertIsDisplayed()
+        compose.onNodeWithText("Liquidation 18%").assertIsDisplayed()
+
+        // When live price crosses past the original Signal TP (short price <= rounded TP), pill labels Chase TP/SL with no Signal switch.
+        val pastTpCoin = fundedBulla.copy(takeProfit = 0.02410, stopLoss = 0.02623)
+        compose.runOnIdle {
+            view = view.copy(coin = pastTpCoin, price = 0.024101)
+        }
+        compose.waitForIdle()
+        assertEquals(null, view.enterNowPlan?.signalOrder)
+        compose.onNodeWithText("Chase TP/SL | Past original level").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithContentDescription("Switch to Chase TP/SL").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithContentDescription("Switch to Signal TP/SL").fetchSemanticsNodes().size)
         assertNoForbiddenPunctuation()
     }
 }
