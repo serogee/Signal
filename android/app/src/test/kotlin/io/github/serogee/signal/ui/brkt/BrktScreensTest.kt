@@ -2338,4 +2338,76 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Setup win rate").assertIsDisplayed()
         compose.onNodeWithText("403 trades").assertIsDisplayed()
     }
+
+    @Test
+    fun `brkt coin preview dynamically measures content height without bottom gap across states and full round-trip`() {
+        val fundedBulla = bulla.copy(
+            funding = LiveFunding(rate = -0.0176, intervalHours = 1, nextTime = now + 24 * 60_000L),
+        )
+        lateinit var panel: PanelState
+        var reportedPreview by mutableStateOf<Float?>(null)
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = fundedBulla,
+                price = fundedBulla.price,
+                h1Candles = sampleCandles(fundedBulla.price),
+                d1Candles = sampleCandles(fundedBulla.price, 86_400_000L),
+                history = Read(sampleHistory),
+                now = now,
+                levelHints = BrktLevelHints(showSweep = true, showLower30d = false),
+            ),
+        )
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = 5,
+                onLeverage = {},
+                actions = CoinActions({}, {}, {}, {}, {}),
+                onPreviewHeightChanged = { reportedPreview = it },
+            )
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+
+        val activeFullHeight = reportedPreview!!
+        // Tighter than the old hardcoded 648 + 108 + 38 = 794dp constant by ~50dp.
+        assertTrue(activeFullHeight in 720f..755f, "Active+levels+funding height was $activeFullHeight")
+        val signalY = panel.y
+
+        // Expanding to FULL and returning to PREVIEW must NOT pollute measured preview height with full-mode growth.
+        compose.runOnIdle { panel.go(Place.FULL) }
+        compose.waitForIdle()
+        assertEquals(0f, panel.y, 0.5f)
+        compose.runOnIdle { panel.go(Place.PREVIEW) }
+        compose.waitForIdle()
+        assertEquals(activeFullHeight, reportedPreview!!, 1.0f)
+        assertEquals(signalY, panel.y, 1.0f)
+
+        // Turning level hints OFF shrinks preview height dynamically by the removed level rows.
+        compose.runOnIdle {
+            view = view.copy(levelHints = BrktLevelHints(showSweep = false, showLower30d = false))
+        }
+        compose.waitForIdle()
+        val noLevelsHeight = reportedPreview!!
+        assertTrue(activeFullHeight - noLevelsHeight in 35f..65f, "Delta was ${activeFullHeight - noLevelsHeight}")
+
+        // Waiting coin without confidence shrinks dramatically instead of leaving dead air at the bottom.
+        compose.runOnIdle {
+            view = view.copy(
+                coin = siren.copy(confidence = null, levels = null, funding = null),
+                price = siren.price,
+            )
+        }
+        compose.waitForIdle()
+        val waitingBareHeight = reportedPreview!!
+        assertTrue(waitingBareHeight in 440f..480f, "Waiting bare height was $waitingBareHeight")
+    }
 }

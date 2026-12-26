@@ -71,6 +71,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -169,6 +170,9 @@ data class BrktCoinView(
     val lateEntry: BrktCoin?
         get() = enterNowPlan?.chaseOrder
 
+    val showsCheckStrip: Boolean
+        get() = yesterday == null && coin.confidence != null
+
     val showsLevelStrip: Boolean
         get() = yesterday == null && coin.levels != null && levelHints.anyEnabled
 
@@ -178,23 +182,30 @@ data class BrktCoinView(
     val showsBrkt3Strip: Boolean
         get() = yesterday == null && coin.brkt3 != null
 
+    /** Initial preview height estimate used before the first measured layout pass of [BrktBody]. */
     val previewHeight: Float
         get() {
             if (yesterday != null) return PanelState.SCANNED
             val contextExtra = when {
-                showsLevelStrip && showsFundingStrip -> 108f
+                showsLevelStrip && showsFundingStrip -> 107f
                 showsLevelStrip -> 58f
                 showsFundingStrip -> 56f
                 else -> 0f
             }
+            val checkExtra = if (showsCheckStrip) 46f else 0f
             val brkt3Extra = if (showsBrkt3Strip) 38f else 0f
-            return (if (coin.isActiveTrade) 648f else 562f) + contextExtra + brkt3Extra
+            return (if (coin.isActiveTrade) 552f else 450f) + checkExtra + contextExtra + brkt3Extra
         }
 
-    /** Preview height accounting for the +42dp Enter now mode pill when active. */
+    /** Preview height estimate accounting for the +42dp Enter now mode pill when active. */
     fun previewHeightFor(enterNowActive: Boolean): Float =
         previewHeight + if (enterNowActive && enterNowPlan != null) 42f else 0f
 }
+
+private const val PREVIEW_HANDLE_DP = 20f
+private const val PREVIEW_HEAD_DP = 44f
+private const val PREVIEW_BUTTONS_DP = 8f + 44f + 16f
+private const val PREVIEW_CHROME_DP = PREVIEW_HANDLE_DP + PREVIEW_HEAD_DP + PREVIEW_BUTTONS_DP
 
 private fun mix(from: Float, to: Float, part: Float) = from + (to - from) * part
 private fun ease(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
@@ -226,6 +237,7 @@ fun BrktCoinPanel(
     savedEnterNowMode: BrktEnterNowMode = BrktEnterNowMode.SIGNAL_TPSL,
     onSaveEnterNowMode: (BrktEnterNowMode) -> Unit = {},
     onEnterNowChanged: (Boolean) -> Unit = {},
+    onPreviewHeightChanged: (Float) -> Unit = {},
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     val symbol = view.coin.symbol
@@ -253,9 +265,14 @@ fun BrktCoinPanel(
         }
     }
     val isEnterNow = entersNow && enterNowPlan != null
-    val targetPreviewHeight = shown.previewHeightFor(isEnterNow)
+    var measuredBodyDp by remember(symbol) { mutableStateOf<Float?>(null) }
+    val targetPreviewHeight = measuredBodyDp?.let { it + PREVIEW_CHROME_DP }
+        ?: shown.previewHeightFor(isEnterNow)
     val previewOverflows = !full && panel.height > 0f && targetPreviewHeight > panel.height - 40f
     LaunchedEffect(isEnterNow) { onEnterNowChanged(isEnterNow) }
+    LaunchedEffect(measuredBodyDp) {
+        measuredBodyDp?.let { onPreviewHeightChanged(it + PREVIEW_CHROME_DP) }
+    }
     LaunchedEffect(panel.height, targetPreviewHeight, panel.place) {
         if (panel.height > 0f && panel.place == Place.PREVIEW) {
             panel.resize(panel.height, targetPreviewHeight)
@@ -324,7 +341,17 @@ fun BrktCoinPanel(
             userScrollEnabled = full || previewOverflows,
         ) {
             item {
-                Column {
+                Column(
+                    Modifier.onSizeChanged { size ->
+                        if (panel.progress == 0f && size.height > 0) {
+                            val dp = size.height / density
+                            val current = measuredBodyDp
+                            if (current == null || abs(dp - current) > 0.5f) {
+                                measuredBodyDp = dp
+                            }
+                        }
+                    },
+                ) {
                     BrktBody(
                         panel = panel,
                         view = shown,
@@ -384,8 +411,11 @@ fun BrktCoinPanel(
 
 private fun viewport(panel: PanelState): Float {
     val p = panel.progress
-    val buttons = 8 + 44 + 16
-    return panel.height - mix(panel.middle, 0f, p) - mix(20f, 0f, p) - mix(44f, 52f, p) - buttons
+    return panel.height -
+        mix(panel.middle, 0f, p) -
+        mix(PREVIEW_HANDLE_DP, 0f, p) -
+        mix(PREVIEW_HEAD_DP, 52f, p) -
+        PREVIEW_BUTTONS_DP
 }
 
 private fun Modifier.tall(height: () -> Float) = layout { content, limits ->
@@ -970,7 +1000,7 @@ private fun BrktOrderAndCalculator(
 
     // Below calculator: ONLY Risk and Liquidation % (turns red and shakes subtly when unsafe).
     Row(
-        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
