@@ -157,7 +157,7 @@ data class BrktCoinView(
     val enterNowPlan: BrktEnterNowPlan?
         get() = coin.takeIf { isFresh && it.canEnterNow(price, now) }?.enterNowPlan(price, settings)
 
-    /** Client-side Enter now recalculated prices, or null when locked or outside the 60-minute window. */
+    /** Client-side Enter now recalculated prices, or null when locked. */
     val lateEntry: BrktCoin?
         get() = enterNowPlan?.chaseOrder
 

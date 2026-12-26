@@ -2063,4 +2063,83 @@ class BrktScreensTest : Screenshots() {
         assertEquals(0, compose.onAllNodesWithContentDescription("Switch to Signal TP/SL").fetchSemanticsNodes().size)
         assertNoForbiddenPunctuation()
     }
+
+    @Test
+    fun `brkt enter now unlocks past 60m only on shallow pullbacks within minus 0_5R to 0R`() {
+        val lateTime = bulla.openedAt!! + 4 * 3_600_000L // 4h after entry (> 60m)
+
+        // SHORT (entry 0.02420, slPct 8.4%, SL 0.02623, TP 0.02013):
+        // In profit (+0.05R) locks past 60m; at entry (0R) and shallow pullback (-0.30R, -0.50R) stay unlocked;
+        // deep pullback (< -0.50R) locks.
+        assertFalse(bulla.canEnterNow(0.02410, lateTime))
+        assertTrue(bulla.canEnterNow(0.02420, lateTime))
+        assertTrue(bulla.canEnterNow(0.02480, lateTime)) // -0.295R
+        assertTrue(bulla.canEnterNow(0.02420 * (1.0 + 0.50 * bulla.slPct), lateTime)) // exact -0.50R
+        assertFalse(bulla.canEnterNow(0.02540, lateTime)) // -0.59R deep pullback
+
+        // LONG (entry 1.00, slPct 10%, SL 0.90, TP 1.20):
+        val longCoin = bulla.copy(
+            symbol = "SUIUSDT",
+            side = Side.LONG,
+            price = 0.97,
+            entry = 1.00,
+            stopLoss = 0.90,
+            takeProfit = 1.20,
+            slPct = 0.10,
+            tpPct = 0.20,
+            decimals = 4,
+            tick = 0.0001,
+        )
+        assertFalse(longCoin.canEnterNow(1.01, lateTime)) // in profit
+        assertTrue(longCoin.canEnterNow(1.00, lateTime)) // at entry
+        assertTrue(longCoin.canEnterNow(0.97, lateTime)) // -0.30R shallow pullback
+        assertTrue(longCoin.canEnterNow(0.95, lateTime)) // exact -0.50R boundary
+        assertFalse(longCoin.canEnterNow(0.94, lateTime)) // -0.60R deep pullback
+        assertFalse(longCoin.canEnterNow(0.89, lateTime)) // past stop
+
+        // Live UI transition past 60m: locked in profit -> unlocks on shallow pullback -> locks on deep pullback.
+        lateinit var panel: PanelState
+        var view by mutableStateOf(
+            BrktCoinView(
+                coin = bulla,
+                price = 0.02410,
+                h1Candles = sampleCandles(0.02410),
+                d1Candles = sampleCandles(0.02410, 86_400_000L),
+                history = Read(sampleHistory),
+                now = lateTime,
+            ),
+        )
+        show {
+            val scope = rememberCoroutineScope()
+            panel = remember { PanelState(scope) }
+            BrktCoinPanel(
+                panel = panel,
+                view = view,
+                muted = false,
+                watched = false,
+                leverage = 5,
+                onLeverage = {},
+                actions = CoinActions({}, {}, {}, {}, {}),
+            )
+        }
+        compose.runOnIdle {
+            panel.resize(844f, view.previewHeight)
+            panel.go(Place.PREVIEW)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Enter now, locked").assertIsNotEnabled()
+
+        // Price pulls back to 0.02480 (-0.30R): Enter now unlocks cleanly and shows 3.3R Signal TP/SL.
+        compose.runOnIdle { view = view.copy(price = 0.02480) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Enter now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Signal TP/SL | Original levels, 3.3R").assertIsDisplayed()
+
+        // Price drops deeper to 0.02540 (-0.59R): Enter now locks again and reverts off Enter now.
+        compose.runOnIdle { view = view.copy(price = 0.02540) }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Enter now, locked").assertIsNotEnabled()
+        assertNoForbiddenPunctuation()
+    }
 }
