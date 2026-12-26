@@ -155,17 +155,18 @@ test('pure 5-point Brkt2 confidence maps 0-2/5 to LOW, 3/5 to MED, and 4-5/5 to 
   assert.equal(isRetailTrapped('SHORT', undefined), false);
 });
 
-test('Brkt2 defaults (Cap 5, 0.5/0.75/1.25), legacy migration, waiting checks, and sizing math match spec', () => {
+test('Brkt3 defaults (3L+3S, 0.5/0.75/1.25), legacy migration, waiting checks, and sizing math match spec', () => {
   assert.equal(meetsMinConfidence('LOW', 'LOW'), true);
   assert.equal(meetsMinConfidence('LOW', 'MED'), false);
   assert.equal(meetsMinConfidence('MED', 'MED'), true);
   assert.equal(meetsMinConfidence('MED', 'HIGH'), false);
   assert.equal(meetsMinConfidence('HIGH', 'HIGH'), true);
 
-  // Flat default: 1x on every tier, maxOpen Cap 5
+  // Flat default: 1x on every tier, 3L+3S (maxOpen 6, maxPerSide 3)
   assert.equal(DEFAULT_BRKT_SETTINGS.minConfidence, 'MED');
   assert.equal(DEFAULT_BRKT_SETTINGS.confidenceSizing, false);
-  assert.equal(DEFAULT_BRKT_SETTINGS.maxOpen, 5);
+  assert.equal(DEFAULT_BRKT_SETTINGS.maxOpen, 6);
+  assert.equal(DEFAULT_BRKT_SETTINGS.maxPerSide, 3);
   assert.deepEqual(DEFAULT_BRKT_SETTINGS.tierMult, { low: 0.5, med: 0.75, high: 1.25 });
   assert.equal(riskMultForTier('LOW', DEFAULT_BRKT_SETTINGS), 1);
   assert.equal(riskMultForTier('MED', DEFAULT_BRKT_SETTINGS), 1);
@@ -187,7 +188,8 @@ test('Brkt2 defaults (Cap 5, 0.5/0.75/1.25), legacy migration, waiting checks, a
   });
   const migrated = migrateLegacyBrktSettings(legacy);
   assert.ok(migrated);
-  assert.equal(migrated.maxOpen, 5);
+  assert.equal(migrated.maxOpen, 6);
+  assert.equal(migrated.maxPerSide, 3);
   assert.equal(migrated.risk, 1.2);
   assert.deepEqual(migrated.tierMult, { low: 0.5, med: 0.75, high: 1.25 });
   assert.equal(migrateLegacyBrktSettings(migrated), null);

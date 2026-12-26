@@ -261,7 +261,7 @@ export class FirestoreStore implements Store {
           const upgraded = migrateLegacyBrktSettings(current);
           if (upgraded) {
             batch.set(this.db.doc('config/brktSettings'), writeBrktSettings(upgraded));
-            this.log('Upgraded legacy Brkt settings defaults to Brkt2 (Cap 5, tierMult 0.5/0.75/1.25)');
+            this.log('Upgraded legacy Brkt settings defaults to Brkt3 (3L+3S, tierMult 0.5/0.75/1.25)');
           }
         } catch {
           // Leave invalid user settings untouched; watch() logs the validation error.
