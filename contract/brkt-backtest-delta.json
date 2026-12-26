@@ -39,7 +39,9 @@
             "priceR": 1.99,
             "fundingR": -0.02,
             "netR": 1.97,
-            "won": true
+            "won": true,
+            "oiChange12h": 0.042,
+            "takerBuyRatio": 0.39
           },
           {
             "symbol": "POWERUSDT",
@@ -55,7 +57,9 @@
             "priceR": -1.017,
             "fundingR": -0.003,
             "netR": -1.02,
-            "won": false
+            "won": false,
+            "oiChange12h": 0.018,
+            "takerBuyRatio": 0.44
           }
         ]
       },
@@ -96,7 +100,9 @@
             "priceR": 1.74,
             "fundingR": -0.02,
             "netR": 1.72,
-            "won": true
+            "won": true,
+            "oiChange12h": 0.042,
+            "takerBuyRatio": 0.39
           }
         ]
       },

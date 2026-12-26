@@ -70,7 +70,7 @@ fun decodeBrktChecksMask(mask: Int): BrktConfidenceChecks = BrktConfidenceChecks
     retailTrapped = (mask and 16) != 0,
 )
 
-/** Additive Brkt3 entry-gate telemetry emitted on live/brkt coins. */
+/** Additive Brkt3 entry-gate telemetry emitted on live/brkt coins and closed-trade snapshots. */
 data class Brkt3Gates(
     val oiChange12h: Double? = null,
     val oiPassed: Boolean? = null,
@@ -79,6 +79,23 @@ data class Brkt3Gates(
     val vol50Passed: Boolean = true,
     val ruleCPassed: Boolean? = null,
 )
+
+/** Builds Brkt3 gate state for a closed-trade snapshot from stored entry OI and Taker readings (null if absent). */
+fun brkt3GatesForTrade(side: Side, oiChange12h: Double?, takerBuyRatio: Double?): Brkt3Gates? {
+    if (oiChange12h == null && takerBuyRatio == null) return null
+    val oiPassed = oiChange12h?.let { it >= -0.05 }
+    val takerPassed = takerBuyRatio?.let { buyRatio ->
+        val directional = if (side == Side.LONG) buyRatio else 1.0 - buyRatio
+        directional >= 0.52
+    }
+    return Brkt3Gates(
+        oiChange12h = oiChange12h,
+        oiPassed = oiPassed,
+        takerBuyRatio = takerBuyRatio,
+        takerPassed = takerPassed,
+        vol50Passed = true,
+    )
+}
 
 data class BrktConfidence(
     val score: Int?,
@@ -471,6 +488,8 @@ data class BrktPastSignal(
     val takeProfit: Double? = null,
     val tpPct: Double? = null,
     val checks: BrktConfidenceChecks? = null,
+    val oiChange12h: Double? = null,
+    val takerBuyRatio: Double? = null,
 )
 
 data class BrktHistory(
@@ -497,6 +516,8 @@ data class BrktClosedTrade(
     val fundingR: Double? = null,
     val decimals: Int? = null,
     val checks: BrktConfidenceChecks? = null,
+    val oiChange12h: Double? = null,
+    val takerBuyRatio: Double? = null,
 )
 
 data class BrktDailyStat(

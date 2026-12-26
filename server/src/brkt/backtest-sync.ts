@@ -45,7 +45,7 @@ const FINE = priceRules('0.00000001');
 export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 24);
 
 /** Bumped whenever the bundled static baseline or delta schema changes so older checkpoints re-seed cleanly. */
-export const BACKTEST_SEED_VERSION = 5;
+export const BACKTEST_SEED_VERSION = 6;
 
 const PRESET_SPECS: readonly { key: BrktPresetKey; atrMult: number; rr: number }[] = [
   { key: '3_2', atrMult: 3, rr: 2 },
@@ -67,6 +67,8 @@ export interface BrktBacktestOpenTrade {
   tier: BrktConfidenceTier;
   score?: number;
   checksMask?: number;
+  oiChange12h?: number | null;
+  takerBuyRatio?: number | null;
 }
 
 export interface BrktBacktestPending {
@@ -77,6 +79,8 @@ export interface BrktBacktestPending {
   tier: BrktConfidenceTier;
   score?: number;
   checksMask?: number;
+  oiChange12h?: number | null;
+  takerBuyRatio?: number | null;
 }
 
 export interface BrktBacktestClosedTrade {
@@ -94,6 +98,8 @@ export interface BrktBacktestClosedTrade {
   fundingR: number;
   netR: number;
   won: boolean;
+  oiChange12h?: number | null;
+  takerBuyRatio?: number | null;
 }
 
 export interface BrktBacktestBookMemory {
@@ -189,6 +195,8 @@ const notusdtCarry = (rr: number): BrktBacktestOpenTrade => {
     tier: 'LOW',
     score: 2,
     checksMask: 9,
+    oiChange12h: 0.0338,
+    takerBuyRatio: 0.453,
   };
 };
 
@@ -254,6 +262,12 @@ export function buildBacktestDelta(memory: BrktBacktestMemory, updatedAt: number
       fundingR: round3(t.fundingR),
       netR: round3(t.netR),
       won: t.won,
+      oiChange12h:
+        typeof t.oiChange12h === 'number' && Number.isFinite(t.oiChange12h) ? round4(t.oiChange12h) : null,
+      takerBuyRatio:
+        typeof t.takerBuyRatio === 'number' && Number.isFinite(t.takerBuyRatio)
+          ? round4(t.takerBuyRatio)
+          : null,
     })),
   });
   return {
@@ -631,6 +645,8 @@ export class BrktBacktestSync {
                 fundingR: round3(fundingR),
                 netR: round3(netR),
                 won,
+                oiChange12h: trade.oiChange12h ?? null,
+                takerBuyRatio: trade.takerBuyRatio ?? null,
               });
               delete book.open[symbol];
             };
@@ -710,10 +726,12 @@ export class BrktBacktestSync {
               atr: series.atr,
             });
             if (!signal) continue;
-            if (!passesTakerFlowGate(signal.side, signal.bar).passed) continue;
+            const takerGate = passesTakerFlowGate(signal.side, signal.bar);
+            if (!takerGate.passed) continue;
             const oiNow = series.oiByBarTime.get(t) ?? null;
             const oiPrev = series.oiByBarTime.get(t - BRKT3_OI_LOOKBACK_HOURS * HOUR) ?? null;
-            if (!passesContractOiGate(oiNow, oiPrev).passed) continue;
+            const oiGate = passesContractOiGate(oiNow, oiPrev);
+            if (!oiGate.passed) continue;
             const conf = scoreBrktConfidence({
               side: signal.side,
               barOpen: signal.bar.open,
@@ -737,6 +755,8 @@ export class BrktBacktestSync {
               tier: conf.tier,
               score: conf.score,
               checksMask: encodeBrktChecksMask(conf.checks),
+              oiChange12h: oiGate.oiChange12h !== null ? round4(oiGate.oiChange12h) : null,
+              takerBuyRatio: takerGate.takerBuyRatio !== null ? round4(takerGate.takerBuyRatio) : null,
             });
           }
           if (nextPending.length > 0) book.pending = nextPending;

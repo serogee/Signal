@@ -627,6 +627,8 @@ test('Brkt history replay enforces the 50M volume floor, R24, Taker52, CTOI12M5,
   assert.equal(replay.closed[0].closedAt, DAY0 + 29 * HOUR);
   assert.equal((replay.closed[0].closedAt! - replay.closed[0].time) % HOUR, 0);
   assert.equal(replay.closed[0].won, true);
+  assert.equal(replay.closed[0].oiChange12h, 0.02);
+  assert.equal(replay.closed[0].takerBuyRatio, 0.6);
 
   // Days below the $50M volume floor ($40M) are skipped in 1-year coin replay.
   const thinD1: Candle[] = [

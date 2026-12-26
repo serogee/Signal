@@ -65,6 +65,8 @@ export interface BrktRecentTrade {
   confidenceScore: number | null;
   confidenceTier: BrktConfidenceTier | null;
   checks: BrktConfidenceChecks | null;
+  oiChange12h: number | null;
+  takerBuyRatio: number | null;
 }
 
 export interface BrktDailyStat {
@@ -267,6 +269,14 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
         confidenceScore: t.confidence?.score ?? null,
         confidenceTier: t.confidence?.tier ?? null,
         checks: t.confidence?.checks ? { ...t.confidence.checks } : null,
+        oiChange12h:
+          typeof t.brkt3?.oiChange12h === 'number' && Number.isFinite(t.brkt3.oiChange12h)
+            ? Math.round(t.brkt3.oiChange12h * 10_000) / 10_000
+            : null,
+        takerBuyRatio:
+          typeof t.brkt3?.takerBuyRatio === 'number' && Number.isFinite(t.brkt3.takerBuyRatio)
+            ? Math.round(t.brkt3.takerBuyRatio * 10_000) / 10_000
+            : null,
       })),
   };
 }
