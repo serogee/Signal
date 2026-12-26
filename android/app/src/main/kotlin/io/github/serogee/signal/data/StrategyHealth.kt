@@ -215,8 +215,9 @@ fun computeStrategyHealth(
 
     val status = when {
         ddFail || statFail -> HealthStatus.FAILING
+        ddWatch -> HealthStatus.WATCH
         n < HEALTH_MIN_TRADES -> HealthStatus.TOO_EARLY
-        statWatch || ddWatch || fundingDragWarn -> HealthStatus.WATCH
+        statWatch || fundingDragWarn -> HealthStatus.WATCH
         else -> HealthStatus.NORMAL
     }
 

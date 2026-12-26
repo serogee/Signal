@@ -340,7 +340,12 @@ private fun rememberBrktCoinView(
             else -> liveD1
         }
     }
-    val price = liveBrktPrice(liveH1, live.checkedAt, coin.price)
+    val price = liveBrktPrice(
+        liveH1 = liveH1,
+        fetchedAt = app.candles.savedAt(coin.symbol, "1h"),
+        checkedAt = live.checkedAt,
+        fallback = coin.price,
+    )
     val isNew = coin.status == BrktStatus.LOADING && coin.decimals == 0
     val digits = remember(h1Candles, isNew) { if (isNew) decimalsOf(h1Candles.orEmpty()) else 0 }
     val shown = if (isNew) coin.copy(decimals = digits) else coin
@@ -359,13 +364,21 @@ private fun rememberBrktCoinView(
 }
 
 /**
- * Picks the live 1h WebSocket close when the candle belongs to the current hour (plus a 2m rollover grace),
- * falling back to the Firestore snapshot price only if the stream is stale by over 62 minutes.
+ * Picks the live 1h Binance candle close when the last direct fetch succeeded within 2 minutes of [checkedAt]
+ * and the candle belongs to the current hour (plus a 2m rollover grace), falling back to the Firestore snapshot
+ * price whenever direct Binance polling is offline or stale.
  */
-internal fun liveBrktPrice(liveH1: List<Candle>?, checkedAt: Long, fallback: Double): Double =
-    liveH1?.lastOrNull()
+internal fun liveBrktPrice(
+    liveH1: List<Candle>?,
+    fetchedAt: Long?,
+    checkedAt: Long,
+    fallback: Double,
+): Double {
+    if (fetchedAt == null || fetchedAt < checkedAt - 2 * 60_000L) return fallback
+    return liveH1?.lastOrNull()
         ?.takeIf { it.openTime > checkedAt - 3_600_000L - 2 * 60_000L }
         ?.close ?: fallback
+}
 
 @Composable
 private fun rememberBrktCandles(app: SignalApp, symbol: String, interval: String): List<Candle>? = key(interval) {
