@@ -71,6 +71,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -85,6 +86,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BrktBacktestData
+import io.github.serogee.signal.data.BrktBacktestTier
+import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktChaseState
 import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktConfidenceTier
@@ -1574,7 +1578,29 @@ private fun BrktSetupWinRate(
     palette: BrktPanelPalette,
     modifier: Modifier,
 ) {
+    val context = LocalContext.current
     val preset = settings.preset
+    val capMode = settings.capMode
+    val tierBacktest = remember(context, preset, capMode) {
+        if (capMode == BrktCapMode.CAP_5) {
+            preset.tierBacktest
+        } else {
+            val allTrades = runCatching { BrktBacktestData.load(context, preset, capMode).low.closedTrades }.getOrNull()
+            if (allTrades.isNullOrEmpty()) {
+                preset.tierBacktest
+            } else {
+                listOf(
+                    Triple(BrktConfidenceTier.HIGH, "High (4-5/5)", allTrades.filter { it.tier == BrktConfidenceTier.HIGH }),
+                    Triple(BrktConfidenceTier.MED, "Med (3/5)", allTrades.filter { it.tier == BrktConfidenceTier.MED }),
+                    Triple(BrktConfidenceTier.LOW, "Low (0-2/5)", allTrades.filter { it.tier == BrktConfidenceTier.LOW }),
+                ).map { (tier, title, group) ->
+                    val won = group.count { it.won }
+                    val wr = if (group.isEmpty()) 0.0 else won.toDouble() / group.size
+                    BrktBacktestTier(tier, title, wr, group.size, won)
+                }
+            }
+        }
+    }
     val matchingResults = results?.takeIf {
         abs(it.atrMult - settings.atrMult) < 1e-6 && abs(it.rr - settings.rr) < 1e-6
     }
@@ -1621,7 +1647,7 @@ private fun BrktSetupWinRate(
             Modifier.fillMaxWidth().padding(top = 10.dp),
             Arrangement.spacedBy(8.dp),
         ) {
-            for (ref in preset.tierBacktest) {
+            for (ref in tierBacktest) {
                 val isMatch = activeTier == ref.tier
                 val colAlpha = if (activeTier != null && !isMatch) 0.40f else 1f
                 val stat = liveStatOf(liveTiers, ref.tier)
@@ -1674,7 +1700,7 @@ private fun BrktSetupWinRate(
             }
         }
         if (customRef) {
-            Txt("5y Binance 3+0 Cap 5 reference", Modifier.padding(top = 4.dp), 11, Colors.Muted)
+            Txt("5y Binance 3+0 ${capMode.shortLabel} reference", Modifier.padding(top = 4.dp), 11, Colors.Muted)
         }
         Spacer(Modifier.height(14.dp))
         Box(Modifier.height(24.dp)) {

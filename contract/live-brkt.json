@@ -10,6 +10,9 @@
   "shortsBlocked": false,
   "openCount": 2,
   "maxOpen": 5,
+  "maxPerSide": 0,
+  "openLongCount": 0,
+  "openShortCount": 2,
   "minConfidence": "MED",
   "confidenceSizing": false,
   "coins": [

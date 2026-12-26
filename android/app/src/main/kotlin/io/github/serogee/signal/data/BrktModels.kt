@@ -32,6 +32,34 @@ enum class OpenDirection(val key: String, val label: String, val summary: String
 
 enum class BrktStatus { LOADING, WAITING, TRIGGERED, BLOCKED, IN_TRADE }
 
+/** Max open cap options for Brkt3. Default is [CAP_5] matching the bundled 5-year reference. */
+enum class BrktCapMode(
+    val key: String,
+    val pillLabel: String,
+    val caption: String,
+    val shortLabel: String,
+    val maxOpen: Int,
+    val maxPerSide: Int,
+    val bitOffset: Int,
+) {
+    OFF("cap0", "Off", "Unlimited open trades", "No cap", 0, 0, 3),
+    CAP_3("cap3", "3 L/S", "Max 3 total", "Cap 3", 3, 0, 6),
+    CAP_5("cap5", "5 L/S", "Max 5 total (default)", "Cap 5", 5, 0, 0),
+    SIDE_3("cap3s", "3L+3S", "Max 3 longs and 3 shorts (6)", "3L+3S", 6, 3, 9);
+
+    val deltaDocPath: String
+        get() = if (this == CAP_5) "brktResults/backtestDelta" else "brktResults/backtestDelta_$key"
+
+    companion object {
+        fun of(maxOpen: Int, maxPerSide: Int): BrktCapMode = when {
+            maxPerSide == 3 || maxOpen == 6 -> SIDE_3
+            maxOpen == 0 -> OFF
+            maxOpen == 3 -> CAP_3
+            else -> CAP_5
+        }
+    }
+}
+
 /** Pure 5-point Brkt3 confidence tier: 0-2/5 -> LOW, 3/5 -> MED, 4-5/5 -> HIGH. */
 enum class BrktConfidenceTier(val label: String, val filterLabel: String) {
     LOW("Low", "Low+"),
@@ -455,6 +483,9 @@ data class BrktLive(
     val coins: List<BrktCoin>,
     val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
     val confidenceSizing: Boolean = false,
+    val maxPerSide: Int = 0,
+    val openLongCount: Int = 0,
+    val openShortCount: Int = 0,
 ) {
     val stopped: Map<MarketChange, Stopped>
         get() = blockedBy.associateWith {
@@ -718,6 +749,7 @@ data class BrktSettings(
     val maxSl: Double = LOCKED_MAX_SL,
     val risk: Double = 0.6,
     val maxOpen: Int = 5,
+    val maxPerSide: Int = 0,
     val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
     val confidenceSizing: Boolean = false,
     val tierMult: BrktTierMult = BrktTierMult(),
@@ -731,6 +763,7 @@ data class BrktSettings(
     val muted: Set<String> = emptySet(),
 ) {
     val preset: BrktPreset get() = BrktPreset.of(atrMult, rr)
+    val capMode: BrktCapMode get() = BrktCapMode.of(maxOpen, maxPerSide)
 
     /** Lowest multiplier among tiers that pass minConfidence (1.0 when flat). */
     val lowestActiveMult: Double

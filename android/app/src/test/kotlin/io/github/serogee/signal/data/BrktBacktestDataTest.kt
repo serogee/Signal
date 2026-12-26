@@ -10,13 +10,16 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BrktBacktestDataTest {
-    private fun loadBundled(preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
+    private fun loadBundled(
+        preset: BrktPreset = BrktPreset.ATR3_RR2,
+        capMode: BrktCapMode = BrktCapMode.CAP_5,
+    ): BrktBacktestBundle {
         val name = "brkt_backtest_${preset.key}.bin"
         val file = listOf(
             File("src/main/res/raw/$name"),
             File("app/src/main/res/raw/$name"),
         ).first { it.exists() }
-        return file.inputStream().use { decodeBrktBacktest(it, preset) }
+        return file.inputStream().use { decodeBrktBacktest(it, preset, capMode) }
     }
 
     @Test
@@ -102,6 +105,43 @@ class BrktBacktestDataTest {
         assertEquals(13.54, p3515.high.maxDd, 0.02)
         assertEquals(45, p3515.high.greenMonths)
         assertEquals(4, p3515.high.greenYears)
+    }
+
+    @Test
+    fun `bundled BK3 multi-cap binaries decode all 4 cap modes with consistent 2026-12-24 cutoff`() {
+        val p32Off = loadBundled(BrktPreset.ATR3_RR2, BrktCapMode.OFF)
+        assertEquals(BRKT_BACKTEST_END, p32Off.endDate)
+        assertEquals(1333, p32Off.low.trades)
+        assertEquals(972, p32Off.med.trades)
+        assertEquals(305.32, p32Off.med.totalR, 0.05)
+        assertEquals(15.47, p32Off.med.maxDd, 0.02)
+        assertEquals(546, p32Off.high.trades)
+
+        val p32Cap3 = loadBundled(BrktPreset.ATR3_RR2, BrktCapMode.CAP_3)
+        assertEquals(BRKT_BACKTEST_END, p32Cap3.endDate)
+        assertEquals(1093, p32Cap3.low.trades)
+        assertEquals(855, p32Cap3.med.trades)
+        assertEquals(279.20, p32Cap3.med.totalR, 0.05)
+        assertEquals(14.46, p32Cap3.med.maxDd, 0.02)
+        assertEquals(509, p32Cap3.high.trades)
+
+        val p32Side3 = loadBundled(BrktPreset.ATR3_RR2, BrktCapMode.SIDE_3)
+        assertEquals(BRKT_BACKTEST_END, p32Side3.endDate)
+        assertEquals(1219, p32Side3.low.trades)
+        assertEquals(906, p32Side3.med.trades)
+        assertEquals(408, p32Side3.med.wins)
+        assertEquals(301.22, p32Side3.med.totalR, 0.05)
+        assertEquals(14.46, p32Side3.med.maxDd, 0.02)
+        assertEquals(521, p32Side3.high.trades)
+        assertEquals(173.10, p32Side3.high.totalR, 0.05)
+
+        val p175Side3 = loadBundled(BrktPreset.ATR3_RR175, BrktCapMode.SIDE_3)
+        assertEquals(954, p175Side3.med.trades)
+        assertEquals(259.25, p175Side3.med.totalR, 0.05)
+
+        val p3515Side3 = loadBundled(BrktPreset.ATR35_RR15, BrktCapMode.SIDE_3)
+        assertEquals(946, p3515Side3.med.trades)
+        assertEquals(245.67, p3515Side3.med.totalR, 0.05)
     }
 
     @Test

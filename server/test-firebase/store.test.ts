@@ -3,7 +3,7 @@ import { after, beforeEach, test } from 'node:test';
 import { initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { sampleBrktAlert } from '../src/brkt/alerts.ts';
-import { initialBrktBacktestMemory } from '../src/brkt/backtest-sync.ts';
+import { initialBrktBacktestMemories, initialBrktBacktestMemory } from '../src/brkt/backtest-sync.ts';
 import type { BrktChanges, BrktInputs } from '../src/brkt/watcher.ts';
 import { brktPhoneSender, phoneSender } from '../src/firebase/send.ts';
 import { FirestoreStore } from '../src/firebase/store.ts';
@@ -300,11 +300,19 @@ test('Brkt persistence, alerts, and settings stay completely isolated from V5 co
   assert.equal((await db.doc('brktAlerts/old').get()).exists, false);
   assert.equal((await db.doc('brktAlerts/00000002').get()).exists, true);
 
-  // Confirm Brkt backtest sync checkpoint and public delta persist cleanly in memory/brktBacktest and brktResults/backtestDelta.
+  // Confirm Brkt backtest sync checkpoints and public deltas persist cleanly for all 4 cap modes.
   assert.equal(await open().brkt.loadBacktest!(), null);
-  const btMem = initialBrktBacktestMemory();
-  btMem.lastDay = Date.UTC(2026, 11, 24);
-  await open().brkt.saveBacktest!(btMem, sample.backtestDelta);
-  assert.deepEqual(await open().brkt.loadBacktest!(), btMem);
+  const btMems = initialBrktBacktestMemories();
+  btMems.cap5.lastDay = Date.UTC(2026, 11, 24);
+  const btDeltas = {
+    cap5: sample.backtestDelta,
+    cap0: sample.backtestDelta,
+    cap3: sample.backtestDelta,
+    cap3s: sample.backtestDelta,
+  };
+  await open().brkt.saveBacktest!(btMems, btDeltas);
+  assert.deepEqual(await open().brkt.loadBacktest!(), btMems);
   assert.deepEqual((await db.doc('brktResults/backtestDelta').get()).data(), sample.backtestDelta);
+  assert.deepEqual((await db.doc('brktResults/backtestDelta_cap3s').get()).data(), sample.backtestDelta);
+  assert.equal(initialBrktBacktestMemory('cap3s').books['3_2'].MED.equity, 301.2217);
 });

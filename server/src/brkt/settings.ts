@@ -1,5 +1,9 @@
 import { DEFAULT_TIER_MULT, type BrktMinConfidence, type BrktTierMult } from './confidence.ts';
 
+export type BrktCapMode = 'cap5' | 'cap0' | 'cap3' | 'cap3s';
+
+export const BRKT_CAP_MODES: readonly BrktCapMode[] = ['cap5', 'cap0', 'cap3', 'cap3s'] as const;
+
 export interface BrktAlertSwitches {
   enabled: boolean;
   entry: boolean;
@@ -19,8 +23,10 @@ export interface BrktSettings {
   maxSl: number;
   /** Dollars lost when a stop is hit, before costs. */
   risk: number;
-  /** Open trade limit (0 means unlimited). */
-  maxOpen: 0 | 3 | 5;
+  /** Open trade limit (0 means unlimited; 6 is paired with maxPerSide = 3 for 3L+3S). */
+  maxOpen: 0 | 3 | 5 | 6;
+  /** Maximum simultaneous open trades per side (0 means shared pool; 3 pairs with maxOpen = 6 for 3L+3S). */
+  maxPerSide: 0 | 3;
   /** Minimum confidence tier required to alert and open active trades. */
   minConfidence: BrktMinConfidence;
   /** When true, scale 1R risk by tierMult; when false, use flat 1x risk on all tiers. */
@@ -54,6 +60,7 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   maxSl: LOCKED_BRKT3_MAX_SL,
   risk: 0.6,
   maxOpen: 5,
+  maxPerSide: 0,
   minConfidence: 'MED',
   confidenceSizing: false,
   tierMult: { ...DEFAULT_TIER_MULT },
@@ -66,8 +73,40 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   muted: [],
 };
 
-/** Serializes Brkt3 settings into the exact 18-key Firestore config/brktSettings shape with locked invariants. */
+/** Returns the canonical cap mode key for a BrktSettings configuration. */
+export function brktCapModeOf(settings: Pick<BrktSettings, 'maxOpen' | 'maxPerSide'>): BrktCapMode {
+  if (settings.maxPerSide === 3) return 'cap3s';
+  if (settings.maxOpen === 0) return 'cap0';
+  if (settings.maxOpen === 3) return 'cap3';
+  return 'cap5';
+}
+
+/** Returns exact (maxOpen, maxPerSide) limits for a canonical cap mode key. */
+export function brktCapLimits(mode: BrktCapMode): { maxOpen: 0 | 3 | 5 | 6; maxPerSide: 0 | 3 } {
+  switch (mode) {
+    case 'cap0':
+      return { maxOpen: 0, maxPerSide: 0 };
+    case 'cap3':
+      return { maxOpen: 3, maxPerSide: 0 };
+    case 'cap3s':
+      return { maxOpen: 6, maxPerSide: 3 };
+    case 'cap5':
+      return { maxOpen: 5, maxPerSide: 0 };
+  }
+}
+
+/** Returns Firestore document paths for each cap mode's backtest memory and public delta (cap5 keeps legacy paths). */
+export function brktBacktestDocPaths(mode: BrktCapMode): { memoryDoc: string; deltaDoc: string } {
+  if (mode === 'cap5') return { memoryDoc: 'memory/brktBacktest', deltaDoc: 'brktResults/backtestDelta' };
+  return {
+    memoryDoc: `memory/brktBacktest_${mode}`,
+    deltaDoc: `brktResults/backtestDelta_${mode}`,
+  };
+}
+
+/** Serializes Brkt3 settings into the exact 19-key Firestore config/brktSettings shape with locked invariants. */
 export function writeBrktSettings(settings: BrktSettings): Record<string, unknown> {
+  const limits = brktCapLimits(brktCapModeOf(settings));
   return {
     enabled: settings.enabled,
     atrLen: settings.atrLen,
@@ -76,7 +115,8 @@ export function writeBrktSettings(settings: BrktSettings): Record<string, unknow
     minSl: Math.round(settings.minSl * 100 * 1e6) / 1e6,
     maxSl: Math.round(LOCKED_BRKT3_MAX_SL * 100 * 1e6) / 1e6,
     risk: settings.risk,
-    maxOpen: settings.maxOpen,
+    maxOpen: limits.maxOpen,
+    maxPerSide: limits.maxPerSide,
     minConfidence: settings.minConfidence,
     confidenceSizing: settings.confidenceSizing,
     tierMult: { ...settings.tierMult },
@@ -149,6 +189,10 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
   }
   const alerts = (raw.alerts ?? {}) as Raw;
   const muted = raw.muted ?? [];
+  const rawMaxOpen = oneOf('maxOpen', d.maxOpen, [0, 3, 5, 6] as const);
+  const rawMaxPerSide = oneOf('maxPerSide', d.maxPerSide, [0, 3] as const);
+  const maxPerSide: 0 | 3 = rawMaxPerSide === 3 || rawMaxOpen === 6 ? 3 : 0;
+  const maxOpen: 0 | 3 | 5 | 6 = maxPerSide === 3 ? 6 : rawMaxOpen;
   return {
     enabled: flag('enabled', d.enabled),
     atrLen: oneOf('atrLen', d.atrLen, [14]),
@@ -157,7 +201,8 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
     minSl,
     maxSl,
     risk: amount('risk', d.risk, 100_000),
-    maxOpen: oneOf('maxOpen', d.maxOpen, [0, 3, 5]),
+    maxOpen,
+    maxPerSide,
     minConfidence: oneOf('minConfidence', d.minConfidence, ['LOW', 'MED', 'HIGH'] as const),
     confidenceSizing: flag('confidenceSizing', d.confidenceSizing),
     tierMult: {

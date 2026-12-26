@@ -73,6 +73,9 @@ export interface BrktLiveDocument {
   shortsBlocked: boolean;
   openCount: number;
   maxOpen: number;
+  maxPerSide: number;
+  openLongCount: number;
+  openShortCount: number;
   minConfidence: BrktMinConfidence;
   confidenceSizing: boolean;
   coins: BrktCoinView[];
@@ -311,6 +314,8 @@ export function brktLiveDocument(
   coins: BrktCoinView[],
   openCount: number,
   now: number,
+  openLongCount = 0,
+  openShortCount = 0,
 ): BrktLiveDocument {
   const found = blocks(market, settings);
   return {
@@ -325,6 +330,9 @@ export function brktLiveDocument(
     shortsBlocked: found.some(({ sides }) => sides.includes('SHORT')),
     openCount,
     maxOpen: settings.maxOpen,
+    maxPerSide: settings.maxPerSide,
+    openLongCount,
+    openShortCount,
     minConfidence: settings.minConfidence,
     confidenceSizing: settings.confidenceSizing,
     coins,

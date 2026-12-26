@@ -1,7 +1,7 @@
 import type { Count } from '../results/summary.ts';
 import type { Side } from '../strategy/setup.ts';
 import type { BrktConfidenceChecks, BrktConfidenceTier, BrktMinConfidence } from './confidence.ts';
-import type { BrktSettings } from './settings.ts';
+import { brktCapModeOf, type BrktCapMode, type BrktSettings } from './settings.ts';
 import {
   BRKT_STRATEGY_VERSION,
   brktBreakEven,
@@ -25,13 +25,30 @@ export function brktPresetKey(atrMult: number, rr: number): BrktPresetKey | null
 }
 
 /**
- * Verified 2022-01-01 to 2026-12-24 Binance FULL win rates for frozen Brkt3 defaults
- * (3+0, Cap 5, R24, V50, Rule C, CTOI12M5, Taker52, locked Alt14 + BTC7, 2-12%) keyed by preset.
+ * Verified 2022-01-01 to 2026-12-24 Binance FULL win rates for frozen Brkt3 rules
+ * (3+0, R24, V50, Rule C, CTOI12M5, Taker52, locked Alt14 + BTC7, 2-12%) keyed by cap mode and preset.
  */
-const BACKTEST_WIN_RATE: Record<BrktPresetKey, Record<BrktMinConfidence, number>> = {
-  '3_2': { LOW: 0.414, MED: 0.445, HIGH: 0.444 },
-  '3_175': { LOW: 0.438, MED: 0.47, HIGH: 0.469 },
-  '35_15': { LOW: 0.476, MED: 0.51, HIGH: 0.513 },
+const BACKTEST_WIN_RATE: Record<BrktCapMode, Record<BrktPresetKey, Record<BrktMinConfidence, number>>> = {
+  cap5: {
+    '3_2': { LOW: 0.414, MED: 0.445, HIGH: 0.444 },
+    '3_175': { LOW: 0.438, MED: 0.47, HIGH: 0.469 },
+    '35_15': { LOW: 0.476, MED: 0.51, HIGH: 0.513 },
+  },
+  cap0: {
+    '3_2': { LOW: 0.411, MED: 0.444, HIGH: 0.443 },
+    '3_175': { LOW: 0.438, MED: 0.469, HIGH: 0.468 },
+    '35_15': { LOW: 0.475, MED: 0.509, HIGH: 0.512 },
+  },
+  cap3: {
+    '3_2': { LOW: 0.415, MED: 0.449, HIGH: 0.45 },
+    '3_175': { LOW: 0.438, MED: 0.465, HIGH: 0.476 },
+    '35_15': { LOW: 0.474, MED: 0.508, HIGH: 0.524 },
+  },
+  cap3s: {
+    '3_2': { LOW: 0.409, MED: 0.45, HIGH: 0.453 },
+    '3_175': { LOW: 0.438, MED: 0.47, HIGH: 0.478 },
+    '35_15': { LOW: 0.476, MED: 0.511, HIGH: 0.523 },
+  },
 };
 
 export interface BrktTierStat {
@@ -118,7 +135,6 @@ const frozenPresetKey = (s: BrktSettings): BrktPresetKey | null =>
   s.atrLen === 14 &&
   s.minSl === 0.02 &&
   s.maxSl === 0.12 &&
-  s.maxOpen === 5 &&
   s.volCoins === 3 &&
   s.spikeCoins === 0 &&
   s.altFilter &&
@@ -145,7 +161,7 @@ export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings,
     rr: settings.rr,
     breakEven: brktBreakEven(settings),
     minConfidence: settings.minConfidence,
-    backtest: preset ? BACKTEST_WIN_RATE[preset][settings.minConfidence] : null,
+    backtest: preset ? BACKTEST_WIN_RATE[brktCapModeOf(settings)][preset][settings.minConfidence] : null,
     allByTier: tierBreakdownOf(allClosed),
     day: period(midnight),
     week: period(now - 7 * DAY),
