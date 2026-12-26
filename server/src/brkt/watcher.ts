@@ -66,6 +66,7 @@ const CHART_COINS = 4;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const DAILY_SETTLE_DELAY = 30_000;
+const FUNDING_OPEN_GRACE_MS = 60_000;
 export const BRKT_KEEP_TRADES = 365 * DAY;
 
 export interface BrktCoinMemory {
@@ -609,7 +610,7 @@ export class BrktWatcher {
     coin: BrktCoin,
     slot: 'trade' | 'shadowTrade',
     trade: BrktTradeRecord,
-    won: boolean,
+    exitWon: boolean,
     closedAt: number,
     settings: BrktSettings,
     now: number,
@@ -618,11 +619,12 @@ export class BrktWatcher {
   ): Promise<void> {
     let fundingR = 0;
     try {
-      const rates = await fetchFundingRates(coin.symbol, trade.openedAt, closedAt);
+      const fundingStart = trade.openedAt + FUNDING_OPEN_GRACE_MS;
+      const rates = await fetchFundingRates(coin.symbol, fundingStart, closedAt);
       fundingR = brktFundingR(
         trade.side,
         rates
-          .filter((r) => r.fundingTime > trade.openedAt && r.fundingTime <= closedAt)
+          .filter((r) => r.fundingTime > fundingStart && r.fundingTime <= closedAt)
           .map((r) => r.fundingRate),
         trade.slPct,
       );
@@ -631,11 +633,12 @@ export class BrktWatcher {
         `Brkt funding lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
       );
     }
+    const priceR = brktResultOf(exitWon, trade.slPct, trade.tpPct);
     const closed: BrktTradeRecord = {
       ...trade,
       closedAt,
-      won,
-      r: brktResultOf(won, trade.slPct, trade.tpPct),
+      won: priceR + fundingR > 0,
+      r: priceR,
       fundingR,
     };
     coin.memory[slot] = null;

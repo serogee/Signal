@@ -86,6 +86,10 @@ test('a coin needs 8 whole days in a row and $20M yesterday', () => {
   assert.equal(scanCoin('A', daily().slice(0, -2), NOW), null, 'yesterday is missing');
   const quiet = daily((c) => c.map((x) => ({ ...x, quoteVolume: 19_999_999 })));
   assert.equal(scanCoin('A', quiet, NOW), null);
+  const zeroYest = daily((c) => c.map((x, i) => (i === c.length - 2 ? { ...x, close: 0 } : x)));
+  assert.equal(scanCoin('A', zeroYest, NOW), null, 'zero yesterday close');
+  const zeroPrev = daily((c) => c.map((x, i) => (i === c.length - 3 ? { ...x, close: 0 } : x)));
+  assert.equal(scanCoin('A', zeroPrev, NOW), null, 'zero prior close');
 });
 
 test('a coin records its 7-day range and the volume of 20 days, which need 21 whole days', () => {

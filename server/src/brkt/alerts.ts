@@ -111,6 +111,7 @@ export function brktClosedAlert(trade: BrktTradeRecord, settings: BrktSettings, 
   const keepUntil = time + DAY;
   const scaledR = brktScaledR(trade);
   const dollars = brktNetR(trade) * trade.risk;
+  const exitWon = trade.r !== null ? trade.r > 0 : Boolean(trade.won);
   return {
     ...EMPTY,
     type: 'CLOSED',
@@ -120,7 +121,7 @@ export function brktClosedAlert(trade: BrktTradeRecord, settings: BrktSettings, 
     notify:
       settings.enabled &&
       settings.alerts.enabled &&
-      (trade.won ? settings.alerts.takeProfit : settings.alerts.stopLoss) &&
+      (exitWon ? settings.alerts.takeProfit : settings.alerts.stopLoss) &&
       !settings.muted.includes(trade.symbol) &&
       keepUntil > now,
     symbol: trade.symbol,
@@ -137,7 +138,7 @@ export function brktClosedAlert(trade: BrktTradeRecord, settings: BrktSettings, 
     r: round2(scaledR),
     dollars: round2(dollars),
     won: trade.won,
-    text: trade.won ? 'Target hit' : 'Stop hit',
+    text: exitWon ? 'Target hit' : 'Stop hit',
     decimals: trade.decimals,
   };
 }

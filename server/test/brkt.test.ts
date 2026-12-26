@@ -444,7 +444,11 @@ test('BrktWatcher logs deterministic :00 trades, handles maxOpen cap, day-1 fall
       return Response.json(filtered.map(rawCandle));
     }
     if (pathname === '/fapi/v1/fundingRate') {
-      return Response.json([{ fundingTime: DAY0 + 3 * HOUR, fundingRate: '0.001' }]);
+      // Include a jittered +5ms entry-hour settlement (02:00:00.005) to verify the 60s grace window excludes it.
+      return Response.json([
+        { fundingTime: DAY0 + 2 * HOUR + 5, fundingRate: '-0.5' },
+        { fundingTime: DAY0 + 3 * HOUR, fundingRate: '0.001' },
+      ]);
     }
     if (pathname === '/futures/data/globalLongShortAccountRatio') {
       const ratio = sym === 'ARCUSDT' ? '1.85' : '0.65';
@@ -1700,4 +1704,77 @@ test('BrktWatcher enforces V50_SKIP with zero alerts, checks both OI cache keys,
   assert.equal(c1.memory.coins.LIQUIDUSDT.memory.trade?.brkt3?.oiPassed, true);
   assert.equal(c1.memory.coins.LIQUIDUSDT.memory.trade?.brkt3?.takerPassed, true);
   assert.ok((oiFetchesBySym.get('LIQUIDUSDT') ?? 0) >= 2);
+});
+
+test('BrktWatcher sets won from netR > 0 while closed alerts route Target hit from price exit', async (t) => {
+  const h1: Candle[] = [];
+  for (let i = -24; i < 6; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i === 1) h1.push(candle(openTime, 1, 1.0, 0.91, 0.92, HOUR, 0.4));
+    else if (i === 2 || i === 3) h1.push(candle(openTime, 0.92, 0.93, 0.91, 0.92, HOUR, 0.5));
+    else if (i === 4) h1.push(candle(openTime, 0.92, 0.93, 0.5, 0.55, HOUR, 0.5));
+    else if (i >= 5) h1.push(candle(openTime, 0.55, 0.56, 0.54, 0.55, HOUR, 0.5));
+    else h1.push(candle(openTime, 1, 1.01, 0.99, 1));
+  }
+  const d1: Candle[] = [
+    { ...candle(DAY0 - 2 * DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 80_000_000 },
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 80_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.5, 0.55, DAY), quoteVolume: 80_000_000 },
+  ];
+
+  let now = DAY0 + 30 * 60_000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1 : h1;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/fundingRate') {
+      // Extreme adverse short funding (-0.30 on ~6% SL -> -5R funding) turns a +2R TP hit into a net-R loss.
+      return Response.json([{ fundingTime: DAY0 + 3 * HOUR, fundingRate: '-0.30' }]);
+    }
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      return Response.json([{ timestamp: DAY0 + HOUR, longShortRatio: '1.85' }]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      return Response.json([
+        { timestamp: DAY0 - 12 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: DAY0 - 11 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: DAY0, sumOpenInterest: '1010' },
+        { timestamp: DAY0 + HOUR, sumOpenInterest: '1020' },
+      ]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['HEAVYUSDT'],
+      coins: [{ symbol: 'HEAVYUSDT', volume: 80_000_000, volumeRatio: 1.5, change: 0.05, swing: 0.25 }],
+    },
+    rules: { HEAVYUSDT: RULES },
+  };
+  const watcher = new BrktWatcher({ memory: null, trades: [] });
+  const settings = {
+    ...DEFAULT_BRKT_SETTINGS,
+    alerts: { ...DEFAULT_BRKT_SETTINGS.alerts, takeProfit: true, stopLoss: false },
+  };
+  await watcher.check(scan, { settings, watchlist: [] }, now);
+  now = DAY0 + 2 * HOUR + 3000;
+  const opened = await watcher.check(scan, { settings, watchlist: [] }, now);
+  assert.equal(opened.trades.length, 1);
+
+  now = DAY0 + 5 * HOUR + 3000;
+  const closedCheck = await watcher.check(scan, { settings, watchlist: [] }, now);
+  const closed = closedCheck.trades.find((tr) => tr.symbol === 'HEAVYUSDT')!;
+  assert.ok((closed.r ?? 0) > 1.5, 'price exit hit take profit');
+  assert.ok(closed.fundingR < -2, 'adverse funding exceeded price gain');
+  assert.equal(closed.won, false, 'netR <= 0 marks trade as lost to match BrktBacktestSync');
+  const closedAlert = closedCheck.alerts.find((a) => a.type === 'CLOSED')!;
+  assert.equal(closedAlert.text, 'Target hit');
+  assert.equal(closedAlert.notify, true, 'routes through takeProfit switch even when funding flipped netR');
+  assert.equal(closedAlert.won, false);
 });
