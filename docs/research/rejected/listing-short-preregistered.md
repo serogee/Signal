@@ -2,7 +2,7 @@
 
 Start time: the time of this file's first commit in git. Nothing in this file may change after that commit. No setting is tuned, and no check is added later.
 
-The [five ideas report](research/five-ideas.md) found that shorting new listings on day 8 or day 14 beat shorts on random older coins in at least 98.8% of runs, but that the day-3 neighbour did not. Three checks follow. Checks 1 and 3 use data that played no part in choosing these settings. Check 2 runs the same Binance data again with exact fills. Each check runs once, with the settings below.
+The [five ideas report](five-ideas.md) found that shorting new listings on day 8 or day 14 beat shorts on random older coins in at least 98.8% of runs, but that the day-3 neighbour did not. Three checks follow. Checks 1 and 3 use data that played no part in choosing these settings. Check 2 runs the same Binance data again with exact fills. Each check runs once, with the settings below.
 
 ## The rules being checked
 

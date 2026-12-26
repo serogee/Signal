@@ -1,7 +1,7 @@
 # Pre-registered live test: Brkt3 (`BRKT3_G_NOBR_CTOI`)
 
 Frozen cutoff: `2026-12-24T23:59:59Z`. Only live `Brkt3` trades opened strictly after this timestamp count.
-Frozen specification: [docs/BRKT3_SPEC.md](BRKT3_SPEC.md).
+Frozen specification: [docs/strategies/brkt3-spec.md](brkt3-spec.md).
 
 This forward audit plan is written before running `Brkt3` on live capital. Nothing in the pass criteria, parameter locks, or test definitions may be retuned while trades accumulate.
 

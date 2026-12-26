@@ -24,7 +24,7 @@
 - Daily Top-3 swing ranking: `swing = (yestHigh - yestLow) / yestClose` among non-BTC, non-stable Binance USDT-M perps with `yestQuoteVolume >= $20M` (`volCoins = 3`, `spikeCoins = 0`).
 - Daily market regime (`server/src/scan/market.ts`): `btc7 = BTC_close[yest] / BTC_close[yest - 7d] - 1`; `alt14 = arithmetic mean` of 14d returns across the 8 majors (`ETH, SOL, XRP, DOGE, BNB, ADA, LINK, AVAX`). Block `LONG` when `btc7 < -0.05 || alt14 <= -0.10`; block `SHORT` when `btc7 < -0.05 || alt14 >= +0.10`; `btcRiseFilter = false`.
 - ATR and stops/targets: 14-bar SMA of True Range resetting across gaps `> 6h`; `rawSlPct = (atrMult * atr) / close`; `slPct = clamp(rawSlPct, 0.02, 0.12)`; `tpPct = slPct * rr` (default `atrMult = 3.0`, `rr = 2.0`).
-- Execution and costs (`server/src/brkt/trades.ts`): `:00 UTC` next-bar-open entry, `maxOpen = 5`, max 1 active open trade per symbol, stop-first exit on same-bar hit, `12 bps` TP / `20 bps` SL round-trip costs plus exact settled Binance funding rates in `(openedAt, closedAt]`.
+- Execution and costs (`server/src/brkt/trades.ts`): `:00 UTC` next-bar-open entry, configurable **Max open cap** (`3L+3S` default: `maxOpen = 6`, `maxPerSide = 3`; options `Off`, `3 L/S`, `5 L/S`, `3L+3S` with personal watched coins isolated from strategy caps), max 1 active open trade per symbol, stop-first exit on same-bar hit, `12 bps` TP / `20 bps` SL round-trip costs plus exact settled Binance funding rates in `(openedAt, closedAt]`.
 
 ---
 
@@ -108,8 +108,9 @@ All three static binaries (`android/app/src/main/res/raw/brkt_backtest_{3_2,3_17
 ## 4. Settings Invariants and Migration
 
 - `config/brktSettings` preserves its 18-key Firestore document schema while silently coercing `maxSl = 12%`, `altFilter = true`, `btcFilter = true`, and `btcRiseFilter = false` on read and write across server and Android.
-- `BrktSettingsPage.kt` removes the `Filters` group and `Max stop loss` selector, keeps `Max open cap` (default `5`) and `Coins a day` (default `3+0`), and renders a read-only `Brkt3 rules` summary.
-- Live Firestore cutover uses `scripts/reset-brkt3.ts` (`--dry-run` default; `--apply` archives legacy `Brkt2` state to `.local/brkt2-archive-YYYYMMDD.json` before resetting `brkt*` collections and checkpoints without touching V5).
+- `BrktSettingsPage.kt` removes the `Filters` group and `Max stop loss` selector, keeps the 4-mode `Max open cap` selector (`Off`, `3 L/S`, `5 L/S`, `3L+3S` default) and `Coins a day` (default `3+0`), and renders a read-only `Brkt3 rules` summary.
+- Static `BK3` binaries (`android/app/src/main/res/raw/brkt_backtest_{3_2,3_175,35_15}.bin`) bundle all 4 cap modes across all 3 presets and 3 tiers through `2026-12-24`, paired with per-cap daily Firestore sync (`brktResults/backtestDelta*`).
+- Live Firestore cutover uses `scripts/reset-brkt3.ts` (`--dry-run` default; `--apply` archives legacy `Brkt2` and per-cap state to `.local/brkt2-archive-YYYYMMDD.json` before resetting `brkt*` collections and checkpoints without touching V5).
 
 ---
 
