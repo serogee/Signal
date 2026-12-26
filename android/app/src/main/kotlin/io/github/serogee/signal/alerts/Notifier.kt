@@ -72,7 +72,7 @@ class Notifier(
 
     /** Shows an isolated Brkt notification under its own brkt: tag and dedup key so it never overwrites V5. */
     fun showBrkt(alert: BrktAlert, now: Long = System.currentTimeMillis()): Boolean {
-        val channel = AlertChannel.of(alert.type, alert.won) ?: return false
+        val channel = AlertChannel.of(alert.type, brktClosedHitTarget(alert)) ?: return false
         if (now > alert.expiresAt || !isNewestBrkt(alert)) return false
         val text = textOf(alert, brktLevelHints())
         val tag = "brkt:${alert.symbol ?: alert.type.name}"

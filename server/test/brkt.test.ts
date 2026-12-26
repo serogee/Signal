@@ -237,7 +237,7 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
   assert.ok(Math.abs(brktFundingR('LONG', [0.0005, 0.0005], 0.1) + 0.01) < 1e-12);
   assert.ok(Math.abs(brktBreakEven(DEFAULT_BRKT_SETTINGS) - 0.3391) < 0.001);
 
-  const now = new Date(2026, 11, 16, 18, 0).getTime();
+  const now = Date.UTC(2026, 11, 16, 18, 0);
   const closed: BrktTradeRecord[] = [
     {
       id: 'A-1',
@@ -2188,4 +2188,120 @@ test('watched coins stay isolated from Brkt3 strategy caps and midnight restart 
   assert.equal(rollover.trades[0].candle, DAY0 + 23 * HOUR);
   assert.deepEqual(rollover.memory.previousMarket, { day: DAY0, market: NEUTRAL });
   assert.deepEqual(rollover.memory.currentMarket, { day: DAY0 + DAY, market: day2Scan.scan.market });
+});
+
+test('summarizeBrkt anchors day cutoff and daily buckets strictly to UTC across timezones', () => {
+  const now = Date.UTC(2026, 11, 17, 2, 0); // 10:00 in UTC+8, 18:00 Dec 16 in UTC-8
+  const makeClosed = (id: string, closedAt: number, won: boolean): BrktTradeRecord => ({
+    id,
+    strategyVersion: BRKT_STRATEGY_VERSION,
+    symbol: `${id}USDT`,
+    side: 'SHORT',
+    pick: { kind: 'volatile', rank: 1 },
+    candle: closedAt - 4 * HOUR,
+    openedAt: closedAt - 3 * HOUR,
+    closedAt,
+    won,
+    entry: 1,
+    stopLoss: 1.08,
+    takeProfit: 0.84,
+    slPct: 0.08,
+    tpPct: 0.16,
+    risk: 0.6,
+    r: brktResultOf(won, 0.08, 0.16),
+    fundingR: 0,
+    decimals: 4,
+  });
+  const trades = [
+    // 22:00 UTC on Dec 16 (06:00 Dec 17 in UTC+8) -> MUST belong to UTC 2026-12-16, NOT Dec 17 day tab.
+    makeClosed('PREV', Date.UTC(2026, 11, 16, 22, 0), true),
+    // 00:30 UTC on Dec 17 (16:30 Dec 16 in UTC-8) -> MUST belong to UTC 2026-12-17 and appear in day tab.
+    makeClosed('CURR', Date.UTC(2026, 11, 17, 0, 30), false),
+  ];
+  const summary = summarizeBrkt(trades, DEFAULT_BRKT_SETTINGS, now);
+  assert.equal(summary.day.from, Date.UTC(2026, 11, 17, 0, 0));
+  assert.equal(summary.day.trades, 1);
+  assert.deepEqual(
+    summary.day.daily.map((d) => d.day),
+    ['2026-12-17'],
+  );
+  assert.deepEqual(
+    summary.all.daily.map((d) => d.day),
+    ['2026-12-16', '2026-12-17'],
+  );
+});
+
+test('BrktWatcher fetches missing OI and L/S for brktHistory even when checkBarEntry skips a capped or paused breakout', async (t) => {
+  const breakBarTime = DAY0 + 2 * HOUR;
+  const h1: Candle[] = [];
+  for (let i = -24; i < 4; i++) {
+    const openTime = DAY0 + i * HOUR;
+    if (i === 2) h1.push(candle(openTime, 1, 1.0, 0.9, 0.91, HOUR, 0.4));
+    else if (i === 3) h1.push(candle(openTime, 0.91, 0.92, 0.9, 0.91, HOUR, 0.5));
+    else h1.push(candle(openTime, 1, 1.01, 0.99, 1));
+  }
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+  let now = DAY0 + 1 * HOUR + 3000;
+  let lsCalls = 0;
+  let oiCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const src = searchParams.get('interval') === '1d' ? d1 : h1;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      lsCalls++;
+      return Response.json([{ timestamp: breakBarTime, longShortRatio: '1.85' }]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      oiCalls++;
+      return Response.json([
+        { timestamp: breakBarTime - 12 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: breakBarTime, sumOpenInterest: '1050' },
+      ]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  const history = new BrktCoinHistory(async () => ({
+    since: DAY0 - 30 * DAY,
+    lastCandle: DAY0 + HOUR,
+    open: null,
+    closed: [],
+  }));
+  const watcher = new BrktWatcher({ memory: null, trades: [] }, null, () => {}, history);
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['CAPUSDT'],
+      coins: [{ symbol: 'CAPUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.3 }],
+    },
+    rules: { CAPUSDT: RULES },
+  };
+  // Pause Brkt3 so checkBarEntry returns early without ever fetching OI or L/S.
+  const pausedSettings = { ...DEFAULT_BRKT_SETTINGS, enabled: false };
+
+  // Tick 1 queues the initial 1-year history replay; wait a microtask turn for it to populate.
+  await watcher.check(scan, { settings: pausedSettings, watchlist: [] }, now);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await watcher.check(scan, { settings: pausedSettings, watchlist: [] }, now + 1000);
+
+  // Tick 2 closes the breakout bar at DAY0 + 2h while paused (checkBarEntry exits early).
+  now = DAY0 + 3 * HOUR + 3000;
+  const res = await watcher.check(scan, { settings: pausedSettings, watchlist: [] }, now);
+  assert.equal(res.trades.length, 0, 'paused watcher does not open a live trade');
+  assert.ok(lsCalls >= 1 && oiCalls >= 1, 'history pre-fetches missing OI and L/S for breakout bar');
+  const histDoc = res.history.get('CAPUSDT');
+  assert.ok(histDoc, 'history document emitted with new breakout');
+  assert.equal(histDoc.trades.length, 1);
+  assert.equal(histDoc.trades[0].side, 'SHORT');
+  assert.equal(histDoc.trades[0].oiChange12h, 0.05);
+  assert.equal(histDoc.trades[0].takerBuyRatio, 0.4);
+  assert.equal(histDoc.trades[0].checks?.retailTrapped, true);
 });

@@ -100,7 +100,7 @@ import io.github.serogee.signal.ui.theme.textStyle
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
-import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.abs
 
@@ -140,8 +140,8 @@ private fun formatCount(value: Int) = String.format(Locale.US, "%,d", value)
 private fun money(value: Double, plus: Boolean = true): String =
     signed(value, 2, plus).let { if (it[0].isDigit()) "$$it" else "${it[0]}$${it.drop(1)}" }
 
-private fun localDateOf(timeMillis: Long): LocalDate =
-    Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+private fun utcDateOf(timeMillis: Long): LocalDate =
+    Instant.ofEpochMilli(timeMillis).atZone(ZoneOffset.UTC).toLocalDate()
 
 internal data class BrktKpiTile(
     val name: String,
@@ -154,7 +154,7 @@ private fun liveBucketsOf(period: BrktPeriod): List<BrktDayBucket> {
     if (period.daily.isNotEmpty()) return brktLiveDayBuckets(period.daily)
     if (period.recent.isEmpty()) return emptyList()
     return period.recent
-        .groupBy { localDateOf(it.time) }
+        .groupBy { utcDateOf(it.time) }
         .entries
         .sortedBy { it.key }
         .map { (date, list) ->
@@ -316,19 +316,19 @@ private fun BrktLiveResultsSection(
     val (greenMo, totalMo) = remember(liveDays) { brktGreenMonths(liveDays) }
     val liveBars = remember(liveDays, gran) { barsOf(liveDays, gran, fillMonthGaps = false) }
     val monthBlocks = remember(liveDays) { brktGroupByYearQuarters(liveDays, includeEmptyQuarters = false) }
-    val today = remember(now) { localDateOf(now) }
+    val today = remember(now) { utcDateOf(now) }
     val dayBlocks = remember(liveDays, today) {
         val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
         brktGroupBySundayCalendar(liveDays, maxDate = cap)
     }
     val filteredRecent = remember(period.recent, selectedPeriod) {
         val sel = selectedPeriod ?: return@remember period.recent
-        period.recent.filter { sel.matches(localDateOf(it.time)) }
+        period.recent.filter { sel.matches(utcDateOf(it.time)) }
     }
     val groupedRecent = remember(filteredRecent) {
         groupByBrktMonth(
             items = filteredRecent,
-            yearMonthOf = { brktYearMonthOf(it.time, useUtc = false) },
+            yearMonthOf = { brktYearMonthOf(it.time, useUtc = true) },
             keyOf = { idx, tr -> "live-${tr.symbol}-${tr.time}-$idx" },
         )
     }
@@ -505,7 +505,7 @@ private fun BrktLiveResultsSection(
                                 confidenceTier = trade.confidenceTier,
                                 confidenceScore = trade.confidenceScore,
                                 slPct = trade.slPct,
-                                timestampText = brktRowTimestamp(trade.time, now, useUtc = false),
+                                timestampText = brktRowTimestamp(trade.time, now, useUtc = true),
                                 r = trade.r,
                                 durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                                 showDivider = idx < filteredRecent.lastIndex,
@@ -1519,7 +1519,7 @@ private fun LazyListScope.brktGroupedLiveTradeItems(
                     confidenceTier = trade.confidenceTier,
                     confidenceScore = trade.confidenceScore,
                     slPct = trade.slPct,
-                    timestampText = brktRowTimestamp(trade.time, now, useUtc = false),
+                    timestampText = brktRowTimestamp(trade.time, now, useUtc = true),
                     r = trade.r,
                     durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                     showDivider = entry.showDivider,

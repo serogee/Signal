@@ -87,6 +87,14 @@ private fun usdText(amount: Double?, plus: Boolean = false): String {
     return if (formatted[0].isDigit()) "$$formatted" else "${formatted[0]}$${formatted.drop(1)}"
 }
 
+internal fun brktClosedHitTarget(alert: BrktAlert): Boolean = when {
+    alert.text.equals("Target hit", ignoreCase = true) -> true
+    alert.text.equals("Stop hit", ignoreCase = true) -> false
+    alert.type == BrktAlertType.TAKE_PROFIT -> true
+    alert.type == BrktAlertType.STOP_LOSS -> false
+    else -> alert.won ?: false
+}
+
 /** Notification copy for isolated Brkt3 alerts. Uses Copy entry, Copy SL, Copy TP and zero middle dots or em dashes. */
 fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertText {
     if (alert.type == BrktAlertType.TEST) return AlertText("Brkt3: Test alert", listOf("Brkt3 alerts reach this phone"))
@@ -115,9 +123,9 @@ fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertTex
             copyAll,
         )
         BrktAlertType.CLOSED, BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS -> {
-            val won = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
-            val outcome = alert.text ?: if (won) "Target hit" else "Stop hit"
-            val hitLabel = if (won) "take profit hit" else "stop loss hit"
+            val hitTarget = brktClosedHitTarget(alert)
+            val outcome = alert.text ?: if (hitTarget) "Target hit" else "Stop hit"
+            val hitLabel = if (hitTarget) "take profit hit" else "stop loss hit"
             val rText = "${signed(alert.r ?: 0.0, 2)}R"
             AlertText(
                 "Brkt3: $sym $side, $hitLabel",
