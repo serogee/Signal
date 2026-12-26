@@ -84,10 +84,12 @@ function makeOiMap(times: number[], value = 1000): Map<number, number> {
 test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, CTOI12M5, Taker52) with idempotency', async () => {
   const initial = initialBrktBacktestMemory();
   assert.equal(initial.version, BACKTEST_SEED_VERSION);
-  assert.equal(BACKTEST_SEED_VERSION, 5);
+  assert.equal(BACKTEST_SEED_VERSION, 6);
   assert.equal(BACKTEST_STATIC_END_DAY, Date.UTC(2026, 11, 24));
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.score, 2);
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.checksMask, 9);
+  assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.oiChange12h, 0.0338);
+  assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.takerBuyRatio, 0.453);
   assert.deepEqual(Object.keys(initial.books['3_2'].MED.open), []);
   assert.deepEqual(Object.keys(initial.books['3_175'].MED.open), []);
   assert.deepEqual(Object.keys(initial.books['35_15'].MED.open), []);
@@ -163,6 +165,8 @@ test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, C
   assert.equal(med32.trades[0].score, 4);
   assert.equal(med32.trades[0].checksMask, 1 | 2 | 4 | 16);
   assert.equal(med32.trades[0].won, true);
+  assert.equal(med32.trades[0].oiChange12h, 0);
+  assert.equal(med32.trades[0].takerBuyRatio, 0.4);
   assert.ok(med32.trades[0].fundingR > 0);
 
   const prevFetches = dailyFetches;

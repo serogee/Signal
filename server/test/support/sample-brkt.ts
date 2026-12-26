@@ -336,6 +336,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       riskMult: 1,
       shadow: false,
       confidence: arcConf,
+      brkt3: {
+        oiChange12h: 0.042,
+        oiPassed: true,
+        takerBuyRatio: 0.39,
+        takerPassed: true,
+        vol50Passed: true,
+        ruleCPassed: true,
+      },
       r: brktResultOf(true, 0.084, 0.168),
       fundingR: 0.015,
       decimals: 5,
@@ -359,6 +367,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       riskMult: 1,
       shadow: false,
       confidence: pippinConf,
+      brkt3: {
+        oiChange12h: 0.018,
+        oiPassed: true,
+        takerBuyRatio: 0.57,
+        takerPassed: true,
+        vol50Passed: true,
+        ruleCPassed: true,
+      },
       r: brktResultOf(false, 0.12, 0.24),
       fundingR: -0.005,
       decimals: 5,
@@ -382,6 +398,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       riskMult: 1,
       shadow: false,
       confidence: arcConf,
+      brkt3: {
+        oiChange12h: -0.012,
+        oiPassed: true,
+        takerBuyRatio: 0.43,
+        takerPassed: true,
+        vol50Passed: true,
+        ruleCPassed: true,
+      },
       r: brktResultOf(true, 0.1, 0.2),
       fundingR: 0.01,
       decimals: 5,
@@ -428,6 +452,14 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       riskMult: 1,
       shadow: false,
       confidence: pippinConf,
+      brkt3: {
+        oiChange12h: 0.064,
+        oiPassed: true,
+        takerBuyRatio: 0.41,
+        takerPassed: true,
+        vol50Passed: true,
+        ruleCPassed: true,
+      },
       r: brktResultOf(true, 0.1, 0.2),
       fundingR: 0.008,
       decimals: 5,
@@ -455,6 +487,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
         confidenceScore: 4,
         confidenceTier: 'HIGH',
         checks: { ...arcConf.checks },
+        oiChange12h: 0.042,
+        takerBuyRatio: 0.39,
       },
       {
         side: 'SHORT',
@@ -470,6 +504,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
         confidenceScore: 4,
         confidenceTier: 'HIGH',
         checks: { ...arcConf.checks },
+        oiChange12h: 0.031,
+        takerBuyRatio: 0.42,
       },
       {
         side: 'LONG',
@@ -485,6 +521,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
         confidenceScore: 1,
         confidenceTier: 'LOW',
         checks: { ...wifLowConf.checks },
+        oiChange12h: -0.015,
+        takerBuyRatio: 0.56,
       },
     ],
   };
@@ -563,6 +601,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       fundingR: -0.02,
       netR: 1.97,
       won: true,
+      oiChange12h: 0.042,
+      takerBuyRatio: 0.39,
     },
     {
       symbol: 'POWERUSDT',
@@ -579,6 +619,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       fundingR: -0.003,
       netR: -1.02,
       won: false,
+      oiChange12h: 0.018,
+      takerBuyRatio: 0.44,
     },
   );
   btMem.books['3_175'].MED.days.push({ day: '2026-12-25', r: 1.72, won: 1, lost: 0 });
@@ -597,6 +639,8 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     fundingR: -0.02,
     netR: 1.72,
     won: true,
+    oiChange12h: 0.042,
+    takerBuyRatio: 0.39,
   });
   const backtestDelta = buildBacktestDelta(btMem, now);
 

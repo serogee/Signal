@@ -40,6 +40,8 @@ export interface BrktPastTrade {
   confidenceScore: number | null;
   confidenceTier: BrktConfidenceTier | null;
   checks: BrktConfidenceChecks | null;
+  oiChange12h: number | null;
+  takerBuyRatio: number | null;
 }
 
 /** One-year Brkt history for a single coin, newest first (brktHistory/{symbol}). */
@@ -65,6 +67,8 @@ export interface BrktReplayResult {
     confidenceScore: number | null;
     confidenceTier: BrktConfidenceTier | null;
     checks: BrktConfidenceChecks | null;
+    oiChange12h: number | null;
+    takerBuyRatio: number | null;
   } | null;
   closed: BrktPastTrade[];
 }
@@ -174,6 +178,8 @@ export function replayBrktCandles(
           confidenceScore: open.confidenceScore,
           confidenceTier: open.confidenceTier,
           checks: open.checks ? { ...open.checks } : null,
+          oiChange12h: open.oiChange12h,
+          takerBuyRatio: open.takerBuyRatio,
         });
         open = null;
       }
@@ -193,10 +199,12 @@ export function replayBrktCandles(
         atr,
       });
       if (signal) {
-        if (!passesTakerFlowGate(signal.side, signal.bar).passed) continue;
+        const takerGate = passesTakerFlowGate(signal.side, signal.bar);
+        if (!takerGate.passed) continue;
         const oiNow = oiByBarTime?.get(bar.openTime) ?? null;
         const oiPrev = oiByBarTime?.get(bar.openTime - BRKT3_OI_LOOKBACK_HOURS * HOUR) ?? null;
-        if (!passesContractOiGate(oiNow, oiPrev).passed) continue;
+        const oiGate = passesContractOiGate(oiNow, oiPrev);
+        if (!oiGate.passed) continue;
         const conf = scoreBrktConfidence({
           side: signal.side,
           barOpen: signal.bar.open,
@@ -222,6 +230,9 @@ export function replayBrktCandles(
           confidenceScore: conf.score,
           confidenceTier: conf.tier,
           checks: { ...conf.checks },
+          oiChange12h: oiGate.oiChange12h !== null ? Math.round(oiGate.oiChange12h * 10_000) / 10_000 : null,
+          takerBuyRatio:
+            takerGate.takerBuyRatio !== null ? Math.round(takerGate.takerBuyRatio * 10_000) / 10_000 : null,
         };
       }
     }
@@ -358,6 +369,8 @@ export class BrktCoinHistory {
             confidenceScore: state.replay.open.confidenceScore,
             confidenceTier: state.replay.open.confidenceTier,
             checks: state.replay.open.checks ? { ...state.replay.open.checks } : null,
+            oiChange12h: state.replay.open.oiChange12h,
+            takerBuyRatio: state.replay.open.takerBuyRatio,
           });
           state.replay.open = null;
           changed = true;
@@ -380,10 +393,12 @@ export class BrktCoinHistory {
             rules,
             atr,
           });
-          if (signal && passesTakerFlowGate(signal.side, signal.bar).passed) {
+          const takerGate = signal ? passesTakerFlowGate(signal.side, signal.bar) : null;
+          if (signal && takerGate?.passed) {
             const oiNow = oiByBarTime?.get(bar.openTime) ?? null;
             const oiPrev = oiByBarTime?.get(bar.openTime - BRKT3_OI_LOOKBACK_HOURS * HOUR) ?? null;
-            if (passesContractOiGate(oiNow, oiPrev).passed) {
+            const oiGate = passesContractOiGate(oiNow, oiPrev);
+            if (oiGate.passed) {
               const conf = scoreBrktConfidence({
                 side: signal.side,
                 barOpen: signal.bar.open,
@@ -409,6 +424,12 @@ export class BrktCoinHistory {
                 confidenceScore: conf.score,
                 confidenceTier: conf.tier,
                 checks: { ...conf.checks },
+                oiChange12h:
+                  oiGate.oiChange12h !== null ? Math.round(oiGate.oiChange12h * 10_000) / 10_000 : null,
+                takerBuyRatio:
+                  takerGate.takerBuyRatio !== null
+                    ? Math.round(takerGate.takerBuyRatio * 10_000) / 10_000
+                    : null,
               };
               changed = true;
             }
@@ -486,6 +507,8 @@ function documentOf(
           confidenceScore: replay.open.confidenceScore,
           confidenceTier: replay.open.confidenceTier,
           checks: replay.open.checks ? { ...replay.open.checks } : null,
+          oiChange12h: replay.open.oiChange12h,
+          takerBuyRatio: replay.open.takerBuyRatio,
         },
       ]
     : replay.closed;
