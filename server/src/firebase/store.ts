@@ -1,7 +1,14 @@
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
-import type { BrktBacktestDeltaDocument, BrktBacktestMemory } from '../brkt/backtest-sync.ts';
+import type {
+  BrktBacktestAllDeltas,
+  BrktBacktestAllMemories,
+  BrktBacktestDeltaDocument,
+  BrktBacktestMemory,
+} from '../brkt/backtest-sync.ts';
 import {
+  BRKT_CAP_MODES,
   DEFAULT_BRKT_SETTINGS,
+  brktBacktestDocPaths,
   migrateLegacyBrktSettings,
   readBrktSettings,
   writeBrktSettings,
@@ -211,15 +218,36 @@ export class FirestoreStore implements Store {
       });
     },
 
-    loadBacktest: async (): Promise<BrktBacktestMemory | null> => {
-      const doc = await inTime(this.db.doc('memory/brktBacktest').get());
-      return (read(doc) as BrktBacktestMemory | null) ?? null;
+    loadBacktest: async (): Promise<Partial<BrktBacktestAllMemories> | null> => {
+      const refs = BRKT_CAP_MODES.map((mode) => this.db.doc(brktBacktestDocPaths(mode).memoryDoc));
+      const docs = await inTime(this.db.getAll(...refs));
+      const out: Partial<BrktBacktestAllMemories> = {};
+      let found = false;
+      BRKT_CAP_MODES.forEach((mode, idx) => {
+        const parsed = read(docs[idx]) as BrktBacktestMemory | null;
+        if (parsed) {
+          out[mode] = parsed;
+          found = true;
+        }
+      });
+      return found ? out : null;
     },
 
-    saveBacktest: async (memory: BrktBacktestMemory, delta: BrktBacktestDeltaDocument): Promise<void> => {
+    saveBacktest: async (
+      memory: BrktBacktestMemory | BrktBacktestAllMemories,
+      delta: BrktBacktestDeltaDocument | BrktBacktestAllDeltas,
+    ): Promise<void> => {
       const batch = this.db.batch();
-      batch.set(this.db.doc('memory/brktBacktest'), { json: JSON.stringify(memory) });
-      batch.set(this.db.doc('brktResults/backtestDelta'), delta);
+      if ('cap5' in memory && 'cap5' in delta) {
+        for (const mode of BRKT_CAP_MODES) {
+          const { memoryDoc, deltaDoc } = brktBacktestDocPaths(mode);
+          batch.set(this.db.doc(memoryDoc), { json: JSON.stringify(memory[mode]) });
+          batch.set(this.db.doc(deltaDoc), delta[mode]);
+        }
+      } else {
+        batch.set(this.db.doc('memory/brktBacktest'), { json: JSON.stringify(memory) });
+        batch.set(this.db.doc('brktResults/backtestDelta'), delta);
+      }
       await inTime(batch.commit());
     },
 

@@ -12,7 +12,18 @@ import { connect, isEmulator } from '../server/src/firebase/connect.ts';
 import { LOCAL, main, makeLocalFolder, step, Stopped } from './common.ts';
 
 const CLEAR_COLLECTIONS = ['brktTrades', 'brktAlerts', 'brktHistory', 'brktCharts'] as const;
-const CLEAR_DOCS = ['memory/brkt', 'memory/brktBacktest', 'brktResults/backtestDelta', 'live/brkt'] as const;
+const CLEAR_DOCS = [
+  'memory/brkt',
+  'memory/brktBacktest',
+  'memory/brktBacktest_cap0',
+  'memory/brktBacktest_cap3',
+  'memory/brktBacktest_cap3s',
+  'brktResults/backtestDelta',
+  'brktResults/backtestDelta_cap0',
+  'brktResults/backtestDelta_cap3',
+  'brktResults/backtestDelta_cap3s',
+  'live/brkt',
+] as const;
 const BATCH_LIMIT = 400;
 
 interface Options {

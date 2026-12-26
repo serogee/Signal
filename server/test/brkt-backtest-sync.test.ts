@@ -4,10 +4,13 @@ import {
   BACKTEST_SEED_VERSION,
   BACKTEST_STATIC_END_DAY,
   BrktBacktestSync,
+  initialBrktBacktestMemories,
   initialBrktBacktestMemory,
   type BacktestDataSource,
+  type BrktBacktestAllMemories,
   type BrktBacktestMemory,
 } from '../src/brkt/backtest-sync.ts';
+import { BRKT_CAP_MODES } from '../src/brkt/settings.ts';
 import { brktFundingR, brktResultOf } from '../src/brkt/trades.ts';
 import { ALTCOINS } from '../src/scan/market.ts';
 import type { Candle } from '../src/strategy/candles.ts';
@@ -84,13 +87,17 @@ function makeOiMap(times: number[], value = 1000): Map<number, number> {
 test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, CTOI12M5, Taker52) with idempotency', async () => {
   const initial = initialBrktBacktestMemory();
   assert.equal(initial.version, BACKTEST_SEED_VERSION);
-  assert.equal(BACKTEST_SEED_VERSION, 6);
+  assert.equal(BACKTEST_SEED_VERSION, 7);
   assert.equal(BACKTEST_STATIC_END_DAY, Date.UTC(2026, 11, 24));
-  assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.score, 2);
+  for (const mode of BRKT_CAP_MODES) {
+    const capSeed = initialBrktBacktestMemory(mode);
+    assert.equal(capSeed.lastDay, BACKTEST_STATIC_END_DAY);
+    assert.equal(capSeed.books['3_2'].LOW.open.NOTUSDT?.score, 2);
+    assert.deepEqual(Object.keys(capSeed.books['3_2'].MED.open), []);
+  }
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.checksMask, 9);
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.oiChange12h, 0.0338);
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.takerBuyRatio, 0.453);
-  assert.deepEqual(Object.keys(initial.books['3_2'].MED.open), []);
   assert.deepEqual(Object.keys(initial.books['3_175'].MED.open), []);
   assert.deepEqual(Object.keys(initial.books['35_15'].MED.open), []);
 
@@ -170,7 +177,7 @@ test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, C
   assert.ok(med32.trades[0].fundingR > 0);
 
   const prevFetches = dailyFetches;
-  const restarted = new BrktBacktestSync(res1.memory, source);
+  const restarted = new BrktBacktestSync(res1.memories, source);
   assert.equal(await restarted.sync(['TESTUSDT', 'THINUSDT'], DAY_26 + 2 * HOUR), null);
   assert.equal(dailyFetches, prevFetches);
 });
@@ -348,7 +355,7 @@ test('BrktBacktestSync enforces Cap 5, anchors delist settlement to lastNonZeroT
   const purgedTr = medBug5.trades!.find((tr) => tr.symbol === 'PURGEDUSDT')!;
   assert.equal(purgedTr.won, false);
 
-  // Legacy memory with version 4 re-seeds cleanly to 2026-12-24 (version 5).
+  // Legacy memory with version 4 re-seeds cleanly to 2026-12-24 (version 7).
   const legacy: BrktBacktestMemory = {
     ...initialBrktBacktestMemory(),
     version: 4,
@@ -356,4 +363,96 @@ test('BrktBacktestSync enforces Cap 5, anchors delist settlement to lastNonZeroT
   };
   const reseeded = new BrktBacktestSync(legacy, source);
   assert.equal(reseeded.lastDay, Date.UTC(2026, 11, 24));
+});
+
+test('BrktBacktestSync steps all 4 cap modes (cap5, cap0, cap3, cap3s) with consistent cutoff and 3L+3S side cap', async () => {
+  const seeds: BrktBacktestAllMemories = initialBrktBacktestMemories();
+  const baseOpen = {
+    openedAt: DAY_25 - 10 * HOUR,
+    entry: 1.0,
+    stopLoss: 1.5,
+    takeProfit: 0.5,
+    slPct: 0.1,
+    tpPct: 0.2,
+    tier: 'HIGH' as const,
+    score: 4,
+    checksMask: 27,
+  };
+  // Pre-seed 3 open SHORT trades across all 4 cap modes so a 4th SHORT and a 1st LONG diverge by cap mode.
+  for (const mode of BRKT_CAP_MODES) {
+    for (const preset of ['3_2', '3_175', '35_15'] as const) {
+      for (const tier of ['LOW', 'MED', 'HIGH'] as const) {
+        seeds[mode].books[preset][tier].open = {};
+      }
+    }
+    seeds[mode].books['3_2'].MED.open = {
+      S1USDT: { ...baseOpen, symbol: 'S1USDT', side: 'SHORT' },
+      S2USDT: { ...baseOpen, symbol: 'S2USDT', side: 'SHORT' },
+      S3USDT: { ...baseOpen, symbol: 'S3USDT', side: 'SHORT' },
+    };
+  }
+
+  const dailyBySym = new Map<string, Candle[]>();
+  for (const sym of ['BTCUSDT', ...ALTCOINS]) {
+    dailyBySym.set(sym, makeFlatDaily(DAY_26, 45, 0.04, 1.02, 0.98));
+  }
+  dailyBySym.set('S4USDT', makeFlatDaily(DAY_26, 45, 0.42, 1.05, 0.95, 120_000_000));
+  dailyBySym.set('L1USDT', makeFlatDaily(DAY_26, 45, 0.38, 1.05, 0.95, 120_000_000));
+
+  const h1Start = DAY_25 - 48 * HOUR;
+  const flatHold = makeHourlyRange(h1Start, 48 + 48);
+  // Hour 2: S4 breaks SHORT (4/5 HIGH), L1 breaks LONG (4/5 HIGH -> decisive + uncapped + 100M + retailTrapped).
+  // Both fill at Hour 3 open and stay open past end of DAY_25.
+  const s4Overrides: Record<number, Partial<Candle>> = {
+    [DAY_25 + 2 * HOUR]: { open: 1.0, high: 1.0, low: 0.9, close: 0.91, takerBuyQuoteVolume: 700_000 },
+  };
+  const l1Overrides: Record<number, Partial<Candle>> = {
+    [DAY_25 + 2 * HOUR]: { open: 1.0, high: 1.1, low: 1.0, close: 1.09, takerBuyQuoteVolume: 1_300_000 },
+  };
+  for (let h = 3; h < 24; h++) {
+    s4Overrides[DAY_25 + h * HOUR] = { open: 0.91, high: 0.92, low: 0.9, close: 0.91 };
+    l1Overrides[DAY_25 + h * HOUR] = { open: 1.09, high: 1.1, low: 1.08, close: 1.09 };
+  }
+  const s4Bars = makeHourlyRange(h1Start, 48 + 48, s4Overrides);
+  const l1Bars = makeHourlyRange(h1Start, 48 + 48, l1Overrides);
+
+  const source: BacktestDataSource = {
+    async fetchDaily(symbol) {
+      return dailyBySym.get(symbol) ?? [];
+    },
+    async fetchHourly(symbol) {
+      if (symbol === 'S4USDT') return s4Bars;
+      if (symbol === 'L1USDT') return l1Bars;
+      return flatHold;
+    },
+    async fetchFunding() {
+      return [];
+    },
+    async fetchMetrics(symbol) {
+      return {
+        ls: new Map([[DAY_25 + 2 * HOUR, symbol === 'L1USDT' ? 0.75 : 1.85]]),
+        oi: makeOiMap([DAY_25 + 2 * HOUR], 1000),
+      };
+    },
+  };
+
+  const res = await new BrktBacktestSync(seeds, source).sync(
+    ['S1USDT', 'S2USDT', 'S3USDT', 'S4USDT', 'L1USDT'],
+    DAY_26 + 60_000,
+  );
+  assert.ok(res);
+  for (const mode of BRKT_CAP_MODES) {
+    assert.equal(res.deltas[mode].throughDate, '2026-12-25');
+  }
+  // cap3 (max 3 total): blocks BOTH S4USDT and L1USDT.
+  assert.equal(res.memories.cap3.books['3_2'].MED.open.S4USDT, undefined);
+  assert.equal(res.memories.cap3.books['3_2'].MED.open.L1USDT, undefined);
+  // cap3s (3L+3S): blocks 4th SHORT (S4USDT), allows 1st LONG (L1USDT).
+  assert.equal(res.memories.cap3s.books['3_2'].MED.open.S4USDT, undefined);
+  assert.ok(res.memories.cap3s.books['3_2'].MED.open.L1USDT);
+  // cap5 (max 5 total) and cap0 (Off): allow BOTH S4USDT and L1USDT.
+  assert.ok(res.memories.cap5.books['3_2'].MED.open.S4USDT);
+  assert.ok(res.memories.cap5.books['3_2'].MED.open.L1USDT);
+  assert.ok(res.memories.cap0.books['3_2'].MED.open.S4USDT);
+  assert.ok(res.memories.cap0.books['3_2'].MED.open.L1USDT);
 });

@@ -130,6 +130,7 @@ test('only valid Brkt settings are accepted', async () => {
       maxSl: 12,
       risk: 0.6,
       maxOpen: 0,
+      maxPerSide: 0,
       minConfidence: 'MED',
       confidenceSizing: true,
       tierMult: { low: 0.5, med: 1, high: 1.5 },
@@ -142,6 +143,7 @@ test('only valid Brkt settings are accepted', async () => {
       alerts: { enabled: true, entry: true, takeProfit: true, stopLoss: false, forming: false },
     }),
   );
+  await assertSucceeds(save({ maxOpen: 6, maxPerSide: 3 }));
   for (const wrong of [
     { enabled: 'yes' },
     { atrLen: 7 },
@@ -151,6 +153,9 @@ test('only valid Brkt settings are accepted', async () => {
     { maxSl: 30 },
     { risk: -1 },
     { maxOpen: 4 },
+    { maxOpen: 6, maxPerSide: 0 },
+    { maxOpen: 5, maxPerSide: 3 },
+    { maxPerSide: 2 },
     { minConfidence: 'ULTRA' },
     { confidenceSizing: 'yes' },
     { tierMult: { low: 0 } },

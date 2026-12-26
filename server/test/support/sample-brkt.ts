@@ -283,7 +283,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     }),
   ];
 
-  const live = brktLiveDocument(market, DEFAULT_BRKT_SETTINGS, coins, 2, now);
+  const live = brktLiveDocument(market, DEFAULT_BRKT_SETTINGS, coins, 2, now, 0, 2);
 
   const h1: Candle[] = Array.from({ length: 48 }, (_, i) => {
     const openTime = now - (48 - i) * HOUR;
