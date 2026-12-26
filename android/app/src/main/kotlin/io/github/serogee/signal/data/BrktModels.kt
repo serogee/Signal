@@ -783,7 +783,6 @@ data class BrktSettings(
         const val LOCKED_ALT_FILTER = true
         const val LOCKED_BTC_FILTER = true
         const val LOCKED_BTC_RISE_FILTER = false
-        val MAX_OPEN_CHOICES = listOf(0, 3, 5)
         val VOL_CHOICES = listOf(1, 2, 3)
         val SPIKE_CHOICES = listOf(0, 1, 2)
         val TIER_MULT_RANGE = 0.25..3.0

@@ -2,26 +2,33 @@ import type { DocumentReference, Firestore } from 'firebase-admin/firestore';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  BRKT_CAP_MODES,
   DEFAULT_BRKT_SETTINGS,
+  brktBacktestDocPaths,
+  brktCapModeOf,
   readBrktSettings,
   writeBrktSettings,
+  type BrktCapMode,
   type BrktSettings,
 } from '../server/src/brkt/settings.ts';
 import { summarizeBrkt } from '../server/src/brkt/summary.ts';
+import type { BrktMemory } from '../server/src/brkt/watcher.ts';
 import { connect, isEmulator } from '../server/src/firebase/connect.ts';
 import { LOCAL, main, makeLocalFolder, step, Stopped } from './common.ts';
 
 const CLEAR_COLLECTIONS = ['brktTrades', 'brktAlerts', 'brktHistory', 'brktCharts'] as const;
+const BACKTEST_MEMORY_DOCS = BRKT_CAP_MODES.map((mode) => ({
+  mode,
+  path: brktBacktestDocPaths(mode).memoryDoc,
+}));
+const BACKTEST_DELTA_DOCS = BRKT_CAP_MODES.map((mode) => ({
+  mode,
+  path: brktBacktestDocPaths(mode).deltaDoc,
+}));
 const CLEAR_DOCS = [
   'memory/brkt',
-  'memory/brktBacktest',
-  'memory/brktBacktest_cap0',
-  'memory/brktBacktest_cap3',
-  'memory/brktBacktest_cap3s',
-  'brktResults/backtestDelta',
-  'brktResults/backtestDelta_cap0',
-  'brktResults/backtestDelta_cap3',
-  'brktResults/backtestDelta_cap3s',
+  ...BACKTEST_MEMORY_DOCS.map((d) => d.path),
+  ...BACKTEST_DELTA_DOCS.map((d) => d.path),
   'live/brkt',
 ] as const;
 const BATCH_LIMIT = 400;
@@ -110,10 +117,10 @@ await main(async () => {
     chartsSnap,
     settingsDoc,
     summaryDoc,
-    deltaDoc,
     memoryDoc,
-    btMemoryDoc,
     liveDoc,
+    deltaDocs,
+    btMemoryDocs,
   ] = await Promise.all([
     db.collection('brktTrades').get(),
     db.collection('brktAlerts').get(),
@@ -121,15 +128,26 @@ await main(async () => {
     db.collection('brktCharts').get(),
     db.doc('config/brktSettings').get(),
     db.doc('brktResults/summary').get(),
-    db.doc('brktResults/backtestDelta').get(),
     db.doc('memory/brkt').get(),
-    db.doc('memory/brktBacktest').get(),
     db.doc('live/brkt').get(),
+    Promise.all(BACKTEST_DELTA_DOCS.map((d) => db.doc(d.path).get())),
+    Promise.all(BACKTEST_MEMORY_DOCS.map((d) => db.doc(d.path).get())),
   ]);
 
   const rawSettings = settingsDoc.exists ? settingsDoc.data() : undefined;
   const { settings: normalized, usedDefaults } = normalizeSettings(rawSettings);
   const archiveFile = archivePathFor(now);
+
+  const presentSingleDocs: string[] = [];
+  if (memoryDoc.exists) presentSingleDocs.push('memory/brkt');
+  BACKTEST_MEMORY_DOCS.forEach((docInfo, idx) => {
+    if (btMemoryDocs[idx].exists) presentSingleDocs.push(docInfo.path);
+  });
+  BACKTEST_DELTA_DOCS.forEach((docInfo, idx) => {
+    if (deltaDocs[idx].exists) presentSingleDocs.push(docInfo.path);
+  });
+  if (liveDoc.exists) presentSingleDocs.push('live/brkt');
+  if (summaryDoc.exists) presentSingleDocs.push('brktResults/summary');
 
   console.log(`Mode: ${opts.apply ? 'APPLY (writes enabled)' : 'DRY RUN (no changes)'}`);
   console.log(`Archive target: ${archiveFile}`);
@@ -137,23 +155,12 @@ await main(async () => {
   console.log(`  brktAlerts: ${alertsSnap.size} docs`);
   console.log(`  brktHistory: ${historySnap.size} docs`);
   console.log(`  brktCharts: ${chartsSnap.size} docs`);
-  console.log(
-    `  Single docs present: ${
-      [
-        memoryDoc.exists ? 'memory/brkt' : null,
-        btMemoryDoc.exists ? 'memory/brktBacktest' : null,
-        deltaDoc.exists ? 'brktResults/backtestDelta' : null,
-        liveDoc.exists ? 'live/brkt' : null,
-        summaryDoc.exists ? 'brktResults/summary' : null,
-      ]
-        .filter(Boolean)
-        .join(', ') || 'none'
-    }`,
-  );
+  console.log(`  Single docs present: ${presentSingleDocs.join(', ') || 'none'}`);
   console.log(
     `  Normalized config/brktSettings (${usedDefaults ? 'defaults' : 'coerced existing'}): ` +
       `preset=${normalized.atrMult}x/${normalized.rr}R, minConf=${normalized.minConfidence}, ` +
-      `maxOpen=${normalized.maxOpen}, list=${normalized.volCoins}+${normalized.spikeCoins}, ` +
+      `cap=${brktCapModeOf(normalized)} (maxOpen=${normalized.maxOpen}, maxPerSide=${normalized.maxPerSide}), ` +
+      `list=${normalized.volCoins}+${normalized.spikeCoins}, ` +
       `maxSl=${normalized.maxSl * 100}%, altFilter=${normalized.altFilter}, ` +
       `btcFilter=${normalized.btcFilter}, btcRiseFilter=${normalized.btcRiseFilter}`,
   );
@@ -166,13 +173,23 @@ await main(async () => {
 
   step('Write archive backup before reset');
   makeLocalFolder();
+  const brktResultsBacktestDeltas = {} as Record<BrktCapMode, Record<string, unknown> | null>;
+  BACKTEST_DELTA_DOCS.forEach(({ mode }, idx) => {
+    brktResultsBacktestDeltas[mode] = deltaDocs[idx].exists ? (deltaDocs[idx].data() ?? null) : null;
+  });
+  const memoryBrktBacktests = {} as Record<BrktCapMode, Record<string, unknown> | null>;
+  BACKTEST_MEMORY_DOCS.forEach(({ mode }, idx) => {
+    memoryBrktBacktests[mode] = btMemoryDocs[idx].exists ? (btMemoryDocs[idx].data() ?? null) : null;
+  });
   const payload = {
     archivedAt: now.toISOString(),
     configBrktSettings: rawSettings ?? null,
     brktResultsSummary: summaryDoc.exists ? (summaryDoc.data() ?? null) : null,
-    brktResultsBacktestDelta: deltaDoc.exists ? (deltaDoc.data() ?? null) : null,
+    brktResultsBacktestDelta: brktResultsBacktestDeltas.cap5,
+    brktResultsBacktestDeltas,
     memoryBrkt: memoryDoc.exists ? (memoryDoc.data() ?? null) : null,
-    memoryBrktBacktest: btMemoryDoc.exists ? (btMemoryDoc.data() ?? null) : null,
+    memoryBrktBacktest: memoryBrktBacktests.cap5,
+    memoryBrktBacktests,
     brktTrades: tradesSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() })),
   };
   writeFileSync(archiveFile, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
@@ -191,11 +208,20 @@ await main(async () => {
     `Deleted ${deleted} document reference(s) across ${CLEAR_COLLECTIONS.join(', ')} and ${CLEAR_DOCS.join(', ')}.`,
   );
 
-  step('Write normalized Brkt3 settings and clean zero-trade summary');
+  step('Write normalized Brkt3 settings, clean memory, and zero-trade summary');
   const cleanSummary = summarizeBrkt([], normalized, now.getTime());
+  // Preserve brkt2SettingsMigrated so an explicit Off (maxOpen: 0) cap is not overwritten back to Cap 5 on restart.
+  const cleanMemory: BrktMemory = {
+    alertNumber: 0,
+    lastScanDay: 0,
+    coins: {},
+    unsent: [],
+    brkt2SettingsMigrated: true,
+  };
   const batch = db.batch();
   batch.set(db.doc('config/brktSettings'), writeBrktSettings(normalized));
   batch.set(db.doc('brktResults/summary'), cleanSummary);
+  batch.set(db.doc('memory/brkt'), { json: JSON.stringify(cleanMemory) });
   await batch.commit();
 
   console.log('Brkt3 reset complete.');

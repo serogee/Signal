@@ -383,10 +383,19 @@ private fun BrktLiveResultsSection(
                 }
                 item {
                     Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                            Txt("1h, ${short(value.atrMult)}x ATR / ${short(value.rr)}R (${value.minConfidence.filterLabel})", size = 11.5, color = Colors.Muted)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            Arrangement.spacedBy(8.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            Txt(
+                                "1h, ${short(value.atrMult)}x ATR / ${short(value.rr)}R (${value.minConfidence.filterLabel})",
+                                Modifier.weight(1f),
+                                size = 11.5,
+                                color = Colors.Muted,
+                            )
                             if (value.backtest != null) {
-                                Txt("Default 3+0", size = 11.5, color = Colors.Muted)
+                                Txt("3+0, ${settings.capMode.shortLabel}", size = 11.5, color = Colors.Muted)
                             }
                         }
                         BrktLiveHeroTotals(period, value.breakEven)
