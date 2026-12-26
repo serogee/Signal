@@ -121,6 +121,7 @@ data class BrktTierBreakdown(
 
 private const val MINUTE = 60_000L
 private const val BRKT_LATE_WINDOW = 60 * MINUTE
+private const val BRKT_LATE_PULLBACK_MIN_R = -0.50
 private const val TINY = 1e-9
 
 /** How Stop and Target cells display and copy inside the Brkt3 Coin Panel. Persisted on the phone. */
@@ -330,13 +331,23 @@ data class BrktCoin(
             return if (span <= 0.0) 0.5f else ((price - prevLow) / span).toFloat()
         }
 
-    /** Client-side Enter now availability: unlocked up to 60 minutes after :00 on active trades inside original SL and TP. */
+    /**
+     * Client-side Enter now availability on active trades inside original SL and TP:
+     * - Within 60 minutes of :00 entry: unlocked anywhere strictly inside (SL, TP).
+     * - After 60 minutes: stays unlocked only on shallow pullbacks at or better than original entry
+     *   within [-0.50R, 0R], blocking late chases (> 0R) and deep failing pullbacks (< -0.50R).
+     */
     fun canEnterNow(livePrice: Double, now: Long): Boolean {
-        if (!isActiveTrade || openedAt == null || tick <= 0) return false
+        if (!isActiveTrade || openedAt == null || side == null || entry <= 0.0 || slPct <= 0.0 || tick <= 0.0) {
+            return false
+        }
         val age = now - openedAt
-        return age in 0..BRKT_LATE_WINDOW &&
-            livePrice > minOf(stopLoss, takeProfit) &&
-            livePrice < maxOf(stopLoss, takeProfit)
+        if (age < 0L) return false
+        if (livePrice <= minOf(stopLoss, takeProfit) || livePrice >= maxOf(stopLoss, takeProfit)) return false
+        if (age <= BRKT_LATE_WINDOW) return true
+        val dir = if (side == Side.SHORT) -1.0 else 1.0
+        val driftR = ((livePrice / entry - 1.0) * dir) / slPct
+        return driftR >= BRKT_LATE_PULLBACK_MIN_R - TINY && driftR <= TINY
     }
 
     /**
