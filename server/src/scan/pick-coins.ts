@@ -58,7 +58,7 @@ export function scanCoin(symbol: string, daily: Candle[], now: number): ScannedC
   if (days.some((c, i) => i > 0 && c.openTime - days[i - 1].openTime !== DAY)) return null;
 
   const yesterday = days[7];
-  if (yesterday.quoteVolume < MIN_VOLUME) return null;
+  if (yesterday.quoteVolume < MIN_VOLUME || yesterday.close <= 0 || days[6].close <= 0) return null;
   const average = days.slice(0, 7).reduce((sum, c) => sum + c.quoteVolume, 0) / 7;
   const month = daily.filter((c) => c.openTime < today).slice(-COIN_DAYS);
   const isFull = month.length === COIN_DAYS && month[0].openTime === today - COIN_DAYS * DAY;
