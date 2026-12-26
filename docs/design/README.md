@@ -1,5 +1,7 @@
 # Approved design
 
+> **Note:** These pictures are the original approved V5 screen mockups (`2026-12-16` to `2026-12-18`). Current automated visual regression baselines for both **Brkt3** and **V5** live in `android/app/src/test/screenshots/`.
+
 These pictures are the spec for the app. The app must match them: layout, sizes, colors, wording, and what each tap does.
 
 **Nothing here changes without the owner's OK.** If something cannot be built as drawn, stop and ask. Once approved, update the preview first, then the code.

@@ -25,6 +25,7 @@ import {
 import { startOfDay } from '../scan/pick-coins.ts';
 import type { Alert } from './alerts.ts';
 import type { CoinHistory } from './coin-history.ts';
+import { tagLog } from './log.ts';
 import { ProgressWriter, type ScanProgress } from './scan-progress.ts';
 import { joinChanges, Watcher } from './watcher.ts';
 import type { Changes, Inputs, Saved } from './watcher.ts';
@@ -85,7 +86,9 @@ export class Server {
   private readonly store: Store;
   private readonly send: Send;
   private readonly sendBrkt: SendBrkt | null;
-  private readonly log: Log;
+  private readonly serverLog: Log;
+  private readonly v5Log: Log;
+  private readonly brktLog: Log;
   private readonly stream: CandleStream | null;
   private readonly history: CoinHistory | null;
   private readonly brktHistory: BrktCoinHistory | null;
@@ -126,13 +129,15 @@ export class Server {
     this.store = store;
     this.send = send;
     this.sendBrkt = sendBrkt;
-    this.log = log;
+    this.serverLog = tagLog(log, 'Server');
+    this.v5Log = tagLog(log, 'V5');
+    this.brktLog = tagLog(log, 'Brkt3');
     this.stream = stream;
     this.history = history;
     this.brktHistory = brktHistory;
     this.progress = new ProgressWriter(
       (progress) => store.saveProgress(progress),
-      (error) => log(`The progress of the scan could not be saved: ${messageOf(error)}`),
+      (error) => this.serverLog(`The progress of the scan could not be saved: ${messageOf(error)}`),
     );
   }
 
@@ -140,13 +145,13 @@ export class Server {
 
   async start(): Promise<void> {
     const saved = await this.store.load(this.now());
-    this.watcher = new Watcher(saved, this.stream, this.log, this.history);
+    this.watcher = new Watcher(saved, this.stream, this.serverLog, this.history);
     this.waiting = this.watcher.takeUnsent(this.now());
     this.scannedFor = saved.scan?.scan.time ?? 0;
 
     if (this.store.loadV5Backtest && this.store.saveV5Backtest) {
       const v5BtMemory = await this.store.loadV5Backtest().catch((error) => {
-        this.log(`V5 backtest memory could not be loaded: ${messageOf(error)}`);
+        this.v5Log(`Backtest memory could not be loaded: ${messageOf(error)}`);
         return null;
       });
       this.v5BacktestSync = new V5BacktestSync(v5BtMemory);
@@ -158,11 +163,11 @@ export class Server {
         if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
           brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
         }
-        this.brktWatcher = new BrktWatcher(brktSaved, this.stream, this.log, this.brktHistory);
+        this.brktWatcher = new BrktWatcher(brktSaved, this.stream, this.brktLog, this.brktHistory);
         this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
         if (this.store.brkt.loadBacktest && this.store.brkt.saveBacktest) {
           const btMemory = await this.store.brkt.loadBacktest().catch((error) => {
-            this.log(`Brkt backtest memory could not be loaded: ${messageOf(error)}`);
+            this.brktLog(`Backtest memory could not be loaded: ${messageOf(error)}`);
             return null;
           });
           this.brktBacktestSync = new BrktBacktestSync(btMemory);
@@ -172,7 +177,7 @@ export class Server {
           this.checkNow();
         });
       } catch (error) {
-        this.log(`Brkt could not start: ${messageOf(error)}. V5 keeps running`);
+        this.brktLog(`Could not start: ${messageOf(error)}. V5 keeps running`);
       }
     }
 
@@ -238,12 +243,12 @@ export class Server {
         if (changes.scan) this.unanswered = rescanAt;
         else this.report(rescanAt, 'FAILED');
       }
-      for (const problem of changes.problems) this.log(`Problem: ${problem}`);
-      for (const alert of changes.alerts) this.log(describe(alert));
+      for (const problem of changes.problems) this.v5Log(`Problem: ${problem}`);
+      for (const alert of changes.alerts) this.v5Log(describe(alert));
       this.unsaved = joinChanges(this.unsaved, changes);
     } catch (error) {
       if (rescan) this.report(rescanAt, 'FAILED');
-      this.log(`The check failed: ${messageOf(error)}`);
+      this.v5Log(`The check failed: ${messageOf(error)}`);
     }
     await this.saveAndSend();
     const scan = this.watcher.currentScan;
@@ -261,10 +266,10 @@ export class Server {
       const result = await this.v5BacktestSync.sync(symbols, now);
       if (!result) return;
       await this.store.saveV5Backtest(result.memory, result.delta);
-      this.log(`V5 backtest synced through ${result.delta.throughDate}`);
+      this.v5Log(`Backtest synced through ${result.delta.throughDate}`);
     } catch (error) {
       this.v5BacktestRetryAt = now + 10 * MINUTE;
-      this.log(`V5 backtest sync failed: ${messageOf(error)}`);
+      this.v5Log(`Backtest sync failed: ${messageOf(error)}`);
     }
   }
 
@@ -275,11 +280,11 @@ export class Server {
     if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return;
     try {
       const changes = await this.brktWatcher.check(scan, this.brktInputs, this.now());
-      for (const problem of changes.problems) this.log(`Problem: ${problem}`);
-      for (const alert of changes.alerts) this.log(describeBrkt(alert));
+      for (const problem of changes.problems) this.brktLog(`Problem: ${problem}`);
+      for (const alert of changes.alerts) this.brktLog(describeBrkt(alert));
       this.brktUnsaved = joinBrktChanges(this.brktUnsaved, changes);
     } catch (error) {
-      this.log(`Brkt check failed: ${messageOf(error)}`);
+      this.brktLog(`Check failed: ${messageOf(error)}`);
     }
     try {
       const changes = this.brktUnsaved;
@@ -298,7 +303,7 @@ export class Server {
         this.brktWaiting = [];
       }
     } catch (error) {
-      this.log(`Brkt Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
+      this.brktLog(`Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
     }
     await this.runBrktBacktestSync(scan.scan.symbols);
   }
@@ -314,10 +319,10 @@ export class Server {
       const result = await this.brktBacktestSync.sync(symbols, now);
       if (!result) return;
       await brktStore.saveBacktest(result.memories, result.deltas);
-      this.log(`Brkt backtest synced through ${result.delta.throughDate}`);
+      this.brktLog(`Backtest synced through ${result.delta.throughDate}`);
     } catch (error) {
       this.brktBacktestRetryAt = now + 10 * MINUTE;
-      this.log(`Brkt backtest sync failed: ${messageOf(error)}`);
+      this.brktLog(`Backtest sync failed: ${messageOf(error)}`);
     }
   }
 
@@ -338,7 +343,7 @@ export class Server {
       await this.send(this.waiting);
       this.waiting = [];
     } catch (error) {
-      this.log(`Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
+      this.v5Log(`Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
     }
   }
 
@@ -351,12 +356,12 @@ export class Server {
       // Rounded, because Binance refuses a time with a part of a millisecond.
       this.offset = Math.round(time - (before + Date.now()) / 2);
       if (Math.abs(this.offset) > 2000) {
-        this.log(
+        this.serverLog(
           `The clock of this computer is ${Math.round(-this.offset / 1000)} seconds off. Using Binance's`,
         );
       }
     } catch (error) {
-      this.log(`Binance's clock could not be read: ${messageOf(error)}`);
+      this.serverLog(`Binance's clock could not be read: ${messageOf(error)}`);
     }
   }
 }
@@ -369,6 +374,6 @@ const describe = (a: Alert): string =>
     .join(' ');
 
 const describeBrkt = (a: BrktAlert): string =>
-  ['Brkt', a.type, a.symbol, a.side, a.entry, a.text, a.notify || a.type === 'NEW_LIST' ? null : '(not sent)']
+  [a.type, a.symbol, a.side, a.entry, a.text, a.notify || a.type === 'NEW_LIST' ? null : '(not sent)']
     .filter((part) => part !== null)
     .join(' ');

@@ -1,6 +1,6 @@
 # Short new listings: pre-registered checks 1 and 2
 
-Report only. Nothing goes live. The rules, control and pass rule are those of [the pre-registered checks](../preregistered-listing-shorts.md), unchanged.
+Report only. Nothing goes live. The rules, control and pass rule are those of [the pre-registered checks](listing-short-preregistered.md), unchanged.
 
 ## Verdict
 

@@ -1,5 +1,7 @@
 # Plan
 
+> **Historical note:** This document captures the initial v0.1 build plan, phase log, and V5 screen design decisions. For up-to-date documentation covering both **Brkt3** and **V5**, see [docs/architecture.md](architecture.md), [docs/development.md](development.md), [docs/strategies/](strategies/brkt3-spec.md), and [docs/research/README.md](research/README.md).
+
 A server watches the V5 "on the cross" setup on Binance USDT-M futures. Firebase carries the results to an Android app, which shows the coins and sends alerts. The app never places orders, and nothing uses a Binance API key.
 
 - **Strategy rules:** [reference/V5 Android app handoff.md](../reference/V5%20Android%20app%20handoff.md), sections 3 to 5. Section 2 below lists what we changed.

@@ -665,9 +665,7 @@ export class BrktWatcher {
         trade.slPct,
       );
     } catch (error) {
-      this.log(
-        `Brkt funding lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
-      );
+      this.log(`Funding lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`);
     }
     const priceR = brktResultOf(exitWon, trade.slPct, trade.tpPct);
     const closed: BrktTradeRecord = {
@@ -696,9 +694,7 @@ export class BrktWatcher {
       }
       return coin.lsByBarTime.get(barOpenTime) ?? null;
     } catch (error) {
-      this.log(
-        `Brkt3 L/S lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
-      );
+      this.log(`L/S lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`);
       return null;
     }
   }
@@ -729,9 +725,7 @@ export class BrktWatcher {
         prev12h: coin.oiByBarTime.get(prevTime) ?? null,
       };
     } catch (error) {
-      this.log(
-        `Brkt3 OI lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`,
-      );
+      this.log(`OI lookup failed for ${coin.symbol}: ${error instanceof Error ? error.message : error}`);
       return { now: null, prev12h: null };
     }
   }
@@ -782,7 +776,7 @@ export class BrktWatcher {
     const vol50Passed = levels.yestVolume >= BRKT3_MIN_VOLUME_USD;
     const takerGate = passesTakerFlowGate(signal.side, signal.bar);
     if (signal.bar.takerBuyQuoteVolume === undefined) {
-      this.log(`Brkt3 takerBuyQuoteVolume missing on closed bar ${coin.symbol} @ ${signal.bar.openTime}`);
+      this.log(`takerBuyQuoteVolume missing on closed bar ${coin.symbol} @ ${signal.bar.openTime}`);
     }
     const [globAcc, oiPair] = await Promise.all([
       this.globAccForBar(coin, signal.bar.openTime),
