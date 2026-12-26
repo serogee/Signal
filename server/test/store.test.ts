@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import { FirestoreStore } from '../src/firebase/store.ts';
+
+type SnapshotHandler = (snapshot: DocumentSnapshot) => void;
+type ErrorHandler = (error: Error) => void;
+
+interface Listener {
+  onNext: SnapshotHandler;
+  onError: ErrorHandler;
+  stopped: boolean;
+}
+
+function fakeSnapshot(atMillis?: number): DocumentSnapshot {
+  if (atMillis === undefined) {
+    return { exists: false, data: () => undefined } as unknown as DocumentSnapshot;
+  }
+  return {
+    exists: true,
+    data: () => ({ at: { toMillis: () => atMillis } }),
+    updateTime: { toMillis: () => atMillis },
+  } as unknown as DocumentSnapshot;
+}
+
+function fakeFirestore() {
+  const listeners = new Map<string, Listener[]>();
+  const db = {
+    doc(path: string) {
+      return {
+        onSnapshot(onNext: SnapshotHandler, onError: ErrorHandler) {
+          const entry: Listener = { onNext, onError, stopped: false };
+          const list = listeners.get(path) ?? [];
+          list.push(entry);
+          listeners.set(path, list);
+          return () => {
+            entry.stopped = true;
+          };
+        },
+      };
+    },
+  } as unknown as Firestore;
+
+  const latest = (path: string): Listener => {
+    const list = listeners.get(path);
+    assert.ok(list && list.length > 0, `no listener registered for ${path}`);
+    return list[list.length - 1];
+  };
+
+  return { db, listeners, latest };
+}
+
+test('watchTests and brkt.watchTests ignore stale snapshots after listener reconnects', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { db, listeners, latest } = fakeFirestore();
+  const logs: string[] = [];
+  const store = new FirestoreStore(db, (line) => logs.push(line));
+  t.after(() => store.stop());
+
+  let v5Asked = 0;
+  let brktAsked = 0;
+  store.watchTests(() => v5Asked++);
+  store.brkt.watchTests!(() => brktAsked++);
+
+  // Initial snapshots carry previously pressed timestamps and must not fire alerts.
+  latest('requests/test').onNext(fakeSnapshot(1_000));
+  latest('requests/testBrkt').onNext(fakeSnapshot(2_000));
+  assert.equal(v5Asked, 0);
+  assert.equal(brktAsked, 0);
+
+  // Simulated Wi-Fi drop errors both listeners and triggers re-subscribe after 30s.
+  latest('requests/test').onError(new Error('Exceeded maximum number of retries allowed.'));
+  latest('requests/testBrkt').onError(new Error('Exceeded maximum number of retries allowed.'));
+  t.mock.timers.tick(30_000);
+  assert.equal(listeners.get('requests/test')?.length, 2);
+  assert.equal(listeners.get('requests/testBrkt')?.length, 2);
+
+  // Reconnect delivers the same old documents; neither callback may fire.
+  latest('requests/test').onNext(fakeSnapshot(1_000));
+  latest('requests/testBrkt').onNext(fakeSnapshot(2_000));
+  assert.equal(v5Asked, 0);
+  assert.equal(brktAsked, 0);
+
+  // A genuine new press with a newer timestamp fires exactly once per strategy.
+  latest('requests/test').onNext(fakeSnapshot(5_000));
+  latest('requests/testBrkt').onNext(fakeSnapshot(6_000));
+  assert.equal(v5Asked, 1);
+  assert.equal(brktAsked, 1);
+
+  // Another reconnect with the same timestamps must still not re-fire.
+  latest('requests/test').onError(new Error('offline'));
+  latest('requests/testBrkt').onError(new Error('offline'));
+  t.mock.timers.tick(30_000);
+  latest('requests/test').onNext(fakeSnapshot(5_000));
+  latest('requests/testBrkt').onNext(fakeSnapshot(6_000));
+  assert.equal(v5Asked, 1);
+  assert.equal(brktAsked, 1);
+});
+
+test('watchTests handles missing and deleted documents across reconnects', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { db, latest } = fakeFirestore();
+  const store = new FirestoreStore(db, () => {});
+  t.after(() => store.stop());
+
+  let asked = 0;
+  store.watchTests(() => asked++);
+
+  // Document does not exist on startup or after reconnect.
+  latest('requests/test').onNext(fakeSnapshot());
+  latest('requests/test').onError(new Error('offline'));
+  t.mock.timers.tick(30_000);
+  latest('requests/test').onNext(fakeSnapshot());
+  assert.equal(asked, 0);
+
+  // First real press triggers once.
+  latest('requests/test').onNext(fakeSnapshot(10_000));
+  assert.equal(asked, 1);
+
+  // Deleting the document does not trigger an alert, and a newer press still works.
+  latest('requests/test').onNext(fakeSnapshot());
+  assert.equal(asked, 1);
+  latest('requests/test').onNext(fakeSnapshot(20_000));
+  assert.equal(asked, 2);
+});
