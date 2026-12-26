@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.alerts.brktClosedHitTarget
 import io.github.serogee.signal.alerts.label
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
@@ -133,8 +134,7 @@ private fun subtitleOf(alert: BrktAlert, levelHints: BrktLevelHints): String? {
             if (details.isEmpty()) alert.type.label else "${alert.type.label}, ${details.joinToString(", ")}"
         }
         alert.type == BrktAlertType.CLOSED || alert.type == BrktAlertType.TAKE_PROFIT || alert.type == BrktAlertType.STOP_LOSS -> {
-            val won = alert.won ?: (alert.type == BrktAlertType.TAKE_PROFIT)
-            alert.text ?: if (won) "Target hit" else "Stop hit"
+            alert.text ?: if (brktClosedHitTarget(alert)) "Target hit" else "Stop hit"
         }
         alert.type == BrktAlertType.FORMING -> {
             val sl = alert.slPct?.let { ", SL ${formatPctShare(it)}" }.orEmpty()

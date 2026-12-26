@@ -499,7 +499,7 @@ test('BrktBacktestSync multi-day catch-up includes mid-outage delisted COIN perp
           symbol: 'GONEUSDT',
           contractType: 'PERPETUAL',
           quoteAsset: 'USDT',
-          status: 'CLOSE',
+          status: 'SETTLING',
           underlyingType: 'COIN',
           deliveryDate: DAY_26 + 4 * HOUR,
           filters: [],
@@ -508,9 +508,18 @@ test('BrktBacktestSync multi-day catch-up includes mid-outage delisted COIN perp
           symbol: 'ANCIENTUSDT',
           contractType: 'PERPETUAL',
           quoteAsset: 'USDT',
-          status: 'CLOSE',
+          status: 'SETTLING',
           underlyingType: 'COIN',
           deliveryDate: Date.UTC(2024, 5, 1),
+          filters: [],
+        },
+        {
+          symbol: 'PENDINGUSDT',
+          contractType: 'PERPETUAL',
+          quoteAsset: 'USDT',
+          status: 'PENDING_TRADING',
+          underlyingType: 'COIN',
+          deliveryDate: 4_133_404_800_000,
           filters: [],
         },
         {
@@ -545,8 +554,9 @@ test('BrktBacktestSync multi-day catch-up includes mid-outage delisted COIN perp
   // Multi-day catch-up across DAY_25..DAY_26 when GONEUSDT is no longer in active TRADING symbols.
   const res = await new BrktBacktestSync(seeds, source).sync(['BTCUSDT'], DAY_27 + 60_000);
   assert.ok(res);
-  assert.ok(fetchedDaily.includes('GONEUSDT'), 'recently delisted coin included in daily universe');
-  assert.equal(fetchedDaily.includes('ANCIENTUSDT'), false, 'ancient delisted coin skipped');
+  assert.ok(fetchedDaily.includes('GONEUSDT'), 'recently delisted SETTLING coin included in daily universe');
+  assert.equal(fetchedDaily.includes('ANCIENTUSDT'), false, 'ancient historical SETTLING coin skipped');
+  assert.equal(fetchedDaily.includes('PENDINGUSDT'), false, 'PENDING_TRADING year-2100 sentinel skipped');
   assert.equal(fetchedDaily.includes('DEFIUSDT'), false, 'INDEX contract skipped');
   const med = res.memories.cap3s.books['3_2'].MED;
   assert.equal(med.open.GONEUSDT, undefined, 'delisted coin force-settled by end of DAY_26');

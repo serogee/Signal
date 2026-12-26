@@ -169,7 +169,7 @@ fun BrktClosedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTrad
         checks = checks,
         brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
         maxSl = maxSl,
-        useUtcTime = false,
+        useUtcTime = true,
         sourceLabel = "Live",
     )
 }

@@ -486,11 +486,13 @@ export class BrktBacktestSync {
     if (this.source.fetchAllSymbols) {
       const allInfos = await this.source.fetchAllSymbols().catch(() => [] as SymbolInfo[]);
       for (const info of allInfos) {
-        if (!isPerpetualCoin(info) || activeSymbols.has(info.symbol)) continue;
+        if (!isPerpetualCoin(info) || activeSymbols.has(info.symbol) || info.status === 'PENDING_TRADING') {
+          continue;
+        }
         const recentlyDelisted =
-          (typeof info.deliveryDate === 'number' && info.deliveryDate >= firstDay - DAY) ||
-          info.status === 'SETTLING' ||
-          info.status === 'DELIVERING';
+          typeof info.deliveryDate === 'number'
+            ? info.deliveryDate >= firstDay - DAY && info.deliveryDate < 4_000_000_000_000
+            : info.status === 'SETTLING' || info.status === 'DELIVERING';
         if (recentlyDelisted) planSymbols.push(info.symbol);
       }
     }

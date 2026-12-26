@@ -16,12 +16,20 @@ import java.util.concurrent.ConcurrentHashMap
 data class Candle(val openTime: Long, val open: Double, val high: Double, val low: Double, val close: Double)
 
 /** Candles for the charts, straight from Binance. The server sends only the lines. */
-class Candles(private val get: suspend (path: String) -> String = ::fromBinance) {
+class Candles internal constructor(
+    private val clock: () -> Long,
+    private val get: suspend (path: String) -> String,
+) {
+    constructor(get: suspend (path: String) -> String = ::fromBinance) : this(System::currentTimeMillis, get)
     private val known = ConcurrentHashMap<String, List<Candle>>()
+    private val fetchedAt = ConcurrentHashMap<String, Long>()
     private val ranges = ConcurrentHashMap<String, List<Candle>>()
 
     /** What was loaded before, so that a coin that opens again shows its chart at once. */
     fun saved(symbol: String, interval: String): List<Candle>? = known[key(symbol, interval)]
+
+    /** Timestamp of the latest successful fetch for [symbol] and [interval], or null if never fetched. */
+    fun savedAt(symbol: String, interval: String): Long? = fetchedAt[key(symbol, interval)]
 
     /** Loads a historical candle window on demand with in-memory caching. Returns empty on delisted or failed requests. */
     suspend fun loadRange(symbol: String, interval: String, startTime: Long, endTime: Long): List<Candle> {
@@ -91,7 +99,9 @@ class Candles(private val get: suspend (path: String) -> String = ::fromBinance)
             fresh.isEmpty() || fresh.first().openTime > old.last().openTime -> request(symbol, interval, ALL)
             else -> (old.filter { it.openTime < fresh.first().openTime } + fresh).takeLast(ALL)
         }
-        known[key(symbol, interval)] = candles
+        val cacheKey = key(symbol, interval)
+        known[cacheKey] = candles
+        fetchedAt[cacheKey] = clock()
         return candles
     }
 

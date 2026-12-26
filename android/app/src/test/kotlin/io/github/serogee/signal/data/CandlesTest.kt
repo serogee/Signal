@@ -4,6 +4,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -110,6 +113,34 @@ class CandlesTest {
         // Purged delisted HTTP 400 returns empty cleanly.
         fail = true
         assertEquals(emptyList(), rangeCandles.loadRange("BZRXUSDT", "1h", start, start + 3_600_000L * 24))
+    }
+
+    @Test
+    fun `savedAt tracks the latest successful fetch timestamp and freezes when Binance fails`() = runTest {
+        var now = 10_000L
+        var ok = true
+        val timed = Candles(clock = { now }) {
+            if (!ok) throw IOException("offline")
+            """[[3600000,"1.0","1.1","0.9","1.05","25"]]"""
+        }
+        assertEquals(null, timed.savedAt("ARCUSDT", "1h"))
+        timed.follow("ARCUSDT", "1h").first()
+        assertEquals(10_000L, timed.savedAt("ARCUSDT", "1h"))
+
+        // Failed renewal runs load(), keeps cached candles, and does not advance savedAt.
+        now = 900_000L
+        ok = false
+        val failedPoll = launch { timed.follow("ARCUSDT", "1h").collect {} }
+        runCurrent()
+        advanceTimeBy(100)
+        failedPoll.cancel()
+        assertEquals(1, timed.saved("ARCUSDT", "1h")?.size)
+        assertEquals(10_000L, timed.savedAt("ARCUSDT", "1h"))
+
+        // Subsequent successful renewal advances savedAt to current clock.
+        ok = true
+        timed.follow("ARCUSDT", "1h").first()
+        assertEquals(900_000L, timed.savedAt("ARCUSDT", "1h"))
     }
 
     @Test

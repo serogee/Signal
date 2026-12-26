@@ -199,5 +199,14 @@ class StrategyHealthTest {
         val crash25Report = computeStrategyHealth(crash25, baseline, HealthWindow.SINCE_CUTOFF)
         assertTrue(crash25Report.ddRatio >= 1.5)
         assertEquals(HealthStatus.FAILING, crash25Report.status)
+
+        // Breaching 1.0x max DD before 30 forward trades -> Watch immediately, not Too early.
+        val earlyDdWatch = List(26) { i ->
+            HealthTrade(cutoff.plusDays(1L + i), false, false, -1.02, 0.0)
+        }
+        val earlyDdWatchReport = computeStrategyHealth(earlyDdWatch, baseline, HealthWindow.SINCE_CUTOFF)
+        assertTrue(earlyDdWatchReport.ddRatio in 1.0..1.49)
+        assertEquals(HealthStatus.WATCH, earlyDdWatchReport.status)
+        assertTrue(earlyDdWatchReport.verdict.contains("Consider halving risk"))
     }
 }

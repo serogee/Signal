@@ -2166,21 +2166,32 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `liveBrktPrice uses live 1h WebSocket close across all 60 minutes and falls back when stale`() {
+    fun `liveBrktPrice uses live 1h close across all 60 minutes only when direct fetch is fresh`() {
         val hourOpen = Instant.parse("2026-12-18T12:00:00Z").toEpochMilli()
         val liveCandle = listOf(Candle(hourOpen, 1.0, 1.05, 0.99, 1.04))
         val fallback = 1.00
 
-        // Active forming 1h candle must stay live at :00, :02, :30, and :59.
-        assertEquals(1.04, liveBrktPrice(liveCandle, hourOpen + 30_000L, fallback))
-        assertEquals(1.04, liveBrktPrice(liveCandle, hourOpen + 2 * 60_000L + 5_000L, fallback))
-        assertEquals(1.04, liveBrktPrice(liveCandle, hourOpen + 30 * 60_000L, fallback))
-        assertEquals(1.04, liveBrktPrice(liveCandle, hourOpen + 59 * 60_000L + 59_000L, fallback))
+        // Active forming 1h candle stays live at :00, :02, :30, and :59 when recently fetched.
+        val t00 = hourOpen + 30_000L
+        val t02 = hourOpen + 2 * 60_000L + 5_000L
+        val t30 = hourOpen + 30 * 60_000L
+        val t59 = hourOpen + 59 * 60_000L + 59_000L
+        assertEquals(1.04, liveBrktPrice(liveCandle, t00, t00, fallback))
+        assertEquals(1.04, liveBrktPrice(liveCandle, t02, t02, fallback))
+        assertEquals(1.04, liveBrktPrice(liveCandle, t30, t30, fallback))
+        assertEquals(1.04, liveBrktPrice(liveCandle, t59, t59, fallback))
+        // Cached :05 candle must NOT override a fresh :50 Firestore price when direct Binance REST failed.
+        val fetchedAt05 = hourOpen + 5 * 60_000L
+        val checkedAt50 = hourOpen + 50 * 60_000L
+        assertEquals(fallback, liveBrktPrice(liveCandle, fetchedAt05, checkedAt50, fallback))
+        assertEquals(fallback, liveBrktPrice(liveCandle, null, checkedAt50, fallback))
         // 1m into next hour stays within the 2m rollover grace; 3m into next hour is stale and falls back.
-        assertEquals(1.04, liveBrktPrice(liveCandle, hourOpen + 61 * 60_000L, fallback))
-        assertEquals(fallback, liveBrktPrice(liveCandle, hourOpen + 63 * 60_000L, fallback))
-        assertEquals(fallback, liveBrktPrice(emptyList(), hourOpen + 30_000L, fallback))
-        assertEquals(fallback, liveBrktPrice(null, hourOpen + 30_000L, fallback))
+        val t61 = hourOpen + 61 * 60_000L
+        val t63 = hourOpen + 63 * 60_000L
+        assertEquals(1.04, liveBrktPrice(liveCandle, t61, t61, fallback))
+        assertEquals(fallback, liveBrktPrice(liveCandle, t63, t63, fallback))
+        assertEquals(fallback, liveBrktPrice(emptyList(), t00, t00, fallback))
+        assertEquals(fallback, liveBrktPrice(null, t00, t00, fallback))
     }
 
     @Test
@@ -2206,6 +2217,7 @@ class BrktScreensTest : Screenshots() {
             decimals = 5,
             checks = highConf.checks,
         )
+        assertTrue(trade.toSnapshot().useUtcTime)
         val period = BrktPeriod(
             from = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli(),
             won = 1,
