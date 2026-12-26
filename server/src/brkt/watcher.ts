@@ -405,8 +405,16 @@ export class BrktWatcher {
       let waitingOiChange: number | null = null;
       let waitingOiPassed: boolean | null = null;
       const latestBarTime = data.live?.openTime ?? data.closed.at(-1)?.openTime;
-      if (isListed && vol50Passed && latestBarTime !== undefined && !coin.memory.trade) {
-        const oiPair = await this.oiForBar(coin, latestBarTime);
+      const prevClosedBarTime = data.closed.at(-1)?.openTime;
+      if (isListed && latestBarTime !== undefined && !coin.memory.trade) {
+        let oiPair = await this.oiForBar(coin, latestBarTime);
+        if (
+          (oiPair.now === null || oiPair.prev12h === null) &&
+          prevClosedBarTime !== undefined &&
+          prevClosedBarTime !== latestBarTime
+        ) {
+          oiPair = await this.oiForBar(coin, prevClosedBarTime);
+        }
         if (oiPair.now !== null && oiPair.prev12h !== null) {
           const oiGate = passesContractOiGate(oiPair.now, oiPair.prev12h);
           waitingOiChange = oiGate.oiChange12h;

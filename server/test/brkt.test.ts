@@ -624,6 +624,8 @@ test('Brkt history replay enforces the 50M volume floor, R24, Taker52, CTOI12M5,
   assert.ok(replay);
   assert.equal(replay.closed.length, 1);
   assert.equal(replay.closed[0].time, bar26 + HOUR);
+  assert.equal(replay.closed[0].closedAt, DAY0 + 29 * HOUR);
+  assert.equal((replay.closed[0].closedAt! - replay.closed[0].time) % HOUR, 0);
   assert.equal(replay.closed[0].won, true);
 
   // Days below the $50M volume floor ($40M) are skipped in 1-year coin replay.
@@ -1616,7 +1618,7 @@ test('BrktWatcher enforces V50_SKIP with zero alerts, checks both OI cache keys,
   const d1Liquid: Candle[] = d1Thin.map((c) => ({ ...c, quoteVolume: 80_000_000 }));
 
   let now = DAY0 + 30 * 60_000;
-  let oiFetches = 0;
+  const oiFetchesBySym = new Map<string, number>();
   t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
     const { pathname, searchParams } = new URL(String(url));
     const sym = searchParams.get('symbol') ?? '';
@@ -1629,12 +1631,24 @@ test('BrktWatcher enforces V50_SKIP with zero alerts, checks both OI cache keys,
       return Response.json([{ timestamp: DAY0 + HOUR, longShortRatio: '1.85' }]);
     }
     if (pathname === '/futures/data/openInterestHist') {
-      oiFetches++;
-      // Return only the current bar on the very first call, then return both t and t-12h on subsequent calls
+      const count = (oiFetchesBySym.get(sym) ?? 0) + 1;
+      oiFetchesBySym.set(sym, count);
+      // On baseline for THINUSDT, omit live hour DAY0 so waiting OI falls back cleanly to closed bar DAY0 - HOUR.
+      if (sym === 'THINUSDT' && count === 1) {
+        return Response.json([
+          { timestamp: DAY0 - 13 * HOUR, sumOpenInterest: '1000' },
+          { timestamp: DAY0 - HOUR, sumOpenInterest: '980' },
+        ]);
+      }
+      // Return only the current bar on LIQUIDUSDT's first call, then both t and t-12h on subsequent calls
       // to verify the two-key cache check refetches when t-12h is missing!
-      if (oiFetches === 1) return Response.json([{ timestamp: DAY0 + HOUR, sumOpenInterest: '1000' }]);
+      if (sym === 'LIQUIDUSDT' && count === 1) {
+        return Response.json([{ timestamp: DAY0 + HOUR, sumOpenInterest: '1000' }]);
+      }
       return Response.json([
+        { timestamp: DAY0 - 13 * HOUR, sumOpenInterest: '1000' },
         { timestamp: DAY0 - 11 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: DAY0 - HOUR, sumOpenInterest: '980' },
         { timestamp: DAY0 + HOUR, sumOpenInterest: '1040' },
       ]);
     }
@@ -1662,6 +1676,9 @@ test('BrktWatcher enforces V50_SKIP with zero alerts, checks both OI cache keys,
   const thinView = base.live.coins.find((c) => c.symbol === 'THINUSDT')!;
   assert.equal(thinView.status, 'WAITING');
   assert.equal(thinView.brkt3?.vol50Passed, false);
+  // Waiting sub-$50M coin still populates live OI 12h via previous closed bar fallback when live hour is unpublished.
+  assert.equal(thinView.brkt3?.oiPassed, true);
+  assert.ok(Math.abs((thinView.brkt3?.oiChange12h ?? 0) - -0.02) < 1e-9);
 
   // 02:00:03 -> bar 01:00 closes:
   // THINUSDT (<$50M) is non-triggering, zero ENTRY alerts, logged as shadow with rejectReasons=['VOL50'].
@@ -1680,5 +1697,5 @@ test('BrktWatcher enforces V50_SKIP with zero alerts, checks both OI cache keys,
   assert.ok(c1.memory.coins.LIQUIDUSDT.memory.trade, 'two-key OI cache refetched t-12h and opened trade');
   assert.equal(c1.memory.coins.LIQUIDUSDT.memory.trade?.brkt3?.oiPassed, true);
   assert.equal(c1.memory.coins.LIQUIDUSDT.memory.trade?.brkt3?.takerPassed, true);
-  assert.ok(oiFetches >= 2);
+  assert.ok((oiFetchesBySym.get('LIQUIDUSDT') ?? 0) >= 2);
 });
