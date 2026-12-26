@@ -35,18 +35,22 @@ async function keep(): Promise<void> {
   };
   process.on('SIGINT', onStop);
   process.on('SIGTERM', onStop);
+  process.on('SIGHUP', onStop);
   try {
     for (;;) {
       const child = spawn(process.execPath, [SERVER, 'run'], { cwd: ROOT, stdio: 'inherit' });
       const { code, signal } = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
         (done) => child.on('exit', (exitCode, exitSignal) => done({ code: exitCode, signal: exitSignal })),
       );
-      if (stopping || code === 0 || signal === 'SIGINT' || signal === 'SIGTERM') return;
+      if (stopping || code === 0 || signal === 'SIGINT' || signal === 'SIGTERM' || signal === 'SIGHUP') {
+        return;
+      }
       await wait(10_000);
     }
   } finally {
     process.off('SIGINT', onStop);
     process.off('SIGTERM', onStop);
+    process.off('SIGHUP', onStop);
   }
 }
 
@@ -79,7 +83,7 @@ function writeShortcut(shortcut: string): void {
   const wt = findWindowsTerminal();
   const target = wt ?? process.execPath;
   const args = wt
-    ? `-w new --title "V-Signal Server" --suppressApplicationTitle -d "${ROOT}" -- "${process.execPath}" "${SELF}" keep`
+    ? `-w 0 new-tab --title "V-Signal Server" --suppressApplicationTitle -d "${ROOT}" -- "${process.execPath}" "${SELF}" keep`
     : `"${SELF}" keep`;
   powershell(
     `$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LINK); $s.TargetPath = $env:TARGET; ` +
