@@ -351,6 +351,7 @@ Until this phase, an alert opens its coin in the preview.
 - [x] 0.6.0: Brkt3 strategy (R24, $50M floor, 12h contract OI, Taker 52%, Rule C, locked invariants), BK3 backtest bundles with OI/taker Trade Snapshots, shallow-pullback late Enter now, and live server/UI fixes
 - [x] 0.6.1: Brkt3 Max open cap modes (Off, 3 L/S, 5 L/S, 3L+3S), multi-cap BK3 backtest bundles and 36-book per-cap forward sync, cap-label UI polish, and per-cap brkt:reset archiving
 - [x] 0.6.2: Brkt3 3L+3S default cap, watchlist slot isolation, midnight market persistence, UTC live results and snapshots, live 1h price freshness guard, hardened Forward Health gates, and history/sync reliability fixes
+- [x] 0.6.3: dynamic Brkt3 coin preview height measurement eliminating bottom dead space across Waiting, Active, Enter now, and context-strip states
 
 **Updates:** the version row in Settings asks GitHub for the latest release only when it is pressed. It downloads the app, checks its name, version, and signing key, and opens Android's installer. A version from `npm run app:dev` has another key, so it has to be uninstalled once before the first release.
 
