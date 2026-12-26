@@ -275,7 +275,8 @@ private fun OpenBrktCoin(
     )
     if (state.opened == null || height == 0f) return
     var enterNowActive by remember(symbol) { mutableStateOf(false) }
-    SideEffect { panel.resize(height, view.previewHeightFor(enterNowActive)) }
+    var measuredPreviewHeight by remember(symbol) { mutableStateOf<Float?>(null) }
+    SideEffect { panel.resize(height, measuredPreviewHeight ?: view.previewHeightFor(enterNowActive)) }
     BackHandler { panel.go(if (panel.place == Place.FULL) Place.PREVIEW else Place.CLOSED) }
     val actions = CoinActions(
         onBell = { state.toggleMuted(symbol) },
@@ -298,6 +299,7 @@ private fun OpenBrktCoin(
         savedEnterNowMode = savedEnterNowMode,
         onSaveEnterNowMode = onSaveEnterNowMode,
         onEnterNowChanged = { enterNowActive = it },
+        onPreviewHeightChanged = { measuredPreviewHeight = it },
         loadSnapshotCandles = { sym, start, end -> state.app.candles.loadRange(sym, "1h", start, end) },
     )
 }
