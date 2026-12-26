@@ -1464,6 +1464,8 @@ class BrktScreensTest : Screenshots() {
             fundingR = -0.02,
             netR = 1.97,
             won = true,
+            oiChange12h = 0.042,
+            takerBuyRatio = 0.39,
         )
         val snapCandles = List(36) { i ->
             val t = opened - 12 * hour + i * hour
@@ -1487,6 +1489,10 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("OUSDT.P").assertIsDisplayed()
         compose.onNodeWithText("Med 3/5").assertIsDisplayed()
         compose.onNodeWithText("L/S > 1").assertIsDisplayed()
+        compose.onNodeWithText("OI 12h (>= -5%)").assertIsDisplayed()
+        compose.onNodeWithText("+4.2%").assertIsDisplayed()
+        compose.onNodeWithText("Taker (>= 52%)").assertIsDisplayed()
+        compose.onNodeWithText("61% S").assertIsDisplayed()
         compose.onNodeWithContentDescription("OUSDT trade snapshot chart").assertIsDisplayed()
         compose.onNodeWithText("0.6207").assertIsDisplayed()
         compose.onNodeWithText("Stop 12%").assertIsDisplayed()
@@ -1508,12 +1514,13 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Historical chart unavailable").assertIsDisplayed()
         compose.onNodeWithText("Contract delisted or offline").assertIsDisplayed()
 
-        // Legacy live trade without entry/openedAt shows legacy notice.
+        // Legacy live trade without entry/openedAt or Brkt3 gates shows legacy notice and omits gate strip.
         compose.runOnIdle {
             shown = BrktClosedTrade("ARCUSDT", Side.SHORT, true, 1.98, 0.084, closed).toSnapshot()
         }
         compose.waitForIdle()
         compose.onNodeWithText("Recorded before trade snapshots").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("OI 12h (>= -5%)").fetchSemanticsNodes().size)
 
         // Dismiss closes the sheet.
         compose.onAllNodesWithContentDescription("Close snapshot").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()

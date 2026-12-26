@@ -54,6 +54,14 @@ class BrktBacktestDataTest {
         assertEquals(5, p32.high.greenYears)
         assertEquals(545, p32.high.closedTrades.size)
         assertTrue(p32.high.closedTrades.all { it.tier == BrktConfidenceTier.HIGH })
+        assertTrue(
+            p32.low.closedTrades.all { tr ->
+                val oi = tr.oiChange12h
+                val tb = tr.takerBuyRatio
+                oi != null && oi >= -0.05 && tb != null &&
+                    (if (tr.side == Side.LONG) tb >= 0.52 else (1.0 - tb) >= 0.52)
+            },
+        )
 
         val p175 = loadBundled(BrktPreset.ATR3_RR175)
         assertEquals(1346, p175.low.trades)
@@ -231,6 +239,8 @@ class BrktBacktestDataTest {
             fundingR = -0.02,
             netR = 1.97,
             won = true,
+            oiChange12h = 0.042,
+            takerBuyRatio = 0.39,
         )
         val delta = BrktBacktestDelta(
             throughDate = LocalDate.of(2026, 12, 25),
@@ -252,6 +262,8 @@ class BrktBacktestDataTest {
         assertEquals(base.med.closedTrades.size + 1, merged.med.closedTrades.size)
         assertEquals(base.med.totalR + 1.97, merged.med.totalR, 0.01)
         assertEquals("OUSDT", merged.med.closedTrades.last().symbol)
+        assertEquals(0.042, merged.med.closedTrades.last().oiChange12h!!, 1e-6)
+        assertEquals(0.39, merged.med.closedTrades.last().takerBuyRatio!!, 1e-6)
         assertEquals(
             BrktConfidenceChecks(
                 isShort = true,

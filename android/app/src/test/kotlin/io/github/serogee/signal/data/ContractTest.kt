@@ -231,6 +231,8 @@ class ContractTest {
         assertEquals(0.168, assertNotNull(history.signals.first().tpPct), 0.0001)
         assertEquals(true, history.signals.first().checks?.isShort)
         assertEquals(true, history.signals.first().checks?.retailTrapped)
+        assertEquals(0.042, assertNotNull(history.signals.first().oiChange12h), 1e-6)
+        assertEquals(0.39, assertNotNull(history.signals.first().takerBuyRatio), 1e-6)
 
         val results = Contract.fields("brkt-results-summary").toBrktResults()
         assertEquals(3.0, results.atrMult)
@@ -251,6 +253,8 @@ class ContractTest {
         assertEquals(0.015, assertNotNull(firstRecent.fundingR), 0.0001)
         assertEquals(5, firstRecent.decimals)
         assertEquals(true, firstRecent.checks?.decisiveBreak)
+        assertEquals(0.042, assertNotNull(firstRecent.oiChange12h), 1e-6)
+        assertEquals(0.39, assertNotNull(firstRecent.takerBuyRatio), 1e-6)
         assertTrue(results.all.daily.isNotEmpty())
         assertEquals(results.all.trades, results.all.daily.sumOf { it.trades })
         assertEquals(results.all.r, results.all.daily.sumOf { it.r }, 0.001)
@@ -303,6 +307,8 @@ class ContractTest {
         assertEquals(java.time.LocalDate.of(2026, 12, 25), med32.trades.first().closedDate)
         assertEquals(true, med32.trades.first().checks.highLiquidity)
         assertEquals(true, med32.trades.first().checks.retailTrapped)
+        assertEquals(0.042, assertNotNull(med32.trades.first().oiChange12h), 1e-6)
+        assertEquals(0.39, assertNotNull(med32.trades.first().takerBuyRatio), 1e-6)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.days.size)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.trades.size)
     }

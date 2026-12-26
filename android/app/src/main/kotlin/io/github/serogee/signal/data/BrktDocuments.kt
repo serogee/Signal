@@ -111,6 +111,8 @@ fun Fields.toBrktHistory() = BrktHistory(
             takeProfit = it.doubleOrNull("takeProfit"),
             tpPct = it.doubleOrNull("tpPct"),
             checks = it.mapOrNull("checks")?.toBrktConfidenceChecks(),
+            oiChange12h = it.doubleOrNull("oiChange12h"),
+            takerBuyRatio = it.doubleOrNull("takerBuyRatio"),
         )
     },
 )
@@ -166,6 +168,8 @@ private fun Fields.toBrktPeriod() = BrktPeriod(
             fundingR = it.doubleOrNull("fundingR"),
             decimals = it.doubleOrNull("decimals")?.toInt(),
             checks = it.mapOrNull("checks")?.toBrktConfidenceChecks(),
+            oiChange12h = it.doubleOrNull("oiChange12h"),
+            takerBuyRatio = it.doubleOrNull("takerBuyRatio"),
         )
     },
     byTier = mapOrNull("byTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
@@ -256,6 +260,8 @@ private fun Fields.toBrktBacktestTierDelta() = BrktBacktestTierDelta(
                 netR = netR,
                 won = won,
                 exitWon = priceR > 0.0,
+                oiChange12h = row.doubleOrNull("oiChange12h"),
+                takerBuyRatio = row.doubleOrNull("takerBuyRatio"),
             )
         }.getOrNull()
     },
