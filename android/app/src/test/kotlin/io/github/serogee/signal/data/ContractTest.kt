@@ -189,6 +189,13 @@ class ContractTest {
         assertEquals(4, arc.confidence?.score)
         assertEquals(BrktConfidenceTier.HIGH, arc.confidence?.tier)
         assertEquals(true, arc.confidence?.checks?.retailTrapped)
+        val arcGates = assertNotNull(arc.brkt3)
+        assertEquals(0.042, assertNotNull(arcGates.oiChange12h), 1e-6)
+        assertEquals(true, arcGates.oiPassed)
+        assertEquals(0.39, assertNotNull(arcGates.takerBuyRatio), 1e-6)
+        assertEquals(true, arcGates.takerPassed)
+        assertTrue(arcGates.vol50Passed)
+        assertEquals(true, arcGates.ruleCPassed)
         assertEquals(BrktLevels(low30 = 0.0472, high30 = 0.0685, low90 = 0.0452, days = 90), arc.levels)
         val arcFunding = assertNotNull(arc.funding)
         assertEquals(-0.0176, arcFunding.rate, 1e-6)
@@ -201,6 +208,9 @@ class ContractTest {
         val wif = live.coins.first { it.symbol == "WIFUSDT" }
         assertTrue(wif.filtered)
         assertEquals(BrktConfidenceTier.LOW, wif.confidence?.tier)
+        assertEquals(false, wif.brkt3?.oiPassed)
+        assertEquals(false, wif.brkt3?.takerPassed)
+        assertEquals(false, wif.brkt3?.ruleCPassed)
         assertFalse(wif.isActiveTrade)
         assertFalse(wif.canEnterNow(wif.price, live.checkedAt))
 
@@ -221,12 +231,14 @@ class ContractTest {
         assertEquals(0.168, assertNotNull(history.signals.first().tpPct), 0.0001)
         assertEquals(true, history.signals.first().checks?.isShort)
         assertEquals(true, history.signals.first().checks?.retailTrapped)
+        assertEquals(0.042, assertNotNull(history.signals.first().oiChange12h), 1e-6)
+        assertEquals(0.39, assertNotNull(history.signals.first().takerBuyRatio), 1e-6)
 
         val results = Contract.fields("brkt-results-summary").toBrktResults()
         assertEquals(3.0, results.atrMult)
         assertEquals(2.0, results.rr)
         assertEquals(BrktConfidenceTier.MED, results.minConfidence)
-        assertEquals(0.413, results.backtest)
+        assertEquals(0.445, results.backtest)
         assertTrue(results.month.trades >= results.week.trades)
         assertTrue(results.all.trades > results.month.trades)
         assertEquals(5, results.allByTier.totalTrades)
@@ -241,6 +253,8 @@ class ContractTest {
         assertEquals(0.015, assertNotNull(firstRecent.fundingR), 0.0001)
         assertEquals(5, firstRecent.decimals)
         assertEquals(true, firstRecent.checks?.decisiveBreak)
+        assertEquals(0.042, assertNotNull(firstRecent.oiChange12h), 1e-6)
+        assertEquals(0.39, assertNotNull(firstRecent.takerBuyRatio), 1e-6)
         assertTrue(results.all.daily.isNotEmpty())
         assertEquals(results.all.trades, results.all.daily.sumOf { it.trades })
         assertEquals(results.all.r, results.all.daily.sumOf { it.r }, 0.001)
@@ -285,25 +299,26 @@ class ContractTest {
         assertTrue(filtered.lower30dLong)
 
         val delta = Contract.fields("brkt-backtest-delta").toBrktBacktestDelta()
-        assertEquals(java.time.LocalDate.of(2026, 12, 22), delta.throughDate)
+        assertEquals(java.time.LocalDate.of(2026, 12, 26), delta.throughDate)
         val med32 = delta.presets.getValue(BrktPreset.ATR3_RR2).med
         assertEquals(2, med32.days.size)
         assertEquals(2, med32.trades.size)
         assertEquals("OUSDT", med32.trades.first().symbol)
-        assertEquals(java.time.LocalDate.of(2026, 12, 21), med32.trades.first().closedDate)
+        assertEquals(java.time.LocalDate.of(2026, 12, 25), med32.trades.first().closedDate)
         assertEquals(true, med32.trades.first().checks.highLiquidity)
         assertEquals(true, med32.trades.first().checks.retailTrapped)
+        assertEquals(0.042, assertNotNull(med32.trades.first().oiChange12h), 1e-6)
+        assertEquals(0.39, assertNotNull(med32.trades.first().takerBuyRatio), 1e-6)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.days.size)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.trades.size)
     }
 
     @Test
-    fun `Brkt settings survive the way to the server and back`() {
+    fun `Brkt settings survive the way to the server and back and lock Brkt3 invariants`() {
         assertEquals(BrktSettings(), brktSettingsOf(null))
         assertEquals(BrktSettings(), brktSettingsOf(BrktSettings().toMap()))
         val changed = BrktSettings(
             enabled = false,
-            maxSl = 8.0,
             risk = 0.4,
             maxOpen = 5,
             minConfidence = BrktConfidenceTier.HIGH,
@@ -311,12 +326,19 @@ class ContractTest {
             tierMult = BrktTierMult(low = 0.25, med = 1.0, high = 1.5),
             volCoins = 2,
             spikeCoins = 1,
-            btcRiseFilter = true,
             alertsEnabled = false,
             alertsOff = setOf(BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS),
             muted = setOf("ARCUSDT"),
         )
         assertEquals(changed, brktSettingsOf(changed.toMap()))
+        // Legacy Firestore docs with non-locked maxSl or filter toggles silently coerce to Brkt3 invariants.
+        val coerced = brktSettingsOf(
+            mapOf("maxSl" to 8.0, "altFilter" to false, "btcFilter" to false, "btcRiseFilter" to true),
+        )
+        assertEquals(12.0, coerced.maxSl)
+        assertTrue(coerced.altFilter)
+        assertTrue(coerced.btcFilter)
+        assertFalse(coerced.btcRiseFilter)
         // Legacy Firestore docs with "closed: false" still turn both TP and SL switches off.
         val legacyClosedOff = brktSettingsOf(mapOf("alerts" to mapOf("closed" to false)))
         assertEquals(

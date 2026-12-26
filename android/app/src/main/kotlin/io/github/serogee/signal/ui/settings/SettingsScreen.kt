@@ -89,7 +89,7 @@ fun SettingsScreen(
             val confText = "${brkt.minConfidence.filterLabel} ${if (brkt.confidenceSizing) "scaled" else "flat"}"
             val brktSummary = "\$${cents(brkt.risk)}, $confText, ${brkt.volCoins}+${brkt.spikeCoins} list$capText"
             StrategyRow(
-                name = "Brkt2",
+                name = "Brkt3",
                 subtitle = "1h",
                 summary = brktSummary,
                 active = brkt.enabled,

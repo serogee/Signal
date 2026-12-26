@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.Brkt3Gates
 import io.github.serogee.signal.data.BrktBacktestTrade
 import io.github.serogee.signal.data.BrktClosedTrade
 import io.github.serogee.signal.data.BrktCoin
@@ -42,6 +43,7 @@ import io.github.serogee.signal.data.Kind
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.V5BacktestTrade
+import io.github.serogee.signal.data.brkt3GatesForTrade
 import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.coins.ChartWindow
@@ -115,6 +117,7 @@ data class BrktTradeSnapshot(
     val confidenceScore: Int? = null,
     val confidenceTier: BrktConfidenceTier? = null,
     val checks: BrktConfidenceChecks? = null,
+    val brkt3: Brkt3Gates? = null,
     val maxSl: Double = 12.0,
     val useUtcTime: Boolean = false,
     val sourceLabel: String? = null,
@@ -164,6 +167,7 @@ fun BrktClosedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTrad
         confidenceScore = confidenceScore,
         confidenceTier = confidenceTier,
         checks = checks,
+        brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
         maxSl = maxSl,
         useUtcTime = false,
         sourceLabel = "Live",
@@ -189,6 +193,7 @@ fun BrktBacktestTrade.toSnapshot(maxSl: Double = 12.0): BrktTradeSnapshot = Brkt
     confidenceScore = score,
     confidenceTier = tier,
     checks = checks,
+    brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
     maxSl = maxSl,
     useUtcTime = true,
     sourceLabel = "Backtest",
@@ -225,6 +230,7 @@ fun BrktPastSignal.toSnapshot(
         confidenceScore = confidenceScore,
         confidenceTier = confidenceTier,
         checks = checks,
+        brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
         maxSl = maxSl,
         useUtcTime = false,
         sourceLabel = "History",
@@ -323,7 +329,7 @@ private enum class SnapshotChartState { Loading, Loaded, Unavailable }
 
 /**
  * Reusable bottom sheet showing a closed trade's bounded candlestick chart, Entry/Stop/Target strip,
- * optional Brkt2 5-pill confidence checks, and Price / Funding / Net R breakdown.
+ * optional Brkt3 5-pill confidence checks, and Price / Funding / Net R breakdown.
  */
 @Composable
 fun BrktTradeSnapshotSheet(
@@ -578,7 +584,7 @@ private fun BrktTradeSnapshotCard(
             SnapshotMetricCell(targetLabel, targetText, Colors.Green, Modifier.weight(1f))
         }
 
-        // 5-pill confidence check strip (matches BrktCoinPanel; omitted on V5 snapshots).
+        // 5-pill confidence check strip and 2-pill Brkt3 hard-gate strip (omitted on V5 snapshots).
         if (!snapshot.hideConfidence && snapshot.checks != null) {
             BrktCheckStrip(
                 confidence = BrktConfidence(
@@ -588,6 +594,13 @@ private fun BrktTradeSnapshotCard(
                     checks = snapshot.checks,
                 ),
                 maxSl = snapshot.maxSl,
+                side = snapshot.side,
+                pendingSurface = QuietSheetSurface,
+            )
+        }
+        if (!snapshot.hideConfidence && snapshot.brkt3 != null) {
+            Brkt3GateStrip(
+                gates = snapshot.brkt3,
                 side = snapshot.side,
                 pendingSurface = QuietSheetSurface,
             )

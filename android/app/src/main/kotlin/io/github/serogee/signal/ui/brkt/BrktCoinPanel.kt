@@ -157,7 +157,7 @@ data class BrktCoinView(
     val enterNowPlan: BrktEnterNowPlan?
         get() = coin.takeIf { isFresh && it.canEnterNow(price, now) }?.enterNowPlan(price, settings)
 
-    /** Client-side Enter now recalculated prices, or null when locked or outside the 60-minute window. */
+    /** Client-side Enter now recalculated prices, or null when locked. */
     val lateEntry: BrktCoin?
         get() = enterNowPlan?.chaseOrder
 
@@ -166,6 +166,9 @@ data class BrktCoinView(
 
     val showsFundingStrip: Boolean
         get() = yesterday == null && coin.funding != null
+
+    val showsBrkt3Strip: Boolean
+        get() = yesterday == null && coin.brkt3 != null
 
     val previewHeight: Float
         get() {
@@ -176,8 +179,13 @@ data class BrktCoinView(
                 showsFundingStrip -> 56f
                 else -> 0f
             }
-            return (if (coin.isActiveTrade) 648f else 562f) + contextExtra
+            val brkt3Extra = if (showsBrkt3Strip) 38f else 0f
+            return (if (coin.isActiveTrade) 648f else 562f) + contextExtra + brkt3Extra
         }
+
+    /** Preview height accounting for the +42dp Enter now mode pill when active. */
+    fun previewHeightFor(enterNowActive: Boolean): Float =
+        previewHeight + if (enterNowActive && enterNowPlan != null) 42f else 0f
 }
 
 private fun mix(from: Float, to: Float, part: Float) = from + (to - from) * part
@@ -209,6 +217,7 @@ fun BrktCoinPanel(
     rememberEnterNow: Boolean = false,
     savedEnterNowMode: BrktEnterNowMode = BrktEnterNowMode.SIGNAL_TPSL,
     onSaveEnterNowMode: (BrktEnterNowMode) -> Unit = {},
+    onEnterNowChanged: (Boolean) -> Unit = {},
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     val symbol = view.coin.symbol
@@ -236,6 +245,14 @@ fun BrktCoinPanel(
         }
     }
     val isEnterNow = entersNow && enterNowPlan != null
+    val targetPreviewHeight = shown.previewHeightFor(isEnterNow)
+    val previewOverflows = !full && panel.height > 0f && targetPreviewHeight > panel.height - 40f
+    LaunchedEffect(isEnterNow) { onEnterNowChanged(isEnterNow) }
+    LaunchedEffect(panel.height, targetPreviewHeight, panel.place) {
+        if (panel.height > 0f && panel.place == Place.PREVIEW) {
+            panel.resize(panel.height, targetPreviewHeight)
+        }
+    }
     val shownOrder = if (isEnterNow) enterNowPlan.orderFor(enterNowMode) else shown.coin
 
     fun setEntersNow(next: Boolean) {
@@ -296,7 +313,7 @@ fun BrktCoinPanel(
                 .pointerInput(pull) { pull.watchStart(this) }
                 .nestedScroll(pull),
             scroll,
-            userScrollEnabled = full,
+            userScrollEnabled = full || previewOverflows,
         ) {
             item {
                 Column {
@@ -318,7 +335,7 @@ fun BrktCoinPanel(
                     )
                 }
             }
-            if (shown.yesterday == null) {
+            if (shown.yesterday == null && (full || panel.progress > 0.01f)) {
                 brktHistorySection(
                     coin = shown.coin,
                     settings = shown.settings,
@@ -346,7 +363,7 @@ fun BrktCoinPanel(
     Box(Modifier.fillMaxSize(), Alignment.BottomCenter) {
         BrktCopyToast(
             toast = toast.takeIf { panel.place != Place.CLOSED },
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 70.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
         )
     }
     BrktTradeSnapshotSheet(
@@ -649,6 +666,7 @@ private fun BrktPriceBlock(view: BrktCoinView) {
                 val label = when {
                     !view.followed -> "Not picked"
                     coin.filtered -> "Filtered"
+                    coin.brkt3?.vol50Passed == false && !coin.isActiveTrade -> "Vol < $50M"
                     else -> coin.status.label
                 }
                 Txt(label, size = 12, color = color, weight = FontWeight.SemiBold)
@@ -658,6 +676,9 @@ private fun BrktPriceBlock(view: BrktCoinView) {
             coin.filtered -> {
                 val age = coin.openedAt?.let { ", ${duration(view.now - it)} ago" }.orEmpty()
                 Txt("Shadow logged$age", size = 12, color = Colors.Muted)
+            }
+            coin.brkt3?.vol50Passed == false && !coin.isActiveTrade -> {
+                Txt("Skipped under $50M daily volume floor", size = 12, color = Colors.Muted)
             }
             coin.isActiveTrade && coin.entry > 0 && view.price > 0 -> {
                 val move = coin.moveAt(view.price, view.openDirection)
@@ -819,6 +840,7 @@ private fun BrktOrderAndCalculator(
 
     // Soft Tinted borderless 5-pill check strip directly below Entry/Stop/Target (or chart when waiting/filtered).
     BrktCheckStrip(coin.confidence, settings.maxSl, side = coin.side, pendingSurface = palette.surface)
+    Brkt3GateStrip(coin.brkt3, side = coin.side, pendingSurface = palette.surface)
     val showLevels = coin.levels != null && levelHints.anyEnabled
     val showFunding = coin.funding != null
     if (showLevels || showFunding) {
@@ -1248,9 +1270,10 @@ private fun BrktEnterNowModePill(
     palette: BrktPanelPalette,
     onSwitch: () -> Unit,
 ) {
-    val isSignal = mode == BrktEnterNowMode.SIGNAL_TPSL
+    val forcedChase = plan.signalOrder == null
+    val isSignal = !forcedChase && mode == BrktEnterNowMode.SIGNAL_TPSL
     val style = when {
-        isSignal && (plan.signalOrder == null || plan.nearStopWarning) -> EnterNowPillStyle(
+        forcedChase || (isSignal && plan.nearStopWarning) -> EnterNowPillStyle(
             bg = Colors.YellowBack,
             border = Colors.Yellow.copy(alpha = 0.50f),
             headColor = Colors.Yellow,
@@ -1308,7 +1331,7 @@ private fun BrktEnterNowModePill(
 
     val prefix = if (isSignal) "Signal TP/SL" else "Chase TP/SL"
     val detail = when {
-        isSignal && plan.signalOrder == null -> "Past original level"
+        forcedChase -> "Past original level"
         isSignal && plan.nearStopWarning -> "Stop < 1% (${formatPctShare(plan.actualSlPct ?: 0.0)}), high size"
         isSignal -> "Original levels, ${formatRr(plan.signalRr ?: plan.chaseRr)}R"
         plan.chaseState == BrktChaseState.PULLBACK ->
@@ -1354,18 +1377,20 @@ private fun BrktEnterNowModePill(
                 color = Colors.Muted,
             )
         }
-        Row(
-            Modifier
-                .height(22.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(style.btnBg)
-                .press(actionDesc, onClick = onSwitch)
-                .padding(horizontal = 7.dp),
-            Arrangement.spacedBy(4.dp),
-            Alignment.CenterVertically,
-        ) {
-            IconView(Icon.Swap, 10, style.btnTextColor, 2.1)
-            Txt(actionLabel, size = 10.5, color = style.btnTextColor, weight = FontWeight.SemiBold)
+        if (!forcedChase) {
+            Row(
+                Modifier
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(style.btnBg)
+                    .press(actionDesc, onClick = onSwitch)
+                    .padding(horizontal = 7.dp),
+                Arrangement.spacedBy(4.dp),
+                Alignment.CenterVertically,
+            ) {
+                IconView(Icon.Swap, 10, style.btnTextColor, 2.1)
+                Txt(actionLabel, size = 10.5, color = style.btnTextColor, weight = FontWeight.SemiBold)
+            }
         }
     }
 }

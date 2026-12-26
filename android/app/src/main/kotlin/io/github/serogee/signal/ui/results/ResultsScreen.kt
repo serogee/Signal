@@ -198,7 +198,7 @@ private fun barsOf(
     }
 
 /**
- * V5 Results screen unified with Brkt2 Results: top-right Live | Backtest switch,
+ * V5 Results screen unified with Brkt3 Results: top-right Live | Backtest switch,
  * 95% Wilson true range bar, Forward Health (Backtest only), shared Curve | Bars | Heatmap
  * performance card with 3-way Expand, custom date Range Picker, monthly-separated closed trades,
  * and on-demand V5 trade snapshots (auto 1m/5m/15m candles).

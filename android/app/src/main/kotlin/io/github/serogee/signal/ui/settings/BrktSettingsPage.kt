@@ -27,10 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktLevelHints
@@ -41,7 +38,6 @@ import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.BackBar
 import io.github.serogee.signal.ui.animatedChevronRotation
-import io.github.serogee.signal.ui.coins.color
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
@@ -65,15 +61,14 @@ private fun stepMultiplier(current: Double, delta: Double): Double =
     )
 
 /**
- * Isolated Brkt strategy settings sub-page inside the Settings Hub.
- * Matches approved preview: Strategy, Confidence (Min confidence Low+/Med+/High, Variable risk toggle + Low/Med/High
- * multiplier tiles), Order (Risk, Max stop loss 8%/12%, Max open cap Off/3/5, Smallest size), Coins a day, Filters,
- * and circle-arrow reset-to-default buttons on every option group header.
+ * Isolated Brkt3 strategy settings sub-page inside the Settings Hub.
+ * Parity-breaking filters (Alt14, BTC7, BTC30) and Max SL (12%) are hard-locked to the audited Brkt3 rules
+ * and summarized in the read-only Brkt3 rules group at the bottom.
  */
 @Composable
 fun BrktSettingsPage(
     settings: BrktSettings,
-    stopped: Map<MarketChange, Stopped>,
+    @Suppress("UNUSED_PARAMETER") stopped: Map<MarketChange, Stopped>,
     onChange: ((BrktSettings) -> BrktSettings) -> Unit,
     onBack: () -> Unit,
     levelHints: BrktLevelHints = BrktLevelHints(),
@@ -81,7 +76,7 @@ fun BrktSettingsPage(
     rememberEnterNow: Boolean = false,
     onRememberEnterNow: (Boolean) -> Unit = {},
 ) = Column(Modifier.fillMaxSize()) {
-    BackBar("Brkt2", onBack)
+    BackBar("Brkt3", onBack)
     val defaults = BrktSettings()
     Column(
         Modifier
@@ -104,7 +99,7 @@ fun BrktSettingsPage(
             resetActive = strategyDirty,
         ) {
             Line("Active") {
-                Toggle(settings.enabled, "Brkt2 active") { on -> onChange { it.copy(enabled = on) } }
+                Toggle(settings.enabled, "Brkt3 active") { on -> onChange { it.copy(enabled = on) } }
             }
             Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
             StopTargetDropdownRow(settings.preset) { picked ->
@@ -255,9 +250,7 @@ fun BrktSettingsPage(
             }
         }
 
-        val orderDirty = settings.risk != defaults.risk ||
-            settings.maxSl != defaults.maxSl ||
-            settings.maxOpen != defaults.maxOpen
+        val orderDirty = settings.risk != defaults.risk || settings.maxOpen != defaults.maxOpen
         Group(
             "Order",
             onReset = {
@@ -269,16 +262,6 @@ fun BrktSettingsPage(
         ) {
             NumberLine("Risk per trade (1R)", settings.risk, BRKT_RISK, 0.1, ::brktCents, before = "$", width = 36) { risk ->
                 onChange { it.copy(risk = risk) }
-            }
-            Line("Max stop loss") {
-                Row {
-                    for (cap in BrktSettings.MAX_SL_CHOICES) {
-                        val txt = "${short(cap)}%"
-                        ChoicePill(txt, settings.maxSl == cap, "Max stop loss $txt", width = 46) {
-                            onChange { it.copy(maxSl = cap) }
-                        }
-                    }
-                }
             }
             Line("Max open cap") {
                 Row {
@@ -324,42 +307,18 @@ fun BrktSettingsPage(
             }
         }
 
-        val filtersDirty = settings.altFilter != defaults.altFilter ||
-            settings.btcFilter != defaults.btcFilter ||
-            settings.btcRiseFilter != defaults.btcRiseFilter
-        Group(
-            "Filters",
-            onReset = {
-                onChange {
-                    it.copy(
-                        altFilter = defaults.altFilter,
-                        btcFilter = defaults.btcFilter,
-                        btcRiseFilter = defaults.btcRiseFilter,
-                    )
-                }
-            },
-            resetActive = filtersDirty,
-        ) {
-            @Composable
-            fun Filter(
-                name: String,
-                limit: String,
-                days: String,
-                change: MarketChange,
-                on: Boolean,
-                last: Boolean = false,
-                with: BrktSettings.(Boolean) -> BrktSettings,
-            ) {
-                val detail = buildAnnotatedString {
-                    withStyle(SpanStyle(stopped[change].takeIf { on }.color)) { append(limit) }
-                    append(" in $days")
-                }
-                Line(name, last, detail = detail) { Toggle(on, name) { onChange { old -> old.with(it) } } }
+        Group("Brkt3 rules") {
+            Line("Volume / Breakout") {
+                Txt("$50M min, 24h range", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
             }
-            Filter("Altcoins", "10%", "14d", MarketChange.Alts14, settings.altFilter) { copy(altFilter = it) }
-            Filter("BTC drop", "5%", "7d", MarketChange.Btc7, settings.btcFilter) { copy(btcFilter = it) }
-            Filter("BTC rise", "15%", "30d", MarketChange.Btc30, settings.btcRiseFilter, last = true) {
-                copy(btcRiseFilter = it)
+            Line("Entry gates") {
+                Txt("OI 12h >= -5%, Taker >= 52%", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
+            }
+            Line("Confidence") {
+                Txt("Rule C (4/5 or 3/5 + L/S)", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
+            }
+            Line("Risk & filters", last = true) {
+                Txt("Max SL 12%, Alt14 + BTC7", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
             }
         }
     }

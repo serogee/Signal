@@ -32,8 +32,13 @@ class FakeSocket {
   send(text: string): void {
     this.sent.push(JSON.parse(text));
   }
-  push(symbol: string, i: string, [t, o, h, l, c, , T, q]: RawCandle, x: boolean): void {
-    this.onmessage({ data: JSON.stringify({ data: { s: symbol, k: { i, t, T, o, h, l, c, q, x } } }) });
+  push(symbol: string, i: string, raw: RawCandle, x: boolean): void {
+    const [t, o, h, l, c, , T, q, , , Q] = raw;
+    this.onmessage({
+      data: JSON.stringify({
+        data: { s: symbol, k: { i, t, T, o, h, l, c, q, ...(Q !== undefined ? { Q: String(Q) } : {}), x } },
+      }),
+    });
   }
   close(): void {}
 }
@@ -231,4 +236,38 @@ test('fetchLiveFundingMap caches premiumIndex for ~60s and fundingInfo for 6h wi
   await fetchLiveFundingMap(NOW + 6 * 3_600_000 + 60_000);
   assert.deepEqual([premiumCalls, infoCalls], [3, 2]);
   clearLiveFundingCache();
+});
+
+test('REST parseCandle (raw[10]) and CandleStream (k.Q) parse takerBuyQuoteVolume identically', async (t) => {
+  const openTime = Date.UTC(2026, 11, 16, 6, 0, 0);
+  const closeTime = openTime + 3_600_000 - 1;
+  const rawWithTaker: RawCandle = [
+    openTime,
+    '1.0',
+    '1.1',
+    '0.99',
+    '1.08',
+    '1000',
+    closeTime,
+    '2000000',
+    420,
+    '550',
+    '1140000',
+  ];
+  const rawWithoutTaker: RawCandle = [openTime, '1.0', '1.1', '0.99', '1.08', '1000', closeTime, '2000000'];
+
+  t.mock.method(globalThis, 'fetch', async () => Response.json([rawWithTaker, rawWithoutTaker]));
+  const rest = await fetchCandles({ symbol: 'AUSDT', interval: '1h', limit: 2 });
+  assert.equal(rest[0].takerBuyQuoteVolume, 1_140_000);
+  assert.equal(rest[1].takerBuyQuoteVolume, undefined);
+
+  const socket = new FakeSocket();
+  const stream = new CandleStream(() => socket as unknown as WebSocket);
+  t.after(() => stream.close());
+  stream.add('AUSDT', '1h');
+  socket.connect();
+  socket.push('AUSDT', '1h', rawWithTaker, true);
+  const streamed = stream.since('AUSDT', '1h', openTime, closeTime + 1000);
+  assert.ok(streamed);
+  assert.equal(streamed[0].takerBuyQuoteVolume, 1_140_000);
 });

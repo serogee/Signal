@@ -32,6 +32,8 @@ data class BrktBacktestTrade(
     val netR: Double,
     val won: Boolean,
     val exitWon: Boolean = won,
+    val oiChange12h: Double? = null,
+    val takerBuyRatio: Double? = null,
 ) {
     /** UTC calendar date of trade exit (consistent with server daily buckets and backtest heatmaps). */
     val closedDate: LocalDate
@@ -141,6 +143,7 @@ data class BrktBacktestBundle(
     val high: BrktBacktestStats,
     val endDate: LocalDate = BRKT_BACKTEST_END,
     val years: List<Int> = BRKT_BACKTEST_YEARS,
+    val syncedThrough: LocalDate? = null,
 ) {
     fun of(tier: BrktConfidenceTier): BrktBacktestStats = when (tier) {
         BrktConfidenceTier.LOW -> low
@@ -167,7 +170,7 @@ data class BrktBacktestPresetDelta(
     }
 }
 
-/** Appended post-2026-12-17 shadow backtest days synced daily by the server to brktResults/backtestDelta. */
+/** Appended post-2026-12-24 shadow backtest days synced daily by the server to brktResults/backtestDelta. */
 data class BrktBacktestDelta(
     val throughDate: LocalDate,
     val updatedAt: Long,
@@ -175,7 +178,7 @@ data class BrktBacktestDelta(
 )
 
 val BRKT_BACKTEST_START: LocalDate = LocalDate.of(2022, 1, 1)
-val BRKT_BACKTEST_END: LocalDate = LocalDate.of(2026, 12, 20)
+val BRKT_BACKTEST_END: LocalDate = LocalDate.of(2026, 12, 24)
 val BRKT_BACKTEST_YEARS: List<Int> = (2022..2026).toList()
 
 private val BRKT_BACKTEST_START_MS: Long =
@@ -187,6 +190,7 @@ private const val GREEN_EPS = 1e-6
 private const val V2_MAGIC_0: Byte = 0x42 // 'B'
 private const val V2_MAGIC_1: Byte = 0x4B // 'K'
 private const val V2_MAGIC_2: Byte = 0x32 // '2'
+private const val V3_MAGIC_2: Byte = 0x33 // '3'
 private const val V2_MAGIC_3: Byte = 0x00
 
 private fun rawResOf(preset: BrktPreset): Int = when (preset) {
@@ -303,16 +307,20 @@ private fun buildBacktestStatsFromTrades(
     )
 }
 
-/** Decodes the gzipped v2 (BK2\0) 2021 to 2026 Binance FULL 3+0 trade binary into typed per-tier stats. */
+/** Decodes the gzipped v2 (BK2\0) or v3 (BK3\0, with OI 12h + Taker share) Binance FULL 3+0 trade binary. */
 fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
     val bytes = GZIPInputStream(stream).use { it.readBytes() }
-    require(
-        bytes.size >= 10 &&
-            bytes[0] == V2_MAGIC_0 &&
-            bytes[1] == V2_MAGIC_1 &&
-            bytes[2] == V2_MAGIC_2 &&
-            bytes[3] == V2_MAGIC_3,
-    ) { "Unsupported Brkt backtest binary header" }
+    val isV2 = bytes.size >= 10 &&
+        bytes[0] == V2_MAGIC_0 &&
+        bytes[1] == V2_MAGIC_1 &&
+        bytes[2] == V2_MAGIC_2 &&
+        bytes[3] == V2_MAGIC_3
+    val isV3 = bytes.size >= 10 &&
+        bytes[0] == V2_MAGIC_0 &&
+        bytes[1] == V2_MAGIC_1 &&
+        bytes[2] == V3_MAGIC_2 &&
+        bytes[3] == V2_MAGIC_3
+    require(isV2 || isV3) { "Unsupported Brkt backtest binary header" }
 
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     buf.position(4)
@@ -340,6 +348,8 @@ fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3
         val slPct = buf.float.toDouble()
         val priceR = buf.float.toDouble()
         val fundingR = buf.float.toDouble()
+        val oiChange12h = if (isV3) buf.float.toDouble().takeIf(Double::isFinite) else null
+        val takerBuyRatio = if (isV3) buf.float.toDouble().takeIf(Double::isFinite) else null
 
         val side = if ((flags and 1) != 0) Side.SHORT else Side.LONG
         val won = (flags and 2) != 0
@@ -372,6 +382,8 @@ fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3
             netR = priceR + fundingR,
             won = won,
             exitWon = exitWon,
+            oiChange12h = oiChange12h,
+            takerBuyRatio = takerBuyRatio,
         )
         if ((mask and 1) != 0) lowTrades += trade
         if ((mask and 2) != 0) medTrades += trade
@@ -498,6 +510,7 @@ fun mergeBrktBacktest(
         high = mergeTier(BrktConfidenceTier.HIGH),
         endDate = endDate,
         years = years,
+        syncedThrough = endDate,
     )
 }
 

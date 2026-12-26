@@ -3,7 +3,7 @@
   "rr": 2,
   "breakEven": 0.3390957446808511,
   "minConfidence": "MED",
-  "backtest": 0.413,
+  "backtest": 0.445,
   "allByTier": {
     "high": {
       "won": 2,
@@ -113,7 +113,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.042,
+        "takerBuyRatio": 0.39
       }
     ]
   },
@@ -216,7 +218,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.042,
+        "takerBuyRatio": 0.39
       },
       {
         "symbol": "SIRENUSDT",
@@ -241,7 +245,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.018,
+        "takerBuyRatio": 0.57
       }
     ]
   },
@@ -354,7 +360,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.042,
+        "takerBuyRatio": 0.39
       },
       {
         "symbol": "SIRENUSDT",
@@ -379,7 +387,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.018,
+        "takerBuyRatio": 0.57
       },
       {
         "symbol": "PIPPINUSDT",
@@ -404,7 +414,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": -0.012,
+        "takerBuyRatio": 0.43
       }
     ]
   },
@@ -527,7 +539,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.042,
+        "takerBuyRatio": 0.39
       },
       {
         "symbol": "SIRENUSDT",
@@ -552,7 +566,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.018,
+        "takerBuyRatio": 0.57
       },
       {
         "symbol": "PIPPINUSDT",
@@ -577,7 +593,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": -0.012,
+        "takerBuyRatio": 0.43
       },
       {
         "symbol": "PIPPINUSDT",
@@ -602,7 +620,9 @@
           "slUncapped": true,
           "highLiquidity": false,
           "retailTrapped": true
-        }
+        },
+        "oiChange12h": 0.064,
+        "takerBuyRatio": 0.41
       }
     ]
   }

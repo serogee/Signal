@@ -23,7 +23,9 @@
         "slUncapped": true,
         "highLiquidity": false,
         "retailTrapped": true
-      }
+      },
+      "oiChange12h": 0.042,
+      "takerBuyRatio": 0.39
     },
     {
       "side": "SHORT",
@@ -44,7 +46,9 @@
         "slUncapped": true,
         "highLiquidity": false,
         "retailTrapped": true
-      }
+      },
+      "oiChange12h": 0.031,
+      "takerBuyRatio": 0.42
     },
     {
       "side": "LONG",
@@ -65,7 +69,9 @@
         "slUncapped": true,
         "highLiquidity": false,
         "retailTrapped": false
-      }
+      },
+      "oiChange12h": -0.015,
+      "takerBuyRatio": 0.56
     }
   ]
 }

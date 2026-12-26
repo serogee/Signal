@@ -108,7 +108,7 @@ class Database(
     fun saveBrkt(settings: BrktSettings) {
         firestore.document("config/brktSettings").set(settings.toMap())
             .addOnFailureListener { error ->
-                Log.w("Database", "Could not save Brkt2 settings", error)
+                Log.w("Database", "Could not save Brkt3 settings", error)
                 onWriteFailed("Could not save settings")
             }
     }

@@ -13,7 +13,8 @@ import {
 } from './confidence.ts';
 import { roundBrktLevels, type BrktLevels } from './levels.ts';
 import type { BrktSettings } from './settings.ts';
-import type { BrktTradeRecord } from './trades.ts';
+import { BRKT3_MIN_VOLUME_USD } from './strategy.ts';
+import type { Brkt3GateState, BrktTradeRecord } from './trades.ts';
 
 export type BrktCoinStatus = 'LOADING' | 'WAITING' | 'TRIGGERED' | 'BLOCKED' | 'IN_TRADE';
 
@@ -41,8 +42,10 @@ export interface BrktCoinView {
   posUsd: number;
   /** True when suggested position notional is below Binance's $5 minimum order. */
   belowMinNotional: boolean;
-  /** Pure 4-point confidence state (null only while loading). */
+  /** Pure 5-point confidence state (null only while loading). */
   confidence: BrktLiveConfidence | null;
+  /** Brkt3 execution gate state (OI 12h, Taker 52%, $50M liquidity; null while loading). */
+  brkt3?: Brkt3GateState | null;
   /** Prior closed-UTC-day 30d and 90d price levels (null while loading or unavailable). */
   levels: BrktLevels | null;
   /** Latest Binance live funding snapshot, or null when unavailable. */
@@ -143,6 +146,7 @@ export interface BrktCoinViewInput {
   yestVolume?: number;
   trade: BrktTradeRecord | null;
   shadowTrade?: BrktTradeRecord | null;
+  brkt3?: Brkt3GateState | null;
   levels?: BrktLevels | null;
   funding?: LiveFunding | null;
   allBlocked: boolean;
@@ -163,6 +167,7 @@ export function brktCoinView({
   yestVolume = 0,
   trade,
   shadowTrade = null,
+  brkt3 = null,
   levels = null,
   funding = null,
   allBlocked,
@@ -197,6 +202,7 @@ export function brktCoinView({
       posUsd,
       belowMinNotional: posUsd < MIN_NOTIONAL_USD,
       confidence: null,
+      brkt3: null,
       levels: null,
       filtered: false,
       entry: 0,
@@ -223,6 +229,7 @@ export function brktCoinView({
       posUsd,
       belowMinNotional: posUsd < MIN_NOTIONAL_USD,
       confidence: trade.confidence ? liveConfidenceFromResult(trade.confidence) : null,
+      brkt3: trade.brkt3 ?? brkt3,
       levels: trade.levels ? roundBrktLevels(trade.levels, rules) : roundedLevels,
       filtered: false,
       entry: trade.entry,
@@ -232,8 +239,12 @@ export function brktCoinView({
     };
   }
 
-  // Show a recent filtered shadow breakout during the 1-hour trigger window so users can inspect why it was filtered.
-  if (shadowTrade && now - shadowTrade.openedAt < HOUR) {
+  // Show a recent filtered shadow breakout during the 1-hour trigger window (excluding <$50M non-triggering skips).
+  const showShadow =
+    shadowTrade &&
+    now - shadowTrade.openedAt < HOUR &&
+    !(shadowTrade.rejectReasons?.includes('VOL50') ?? false);
+  if (showShadow) {
     const mult = shadowTrade.confidence ? riskMultForTier(shadowTrade.confidence.tier, settings) : 1;
     const rawRisk = settings.risk * mult;
     const riskUsd = round2(rawRisk);
@@ -250,6 +261,7 @@ export function brktCoinView({
       posUsd,
       belowMinNotional: posUsd < MIN_NOTIONAL_USD,
       confidence: shadowTrade.confidence ? liveConfidenceFromResult(shadowTrade.confidence) : null,
+      brkt3: shadowTrade.brkt3 ?? brkt3,
       levels: shadowTrade.levels ? roundBrktLevels(shadowTrade.levels, rules) : roundedLevels,
       filtered: true,
       entry: shadowTrade.entry,
@@ -264,6 +276,13 @@ export function brktCoinView({
   const status: BrktCoinStatus = !settings.enabled || allBlocked ? 'BLOCKED' : 'WAITING';
   const riskUsd = round2(settings.risk);
   const posUsd = slPct > 0 ? round2(settings.risk / slPct) : 0;
+  const waitingBrkt3: Brkt3GateState = brkt3 ?? {
+    oiChange12h: null,
+    oiPassed: null,
+    takerBuyRatio: null,
+    takerPassed: null,
+    vol50Passed: yestVolume >= BRKT3_MIN_VOLUME_USD,
+  };
   return {
     ...base,
     status,
@@ -276,6 +295,7 @@ export function brktCoinView({
     posUsd,
     belowMinNotional: posUsd < MIN_NOTIONAL_USD,
     confidence: waitingConfidence(rawSlPct, settings.maxSl, yestVolume),
+    brkt3: waitingBrkt3,
     levels: roundedLevels,
     filtered: false,
     entry: 0,

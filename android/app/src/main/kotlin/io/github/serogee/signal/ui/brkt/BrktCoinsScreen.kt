@@ -151,7 +151,7 @@ fun BrktCoinsScreen(
     val data = live?.value
     BrktHomeBar(data, now, view, onView, strategyActive, onSwitchStrategy)
     if (data == null) {
-        if (live != null) Message("No Brkt2 coins yet", "Start the server")
+        if (live != null) Message("No Brkt3 coins yet", "Start the server")
         return@Column
     }
     val offline = isOffline(data.checkedAt, now)
@@ -345,10 +345,11 @@ private fun BrktCoinRow(
     val current by rememberUpdatedState(coin)
     val isTriggered = coin.status == BrktStatus.TRIGGERED
     val showsOrder = coin.isActiveTrade && view == BrktRowView.TpSl
+    val lowVolSkipped = coin.brkt3?.vol50Passed == false && !coin.isActiveTrade
     val triggeredColor = coin.side?.color.takeIf { isTriggered && !coin.filtered }
     val symColor = when {
         triggeredColor != null -> triggeredColor
-        coin.filtered -> Colors.Muted
+        coin.filtered || lowVolSkipped -> Colors.Muted
         else -> Colors.Text
     }
     val eval = if (coin.isActiveTrade) coin.evaluateLevels() else null
@@ -385,7 +386,13 @@ private fun BrktCoinRow(
             .fillMaxWidth()
             .height(66.dp)
             .then(stripeMod)
-            .graphicsLayer { alpha = if (coin.filtered) 0.62f else 1f }
+            .graphicsLayer {
+                alpha = when {
+                    coin.filtered -> 0.62f
+                    lowVolSkipped -> 0.55f
+                    else -> 1f
+                }
+            }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
@@ -420,6 +427,14 @@ private fun BrktCoinRow(
                             weight = FontWeight.Medium,
                         )
                     }
+                } else if (lowVolSkipped) {
+                    Box(
+                        Modifier
+                            .height(16.dp)
+                            .background(Colors.YellowBack, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp),
+                        Alignment.Center,
+                    ) { Txt("Vol < $50M", size = 10.5, color = Colors.Yellow, weight = FontWeight.SemiBold) }
                 } else {
                     Box(
                         Modifier
@@ -644,6 +659,11 @@ private fun BrktRangeCurrent(coin: BrktCoin) {
 
 @Composable
 private fun BrktInactiveCurrent(coin: BrktCoin) {
+    if (coin.brkt3?.vol50Passed == false && !coin.isActiveTrade) {
+        BrktPriceText(coin.price, coin.decimals, 15, Colors.Muted, FontWeight.SemiBold)
+        LimitText(1f) { Txt("Inactive", size = 11.5, color = Colors.Muted) }
+        return
+    }
     if (coin.status == BrktStatus.TRIGGERED && coin.filtered) {
         BrktPriceText(coin.price, coin.decimals, 15, Colors.Text, FontWeight.SemiBold)
         Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {

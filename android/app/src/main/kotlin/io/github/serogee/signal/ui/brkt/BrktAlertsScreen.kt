@@ -55,7 +55,7 @@ fun BrktAlertsScreen(
         Txt("Min: ${minConfidence.filterLabel}", size = 12, color = Colors.Muted)
     }
     if (alerts == null) return@Column
-    if (alerts.isEmpty()) return@Column Message("No Brkt2 alerts yet")
+    if (alerts.isEmpty()) return@Column Message("No Brkt3 alerts yet")
     val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {

@@ -278,7 +278,7 @@ fun BrktResultsScreen(
     if (value == null) {
         Column(Modifier.fillMaxSize()) {
             titleBar()
-            if (results != null) Message("No Brkt2 results yet", "Start the server")
+            if (results != null) Message("No Brkt3 results yet", "Start the server")
         }
         return
     }
@@ -687,12 +687,25 @@ private fun BrktBacktestResultsSection(
                             size = 11,
                             color = Colors.Muted,
                         )
-                        Txt(
-                            if (customRef) "Default ref" else "Flat 1x",
-                            size = 11,
-                            color = Colors.Text,
-                            weight = FontWeight.SemiBold,
-                        )
+                        Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                            if (bundle.syncedThrough != null) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Colors.GreenBack)
+                                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                    Alignment.Center,
+                                ) {
+                                    Txt("Synced", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                }
+                            }
+                            Txt(
+                                if (customRef) "Default ref" else "Flat 1x",
+                                size = 11,
+                                color = Colors.Text,
+                                weight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
                 if (stats.trades == 0) {
@@ -1240,7 +1253,7 @@ internal fun BrktUnifiedExpandedOverlay(
     onClear: () -> Unit,
     onClose: () -> Unit,
     lazyTradeTray: (LazyListScope.() -> Unit)?,
-    titlePrefix: String = if (isBacktest) "Brkt2" else "Live",
+    titlePrefix: String = if (isBacktest) "Brkt3" else "Live",
 ) {
     val title = when (mode) {
         BrktPerfMode.Curve -> "$titlePrefix Curve"

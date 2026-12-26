@@ -54,7 +54,7 @@ private fun fmtHealthPVal(p: Double?): String = when {
 }
 
 /**
- * Always-visible Forward Health compliance card rendered on Backtest Results (both Brkt2 and V5),
+ * Always-visible Forward Health compliance card rendered on Backtest Results (both Brkt3 and V5),
  * directly below the 2x3 KPI grid and above the Performance card. Never shown on Live Results.
  */
 @Composable
