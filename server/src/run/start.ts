@@ -31,7 +31,10 @@ export async function runServer(): Promise<void> {
   const brktHistory = new BrktCoinHistory(binanceBrktReplay(), brktLog);
   const server = new Server(store, send, log, new CandleStream(), history, sendBrkt, brktHistory);
 
+  let stopping = false;
   const stop = async () => {
+    if (stopping) return;
+    stopping = true;
     serverLog('Stopping');
     store.stop();
     // A check that takes long is dropped. Nothing is lost, because the next start catches up.
@@ -41,6 +44,7 @@ export async function runServer(): Promise<void> {
   if (!(await claim(stop))) throw new Error('The server is already running on this computer.');
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
+  process.once('SIGHUP', stop);
 
   store.watchTests(() => {
     v5Log('The app asked for a test alert');
