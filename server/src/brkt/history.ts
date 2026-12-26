@@ -536,11 +536,11 @@ export class BrktCoinHistory {
         this.waiting.delete(symbol);
         this.failedAt.delete(symbol);
         this.states.set(symbol, { key: keyOf(job.settings), replay: found });
-        this.log(`Brkt history of ${symbol}: ${found.closed.length} trades in a year`);
+        this.log(`History of ${symbol}: ${found.closed.length} trades in a year`);
       } catch (error) {
         this.waiting.delete(symbol);
         this.failedAt.set(symbol, now);
-        this.log(`Brkt history of ${symbol} failed: ${error instanceof Error ? error.message : error}`);
+        this.log(`History of ${symbol} failed: ${error instanceof Error ? error.message : error}`);
       }
     }
   }

@@ -1,3 +1,4 @@
+import { printConsoleError } from './run/log.ts';
 import { printCheck, printScan } from './run/print.ts';
 import { runServer, sendSample, stopServer } from './run/start.ts';
 
@@ -14,6 +15,6 @@ try {
   if (!COMMANDS[name]) throw new Error(`Use one of: ${Object.keys(COMMANDS).join(', ')}`);
   await COMMANDS[name](argument);
 } catch (error) {
-  console.error(`Stopped: ${error instanceof Error ? error.message : error}`);
+  printConsoleError('Server', `Stopped: ${error instanceof Error ? error.message : error}`);
   process.exit(1);
 }

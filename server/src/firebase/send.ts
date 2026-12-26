@@ -1,6 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { getMessaging, type MulticastMessage } from 'firebase-admin/messaging';
 import type { BrktAlert } from '../brkt/alerts.ts';
+import { tagLog, type LogTag } from '../run/log.ts';
 import type { Log, Send, SendBrkt } from '../run/server.ts';
 
 interface Answer {
@@ -14,13 +15,16 @@ const GONE = ['messaging/registration-token-not-registered', 'messaging/invalid-
 function makeSender<T extends { keepUntil: number }>(
   db: Firestore,
   log: Log,
+  tag: LogTag,
   field: 'alert' | 'brktAlert',
   multicast: Multicast = (message) => getMessaging().sendEachForMulticast(message),
 ): (alerts: T[]) => Promise<void> {
+  const scopedLog = tagLog(log, tag);
+  const serverLog = tagLog(log, 'Server');
   return async (alerts) => {
     const phones = (await db.collection('devices').get()).docs;
     if (phones.length === 0) {
-      log('No phone is signed in, so no alert was sent');
+      scopedLog('No phone is signed in, so no alert was sent');
       return;
     }
     const gone = new Set<string>();
@@ -36,7 +40,7 @@ function makeSender<T extends { keepUntil: number }>(
       for (const [i, { error }] of responses.entries()) {
         if (!error) continue;
         if (GONE.includes(error.code)) gone.add(left[i].id);
-        else log(`An alert was not accepted: ${error.message}`);
+        else scopedLog(`An alert was not accepted: ${error.message}`);
       }
       // All of them failed, and not because the phone is gone, so it is worth another try.
       if (failed.length === left.length && failed.some((r) => !GONE.includes(r.error!.code))) {
@@ -44,7 +48,7 @@ function makeSender<T extends { keepUntil: number }>(
       }
     }
     for (const id of gone) {
-      log('A phone that no longer has the app was removed');
+      serverLog('A phone that no longer has the app was removed');
       await db.doc(`devices/${id}`).delete();
     }
   };
@@ -55,8 +59,8 @@ function makeSender<T extends { keepUntil: number }>(
  * work, and drops an alert that comes too late.
  */
 export const phoneSender = (db: Firestore, log: Log, multicast?: Multicast): Send =>
-  makeSender(db, log, 'alert', multicast);
+  makeSender(db, log, 'V5', 'alert', multicast);
 
 /** Sends isolated Brkt alerts under the separate brktAlert FCM payload key. */
 export const brktPhoneSender = (db: Firestore, log: Log, multicast?: Multicast): SendBrkt =>
-  makeSender<BrktAlert>(db, log, 'brktAlert', multicast);
+  makeSender<BrktAlert>(db, log, 'Brkt3', 'brktAlert', multicast);
