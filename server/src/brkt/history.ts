@@ -316,6 +316,68 @@ export class BrktCoinHistory {
     this.log = log;
   }
 
+  /**
+   * Returns new closed breakout bar timestamps strictly after lastCandle that are missing cached OI or L/S metrics.
+   * Ignores open-trade masking so incremental history never fails closed when checkBarEntry skips a bar.
+   */
+  neededMetricBars({
+    symbol,
+    closed1h,
+    yestVolume,
+    daily,
+    scanDay,
+    marketForDay,
+    market,
+    lsByBarTime,
+    oiByBarTime,
+    rules,
+    settings,
+  }: BrktHistoryCheck): number[] {
+    const state = this.states.get(symbol);
+    const key = keyOf(settings);
+    const first = closed1h[0]?.openTime ?? Infinity;
+    const spansOldDays =
+      state !== undefined &&
+      scanDay !== undefined &&
+      closed1h.some((b) => b.openTime > state.replay.lastCandle && startOfDay(b.openTime) < scanDay - DAY);
+    if (!state || state.key !== key || state.replay.lastCandle < first || spansOldDays) return [];
+
+    const needed: number[] = [];
+    const atr = smaAtr(closed1h, settings.atrLen);
+    const dayByStart = daily ? new Map(daily.map((c) => [startOfDay(c.openTime), c])) : null;
+    for (let i = BRKT3_MIN_BARS - 1; i < closed1h.length; i++) {
+      const bar = closed1h[i];
+      if (bar.openTime <= state.replay.lastCandle) continue;
+      const barDay = startOfDay(bar.openTime);
+      let barYestVolume = yestVolume;
+      if (scanDay !== undefined && barDay !== scanDay && dayByStart) {
+        const yest = dayByStart.get(barDay - DAY);
+        barYestVolume = yest?.quoteVolume ?? 0;
+      }
+      if (barYestVolume < MIN_HISTORY_VOLUME) continue;
+      const barMarket = marketForDay ? marketForDay(barDay) : market;
+      const signal = evaluateBrktBar({
+        candles: closed1h,
+        index: i,
+        market: barMarket,
+        settings,
+        rules,
+        atr,
+      });
+      const takerGate = signal ? passesTakerFlowGate(signal.side, signal.bar) : null;
+      if (!signal || !takerGate?.passed) continue;
+      const prevOiTime = bar.openTime - BRKT3_OI_LOOKBACK_HOURS * HOUR;
+      if (
+        !oiByBarTime?.has(bar.openTime) ||
+        !oiByBarTime?.has(prevOiTime) ||
+        !lsByBarTime?.has(bar.openTime)
+      ) {
+        needed.push(bar.openTime);
+      }
+    }
+    return needed;
+  }
+
   update({
     symbol,
     closed1h,

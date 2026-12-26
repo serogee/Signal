@@ -41,14 +41,19 @@ export interface SymbolInfo {
   contractType: string;
   quoteAsset: string;
   status: string;
+  underlyingType?: string;
+  deliveryDate?: number;
   filters: { filterType: string; tickSize?: string }[];
 }
 
-export const isTradable = (s: SymbolInfo): boolean =>
+/** True for USDT-M coin perpetuals regardless of current TRADING status (used to include recently delisted coins). */
+export const isPerpetualCoin = (s: SymbolInfo): boolean =>
   s.contractType === 'PERPETUAL' &&
   s.quoteAsset === 'USDT' &&
-  s.status === 'TRADING' &&
+  (!s.underlyingType || s.underlyingType === 'COIN') &&
   !/^(USDC|FDUSD|BTCDOM)/.test(s.symbol);
+
+export const isTradable = (s: SymbolInfo): boolean => s.status === 'TRADING' && isPerpetualCoin(s);
 
 /** Reads yesterday's numbers, or returns null when the coin is too new, has gaps, or trades under $20M. */
 export function scanCoin(symbol: string, daily: Candle[], now: number): ScannedCoin | null {

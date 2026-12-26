@@ -470,8 +470,8 @@ export class BrktWatcher {
         };
       }
 
-      if (isListed && data.closed.length >= BRKT3_MIN_BARS) {
-        const doc = this.history?.update({
+      if (isListed && data.closed.length >= BRKT3_MIN_BARS && this.history) {
+        const historyInput = {
           symbol,
           closed1h: data.closed,
           prevHigh: liveR24?.high ?? coin.prevHigh,
@@ -479,14 +479,18 @@ export class BrktWatcher {
           yestVolume: coin.yestVolume,
           daily: coin.d1.filter((c) => c.closeTime < coin.d1FetchedAt),
           scanDay: scan.day,
-          marketForDay: (day) => this.marketFor(day, scan),
+          marketForDay: (day: number) => this.marketFor(day, scan),
           market: scan.market,
           lsByBarTime: coin.lsByBarTime,
           oiByBarTime: coin.oiByBarTime,
           rules: coin.rules,
           settings,
           now,
-        });
+        };
+        for (const barTime of this.history.neededMetricBars(historyInput)) {
+          await Promise.all([this.globAccForBar(coin, barTime), this.oiForBar(coin, barTime)]);
+        }
+        const doc = this.history.update(historyInput);
         if (doc) histories.set(symbol, doc);
       }
     }

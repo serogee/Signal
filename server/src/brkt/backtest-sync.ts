@@ -4,6 +4,7 @@ import {
   fetchCandles,
   fetchFundingRates,
   fetchLongShortForSignalBars,
+  fetchSymbols,
   pool,
   waitForRoom,
   type BrktSignalMetrics,
@@ -11,7 +12,15 @@ import {
 } from '../binance/client.ts';
 import { priceRules } from '../price.ts';
 import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.ts';
-import { COIN_DAYS, pickCoins, scanCoin, startOfDay, type ScannedCoin } from '../scan/pick-coins.ts';
+import {
+  COIN_DAYS,
+  isPerpetualCoin,
+  pickCoins,
+  scanCoin,
+  startOfDay,
+  type ScannedCoin,
+  type SymbolInfo,
+} from '../scan/pick-coins.ts';
 import type { Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
 import {
@@ -155,6 +164,8 @@ export interface BacktestDataSource {
   fetchMetrics?(symbol: string, barOpenTimes: number[], now: number): Promise<BrktSignalMetrics>;
   /** Legacy L/S-only hook retained for compatibility with older mocks. */
   fetchLongShort?(symbol: string, barOpenTimes: number[], now: number): Promise<Map<number, number>>;
+  /** Optional full exchangeInfo lookup so multi-day catch-up includes coins delisted during the window. */
+  fetchAllSymbols?(): Promise<SymbolInfo[]>;
 }
 
 const DEFAULT_SOURCE: BacktestDataSource = {
@@ -175,6 +186,10 @@ const DEFAULT_SOURCE: BacktestDataSource = {
   },
   async fetchLongShort(symbol, barOpenTimes, now) {
     return fetchLongShortForSignalBars(symbol, barOpenTimes, now);
+  },
+  async fetchAllSymbols() {
+    await waitForRoom();
+    return fetchSymbols();
   },
 };
 
@@ -466,9 +481,22 @@ export class BrktBacktestSync {
     // Work on cloned copies so a mid-pass network error never corrupts in-memory state.
     const nextAll = cloneAllMemories(this.memories);
 
-    const plans = await this.buildDailyPlans(symbols, daysToStep, spanDays);
-    const neededSymbols = new Set<string>();
     const activeSymbols = new Set(symbols);
+    const planSymbols = [...symbols];
+    if (this.source.fetchAllSymbols) {
+      const allInfos = await this.source.fetchAllSymbols().catch(() => [] as SymbolInfo[]);
+      for (const info of allInfos) {
+        if (!isPerpetualCoin(info) || activeSymbols.has(info.symbol)) continue;
+        const recentlyDelisted =
+          (typeof info.deliveryDate === 'number' && info.deliveryDate >= firstDay - DAY) ||
+          info.status === 'SETTLING' ||
+          info.status === 'DELIVERING';
+        if (recentlyDelisted) planSymbols.push(info.symbol);
+      }
+    }
+
+    const plans = await this.buildDailyPlans(planSymbols, daysToStep, spanDays);
+    const neededSymbols = new Set<string>();
     const pickedDaysBySymbol = new Map<string, number[]>();
     for (const plan of plans) {
       for (const pick of plan.picks) {
