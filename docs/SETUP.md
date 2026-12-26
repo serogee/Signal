@@ -55,10 +55,14 @@ The server needs no environment variables and no `.env` file.
 ## 6. Keep the server running
 
 ```powershell
-npm run server:install
+npm run server:autostart
 ```
 
-The server then starts by itself when you sign in to Windows, without a window. Its log is in `.local/logs`. Stop it with `npm run server:stop`, and undo this with `npm run server:install -- --remove`.
+This adds a Windows Startup shortcut that opens a visible **V-Signal Server** terminal when you sign in to Windows (and opens it right away). Logs are also saved in `.local/logs`.
+
+- **Pause and restart after server changes:** Press `Ctrl+C` in the server terminal to stop it cleanly while keeping Windows boot autostart enabled. Run `npm run server:autostart` again to reopen the terminal with your updated code.
+- **Turn autostart off and stop:** Run `npm run server:autostart` while the server is running (or `npm run server:autostart -- --off` anytime).
+- **Explicit flags:** `-- --on`, `-- --off`, and `-- --status` (`npm run server:install` and `npm run server:install -- --remove` do the same as `-- --on` and `-- --off`).
 
 Also set Windows to never sleep while plugged in: **Settings > System > Power**.
 
