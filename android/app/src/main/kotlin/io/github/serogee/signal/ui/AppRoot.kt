@@ -209,15 +209,20 @@ private fun MainScreens(app: SignalApp) {
                                 app.candles.loadRange(sym, interval, start, end)
                             },
                         )
-                        Strategy.BRKT -> BrktResultsScreen(
-                            results = app.database.brktResults.collectAsStateWithLifecycle(null).value,
-                            now = now,
-                            settings = brktValue,
-                            backtestDelta = app.database.brktBacktestDelta.collectAsStateWithLifecycle(null).value?.value,
-                            strategyActive = brktValue.enabled,
-                            onSwitchStrategy = toggleStrategy,
-                            loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
-                        )
+                        Strategy.BRKT -> {
+                            val brktDeltaFlow = remember(brktValue.capMode) {
+                                app.database.brktBacktestDelta(brktValue.capMode)
+                            }
+                            BrktResultsScreen(
+                                results = app.database.brktResults.collectAsStateWithLifecycle(null).value,
+                                now = now,
+                                settings = brktValue,
+                                backtestDelta = brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value,
+                                strategyActive = brktValue.enabled,
+                                onSwitchStrategy = toggleStrategy,
+                                loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
+                            )
+                        }
                     }
                     Tab.Alerts -> when (strategy) {
                         Strategy.V5 -> AlertsScreen(

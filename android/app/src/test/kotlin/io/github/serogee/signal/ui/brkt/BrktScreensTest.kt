@@ -1378,16 +1378,22 @@ class BrktScreensTest : Screenshots() {
                 initialBacktest = true,
             )
         }
-        compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3x / 1.75R").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2022 to 2026, 3+0, Cap 5, 3x / 1.75R").assertIsDisplayed()
         compose.onNodeWithText("Above 37%").assertIsDisplayed()
         compose.onNodeWithText("48 / 60").assertIsDisplayed()
         assertNoForbiddenPunctuation()
 
         brktSettings = BrktSettings(atrMult = 3.5, rr = 1.5)
         compose.waitForIdle()
-        compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3.5x / 1.5R").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2022 to 2026, 3+0, Cap 5, 3.5x / 1.5R").assertIsDisplayed()
         compose.onNodeWithText("Above 41%").assertIsDisplayed()
         compose.onNodeWithText("49 / 60").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        brktSettings = BrktSettings(atrMult = 3.0, rr = 2.0, maxOpen = 6, maxPerSide = 3)
+        compose.waitForIdle()
+        compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3L+3S, 3x / 2R").assertIsDisplayed()
+        compose.onNodeWithText("+301.2R").assertIsDisplayed()
         assertNoForbiddenPunctuation()
     }
 
@@ -1417,7 +1423,7 @@ class BrktScreensTest : Screenshots() {
                 initialBacktest = true,
             )
         }
-        compose.onNodeWithText("Binance 2022 to Dec 25, 3+0, 3x / 2R").assertIsDisplayed()
+        compose.onNodeWithText("Binance 2022 to Dec 25, 3+0, Cap 5, 3x / 2R").assertIsDisplayed()
         compose.onNodeWithText("Synced").assertIsDisplayed()
         compose.onNodeWithText("+306.5R").assertIsDisplayed()
         assertNoForbiddenPunctuation()

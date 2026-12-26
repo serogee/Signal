@@ -192,6 +192,7 @@ private const val V2_MAGIC_1: Byte = 0x4B // 'K'
 private const val V2_MAGIC_2: Byte = 0x32 // '2'
 private const val V3_MAGIC_2: Byte = 0x33 // '3'
 private const val V2_MAGIC_3: Byte = 0x00
+private const val V3_CAPS_MAGIC_3: Byte = 0x01
 
 private fun rawResOf(preset: BrktPreset): Int = when (preset) {
     BrktPreset.ATR3_RR2 -> R.raw.brkt_backtest_3_2
@@ -200,14 +201,19 @@ private fun rawResOf(preset: BrktPreset): Int = when (preset) {
 }
 
 object BrktBacktestData {
-    private val cached = mutableMapOf<BrktPreset, BrktBacktestBundle>()
+    private val cached = mutableMapOf<BrktPreset, Map<BrktCapMode, BrktBacktestBundle>>()
 
-    fun load(context: Context, preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
+    fun load(
+        context: Context,
+        preset: BrktPreset = BrktPreset.ATR3_RR2,
+        capMode: BrktCapMode = BrktCapMode.CAP_5,
+    ): BrktBacktestBundle {
         synchronized(this) {
-            cached[preset]?.let { return it }
-            return context.resources.openRawResource(rawResOf(preset)).use { decodeBrktBacktest(it, preset) }.also {
-                cached[preset] = it
-            }
+            val byCap = cached[preset] ?: context.resources
+                .openRawResource(rawResOf(preset))
+                .use { decodeBrktBacktestAllCaps(it, preset) }
+                .also { cached[preset] = it }
+            return byCap.getValue(capMode)
         }
     }
 }
@@ -307,19 +313,31 @@ private fun buildBacktestStatsFromTrades(
     )
 }
 
-/** Decodes the gzipped v2 (BK2\0) or v3 (BK3\0, with OI 12h + Taker share) Binance FULL 3+0 trade binary. */
-fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3_RR2): BrktBacktestBundle {
+/**
+ * Decodes the gzipped BK2\0, BK3\0 (Cap 5 only), or BK3\1 (all 4 cap modes: Cap 5, Off, Cap 3, 3L+3S)
+ * Binance FULL 3+0 Brkt3 trade binary into per-cap bundles.
+ */
+fun decodeBrktBacktestAllCaps(
+    stream: InputStream,
+    preset: BrktPreset = BrktPreset.ATR3_RR2,
+): Map<BrktCapMode, BrktBacktestBundle> {
     val bytes = GZIPInputStream(stream).use { it.readBytes() }
     val isV2 = bytes.size >= 10 &&
         bytes[0] == V2_MAGIC_0 &&
         bytes[1] == V2_MAGIC_1 &&
         bytes[2] == V2_MAGIC_2 &&
         bytes[3] == V2_MAGIC_3
-    val isV3 = bytes.size >= 10 &&
+    val isV3Single = bytes.size >= 10 &&
         bytes[0] == V2_MAGIC_0 &&
         bytes[1] == V2_MAGIC_1 &&
         bytes[2] == V3_MAGIC_2 &&
         bytes[3] == V2_MAGIC_3
+    val isV3MultiCap = bytes.size >= 10 &&
+        bytes[0] == V2_MAGIC_0 &&
+        bytes[1] == V2_MAGIC_1 &&
+        bytes[2] == V3_MAGIC_2 &&
+        bytes[3] == V3_CAPS_MAGIC_3
+    val isV3 = isV3Single || isV3MultiCap
     require(isV2 || isV3) { "Unsupported Brkt backtest binary header" }
 
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -332,16 +350,17 @@ fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3
         String(symBytes, StandardCharsets.UTF_8)
     }
     val tradeCount = buf.int
-    val lowTrades = ArrayList<BrktBacktestTrade>(tradeCount)
-    val medTrades = ArrayList<BrktBacktestTrade>(tradeCount)
-    val highTrades = ArrayList<BrktBacktestTrade>(tradeCount / 2)
+    val lowByCap = BrktCapMode.entries.associateWith { ArrayList<BrktBacktestTrade>(tradeCount) }
+    val medByCap = BrktCapMode.entries.associateWith { ArrayList<BrktBacktestTrade>(tradeCount) }
+    val highByCap = BrktCapMode.entries.associateWith { ArrayList<BrktBacktestTrade>(tradeCount / 2) }
 
     repeat(tradeCount) {
         val symIdx = buf.short.toInt() and 0xFFFF
-        val mask = buf.get().toInt() and 0xFF
+        val maskLo = buf.get().toInt() and 0xFF
         val flags = buf.get().toInt() and 0xFF
         val checksMask = buf.get().toInt() and 0xFF
-        buf.get() // reserved
+        val maskHi = buf.get().toInt() and 0xFF
+        val bookMask = if (isV3MultiCap) maskLo or (maskHi shl 8) else maskLo
         val openedHour = buf.int.toLong() and 0xFFFFFFFFL
         val holdHours = buf.short.toInt() and 0xFFFF
         val entry = buf.float.toDouble()
@@ -385,17 +404,44 @@ fun decodeBrktBacktest(stream: InputStream, preset: BrktPreset = BrktPreset.ATR3
             oiChange12h = oiChange12h,
             takerBuyRatio = takerBuyRatio,
         )
-        if ((mask and 1) != 0) lowTrades += trade
-        if ((mask and 2) != 0) medTrades += trade
-        if ((mask and 4) != 0) highTrades += trade
+        if (isV3MultiCap) {
+            for (cap in BrktCapMode.entries) {
+                val capBits = (bookMask ushr cap.bitOffset) and 7
+                if ((capBits and 1) != 0) lowByCap.getValue(cap) += trade
+                if ((capBits and 2) != 0) medByCap.getValue(cap) += trade
+                if ((capBits and 4) != 0) highByCap.getValue(cap) += trade
+            }
+        } else {
+            if ((bookMask and 1) != 0) lowByCap.getValue(BrktCapMode.CAP_5) += trade
+            if ((bookMask and 2) != 0) medByCap.getValue(BrktCapMode.CAP_5) += trade
+            if ((bookMask and 4) != 0) highByCap.getValue(BrktCapMode.CAP_5) += trade
+        }
     }
 
-    return BrktBacktestBundle(
-        low = buildBacktestStatsFromTrades(BrktConfidenceTier.LOW, lowTrades, BRKT_BACKTEST_START, BRKT_BACKTEST_END),
-        med = buildBacktestStatsFromTrades(BrktConfidenceTier.MED, medTrades, BRKT_BACKTEST_START, BRKT_BACKTEST_END),
-        high = buildBacktestStatsFromTrades(BrktConfidenceTier.HIGH, highTrades, BRKT_BACKTEST_START, BRKT_BACKTEST_END),
-    )
+    if (!isV3MultiCap) {
+        val cap5Bundle = BrktBacktestBundle(
+            low = buildBacktestStatsFromTrades(BrktConfidenceTier.LOW, lowByCap.getValue(BrktCapMode.CAP_5), BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+            med = buildBacktestStatsFromTrades(BrktConfidenceTier.MED, medByCap.getValue(BrktCapMode.CAP_5), BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+            high = buildBacktestStatsFromTrades(BrktConfidenceTier.HIGH, highByCap.getValue(BrktCapMode.CAP_5), BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+        )
+        return BrktCapMode.entries.associateWith { cap5Bundle }
+    }
+
+    return BrktCapMode.entries.associateWith { cap ->
+        BrktBacktestBundle(
+            low = buildBacktestStatsFromTrades(BrktConfidenceTier.LOW, lowByCap.getValue(cap), BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+            med = buildBacktestStatsFromTrades(BrktConfidenceTier.MED, medByCap.getValue(cap), BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+            high = buildBacktestStatsFromTrades(BrktConfidenceTier.HIGH, highByCap.getValue(cap), BRKT_BACKTEST_START, BRKT_BACKTEST_END),
+        )
+    }
 }
+
+/** Decodes a single cap mode from the gzipped BK2\0, BK3\0, or BK3\1 Binance FULL 3+0 Brkt3 trade binary. */
+fun decodeBrktBacktest(
+    stream: InputStream,
+    preset: BrktPreset = BrktPreset.ATR3_RR2,
+    capMode: BrktCapMode = BrktCapMode.CAP_5,
+): BrktBacktestBundle = decodeBrktBacktestAllCaps(stream, preset).getValue(capMode)
 
 private data class TradeDedupKey(
     val symbol: String,

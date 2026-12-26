@@ -34,6 +34,11 @@ class Database(
     val v5BacktestDelta = document("results/backtestDelta") { Fields(it).toV5BacktestDelta() }
     val brktResults = document("brktResults/summary") { Fields(it).toBrktResults() }
     val brktBacktestDelta = document("brktResults/backtestDelta") { Fields(it).toBrktBacktestDelta() }
+    private val brktBacktestDeltas = BrktCapMode.entries.associateWith { capMode ->
+        if (capMode == BrktCapMode.CAP_5) brktBacktestDelta
+        else document(capMode.deltaDocPath) { Fields(it).toBrktBacktestDelta() }
+    }
+    fun brktBacktestDelta(capMode: BrktCapMode): Flow<Read<BrktBacktestDelta>> = brktBacktestDeltas.getValue(capMode)
     val settings = document("config/settings") { settingsOf(it) }
     val brktSettings = document("config/brktSettings") { brktSettingsOf(it) }
     val watched = document("config/watchlist") { Fields(it).strings("symbols") }
