@@ -1,4 +1,4 @@
-import { cert, initializeApp, type ServiceAccount } from 'firebase-admin/app';
+import { applicationDefault, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getSecurityRules } from 'firebase-admin/security-rules';
 import { existsSync, readFileSync } from 'node:fs';
@@ -13,8 +13,12 @@ function connect(): void {
   if (!existsSync(SERVICE_ACCOUNT)) {
     throw new Stopped('The server key is missing. Save it as .local/keys/service-account.json');
   }
-  const account = JSON.parse(readFileSync(SERVICE_ACCOUNT, 'utf8')) as ServiceAccount;
-  initializeApp({ credential: cert(account) });
+  const account = JSON.parse(readFileSync(SERVICE_ACCOUNT, 'utf8')) as { project_id?: unknown };
+  if (typeof account.project_id !== 'string' || !account.project_id) {
+    throw new Stopped('The server key in .local/keys/service-account.json is missing project_id.');
+  }
+  process.env.GOOGLE_APPLICATION_CREDENTIALS = SERVICE_ACCOUNT;
+  initializeApp({ credential: applicationDefault(), projectId: account.project_id });
 }
 
 /** npm run firebase:deploy */

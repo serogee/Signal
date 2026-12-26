@@ -7,6 +7,7 @@ import { fetchRules, scanMarket, type Scan } from '../scan/scan.ts';
 import { DEFAULT_SETTINGS as settings } from '../settings.ts';
 import { setupAt, type Setup } from '../strategy/setup.ts';
 import { CoinFeed } from './coin-feed.ts';
+import { printConsole } from './log.ts';
 
 const percent = (share: number): string => `${share < 0 ? '' : '+'}${(share * 100).toFixed(1)}%`;
 
@@ -19,14 +20,19 @@ async function scanNow(): Promise<{ scan: Scan; picked: PickedCoin[]; rules: Map
 /** npm run server:scan */
 export async function printScan(): Promise<void> {
   const { scan, picked } = await scanNow();
-  console.log(`${scan.symbols.length} coins, ${scan.coins.length} above $20M, ${picked.length} picked`);
+  printConsole(
+    'Server',
+    `${scan.symbols.length} coins, ${scan.coins.length} above $20M, ${picked.length} picked`,
+  );
   const { alt14, btc7, btc30 } = scan.market;
-  console.log(
-    `Altcoins 14 days ${percent(alt14)}, BTC 7 days ${percent(btc7)}, BTC 30 days ${percent(btc30)}\n`,
+  printConsole(
+    'Server',
+    `Altcoins 14 days ${percent(alt14)}, BTC 7 days ${percent(btc7)}, BTC 30 days ${percent(btc30)}`,
   );
   for (const { symbol, kind, rank } of picked) {
     const coin = scan.coins.find((c) => c.symbol === symbol)!;
-    console.log(
+    printConsole(
+      'Server',
       `${`${kind} ${rank}`.padEnd(11)} ${symbol.padEnd(16)} $${Math.round(coin.volume / 1e6)}M  ` +
         `${coin.volumeRatio.toFixed(1)}x usual  moved ${percent(coin.change)}  swing ${percent(coin.swing)}`,
     );
@@ -53,7 +59,8 @@ export async function printCheck(): Promise<void> {
     const prices = roundOrder(setup.side, setup.level, settings, coinRules);
     const price = (analysis.live ?? analysis.candles.at(-1)!).close;
     const missing = setup.checks.filter((c) => !c.passed).map((c) => describeCheck(c, settings.bigger));
-    console.log(
+    printConsole(
+      'V5',
       `${symbol.padEnd(16)} ${setup.side.padEnd(5)} ${STATUS[setup.phase].padEnd(13)} ` +
         `price ${roundPrice(price, coinRules)}  entry ${prices.entry}  stop ${prices.stopLoss}  ` +
         `target ${prices.takeProfit}${[setup.blocked, ...missing]

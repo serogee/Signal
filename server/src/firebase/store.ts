@@ -25,6 +25,7 @@ import {
 import type { V5BacktestDeltaDocument, V5BacktestMemory } from '../results/backtest-sync.ts';
 import type { TradeRecord } from '../results/trades.ts';
 import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
+import { tagLog, type LogTag } from '../run/log.ts';
 import type { ScanProgress } from '../run/scan-progress.ts';
 import type { BrktStore, LiveInputs, Log, Store } from '../run/server.ts';
 import { KEEP_TRADES, type Changes, type Saved } from '../run/watcher.ts';
@@ -37,13 +38,17 @@ const LISTEN_AGAIN = 30_000;
 /** Saves everything in Firestore. docs/PLAN.md lists the documents. */
 export class FirestoreStore implements Store {
   private readonly db: Firestore;
-  private readonly log: Log;
+  private readonly v5Log: Log;
+  private readonly brktLog: Log;
+  private readonly serverLog: Log;
   private readonly stops: (() => void)[] = [];
   private stopped = false;
 
   constructor(db: Firestore, log: Log) {
     this.db = db;
-    this.log = log;
+    this.v5Log = tagLog(log, 'V5');
+    this.brktLog = tagLog(log, 'Brkt3');
+    this.serverLog = tagLog(log, 'Server');
   }
 
   async load(now: number): Promise<Saved> {
@@ -115,21 +120,21 @@ export class FirestoreStore implements Store {
     const report = () => {
       if (settings && watchlist && rescanAt !== null) changed({ settings, watchlist, rescanAt });
     };
-    this.listen('config/settings', (document) => {
+    this.listen('config/settings', 'V5', (document) => {
       try {
         settings = readSettings(document.data());
       } catch (error) {
-        this.log(`${error instanceof Error ? error.message : error}. The last good settings stay in use`);
+        this.v5Log(`${error instanceof Error ? error.message : error}. The last good settings stay in use`);
         settings ??= DEFAULT_SETTINGS;
       }
       report();
     });
-    this.listen('config/watchlist', (document) => {
+    this.listen('config/watchlist', 'V5', (document) => {
       const symbols: unknown = document.data()?.symbols;
       watchlist = Array.isArray(symbols) ? symbols.filter((s) => typeof s === 'string') : [];
       report();
     });
-    this.listen('requests/rescan', (document) => {
+    this.listen('requests/rescan', 'Server', (document) => {
       rescanAt = document.data()?.at?.toMillis() ?? 0;
       report();
     });
@@ -138,7 +143,7 @@ export class FirestoreStore implements Store {
   /** Calls [asked] when the test button in the app is pressed. */
   watchTests(asked: () => void): void {
     let first = true;
-    this.listen('requests/test', () => {
+    this.listen('requests/test', 'V5', () => {
       // The first answer is what was there before the server started.
       if (!first) asked();
       first = false;
@@ -192,18 +197,18 @@ export class FirestoreStore implements Store {
       const report = () => {
         if (settings && watchlist) changed({ settings, watchlist });
       };
-      this.listen('config/brktSettings', (document) => {
+      this.listen('config/brktSettings', 'Brkt3', (document) => {
         try {
           settings = readBrktSettings(document.data());
         } catch (error) {
-          this.log(
+          this.brktLog(
             `${error instanceof Error ? error.message : error}. The last good Brkt settings stay in use`,
           );
           settings ??= DEFAULT_BRKT_SETTINGS;
         }
         report();
       });
-      this.listen('config/brktWatchlist', (document) => {
+      this.listen('config/brktWatchlist', 'Brkt3', (document) => {
         const symbols: unknown = document.data()?.symbols;
         watchlist = Array.isArray(symbols) ? symbols.filter((s) => typeof s === 'string') : [];
         report();
@@ -212,7 +217,7 @@ export class FirestoreStore implements Store {
 
     watchTests: (asked: () => void): void => {
       let first = true;
-      this.listen('requests/testBrkt', () => {
+      this.listen('requests/testBrkt', 'Brkt3', () => {
         if (!first) asked();
         first = false;
       });
@@ -261,7 +266,7 @@ export class FirestoreStore implements Store {
           const upgraded = migrateLegacyBrktSettings(current);
           if (upgraded) {
             batch.set(this.db.doc('config/brktSettings'), writeBrktSettings(upgraded));
-            this.log('Upgraded legacy Brkt settings defaults to Brkt3 (3L+3S, tierMult 0.5/0.75/1.25)');
+            this.brktLog('Upgraded legacy Brkt settings defaults to Brkt3 (3L+3S, tierMult 0.5/0.75/1.25)');
           }
         } catch {
           // Leave invalid user settings untouched; watch() logs the validation error.
@@ -281,12 +286,13 @@ export class FirestoreStore implements Store {
     for (const stop of this.stops) stop();
   }
 
-  private listen(path: string, changed: (document: DocumentSnapshot) => void): void {
+  private listen(path: string, tag: LogTag, changed: (document: DocumentSnapshot) => void): void {
+    const log = tag === 'Brkt3' ? this.brktLog : tag === 'V5' ? this.v5Log : this.serverLog;
     this.stops.push(
       this.db.doc(path).onSnapshot(changed, (error) => {
         // Firestore connects again by itself after a short break. This is for the rest.
-        this.log(`Changes of ${path} could not be read: ${error.message}`);
-        setTimeout(() => !this.stopped && this.listen(path, changed), LISTEN_AGAIN).unref();
+        log(`Changes of ${path} could not be read: ${error.message}`);
+        setTimeout(() => !this.stopped && this.listen(path, tag, changed), LISTEN_AGAIN).unref();
       }),
     );
   }

@@ -606,7 +606,7 @@ test('a failing Brkt store never interrupts V5 checks, saves, or alerts', async 
 
   assert.equal(v5Saves.length, 1, 'V5 saved cleanly despite Brkt failure');
   assert.ok(brktSaveAttempts >= 1);
-  assert.ok(log.some((line) => line.includes('Brkt Firebase did not answer')));
+  assert.ok(log.some((line) => line.includes('[Brkt3]') && line.includes('Firebase did not answer')));
 });
 
 test('Brkt history replay enforces the 50M volume floor, R24, Taker52, CTOI12M5, and unmasked Pass 1', () => {
