@@ -94,8 +94,8 @@ service cloud.firestore {
     // The same limits as readBrktSettings in the server.
     function areBrktSettings(s) {
       return s.keys().hasOnly(['enabled', 'atrLen', 'atrMult', 'rr', 'minSl', 'maxSl', 'risk', 'maxOpen',
-          'minConfidence', 'confidenceSizing', 'tierMult', 'volCoins', 'spikeCoins', 'altFilter', 'btcFilter',
-          'btcRiseFilter', 'alerts', 'muted'])
+          'maxPerSide', 'minConfidence', 'confidenceSizing', 'tierMult', 'volCoins', 'spikeCoins', 'altFilter',
+          'btcFilter', 'btcRiseFilter', 'alerts', 'muted'])
         && s.get('enabled', true) is bool
         && s.get('atrLen', 14) in [14]
         && isAmount(s.get('atrMult', 3), 10)
@@ -104,7 +104,10 @@ service cloud.firestore {
         && isAmount(s.get('maxSl', 12), 25)
         && s.get('minSl', 2) <= s.get('maxSl', 12)
         && isAmount(s.get('risk', 0.6), 100000)
-        && s.get('maxOpen', 0) in [0, 3, 5]
+        && s.get('maxOpen', 0) in [0, 3, 5, 6]
+        && s.get('maxPerSide', 0) in [0, 3]
+        && ((s.get('maxPerSide', 0) == 3 && s.get('maxOpen', 0) == 6)
+            || (s.get('maxPerSide', 0) == 0 && s.get('maxOpen', 0) in [0, 3, 5]))
         && s.get('minConfidence', 'MED') in ['LOW', 'MED', 'HIGH']
         && s.get('confidenceSizing', false) is bool
         && areTierMult(s.get('tierMult', {}))

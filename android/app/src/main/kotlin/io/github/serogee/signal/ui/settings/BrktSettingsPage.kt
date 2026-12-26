@@ -28,7 +28,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktPreset
@@ -250,12 +252,17 @@ fun BrktSettingsPage(
             }
         }
 
-        val orderDirty = settings.risk != defaults.risk || settings.maxOpen != defaults.maxOpen
+        val orderDirty = settings.risk != defaults.risk || settings.capMode != defaults.capMode
         Group(
             "Order",
             onReset = {
                 onChange {
-                    it.copy(risk = defaults.risk, maxSl = defaults.maxSl, maxOpen = defaults.maxOpen)
+                    it.copy(
+                        risk = defaults.risk,
+                        maxSl = defaults.maxSl,
+                        maxOpen = defaults.maxOpen,
+                        maxPerSide = defaults.maxPerSide,
+                    )
                 }
             },
             resetActive = orderDirty,
@@ -263,15 +270,8 @@ fun BrktSettingsPage(
             NumberLine("Risk per trade (1R)", settings.risk, BRKT_RISK, 0.1, ::brktCents, before = "$", width = 36) { risk ->
                 onChange { it.copy(risk = risk) }
             }
-            Line("Max open cap") {
-                Row {
-                    for (cap in BrktSettings.MAX_OPEN_CHOICES) {
-                        val txt = if (cap == 0) "Off" else "$cap"
-                        ChoicePill(txt, settings.maxOpen == cap, "Max open cap $txt", width = 38) {
-                            onChange { it.copy(maxOpen = cap) }
-                        }
-                    }
-                }
+            MaxOpenCapBlock(settings.capMode) { picked ->
+                onChange { it.copy(maxOpen = picked.maxOpen, maxPerSide = picked.maxPerSide) }
             }
             Line("Smallest size", last = true) {
                 val small = settings.smallestSize < BRKT_SMALLEST
@@ -451,6 +451,64 @@ private fun StopTargetDropdownRow(
                             if (active) IconView(Icon.Check, 14, Colors.Green, 2.5)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaxOpenCapBlock(
+    selected: BrktCapMode,
+    onSelect: (BrktCapMode) -> Unit,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .lineBelow()
+            .padding(vertical = 11.dp),
+        Arrangement.spacedBy(9.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            Txt("Max open cap")
+            Txt(
+                selected.caption,
+                Modifier.weight(1f),
+                size = 11.5,
+                color = Colors.Muted,
+                align = TextAlign.End,
+            )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(Colors.Tile)
+                .border(1.dp, Colors.Line, RoundedCornerShape(8.dp))
+                .padding(3.dp),
+            Arrangement.spacedBy(3.dp),
+        ) {
+            for (mode in BrktCapMode.entries) {
+                val active = mode == selected
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (active) Colors.Selected else Color.Transparent)
+                        .press("Max open cap ${mode.pillLabel}") { onSelect(mode) },
+                    Alignment.Center,
+                ) {
+                    Txt(
+                        mode.pillLabel,
+                        size = 12,
+                        color = if (active) Colors.Text else Colors.Muted,
+                        weight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    )
                 }
             }
         }

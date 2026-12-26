@@ -3,6 +3,8 @@ import { fetchTime } from '../binance/client.ts';
 import type { BrktAlert } from '../brkt/alerts.ts';
 import {
   BrktBacktestSync,
+  type BrktBacktestAllDeltas,
+  type BrktBacktestAllMemories,
   type BrktBacktestDeltaDocument,
   type BrktBacktestMemory,
 } from '../brkt/backtest-sync.ts';
@@ -45,8 +47,11 @@ export interface BrktStore {
   save(changes: BrktChanges): Promise<void>;
   deleteOld(now: number): Promise<void>;
   watchTests?(asked: () => void): void;
-  loadBacktest?(): Promise<BrktBacktestMemory | null>;
-  saveBacktest?(memory: BrktBacktestMemory, delta: BrktBacktestDeltaDocument): Promise<void>;
+  loadBacktest?(): Promise<BrktBacktestMemory | Partial<BrktBacktestAllMemories> | null>;
+  saveBacktest?(
+    memory: BrktBacktestMemory | BrktBacktestAllMemories,
+    delta: BrktBacktestDeltaDocument | BrktBacktestAllDeltas,
+  ): Promise<void>;
   /** Atomically upgrades legacy v0.4.x config/brktSettings defaults once and records brkt2SettingsMigrated in memory/brkt. */
   migrateBrkt2Settings?(memory: BrktMemory | null): Promise<BrktMemory>;
 }
@@ -308,7 +313,7 @@ export class Server {
     try {
       const result = await this.brktBacktestSync.sync(symbols, now);
       if (!result) return;
-      await brktStore.saveBacktest(result.memory, result.delta);
+      await brktStore.saveBacktest(result.memories, result.deltas);
       this.log(`Brkt backtest synced through ${result.delta.throughDate}`);
     } catch (error) {
       this.brktBacktestRetryAt = now + 10 * MINUTE;

@@ -17,6 +17,7 @@ import type { SavedScan } from '../run/watcher.ts';
 import { blocks } from '../scan/market.ts';
 import { pickCoins, startOfDay, type PickedCoin } from '../scan/pick-coins.ts';
 import { splitLive, type Candle } from '../strategy/candles.ts';
+import type { Side } from '../strategy/setup.ts';
 import {
   brktClosedAlert,
   brktEntryAlert,
@@ -322,7 +323,22 @@ export class BrktWatcher {
 
     // Step 2: evaluate exits then entries chronologically bar-by-bar so multi-hour catch-up never skips exits.
     const orderedSymbols = [...listed, ...activeSymbols.filter((s) => !listed.has(s))];
-    let openCount = [...this.coins.values()].filter((c) => c.memory.trade !== null).length;
+    const openCounts = {
+      total: 0,
+      long: 0,
+      short: 0,
+    };
+    for (const coin of this.coins.values()) {
+      if (!coin.memory.trade) continue;
+      openCounts.total++;
+      if (coin.memory.trade.side === 'LONG') openCounts.long++;
+      else openCounts.short++;
+    }
+    const adjustOpen = (side: Side, delta: 1 | -1) => {
+      openCounts.total = Math.max(0, openCounts.total + delta);
+      if (side === 'LONG') openCounts.long = Math.max(0, openCounts.long + delta);
+      else openCounts.short = Math.max(0, openCounts.short + delta);
+    };
 
     for (const barTime of barTimes) {
       for (const symbol of activeSymbols) {
@@ -331,9 +347,15 @@ export class BrktWatcher {
         if (!data || barTime <= coin.memory.candle) continue;
         const idx = data.indexByTime.get(barTime);
         if (idx === undefined) continue;
-        if (await this.checkCandleExits(coin, data.closed[idx], settings, now, changed, addAlert)) {
-          openCount = Math.max(0, openCount - 1);
-        }
+        const closedSide = await this.checkCandleExits(
+          coin,
+          data.closed[idx],
+          settings,
+          now,
+          changed,
+          addAlert,
+        );
+        if (closedSide) adjustOpen(closedSide, -1);
       }
       for (const symbol of orderedSymbols) {
         const coin = this.coins.get(symbol);
@@ -343,23 +365,20 @@ export class BrktWatcher {
         if (idx === undefined) continue;
         coin.memory.candle = barTime;
         if (idx < BRKT3_MIN_BARS - 1) continue;
-        if (
-          await this.checkBarEntry(
-            coin,
-            listed.has(symbol),
-            data.closed,
-            idx,
-            data.atr,
-            scan,
-            settings,
-            openCount,
-            now,
-            changed,
-            addAlert,
-          )
-        ) {
-          openCount++;
-        }
+        const openedSide = await this.checkBarEntry(
+          coin,
+          listed.has(symbol),
+          data.closed,
+          idx,
+          data.atr,
+          scan,
+          settings,
+          openCounts,
+          now,
+          changed,
+          addAlert,
+        );
+        if (openedSide) adjustOpen(openedSide, 1);
       }
     }
 
@@ -368,9 +387,8 @@ export class BrktWatcher {
       const coin = this.coins.get(symbol)!;
       const data = loaded.get(symbol);
       if (!data?.live) continue;
-      if (await this.checkCandleExits(coin, data.live, settings, now, changed, addAlert, now)) {
-        openCount = Math.max(0, openCount - 1);
-      }
+      const closedSide = await this.checkCandleExits(coin, data.live, settings, now, changed, addAlert, now);
+      if (closedSide) adjustOpen(closedSide, -1);
     }
 
     for (const symbol of orderedSymbols) {
@@ -385,7 +403,7 @@ export class BrktWatcher {
         data.live,
         scan,
         settings,
-        openCount,
+        openCounts,
         now,
         addAlert,
       );
@@ -472,7 +490,7 @@ export class BrktWatcher {
     const funding = await fetchLiveFundingMap(now);
 
     return {
-      ...this.documents(visible, scan, settings, openCount, now, funding),
+      ...this.documents(visible, scan, settings, openCounts, now, funding),
       memory: {
         alertNumber: this.alertNumber,
         lastScanDay: this.lastScanDay,
@@ -588,9 +606,9 @@ export class BrktWatcher {
     changed: Map<string, BrktTradeRecord>,
     addAlert: (draft: BrktAlertDraft | null) => void,
     liveNow?: number,
-  ): Promise<boolean> {
+  ): Promise<Side | null> {
     // Evaluate active and shadow trade slots independently so closing one never interferes with the other.
-    let closedActive = false;
+    let closedActiveSide: Side | null = null;
     for (const slot of ['trade', 'shadowTrade'] as const) {
       const trade = coin.memory[slot];
       if (!trade || candle.openTime < trade.openedAt) continue;
@@ -601,9 +619,9 @@ export class BrktWatcher {
       const exit = checkOpenTradeExit(trade, candle, liveNow);
       if (!exit) continue;
       await this.closeTrade(coin, slot, trade, exit.won, exit.closedAt, settings, now, changed, addAlert);
-      if (slot === 'trade') closedActive = true;
+      if (slot === 'trade') closedActiveSide = trade.side;
     }
-    return closedActive;
+    return closedActiveSide;
   }
 
   private async closeTrade(
@@ -708,23 +726,23 @@ export class BrktWatcher {
     atr: number[],
     scan: SavedScan['scan'],
     settings: BrktSettings,
-    openCount: number,
+    openCounts: { total: number; long: number; short: number },
     now: number,
     changed: Map<string, BrktTradeRecord>,
     addAlert: (draft: BrktAlertDraft | null) => void,
-  ): Promise<boolean> {
-    if (coin.memory.trade || !listed || !settings.enabled) return false;
+  ): Promise<Side | null> {
+    if (coin.memory.trade || !listed || !settings.enabled) return null;
     // Gate maxOpen BEFORE confidence/gate scoring so full slots never over-sample shadow trades into byTier.
-    if (settings.maxOpen > 0 && openCount >= settings.maxOpen) return false;
+    if (settings.maxOpen > 0 && openCounts.total >= settings.maxOpen) return null;
     // On historical catch-up bars, skip entries whose next 1h bar is missing or zero-volume (delisted or halted).
     if (index < closed.length - 1) {
       const nextBar = closed[index + 1];
-      if (nextBar.openTime !== closed[index].openTime + HOUR || nextBar.quoteVolume <= 0) return false;
+      if (nextBar.openTime !== closed[index].openTime + HOUR || nextBar.quoteVolume <= 0) return null;
     }
 
     const barDay = startOfDay(closed[index].openTime);
     const levels = this.dailyLevelsFor(coin, barDay, scan.day);
-    if (!levels) return false;
+    if (!levels) return null;
 
     const signal = evaluateBrktBar({
       candles: closed,
@@ -734,7 +752,12 @@ export class BrktWatcher {
       rules: coin.rules,
       atr,
     });
-    if (!signal) return false;
+    if (!signal) return null;
+    // Gate per-side cap right after breakout direction is known and before shadow/tier logging.
+    if (settings.maxPerSide > 0) {
+      const sideOpen = signal.side === 'LONG' ? openCounts.long : openCounts.short;
+      if (sideOpen >= settings.maxPerSide) return null;
+    }
 
     const vol50Passed = levels.yestVolume >= BRKT3_MIN_VOLUME_USD;
     const takerGate = passesTakerFlowGate(signal.side, signal.bar);
@@ -807,7 +830,7 @@ export class BrktWatcher {
       coin.memory.trade = record;
       this.upsertTrade(changed, record);
       addAlert(brktEntryAlert(record, settings, now));
-      return true;
+      return record.side;
     }
 
     const rejectReasons: Brkt3RejectReason[] = [];
@@ -857,7 +880,7 @@ export class BrktWatcher {
       // Sub-$50M picks are non-triggering and emit zero alerts; >=$50M rejects emit a silent in-app filtered log.
       if (vol50Passed) addAlert(brktEntryAlert(shadowRecord, settings, now));
     }
-    return false;
+    return null;
   }
 
   private async checkForming(
@@ -867,7 +890,7 @@ export class BrktWatcher {
     live: Candle | null,
     scan: SavedScan['scan'],
     settings: BrktSettings,
-    openCount: number,
+    openCounts: { total: number; long: number; short: number },
     now: number,
     addAlert: (draft: BrktAlertDraft | null) => void,
   ): Promise<void> {
@@ -879,7 +902,7 @@ export class BrktWatcher {
       !settings.alerts.forming ||
       !live ||
       coin.memory.formingCandle === live.openTime ||
-      (settings.maxOpen > 0 && openCount >= settings.maxOpen)
+      (settings.maxOpen > 0 && openCounts.total >= settings.maxOpen)
     ) {
       return;
     }
@@ -899,6 +922,10 @@ export class BrktWatcher {
       now,
     );
     if (!forming) return;
+    if (settings.maxPerSide > 0) {
+      const sideOpen = forming.side === 'LONG' ? openCounts.long : openCounts.short;
+      if (sideOpen >= settings.maxPerSide) return;
+    }
     if (!passesTakerFlowGate(forming.side, forming.bar).passed) return;
 
     // At :50 of hour t, REST period=1h @ live.openTime (t) is already 50 minutes old and finalized (zero lookahead).
@@ -964,7 +991,7 @@ export class BrktWatcher {
     visible: Set<string>,
     scan: SavedScan['scan'],
     settings: BrktSettings,
-    openCount: number,
+    openCounts: { total: number; long: number; short: number },
     now: number,
     funding: Map<string, LiveFunding>,
   ) {
@@ -1010,7 +1037,15 @@ export class BrktWatcher {
     }
 
     return {
-      live: brktLiveDocument(market, settings, views, openCount, now),
+      live: brktLiveDocument(
+        market,
+        settings,
+        views,
+        openCounts.total,
+        now,
+        openCounts.long,
+        openCounts.short,
+      ),
       charts,
     };
   }
@@ -1022,6 +1057,7 @@ export class BrktWatcher {
       minSl,
       maxSl,
       maxOpen,
+      maxPerSide,
       minConfidence,
       confidenceSizing,
       tierMult,
@@ -1037,6 +1073,7 @@ export class BrktWatcher {
       minSl,
       maxSl,
       maxOpen,
+      maxPerSide,
       minConfidence,
       confidenceSizing,
       tierMult,

@@ -383,10 +383,19 @@ private fun BrktLiveResultsSection(
                 }
                 item {
                     Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
-                        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                            Txt("1h, ${short(value.atrMult)}x ATR / ${short(value.rr)}R (${value.minConfidence.filterLabel})", size = 11.5, color = Colors.Muted)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            Arrangement.spacedBy(8.dp),
+                            Alignment.CenterVertically,
+                        ) {
+                            Txt(
+                                "1h, ${short(value.atrMult)}x ATR / ${short(value.rr)}R (${value.minConfidence.filterLabel})",
+                                Modifier.weight(1f),
+                                size = 11.5,
+                                color = Colors.Muted,
+                            )
                             if (value.backtest != null) {
-                                Txt("Default 3+0", size = 11.5, color = Colors.Muted)
+                                Txt("3+0, ${settings.capMode.shortLabel}", size = 11.5, color = Colors.Muted)
                             }
                         }
                         BrktLiveHeroTotals(period, value.breakEven)
@@ -528,8 +537,11 @@ private fun BrktBacktestResultsSection(
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle>,
 ) {
     val context = LocalContext.current
-    val staticBundle = remember(context, preset) { BrktBacktestData.load(context, preset) }
-    val bundle = remember(staticBundle, backtestDelta, preset) { mergeBrktBacktest(staticBundle, backtestDelta, preset) }
+    val capMode = settings.capMode
+    val staticBundle = remember(context, preset, capMode) { BrktBacktestData.load(context, preset, capMode) }
+    val bundle = remember(staticBundle, backtestDelta, preset, capMode) {
+        mergeBrktBacktest(staticBundle, backtestDelta, preset)
+    }
     val latestDate = bundle.endDate
 
     var tier by rememberSaveable(defaultTier) { mutableStateOf(defaultTier) }
@@ -576,13 +588,13 @@ private fun BrktBacktestResultsSection(
     val forwardTradesCount = remember(healthTrades) {
         healthTrades.count { it.closedDate.isAfter(BRKT_BACKTEST_END) }
     }
-    var healthWindowOverride by remember(preset, tier) { mutableStateOf<HealthWindow?>(null) }
+    var healthWindowOverride by remember(preset, tier, capMode) { mutableStateOf<HealthWindow?>(null) }
     val activeHealthWindow = healthWindowOverride ?: defaultHealthWindow(forwardTradesCount)
     val healthReport = remember(healthTrades, healthBaseline, activeHealthWindow) {
         computeStrategyHealth(healthTrades, healthBaseline, activeHealthWindow)
     }
 
-    var selectedPeriod by remember(preset, latestDate, tier, chartMode, gran, effFrom, effTo) {
+    var selectedPeriod by remember(preset, capMode, latestDate, tier, chartMode, gran, effFrom, effTo) {
         mutableStateOf<BrktVisualSelection?>(null)
     }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
@@ -682,7 +694,7 @@ private fun BrktBacktestResultsSection(
                         Alignment.CenterVertically,
                     ) {
                         Txt(
-                            "Binance ${range.metaDescription(latestDate)}, 3+0, ${preset.shortLabel}",
+                            "Binance ${range.metaDescription(latestDate)}, 3+0, ${capMode.shortLabel}, ${preset.shortLabel}",
                             Modifier.weight(1f).padding(end = 8.dp),
                             size = 11,
                             color = Colors.Muted,

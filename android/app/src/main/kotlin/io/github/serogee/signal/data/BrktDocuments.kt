@@ -17,6 +17,9 @@ fun Fields.toBrktLive() = BrktLive(
     coins = maps("coins").map { it.toBrktCoin() },
     minConfidence = enumOrNull<BrktConfidenceTier>("minConfidence") ?: BrktConfidenceTier.MED,
     confidenceSizing = booleanOrNull("confidenceSizing") ?: false,
+    maxPerSide = doubleOrNull("maxPerSide")?.toInt() ?: 0,
+    openLongCount = doubleOrNull("openLongCount")?.toInt() ?: 0,
+    openShortCount = doubleOrNull("openShortCount")?.toInt() ?: 0,
 )
 
 private fun Fields.toBrktCoin() = BrktCoin(
@@ -320,6 +323,9 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
         med = rawMult?.doubleOrNull("med") ?: default.tierMult.med,
         high = rawMult?.doubleOrNull("high") ?: default.tierMult.high,
     )
+    val rawMaxOpen = fields.doubleOrNull("maxOpen")?.toInt() ?: default.maxOpen
+    val rawMaxPerSide = fields.doubleOrNull("maxPerSide")?.toInt() ?: default.maxPerSide
+    val capMode = BrktCapMode.of(rawMaxOpen, rawMaxPerSide)
     return BrktSettings(
         enabled = values["enabled"] as? Boolean ?: default.enabled,
         atrLen = fields.doubleOrNull("atrLen")?.toInt() ?: default.atrLen,
@@ -328,7 +334,8 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
         minSl = fields.doubleOrNull("minSl") ?: default.minSl,
         maxSl = BrktSettings.LOCKED_MAX_SL,
         risk = fields.doubleOrNull("risk") ?: default.risk,
-        maxOpen = fields.doubleOrNull("maxOpen")?.toInt() ?: default.maxOpen,
+        maxOpen = capMode.maxOpen,
+        maxPerSide = capMode.maxPerSide,
         minConfidence = fields.enumOrNull<BrktConfidenceTier>("minConfidence") ?: default.minConfidence,
         confidenceSizing = values["confidenceSizing"] as? Boolean ?: default.confidenceSizing,
         tierMult = tierMult,
@@ -351,7 +358,8 @@ fun BrktSettings.toMap(): Map<String, Any> = mapOf(
     "minSl" to minSl,
     "maxSl" to BrktSettings.LOCKED_MAX_SL,
     "risk" to risk,
-    "maxOpen" to maxOpen,
+    "maxOpen" to capMode.maxOpen,
+    "maxPerSide" to capMode.maxPerSide,
     "minConfidence" to minConfidence.name,
     "confidenceSizing" to confidenceSizing,
     "tierMult" to mapOf(

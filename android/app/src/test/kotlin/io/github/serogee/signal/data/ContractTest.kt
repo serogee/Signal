@@ -320,7 +320,8 @@ class ContractTest {
         val changed = BrktSettings(
             enabled = false,
             risk = 0.4,
-            maxOpen = 5,
+            maxOpen = 6,
+            maxPerSide = 3,
             minConfidence = BrktConfidenceTier.HIGH,
             confidenceSizing = true,
             tierMult = BrktTierMult(low = 0.25, med = 1.0, high = 1.5),
@@ -331,6 +332,12 @@ class ContractTest {
             muted = setOf("ARCUSDT"),
         )
         assertEquals(changed, brktSettingsOf(changed.toMap()))
+        assertEquals(BrktCapMode.SIDE_3, changed.capMode)
+        assertEquals(BrktCapMode.SIDE_3, brktSettingsOf(mapOf("maxOpen" to 6.0)).capMode)
+        assertEquals(BrktCapMode.SIDE_3, brktSettingsOf(mapOf("maxOpen" to 5.0, "maxPerSide" to 3.0)).capMode)
+        assertEquals(BrktCapMode.OFF, brktSettingsOf(mapOf("maxOpen" to 0.0)).capMode)
+        assertEquals(BrktCapMode.CAP_3, brktSettingsOf(mapOf("maxOpen" to 3.0)).capMode)
+        assertEquals(BrktCapMode.CAP_5, brktSettingsOf(mapOf("maxOpen" to 5.0)).capMode)
         // Legacy Firestore docs with non-locked maxSl or filter toggles silently coerce to Brkt3 invariants.
         val coerced = brktSettingsOf(
             mapOf("maxSl" to 8.0, "altFilter" to false, "btcFilter" to false, "btcRiseFilter" to true),

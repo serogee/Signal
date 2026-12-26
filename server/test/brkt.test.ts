@@ -359,8 +359,13 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'HIGH' }, now).backtest,
     0.444,
   );
-  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 }, now).backtest, null);
-  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 0 }, now).backtest, null);
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3 }, now).backtest, 0.449);
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 0 }, now).backtest, 0.444);
+  assert.equal(
+    summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 6, maxPerSide: 3 }, now).backtest,
+    0.45,
+  );
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, volCoins: 2 }, now).backtest, null);
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true }, now).backtest, null);
 });
 
@@ -1777,4 +1782,172 @@ test('BrktWatcher sets won from netR > 0 while closed alerts route Target hit fr
   assert.equal(closedAlert.text, 'Target hit');
   assert.equal(closedAlert.notify, true, 'routes through takeProfit switch even when funding flipped netR');
   assert.equal(closedAlert.won, false);
+});
+
+test('Brkt3 cap modes normalize maxOpen/maxPerSide, map per-cap backtest win rates, and enforce 3L+3S live', async (t) => {
+  const s33 = readBrktSettings({ maxOpen: 6, maxPerSide: 3 });
+  assert.equal(s33.maxOpen, 6);
+  assert.equal(s33.maxPerSide, 3);
+  assert.equal(readBrktSettings({ maxOpen: 5, maxPerSide: 3 }).maxOpen, 6);
+  assert.equal(readBrktSettings({ maxOpen: 6 }).maxPerSide, 3);
+  assert.equal(readBrktSettings({ maxOpen: 3 }).maxPerSide, 0);
+
+  // All 4 cap modes match a verified 5-year Brkt3 backtest win-rate benchmark in summarizeBrkt.
+  assert.equal(
+    summarizeBrkt([], { ...DEFAULT_BRKT_SETTINGS, maxOpen: 5, maxPerSide: 0 }, DAY0).backtest,
+    0.445,
+  );
+  assert.equal(
+    summarizeBrkt([], { ...DEFAULT_BRKT_SETTINGS, maxOpen: 0, maxPerSide: 0 }, DAY0).backtest,
+    0.444,
+  );
+  assert.equal(
+    summarizeBrkt([], { ...DEFAULT_BRKT_SETTINGS, maxOpen: 3, maxPerSide: 0 }, DAY0).backtest,
+    0.449,
+  );
+  assert.equal(
+    summarizeBrkt([], { ...DEFAULT_BRKT_SETTINGS, maxOpen: 6, maxPerSide: 3 }, DAY0).backtest,
+    0.45,
+  );
+
+  // Live 3L+3S: with 3 open SHORTs, a 4th SHORT breakout is blocked (and not shadow-logged), while a LONG opens.
+  const h1Short: Candle[] = [];
+  const h1Long: Candle[] = [];
+  const h1Flat: Candle[] = [];
+  for (let i = -24; i < 3; i++) {
+    const openTime = DAY0 + i * HOUR;
+    h1Flat.push(candle(openTime, 1, 1.01, 0.99, 1));
+    if (i === 1) {
+      h1Short.push(candle(openTime, 1, 1.0, 0.91, 0.92, HOUR, 0.4));
+      h1Long.push(candle(openTime, 1, 1.09, 1.0, 1.08, HOUR, 0.6));
+    } else if (i === 2) {
+      h1Short.push(candle(openTime, 0.92, 0.93, 0.91, 0.92, HOUR, 0.5));
+      h1Long.push(candle(openTime, 1.08, 1.09, 1.07, 1.08, HOUR, 0.5));
+    } else {
+      h1Short.push(candle(openTime, 1, 1.01, 0.99, 1));
+      h1Long.push(candle(openTime, 1, 1.01, 0.99, 1));
+    }
+  }
+  const d1: Candle[] = [
+    { ...candle(DAY0 - 2 * DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+  let now = DAY0 + 2 * HOUR + 3000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    const sym = searchParams.get('symbol') ?? '';
+    if (pathname === '/fapi/v1/klines') {
+      const src =
+        searchParams.get('interval') === '1d'
+          ? d1
+          : sym === 'S4USDT'
+            ? h1Short
+            : sym === 'L1USDT'
+              ? h1Long
+              : h1Flat;
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/futures/data/globalLongShortAccountRatio') {
+      return Response.json([{ timestamp: DAY0 + HOUR, longShortRatio: sym === 'L1USDT' ? '0.75' : '1.85' }]);
+    }
+    if (pathname === '/futures/data/openInterestHist') {
+      return Response.json([
+        { timestamp: DAY0 - 11 * HOUR, sumOpenInterest: '1000' },
+        { timestamp: DAY0 + HOUR, sumOpenInterest: '1020' },
+      ]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  const makeOpenShort = (symbol: string): BrktTradeRecord => ({
+    id: `${symbol}-${DAY0 - 2 * HOUR}`,
+    strategyVersion: 3,
+    symbol,
+    side: 'SHORT',
+    pick: { kind: 'volatile', rank: 1 },
+    candle: DAY0 - 2 * HOUR,
+    openedAt: DAY0 - HOUR,
+    closedAt: null,
+    won: null,
+    entry: 1,
+    stopLoss: 1.5,
+    takeProfit: 0.5,
+    slPct: 0.1,
+    tpPct: 0.2,
+    atrMult: 3,
+    rr: 2,
+    risk: 0.6,
+    r: null,
+    fundingR: 0,
+    decimals: 4,
+  });
+  const initMem = {
+    alertNumber: 0,
+    lastScanDay: DAY0,
+    unsent: [],
+    coins: {
+      S1USDT: {
+        pick: { kind: 'volatile' as const, rank: 1 },
+        rules: RULES,
+        memory: { candle: DAY0, formingCandle: 0, trade: makeOpenShort('S1USDT'), shadowTrade: null },
+      },
+      S2USDT: {
+        pick: { kind: 'volatile' as const, rank: 2 },
+        rules: RULES,
+        memory: { candle: DAY0, formingCandle: 0, trade: makeOpenShort('S2USDT'), shadowTrade: null },
+      },
+      S3USDT: {
+        pick: { kind: 'volatile' as const, rank: 3 },
+        rules: RULES,
+        memory: { candle: DAY0, formingCandle: 0, trade: makeOpenShort('S3USDT'), shadowTrade: null },
+      },
+      S4USDT: {
+        pick: { kind: 'volatile' as const, rank: 1 },
+        rules: RULES,
+        memory: { candle: DAY0, formingCandle: 0, trade: null, shadowTrade: null },
+      },
+      L1USDT: {
+        pick: { kind: 'volatile' as const, rank: 2 },
+        rules: RULES,
+        memory: { candle: DAY0, formingCandle: 0, trade: null, shadowTrade: null },
+      },
+    },
+  };
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['S4USDT', 'L1USDT'],
+      coins: [
+        { symbol: 'S4USDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.3 },
+        { symbol: 'L1USDT', volume: 120_000_000, volumeRatio: 1.5, change: 0.05, swing: 0.28 },
+      ],
+    },
+    rules: { S1USDT: RULES, S2USDT: RULES, S3USDT: RULES, S4USDT: RULES, L1USDT: RULES },
+  };
+  const watcher = new BrktWatcher({
+    memory: initMem,
+    trades: [makeOpenShort('S1USDT'), makeOpenShort('S2USDT'), makeOpenShort('S3USDT')],
+  });
+  const res = await watcher.check(
+    scan,
+    { settings: { ...DEFAULT_BRKT_SETTINGS, maxOpen: 6, maxPerSide: 3 }, watchlist: [] },
+    now,
+  );
+  assert.equal(
+    res.trades.find((tr) => tr.symbol === 'S4USDT'),
+    undefined,
+    '4th SHORT blocked by 3L+3S',
+  );
+  assert.ok(
+    res.trades.find((tr) => tr.symbol === 'L1USDT' && tr.side === 'LONG'),
+    '1st LONG allowed by 3L+3S',
+  );
+  assert.equal(res.live.maxOpen, 6);
+  assert.equal(res.live.maxPerSide, 3);
+  assert.equal(res.live.openLongCount, 1);
+  assert.equal(res.live.openShortCount, 3);
+  assert.equal(res.live.openCount, 4);
 });

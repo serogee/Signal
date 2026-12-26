@@ -21,7 +21,13 @@ import {
   type BrktConfidenceTier,
   type BrktMinConfidence,
 } from './confidence.ts';
-import { DEFAULT_BRKT_SETTINGS, type BrktSettings } from './settings.ts';
+import {
+  BRKT_CAP_MODES,
+  DEFAULT_BRKT_SETTINGS,
+  brktCapLimits,
+  type BrktCapMode,
+  type BrktSettings,
+} from './settings.ts';
 import {
   BRKT3_MIN_VOLUME_USD,
   BRKT3_OI_LOOKBACK_HOURS,
@@ -45,7 +51,7 @@ const FINE = priceRules('0.00000001');
 export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 24);
 
 /** Bumped whenever the bundled static baseline or delta schema changes so older checkpoints re-seed cleanly. */
-export const BACKTEST_SEED_VERSION = 6;
+export const BACKTEST_SEED_VERSION = 7;
 
 const PRESET_SPECS: readonly { key: BrktPresetKey; atrMult: number; rr: number }[] = [
   { key: '3_2', atrMult: 3, rr: 2 },
@@ -215,12 +221,10 @@ const makeBook = (
   trades: [],
 });
 
-/** Exact verified end-of-day 2026-12-24 state matching the full 2022 to 2026-12-24 Cap 5 Brkt3 binaries. */
-export function initialBrktBacktestMemory(): BrktBacktestMemory {
-  return {
-    version: BACKTEST_SEED_VERSION,
-    lastDay: BACKTEST_STATIC_END_DAY,
-    books: {
+/** Exact verified end-of-day 2026-12-24 state matching the full 2022 to 2026-12-24 Brkt3 binaries for each cap mode. */
+export function initialBrktBacktestMemory(capMode: BrktCapMode = 'cap5'): BrktBacktestMemory {
+  const booksByCap: Record<BrktCapMode, BrktBacktestMemory['books']> = {
+    cap5: {
       '3_2': {
         LOW: makeBook(276.8198, 278.9692, 20.5376, notusdtCarry(2)),
         MED: makeBook(304.5119, 306.6613, 15.4718, null),
@@ -237,6 +241,74 @@ export function initialBrktBacktestMemory(): BrktBacktestMemory {
         HIGH: makeBook(124.6863, 124.6863, 13.5409, null),
       },
     },
+    cap0: {
+      '3_2': {
+        LOW: makeBook(273.6503, 275.7997, 19.5369, notusdtCarry(2)),
+        MED: makeBook(305.3189, 307.4683, 15.4718, null),
+        HIGH: makeBook(165.5049, 165.5049, 12.3369, null),
+      },
+      '3_175': {
+        LOW: makeBook(248.6508, 250.8002, 20.6136, notusdtCarry(1.75)),
+        MED: makeBook(268.1438, 270.2932, 13.7188, null),
+        HIGH: makeBook(143.1546, 143.1546, 12.5486, null),
+      },
+      '35_15': {
+        LOW: makeBook(235.2663, 237.4156, 17.9803, notusdtCarry(1.5)),
+        MED: makeBook(254.3022, 256.4516, 11.9378, null),
+        HIGH: makeBook(123.6527, 123.6527, 13.5409, null),
+      },
+    },
+    cap3: {
+      '3_2': {
+        LOW: makeBook(239.7368, 241.8861, 20.4572, notusdtCarry(2)),
+        MED: makeBook(279.1951, 281.3445, 14.4582, null),
+        HIGH: makeBook(164.3003, 164.3003, 12.3369, null),
+      },
+      '3_175': {
+        LOW: makeBook(214.589, 216.7383, 21.415, notusdtCarry(1.75)),
+        MED: makeBook(234.2784, 236.4278, 13.7188, null),
+        HIGH: makeBook(145.5269, 145.5269, 12.3587, null),
+      },
+      '35_15': {
+        LOW: makeBook(201.4877, 203.6371, 19.8206, notusdtCarry(1.5)),
+        MED: makeBook(224.5938, 226.7432, 12.635, null),
+        HIGH: makeBook(129.2795, 129.2795, 12.7443, null),
+      },
+    },
+    cap3s: {
+      '3_2': {
+        LOW: makeBook(248.6384, 250.7877, 20.6211, notusdtCarry(2)),
+        MED: makeBook(301.2217, 303.371, 14.4582, null),
+        HIGH: makeBook(173.0955, 173.0955, 12.3369, null),
+      },
+      '3_175': {
+        LOW: makeBook(233.9169, 236.0662, 21.415, notusdtCarry(1.75)),
+        MED: makeBook(259.2468, 261.3962, 13.7188, null),
+        HIGH: makeBook(152.608, 152.608, 11.9373, null),
+      },
+      '35_15': {
+        LOW: makeBook(224.7972, 226.9466, 17.5496, notusdtCarry(1.5)),
+        MED: makeBook(245.6679, 247.8172, 12.635, null),
+        HIGH: makeBook(132.4709, 132.4709, 12.5233, null),
+      },
+    },
+  };
+  return {
+    version: BACKTEST_SEED_VERSION,
+    lastDay: BACKTEST_STATIC_END_DAY,
+    books: booksByCap[capMode],
+  };
+}
+
+export type BrktBacktestAllMemories = Record<BrktCapMode, BrktBacktestMemory>;
+export type BrktBacktestAllDeltas = Record<BrktCapMode, BrktBacktestDeltaDocument>;
+
+export function initialBrktBacktestMemories(): BrktBacktestAllMemories {
+  return {
+    cap5: initialBrktBacktestMemory('cap5'),
+    cap0: initialBrktBacktestMemory('cap0'),
+    cap3: initialBrktBacktestMemory('cap3'),
+    cap3s: initialBrktBacktestMemory('cap3s'),
   };
 }
 
@@ -309,22 +381,54 @@ interface HourlySeries {
   oiByBarTime: Map<number, number>;
 }
 
+const isSingleMemory = (
+  value: BrktBacktestMemory | Partial<BrktBacktestAllMemories> | null,
+): value is BrktBacktestMemory => value !== null && 'books' in value && typeof value.lastDay === 'number';
+
+const cloneAllMemories = (memories: BrktBacktestAllMemories): BrktBacktestAllMemories => ({
+  cap5: cloneMemory(memories.cap5),
+  cap0: cloneMemory(memories.cap0),
+  cap3: cloneMemory(memories.cap3),
+  cap3s: cloneMemory(memories.cap3s),
+});
+
 /**
- * Steps 9 flat-1x default Brkt3 (3+0, Cap 5, R24, V50, Rule C, CTOI12M5, Taker52) shadow backtest books
- * (3 presets x Low+/Med+/High) through completed UTC days after 2026-12-24.
+ * Steps 36 flat-1x Brkt3 (3+0, R24, V50, Rule C, CTOI12M5, Taker52) shadow backtest books
+ * (4 cap modes x 3 presets x Low+/Med+/High) through completed UTC days after 2026-12-24
+ * using a single shared daily Binance fetch pass.
  */
 export class BrktBacktestSync {
-  private memory: BrktBacktestMemory;
+  private memories: BrktBacktestAllMemories;
   private readonly source: BacktestDataSource;
 
-  constructor(saved: BrktBacktestMemory | null = null, source: BacktestDataSource = DEFAULT_SOURCE) {
-    this.memory =
-      saved && saved.version === BACKTEST_SEED_VERSION ? cloneMemory(saved) : initialBrktBacktestMemory();
+  constructor(
+    saved: BrktBacktestMemory | Partial<BrktBacktestAllMemories> | null = null,
+    source: BacktestDataSource = DEFAULT_SOURCE,
+  ) {
+    const byCap: Partial<BrktBacktestAllMemories> = isSingleMemory(saved) ? { cap5: saved } : (saved ?? {});
+    this.memories = {
+      cap5:
+        byCap.cap5 && byCap.cap5.version === BACKTEST_SEED_VERSION
+          ? cloneMemory(byCap.cap5)
+          : initialBrktBacktestMemory('cap5'),
+      cap0:
+        byCap.cap0 && byCap.cap0.version === BACKTEST_SEED_VERSION
+          ? cloneMemory(byCap.cap0)
+          : initialBrktBacktestMemory('cap0'),
+      cap3:
+        byCap.cap3 && byCap.cap3.version === BACKTEST_SEED_VERSION
+          ? cloneMemory(byCap.cap3)
+          : initialBrktBacktestMemory('cap3'),
+      cap3s:
+        byCap.cap3s && byCap.cap3s.version === BACKTEST_SEED_VERSION
+          ? cloneMemory(byCap.cap3s)
+          : initialBrktBacktestMemory('cap3s'),
+    };
     this.source = source;
   }
 
   get lastDay(): number {
-    return this.memory.lastDay;
+    return Math.min(...BRKT_CAP_MODES.map((mode) => this.memories[mode].lastDay));
   }
 
   /** Returns the latest completed UTC day eligible to step at [now]. */
@@ -334,17 +438,23 @@ export class BrktBacktestSync {
   }
 
   /**
-   * Advances all 9 virtual books through every newly completed UTC day up to [now].
-   * Returns null when already up to date (zero network requests).
+   * Advances all 4 cap modes (36 virtual books) through every newly completed UTC day up to [now].
+   * Returns null when all 4 cap modes are already up to date (zero network requests).
    */
   async sync(
     symbols: string[],
     now: number,
-  ): Promise<{ memory: BrktBacktestMemory; delta: BrktBacktestDeltaDocument } | null> {
+  ): Promise<{
+    memory: BrktBacktestMemory;
+    delta: BrktBacktestDeltaDocument;
+    memories: BrktBacktestAllMemories;
+    deltas: BrktBacktestAllDeltas;
+  } | null> {
     const targetDay = BrktBacktestSync.targetDayFor(now);
-    if (targetDay <= this.memory.lastDay) return null;
+    const minLastDay = this.lastDay;
+    if (targetDay <= minLastDay) return null;
 
-    const firstDay = this.memory.lastDay + DAY;
+    const firstDay = minLastDay + DAY;
     const totalPending = Math.floor((targetDay - firstDay) / DAY) + 1;
     const daysToStep: number[] = [];
     for (let i = 0; i < Math.min(totalPending, MAX_DAYS_PER_PASS); i++) {
@@ -353,8 +463,8 @@ export class BrktBacktestSync {
     const finalStepDay = daysToStep[daysToStep.length - 1];
     const spanDays = Math.max(1, Math.floor((startOfDay(now) - firstDay) / DAY) + 2);
 
-    // Work on a cloned copy so a mid-pass network error never corrupts in-memory state.
-    const next = cloneMemory(this.memory);
+    // Work on cloned copies so a mid-pass network error never corrupts in-memory state.
+    const nextAll = cloneAllMemories(this.memories);
 
     const plans = await this.buildDailyPlans(symbols, daysToStep, spanDays);
     const neededSymbols = new Set<string>();
@@ -368,11 +478,13 @@ export class BrktBacktestSync {
         pickedDaysBySymbol.set(pick.symbol, list);
       }
     }
-    for (const { key } of PRESET_SPECS) {
-      for (const tier of TIERS) {
-        const book = next.books[key][tier];
-        for (const sym of Object.keys(book.open)) neededSymbols.add(sym);
-        for (const p of book.pending) neededSymbols.add(p.symbol);
+    for (const mode of BRKT_CAP_MODES) {
+      for (const { key } of PRESET_SPECS) {
+        for (const tier of TIERS) {
+          const book = nextAll[mode].books[key][tier];
+          for (const sym of Object.keys(book.open)) neededSymbols.add(sym);
+          for (const p of book.pending) neededSymbols.add(p.symbol);
+        }
       }
     }
 
@@ -385,13 +497,25 @@ export class BrktBacktestSync {
     );
     const fundingCache = new Map<string, Promise<number[]>>();
 
-    for (const plan of plans) {
-      await this.stepDay(next, plan, hourlyBySymbol, activeSymbols, fundingCache);
-      next.lastDay = plan.day;
+    for (const mode of BRKT_CAP_MODES) {
+      const mem = nextAll[mode];
+      const limits = brktCapLimits(mode);
+      for (const plan of plans) {
+        if (plan.day <= mem.lastDay) continue;
+        await this.stepDay(mem, plan, hourlyBySymbol, activeSymbols, fundingCache, limits);
+        mem.lastDay = plan.day;
+      }
     }
 
-    this.memory = next;
-    return { memory: cloneMemory(next), delta: buildBacktestDelta(next, now) };
+    this.memories = nextAll;
+    const memories = cloneAllMemories(nextAll);
+    const deltas: BrktBacktestAllDeltas = {
+      cap5: buildBacktestDelta(nextAll.cap5, now),
+      cap0: buildBacktestDelta(nextAll.cap0, now),
+      cap3: buildBacktestDelta(nextAll.cap3, now),
+      cap3s: buildBacktestDelta(nextAll.cap3s, now),
+    };
+    return { memory: memories.cap5, delta: deltas.cap5, memories, deltas };
   }
 
   private async buildDailyPlans(
@@ -577,24 +701,39 @@ export class BrktBacktestSync {
     hourlyBySymbol: Map<string, HourlySeries>,
     activeSymbols: Set<string>,
     fundingCache: Map<string, Promise<number[]>>,
+    limits: { maxOpen: 0 | 3 | 5 | 6; maxPerSide: 0 | 3 },
   ): Promise<void> {
     const dayStr = utcDayKey(plan.day);
     const dayEnd = plan.day + DAY;
 
     for (const { key, atrMult, rr } of PRESET_SPECS) {
       for (const minConf of TIERS) {
-        const settings: BrktSettings = { ...DEFAULT_BRKT_SETTINGS, atrMult, rr, minConfidence: minConf };
+        const settings: BrktSettings = {
+          ...DEFAULT_BRKT_SETTINGS,
+          atrMult,
+          rr,
+          minConfidence: minConf,
+          maxOpen: limits.maxOpen,
+          maxPerSide: limits.maxPerSide,
+        };
         const book = memory.books[key][minConf];
         let dayR = 0;
         let dayWon = 0;
         let dayLost = 0;
 
         for (let t = plan.day; t < dayEnd; t += HOUR) {
-          // 1. Fill pending entries from the prior closed bar at this bar's open (respecting Cap 5 and non-zero vol).
+          // 1. Fill pending entries from the prior closed bar at this bar's open (respecting total & per-side caps and non-zero vol).
           if (book.pending.length > 0) {
             for (const p of book.pending) {
               if (book.open[p.symbol]) continue;
-              if (settings.maxOpen > 0 && Object.keys(book.open).length >= settings.maxOpen) continue;
+              const openTrades = Object.values(book.open);
+              if (settings.maxOpen > 0 && openTrades.length >= settings.maxOpen) continue;
+              if (
+                settings.maxPerSide > 0 &&
+                openTrades.filter((tr) => tr.side === p.side).length >= settings.maxPerSide
+              ) {
+                continue;
+              }
               const series = hourlyBySymbol.get(p.symbol);
               const ix = series?.indexByTime.get(t);
               if (!series || ix === undefined) continue;
