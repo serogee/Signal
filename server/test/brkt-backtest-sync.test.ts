@@ -456,3 +456,112 @@ test('BrktBacktestSync steps all 4 cap modes (cap5, cap0, cap3, cap3s) with cons
   assert.ok(res.memories.cap0.books['3_2'].MED.open.S4USDT);
   assert.ok(res.memories.cap0.books['3_2'].MED.open.L1USDT);
 });
+
+test('BrktBacktestSync multi-day catch-up includes mid-outage delisted COIN perpetuals via fetchAllSymbols and force-settles them', async () => {
+  const seeds = initialBrktBacktestMemories();
+  for (const mode of BRKT_CAP_MODES) {
+    for (const preset of ['3_2', '3_175', '35_15'] as const) {
+      for (const tier of ['LOW', 'MED', 'HIGH'] as const) {
+        seeds[mode].books[preset][tier].open = {};
+      }
+    }
+  }
+  const dailyBySym = new Map<string, Candle[]>();
+  for (const sym of ['BTCUSDT', ...ALTCOINS]) {
+    dailyBySym.set(sym, makeFlatDaily(DAY_27, 45, 0.04, 1.02, 0.98));
+  }
+  // GONEUSDT was actively trading on DAY_25, then delisted at DAY_26 + 4h (so absent from TRADING symbols on DAY_27).
+  dailyBySym.set('GONEUSDT', makeFlatDaily(DAY_26, 45, 0.45, 1.05, 0.95, 120_000_000));
+  dailyBySym.set('ANCIENTUSDT', makeFlatDaily(DAY_26, 45, 0.6, 1.05, 0.95, 120_000_000));
+  dailyBySym.set('DEFIUSDT', makeFlatDaily(DAY_26, 45, 0.7, 1.05, 0.95, 120_000_000));
+
+  const h1Start = DAY_25 - 48 * HOUR;
+  const lastNz = DAY_26 + 2 * HOUR;
+  const goneOverrides: Record<number, Partial<Candle>> = {
+    [DAY_25 + 2 * HOUR]: { open: 1.0, high: 1.0, low: 0.9, close: 0.91, takerBuyQuoteVolume: 700_000 },
+  };
+  for (let h = 3; h < 24; h++) {
+    goneOverrides[DAY_25 + h * HOUR] = { open: 0.91, high: 0.92, low: 0.9, close: 0.91 };
+  }
+  goneOverrides[DAY_26] = { open: 0.91, high: 0.92, low: 0.9, close: 0.91 };
+  goneOverrides[DAY_26 + HOUR] = { open: 0.91, high: 0.92, low: 0.9, close: 0.91 };
+  goneOverrides[lastNz] = { open: 0.91, high: 0.91, low: 0.87, close: 0.88, quoteVolume: 500_000 };
+  for (let h = 3; h < 24; h++) {
+    goneOverrides[DAY_26 + h * HOUR] = { open: 0.88, high: 0.88, low: 0.88, close: 0.88, quoteVolume: 0 };
+  }
+  const goneH1 = makeHourlyRange(h1Start, 48 + 48, goneOverrides);
+
+  const fetchedDaily: string[] = [];
+  const source: BacktestDataSource = {
+    async fetchAllSymbols() {
+      return [
+        {
+          symbol: 'GONEUSDT',
+          contractType: 'PERPETUAL',
+          quoteAsset: 'USDT',
+          status: 'SETTLING',
+          underlyingType: 'COIN',
+          deliveryDate: DAY_26 + 4 * HOUR,
+          filters: [],
+        },
+        {
+          symbol: 'ANCIENTUSDT',
+          contractType: 'PERPETUAL',
+          quoteAsset: 'USDT',
+          status: 'SETTLING',
+          underlyingType: 'COIN',
+          deliveryDate: Date.UTC(2024, 5, 1),
+          filters: [],
+        },
+        {
+          symbol: 'PENDINGUSDT',
+          contractType: 'PERPETUAL',
+          quoteAsset: 'USDT',
+          status: 'PENDING_TRADING',
+          underlyingType: 'COIN',
+          deliveryDate: 4_133_404_800_000,
+          filters: [],
+        },
+        {
+          symbol: 'DEFIUSDT',
+          contractType: 'PERPETUAL',
+          quoteAsset: 'USDT',
+          status: 'SETTLING',
+          underlyingType: 'INDEX',
+          deliveryDate: DAY_26 + 4 * HOUR,
+          filters: [],
+        },
+      ];
+    },
+    async fetchDaily(symbol) {
+      fetchedDaily.push(symbol);
+      return dailyBySym.get(symbol) ?? [];
+    },
+    async fetchHourly(symbol) {
+      return symbol === 'GONEUSDT' ? goneH1 : [];
+    },
+    async fetchFunding() {
+      return [];
+    },
+    async fetchMetrics() {
+      return {
+        ls: new Map([[DAY_25 + 2 * HOUR, 1.85]]),
+        oi: makeOiMap([DAY_25 + 2 * HOUR], 1000),
+      };
+    },
+  };
+
+  // Multi-day catch-up across DAY_25..DAY_26 when GONEUSDT is no longer in active TRADING symbols.
+  const res = await new BrktBacktestSync(seeds, source).sync(['BTCUSDT'], DAY_27 + 60_000);
+  assert.ok(res);
+  assert.ok(fetchedDaily.includes('GONEUSDT'), 'recently delisted SETTLING coin included in daily universe');
+  assert.equal(fetchedDaily.includes('ANCIENTUSDT'), false, 'ancient historical SETTLING coin skipped');
+  assert.equal(fetchedDaily.includes('PENDINGUSDT'), false, 'PENDING_TRADING year-2100 sentinel skipped');
+  assert.equal(fetchedDaily.includes('DEFIUSDT'), false, 'INDEX contract skipped');
+  const med = res.memories.cap3s.books['3_2'].MED;
+  assert.equal(med.open.GONEUSDT, undefined, 'delisted coin force-settled by end of DAY_26');
+  const tr = med.trades!.find((t) => t.symbol === 'GONEUSDT');
+  assert.ok(tr, 'mid-outage delisted coin picked on DAY_25 and settled on DAY_26');
+  assert.equal(tr.openedAt, DAY_25 + 3 * HOUR);
+  assert.equal(tr.closedAt, lastNz + HOUR);
+});

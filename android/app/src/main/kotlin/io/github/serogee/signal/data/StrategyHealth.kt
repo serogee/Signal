@@ -203,23 +203,21 @@ fun computeStrategyHealth(
     val pValue = zScore?.let(::normalCdf)
     val wilsonHigh = wilson95(wins, n).high
 
-    val fundingDragWarn = n >= HEALTH_MIN_TRADES &&
-        avgNetR <= 0.0 &&
-        avgFundingR <= -0.05 &&
-        priceWr >= p0 - 0.04
+    val fundingDragWarn = n >= HEALTH_MIN_TRADES && avgFundingR <= -0.06
 
     val statFail = n >= HEALTH_FAIL_MIN_TRADES &&
         pValue != null &&
         pValue < 0.01 &&
         wilsonHigh < baseline.breakEven
-    val ddFail = n >= HEALTH_FAIL_MIN_TRADES && ddRatio >= 1.5
+    val ddFail = ddRatio >= 1.5
     val statWatch = pValue != null && pValue < 0.05
     val ddWatch = ddRatio >= 1.0
 
     val status = when {
+        ddFail || statFail -> HealthStatus.FAILING
+        ddWatch -> HealthStatus.WATCH
         n < HEALTH_MIN_TRADES -> HealthStatus.TOO_EARLY
-        statFail || ddFail -> HealthStatus.FAILING
-        statWatch || ddWatch || fundingDragWarn -> HealthStatus.WATCH
+        statWatch || fundingDragWarn -> HealthStatus.WATCH
         else -> HealthStatus.NORMAL
     }
 
@@ -258,9 +256,13 @@ fun computeStrategyHealth(
             statWatch && ddWatch ->
                 "Win rate dropped past the 5th percentile (p = $pValText) and DD exceeded 1.0x $yearsTag max. " +
                     "Consider halving risk."
-            fundingDragWarn && !statWatch && !ddWatch ->
-                "Price setups still match backtest (${pct1(priceWr)}), but funding drag (${signedR(avgFundingR, 2)}/tr) " +
-                    "erased net profit. Watch short funding."
+            fundingDragWarn && !statWatch && !ddWatch -> if (avgNetR <= 0.0) {
+                "Severe funding drag (${signedR(avgFundingR, 2)}/tr) erased net profit (price WR ${pct1(priceWr)}). " +
+                    "Watch short funding."
+            } else {
+                "Elevated funding drag (${signedR(avgFundingR, 2)}/tr) is eating into returns (price WR ${pct1(priceWr)}). " +
+                    "Watch short funding."
+            }
             statWatch ->
                 "Win rate slipped below the 5th percentile (p = $pValText). Watch closely or reduce risk."
             else ->

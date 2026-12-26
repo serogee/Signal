@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ALTCOINS, blockReason, blocks, readMarket } from '../src/scan/market.ts';
-import { pickCoins, scanCoin, startOfDay, type ScannedCoin } from '../src/scan/pick-coins.ts';
+import {
+  isPerpetualCoin,
+  isTradable,
+  pickCoins,
+  scanCoin,
+  startOfDay,
+  type ScannedCoin,
+  type SymbolInfo,
+} from '../src/scan/pick-coins.ts';
 import { scanMarket } from '../src/scan/scan.ts';
 import { DEFAULT_SETTINGS } from '../src/settings.ts';
 import type { Candle } from '../src/strategy/candles.ts';
@@ -136,6 +144,28 @@ test('the market is read from finished daily candles', () => {
   assert.equal(market.btc7.toFixed(6), '-0.040000');
   assert.equal(market.btc30.toFixed(6), '0.200000');
   assert.throws(() => readMarket(btc.slice(1), alts), /30-day/);
+});
+
+test('isTradable requires TRADING USDT coin perpetuals and excludes INDEX or stablecoin contracts', () => {
+  const base: SymbolInfo = {
+    symbol: 'SOLUSDT',
+    contractType: 'PERPETUAL',
+    quoteAsset: 'USDT',
+    status: 'TRADING',
+    underlyingType: 'COIN',
+    filters: [],
+  };
+  assert.equal(isTradable(base), true);
+  assert.equal(isTradable({ ...base, underlyingType: undefined }), true);
+  assert.equal(isTradable({ ...base, symbol: 'DEFIUSDT', underlyingType: 'INDEX' }), false);
+  assert.equal(isTradable({ ...base, symbol: 'USDCUSDT' }), false);
+  assert.equal(isTradable({ ...base, symbol: 'BTCDOMUSDT' }), false);
+  assert.equal(isTradable({ ...base, status: 'SETTLING' }), false);
+  assert.equal(isPerpetualCoin({ ...base, status: 'SETTLING' }), true);
+  assert.equal(
+    isPerpetualCoin({ ...base, symbol: 'DEFIUSDT', underlyingType: 'INDEX', status: 'SETTLING' }),
+    false,
+  );
 });
 
 test('a scan that was stopped goes on where it was', async (t) => {

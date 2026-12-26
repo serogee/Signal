@@ -320,6 +320,10 @@ private fun rememberBrktCoinView(
     val results = if (yesterday != null) null else {
         remember { app.database.brktResults }.collectAsStateWithLifecycle(null).value?.value
     }
+    val backtestDelta = if (yesterday != null) null else {
+        remember(settings.capMode) { app.database.brktBacktestDelta(settings.capMode) }
+            .collectAsStateWithLifecycle(null).value?.value
+    }
     val liveH1 = rememberBrktCandles(app, coin.symbol, "1h")
     val liveD1 = rememberBrktCandles(app, coin.symbol, "1d")
     val h1Candles = remember(liveH1, storedCharts) {
@@ -336,7 +340,12 @@ private fun rememberBrktCoinView(
             else -> liveD1
         }
     }
-    val price = liveH1?.lastOrNull()?.takeIf { it.openTime > live.checkedAt - 2 * 60_000 }?.close ?: coin.price
+    val price = liveBrktPrice(
+        liveH1 = liveH1,
+        fetchedAt = app.candles.savedAt(coin.symbol, "1h"),
+        checkedAt = live.checkedAt,
+        fallback = coin.price,
+    )
     val isNew = coin.status == BrktStatus.LOADING && coin.decimals == 0
     val digits = remember(h1Candles, isNew) { if (isNew) decimalsOf(h1Candles.orEmpty()) else 0 }
     val shown = if (isNew) coin.copy(decimals = digits) else coin
@@ -347,10 +356,28 @@ private fun rememberBrktCoinView(
         d1Candles = d1Candles,
         history = history,
         results = results,
+        backtestDelta = backtestDelta,
         now = now,
         settings = settings,
         yesterday = yesterday,
     )
+}
+
+/**
+ * Picks the live 1h Binance candle close when the last direct fetch succeeded within 2 minutes of [checkedAt]
+ * and the candle belongs to the current hour (plus a 2m rollover grace), falling back to the Firestore snapshot
+ * price whenever direct Binance polling is offline or stale.
+ */
+internal fun liveBrktPrice(
+    liveH1: List<Candle>?,
+    fetchedAt: Long?,
+    checkedAt: Long,
+    fallback: Double,
+): Double {
+    if (fetchedAt == null || fetchedAt < checkedAt - 2 * 60_000L) return fallback
+    return liveH1?.lastOrNull()
+        ?.takeIf { it.openTime > checkedAt - 3_600_000L - 2 * 60_000L }
+        ?.close ?: fallback
 }
 
 @Composable

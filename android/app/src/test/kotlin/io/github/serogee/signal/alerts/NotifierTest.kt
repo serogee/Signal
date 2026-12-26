@@ -220,6 +220,19 @@ class NotifierTest {
         assertTrue(notifier.showBrkt(brktSl, now))
         assertEquals(AlertChannel.BrktStopLoss.id, shown("brkt:KAIAUSDT")?.channelId)
         assertEquals("Brkt3: KAIAUSDT.P short, stop loss hit", shown("brkt:KAIAUSDT")?.title())
+        // Target hit turned net-negative by heavy funding must keep "take profit hit" title and TP channel (no contradiction).
+        val brktFundingFlippedTp = brktTp.copy(
+            id = "b4",
+            number = 13,
+            won = false,
+            r = -0.10,
+            dollars = -0.06,
+            text = "Target hit",
+        )
+        assertTrue(notifier.showBrkt(brktFundingFlippedTp, now))
+        assertEquals(AlertChannel.BrktTakeProfit.id, shown("brkt:KAIAUSDT")?.channelId)
+        assertEquals("Brkt3: KAIAUSDT.P short, take profit hit", shown("brkt:KAIAUSDT")?.title())
+        assertEquals("Target hit (\u22120.10R, \u2212$0.06)", shown("brkt:KAIAUSDT")?.text())
 
         val v5Tp = place.copy(id = "v2", number = 11, type = AlertType.TAKE_PROFIT, r = 1.97, dollars = 0.79, won = true, text = "Target hit")
         assertTrue(notifier.show(v5Tp, now))

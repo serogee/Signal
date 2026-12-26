@@ -1,4 +1,5 @@
 import type { Count } from '../results/summary.ts';
+import { startOfDay } from '../scan/pick-coins.ts';
 import type { Side } from '../strategy/setup.ts';
 import type { BrktConfidenceChecks, BrktConfidenceTier, BrktMinConfidence } from './confidence.ts';
 import { brktCapModeOf, type BrktCapMode, type BrktSettings } from './settings.ts';
@@ -145,7 +146,7 @@ const frozenPresetKey = (s: BrktSettings): BrktPresetKey | null =>
 
 /** Builds brktResults/summary strictly from closed Brkt3 trades (strategyVersion === 3) for the active preset. */
 export function summarizeBrkt(trades: BrktTradeRecord[], settings: BrktSettings, now: number): BrktSummary {
-  const midnight = new Date(now).setHours(0, 0, 0, 0);
+  const midnight = startOfDay(now);
   const allClosed = trades.filter(
     (t) =>
       t.closedAt !== null &&
@@ -199,13 +200,7 @@ function tierBreakdownOf(closed: BrktTradeRecord[]): BrktTierBreakdown {
   };
 }
 
-const localDayKey = (time: number): string => {
-  const date = new Date(time);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
+const utcDayKey = (time: number): string => new Date(time).toISOString().slice(0, 10);
 
 function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
   const closed = allClosed.filter((t) => t.closedAt! >= from).sort((a, b) => a.closedAt! - b.closedAt!);
@@ -236,7 +231,7 @@ function periodOf(allClosed: BrktTradeRecord[], from: number): BrktPeriod {
     deepestDrop = Math.min(deepestDrop, sum - high);
     streak = t.won ? 0 : streak + 1;
     losingStreak = Math.max(losingStreak, streak);
-    const day = localDayKey(t.closedAt!);
+    const day = utcDayKey(t.closedAt!);
     const bucket = byDay.get(day) ?? { day, r: 0, won: 0, lost: 0 };
     bucket.r += scaledR;
     if (t.won) bucket.won += 1;
