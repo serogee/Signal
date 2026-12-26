@@ -91,4 +91,15 @@ The checks run by themselves on every pull request, and need no secrets. To prot
 
 4. Uninstall the version from `npm run app:dev` once, and install the app from the GitHub release. Sign in, and go through **Phone setup** again. Later versions install from **Settings > Version**.
 
-To try a signed app without a release, run `npm run app:release -- --build 0.1.0`. It is saved in `.local/releases`.
+To try a signed app without a release, run `npm run app:release -- --build 0.6.3`. It is saved in `.local/releases`.
+
+## 9. Resetting live Brkt3 history (optional)
+
+If you ever need to archive live Brkt Firestore collections and start Brkt3 fresh (leaving V5 and watchlists untouched), inspect the dry run first and then apply:
+
+```powershell
+npm run brkt:reset
+npm run brkt:reset -- --apply
+```
+
+The archive is written to `.local/brkt2-archive-YYYYMMDD.json` (or move completed backups into `.local/backups/`).

@@ -21,7 +21,10 @@ build/
 captures/
 local.properties
 
-# Editors
+# Editors and local caches
 .idea/
 *.iml
 .DS_Store
+.impeccable/
+__pycache__/
+*.pyc

@@ -7,7 +7,7 @@ Report only. No live rule changed. The baseline is the current V5, as in the [co
 | 1    | Does V5 make money on Bybit, with Bybit's own lists and data?                   | **Fail** |
 | 2    | Does halving the risk after a 20R drop make drops smaller without costing much? | **Fail** |
 
-The live tests for later are written down separately, in [preregistered-tests.md](../preregistered-tests.md).
+The live tests for later are written down separately, in [v5-forward-audit.md](../../strategies/v5-forward-audit.md).
 
 ## Part 1: V5 on Bybit
 
@@ -193,4 +193,4 @@ While making this report, a date helper used by the earlier replay scripts turne
 
 - **Splits by era.** One trade moved: a -1.05R loss opened on 31 December 2023 after 16:00 UTC, which had been counted in 2024-2026. That is why 2021-2023 is +47.1R here, and +48.2R in results given before this report. The hold-out split of the confidence score report moved no trades.
 - **The end date.** It also cut one trade off the baseline: a -1.05R loss opened at 20:50 UTC on 30 November 2026. This report first said the end date moved no trades, which was wrong. With it, Binance's baseline is 2,437 trades and +207.5R, with +160.3R in 2024-2026. The tables above still show 2,436 trades and +208.5R; the conclusions do not change.
-- **The confidence score report needs a re-run.** Its tradesTodayBefore counted trades closed since 16:00 UTC the day before, not since 00:00 UTC as the report says and as the live server records it. For 550 of the 2,436 trades this changes the group (0, 1, or 2 or more), and both models use this input. Its 2021-23 and 2024-26 columns, and the split of its building period, also had one trade in the wrong part. Until it is re-run, its numbers and the frozen models in [preregistered-tests.md](../preregistered-tests.md) are built on a slightly different input than the live trades record.
+- **The confidence score report needs a re-run.** Its tradesTodayBefore counted trades closed since 16:00 UTC the day before, not since 00:00 UTC as the report says and as the live server records it. For 550 of the 2,436 trades this changes the group (0, 1, or 2 or more), and both models use this input. Its 2021-23 and 2024-26 columns, and the split of its building period, also had one trade in the wrong part. Until it is re-run, its numbers and the frozen models in [v5-forward-audit.md](../../strategies/v5-forward-audit.md) are built on a slightly different input than the live trades record.

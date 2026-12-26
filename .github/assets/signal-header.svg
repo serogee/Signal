@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="310" height="80" viewBox="0 0 310 80" role="img" aria-labelledby="title">
+  <title id="title">V-Signal</title>
+  <style>
+    text { fill: #1A1E26; }
+    @media (prefers-color-scheme: dark) { text { fill: #E7E9EE; } }
+  </style>
+  <g transform="translate(0 8) scale(0.5925926)">
+    <rect x="0" y="0" width="108" height="108" rx="28" fill="#141923" />
+    <g transform="translate(15 16) scale(0.81)">
+      <path d="M4 30H21L44 78 55.9 46.9" fill="none" stroke="#E7E9EE" stroke-width="11" stroke-miterlimit="10" stroke-linecap="square" />
+      <path d="M58.1 41.2 67 18 75 32H92" fill="none" stroke="#3FBF8F" stroke-width="11" stroke-miterlimit="10" stroke-linecap="square" />
+    </g>
+  </g>
+  <text x="84" y="40" dominant-baseline="central" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="46" font-weight="650">V-Signal</text>
+</svg>
