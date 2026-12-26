@@ -81,6 +81,17 @@ export function nextCheck(now: number): number {
   return now < scan ? Math.min(minute, scan) : minute;
 }
 
+/** Formats an outage duration for connection restored logs. */
+export function formatOutage(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  if (minutes > 0) return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
+  return `${seconds}s`;
+}
+
 /** Runs the checks on time, one after the other, and saves and sends what they find. */
 export class Server {
   private readonly store: Store;
@@ -116,6 +127,7 @@ export class Server {
   /** How far Binance's clock is ahead of ours. */
   private offset = 0;
   private clockReadAt = 0;
+  private offlineSince: number | null = null;
 
   constructor(
     store: Store,
@@ -229,8 +241,22 @@ export class Server {
     this.progress.write({ request, state, done, total });
   }
 
+  private markDisconnected(): void {
+    if (this.offlineSince !== null) return;
+    this.offlineSince = Date.now();
+    this.serverLog('Connection failed, retrying...');
+  }
+
+  private markConnected(): void {
+    if (this.offlineSince === null) return;
+    const duration = formatOutage(Date.now() - this.offlineSince);
+    this.offlineSince = null;
+    this.serverLog(`Connection restored (offline for ${duration})`);
+  }
+
   private async run(): Promise<void> {
     if (!this.inputs || !this.watcher) return;
+    let failed = false;
     const { rescanAt } = this.inputs;
     const rescan = rescanAt > this.scannedFor;
     try {
@@ -247,13 +273,16 @@ export class Server {
       for (const alert of changes.alerts) this.v5Log(describe(alert));
       this.unsaved = joinChanges(this.unsaved, changes);
     } catch (error) {
+      failed = true;
       if (rescan) this.report(rescanAt, 'FAILED');
       this.v5Log(`The check failed: ${messageOf(error)}`);
+      this.markDisconnected();
     }
-    await this.saveAndSend();
+    if (!(await this.saveAndSend())) failed = true;
     const scan = this.watcher.currentScan;
     if (scan) await this.runV5BacktestSync(scan.scan.symbols);
-    await this.runBrkt();
+    if (!(await this.runBrkt())) failed = true;
+    if (!failed) this.markConnected();
   }
 
   /** Steps the 2 shadow V5 backtest books (2+2 and 2+1) once per completed UTC day, isolated from live checks. */
@@ -274,17 +303,20 @@ export class Server {
   }
 
   /** Runs Brkt in complete isolation so any Brkt error can never interrupt V5 checks, saves, or alerts. */
-  private async runBrkt(): Promise<void> {
+  private async runBrkt(): Promise<boolean> {
     const brktStore = this.store.brkt;
     const scan = this.watcher?.currentScan;
-    if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return;
+    if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return true;
+    let ok = true;
     try {
       const changes = await this.brktWatcher.check(scan, this.brktInputs, this.now());
       for (const problem of changes.problems) this.brktLog(`Problem: ${problem}`);
       for (const alert of changes.alerts) this.brktLog(describeBrkt(alert));
       this.brktUnsaved = joinBrktChanges(this.brktUnsaved, changes);
     } catch (error) {
+      ok = false;
       this.brktLog(`Check failed: ${messageOf(error)}`);
+      this.markDisconnected();
     }
     try {
       const changes = this.brktUnsaved;
@@ -303,9 +335,12 @@ export class Server {
         this.brktWaiting = [];
       }
     } catch (error) {
+      ok = false;
       this.brktLog(`Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
+      this.markDisconnected();
     }
     await this.runBrktBacktestSync(scan.scan.symbols);
+    return ok;
   }
 
   /** Steps the 9 shadow backtest books once per completed UTC day, isolated from V5 and live Brkt. */
@@ -327,7 +362,7 @@ export class Server {
   }
 
   /** An alert is sent only after it is saved, so that a crash cannot send it twice with two numbers. */
-  private async saveAndSend(): Promise<void> {
+  private async saveAndSend(): Promise<boolean> {
     try {
       const changes = this.unsaved;
       if (changes) {
@@ -339,11 +374,14 @@ export class Server {
         if (changes.scan) await this.store.deleteOld(this.now());
       }
       this.waiting = this.waiting.filter((a) => a.keepUntil > this.now());
-      if (this.waiting.length === 0) return;
+      if (this.waiting.length === 0) return true;
       await this.send(this.waiting);
       this.waiting = [];
+      return true;
     } catch (error) {
       this.v5Log(`Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
+      this.markDisconnected();
+      return false;
     }
   }
 

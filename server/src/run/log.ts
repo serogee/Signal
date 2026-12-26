@@ -66,7 +66,7 @@ export function tagLog(log: Log, tag: LogTag): Log {
 
 /** Classifies a server log message by purpose and severity for console coloring. */
 export function classifyLog(message: string): LogTone {
-  if (/could not start|^Stopped:/i.test(message)) return 'fatal';
+  if (/could not start|^Stopped:|^Connection failed\b/i.test(message)) return 'fatal';
   if (
     /check failed|Firebase did not answer|could not be read|could not be saved|backtest sync failed|backtest memory could not be loaded|history of .* failed|test alert failed|alert was not accepted|lookup failed/i.test(
       message,
@@ -93,7 +93,7 @@ export function classifyLog(message: string): LogTone {
   if (/^(?:ENTRY|PLACE|TRIGGERED)\b/.test(message)) return 'entry';
   if (/^FORMING\b/.test(message)) return 'forming';
   if (/^(?:MOVE|REMOVE)\b/.test(message)) return 'order';
-  if (/started\.|Upgraded legacy/i.test(message)) return 'startup';
+  if (/started\.|Upgraded legacy|^Connection restored\b/i.test(message)) return 'startup';
   if (/^Stopping\b/.test(message)) return 'shutdown';
   return 'plain';
 }

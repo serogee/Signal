@@ -61,11 +61,13 @@ test('classifyLog maps entries, exits, routine noise, and problems by intensity'
 
   assert.equal(classifyLog('Could not start: invalid memory. V5 keeps running'), 'fatal');
   assert.equal(classifyLog('Stopped: The server is already running on this computer.'), 'fatal');
+  assert.equal(classifyLog('Connection failed, retrying...'), 'fatal');
 
   assert.equal(
     classifyLog('V-Signal server v0.6.3 (7e277bc) - Brkt3 and V5 started. Press Ctrl+C to stop'),
     'startup',
   );
+  assert.equal(classifyLog('Connection restored (offline for 1m 39s)'), 'startup');
   assert.equal(classifyLog('Stopping'), 'shutdown');
 });
 
@@ -106,6 +108,12 @@ test('supportsColor respects TTY and NO_COLOR, and colorizeLogLine handles orang
 
   const colored = colorizeLogLine('12:00:00', tagText('Brkt3', 'Firebase did not answer: timeout'));
   assert.ok(colored.includes('\x1b[38;5;208mFirebase did not answer: timeout'));
+
+  const disconnected = colorizeLogLine('12:01:00', tagText('Server', 'Connection failed, retrying...'));
+  assert.ok(disconnected.includes('\x1b[1;31mConnection failed, retrying...'));
+
+  const restored = colorizeLogLine('12:02:39', tagText('Server', 'Connection restored (offline for 1m 39s)'));
+  assert.ok(restored.includes('\x1b[92mConnection restored (offline for 1m 39s)'));
 });
 
 test('version helpers resolve semver releases and git tags cleanly without middle dots', () => {
