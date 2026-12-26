@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Settings
@@ -85,7 +86,12 @@ fun SettingsScreen(
                 last = false,
                 onClick = onV5,
             )
-            val capText = if (brkt.maxOpen > 0) ", max ${brkt.maxOpen}" else ", unlimited"
+            val capText = when (brkt.capMode) {
+                BrktCapMode.OFF -> ", unlimited"
+                BrktCapMode.CAP_3 -> ", max 3"
+                BrktCapMode.CAP_5 -> ", max 5"
+                BrktCapMode.SIDE_3 -> ", 3L+3S"
+            }
             val confText = "${brkt.minConfidence.filterLabel} ${if (brkt.confidenceSizing) "scaled" else "flat"}"
             val brktSummary = "\$${cents(brkt.risk)}, $confText, ${brkt.volCoins}+${brkt.spikeCoins} list$capText"
             StrategyRow(

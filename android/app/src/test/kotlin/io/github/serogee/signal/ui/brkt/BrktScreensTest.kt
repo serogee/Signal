@@ -785,12 +785,14 @@ class BrktScreensTest : Screenshots() {
             minConfidence = BrktConfidenceTier.MED,
             allByTier = tiers,
         )
+        var liveSettings by mutableStateOf(BrktSettings())
         show {
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f)) {
                     BrktResultsScreen(
                         results = Read(results),
                         now = now,
+                        settings = liveSettings,
                         onSwitchStrategy = {},
                         loadSnapshotCandles = { _, _, _ -> sampleCandles(0.02420) },
                     )
@@ -801,6 +803,12 @@ class BrktScreensTest : Screenshots() {
         compare("brkt-results")
         assertNoForbiddenPunctuation()
         compose.onNodeWithText("1h, 3x ATR / 2R (Med+)").assertIsDisplayed()
+        compose.onNodeWithText("3+0, Cap 5").assertIsDisplayed()
+        liveSettings = BrktSettings(maxOpen = 6, maxPerSide = 3)
+        compose.waitForIdle()
+        compose.onNodeWithText("3+0, 3L+3S").assertIsDisplayed()
+        liveSettings = BrktSettings()
+        compose.waitForIdle()
         compose.onNodeWithText("Settling").assertIsDisplayed()
         compose.onNodeWithText("Still crosses 34%").assertIsDisplayed()
         compose.onNodeWithText("Performance").assertIsDisplayed()

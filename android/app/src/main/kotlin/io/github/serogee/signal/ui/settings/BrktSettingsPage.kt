@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktConfidenceTier
@@ -468,12 +469,18 @@ private fun MaxOpenCapBlock(
             .padding(vertical = 11.dp),
         Arrangement.spacedBy(9.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth(),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
             Txt("Max open cap")
             Txt(
                 selected.caption,
+                Modifier.weight(1f),
                 size = 11.5,
                 color = Colors.Muted,
+                align = TextAlign.End,
             )
         }
         Row(

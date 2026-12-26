@@ -109,6 +109,18 @@ class SettingsTest : Screenshots() {
             compose.onNodeWithText(row).performScrollTo().performClick()
         }
         assertEquals(listOf("v5", "brkt", "notifications", "phone"), pressed)
+
+        // Settings hub summary displays each cap mode accurately, including 3L+3S instead of max 6.
+        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, max 5").performScrollTo().assertIsDisplayed()
+        brktSettings = BrktSettings(maxOpen = 6, maxPerSide = 3)
+        compose.waitForIdle()
+        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, 3L+3S").assertIsDisplayed()
+        brktSettings = BrktSettings(maxOpen = 3, maxPerSide = 0)
+        compose.waitForIdle()
+        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, max 3").assertIsDisplayed()
+        brktSettings = BrktSettings(maxOpen = 0, maxPerSide = 0)
+        compose.waitForIdle()
+        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, unlimited").assertIsDisplayed()
     }
 
     @Test
