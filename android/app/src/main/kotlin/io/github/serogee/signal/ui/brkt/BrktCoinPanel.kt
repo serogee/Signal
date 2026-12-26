@@ -1582,7 +1582,7 @@ private fun BrktSetupWinRate(
     val preset = settings.preset
     val capMode = settings.capMode
     val tierBacktest = remember(context, preset, capMode) {
-        if (capMode == BrktCapMode.CAP_5) {
+        if (capMode == BrktCapMode.SIDE_3) {
             preset.tierBacktest
         } else {
             val allTrades = runCatching { BrktBacktestData.load(context, preset, capMode).low.closedTrades }.getOrNull()

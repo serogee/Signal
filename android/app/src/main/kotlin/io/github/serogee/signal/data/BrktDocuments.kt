@@ -323,9 +323,16 @@ fun brktSettingsOf(values: Map<*, *>?): BrktSettings {
         med = rawMult?.doubleOrNull("med") ?: default.tierMult.med,
         high = rawMult?.doubleOrNull("high") ?: default.tierMult.high,
     )
-    val rawMaxOpen = fields.doubleOrNull("maxOpen")?.toInt() ?: default.maxOpen
-    val rawMaxPerSide = fields.doubleOrNull("maxPerSide")?.toInt() ?: default.maxPerSide
-    val capMode = BrktCapMode.of(rawMaxOpen, rawMaxPerSide)
+    val rawMaxOpen = fields.doubleOrNull("maxOpen")?.toInt()
+    val rawMaxPerSide = fields.doubleOrNull("maxPerSide")?.toInt()
+    val capMode = when {
+        rawMaxOpen == null && rawMaxPerSide == null -> default.capMode
+        rawMaxPerSide != null -> BrktCapMode.of(
+            rawMaxOpen ?: if (rawMaxPerSide == 3) 6 else 5,
+            rawMaxPerSide,
+        )
+        else -> BrktCapMode.of(rawMaxOpen!!, if (rawMaxOpen == 6) 3 else 0)
+    }
     return BrktSettings(
         enabled = values["enabled"] as? Boolean ?: default.enabled,
         atrLen = fields.doubleOrNull("atrLen")?.toInt() ?: default.atrLen,

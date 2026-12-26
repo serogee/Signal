@@ -32,7 +32,7 @@ enum class OpenDirection(val key: String, val label: String, val summary: String
 
 enum class BrktStatus { LOADING, WAITING, TRIGGERED, BLOCKED, IN_TRADE }
 
-/** Max open cap options for Brkt3. Default is [CAP_5] matching the bundled 5-year reference. */
+/** Max open cap options for Brkt3. Default is [SIDE_3] (3L+3S). */
 enum class BrktCapMode(
     val key: String,
     val pillLabel: String,
@@ -44,8 +44,8 @@ enum class BrktCapMode(
 ) {
     OFF("cap0", "Off", "Unlimited open trades", "No cap", 0, 0, 3),
     CAP_3("cap3", "3 L/S", "Max 3 total", "Cap 3", 3, 0, 6),
-    CAP_5("cap5", "5 L/S", "Max 5 total (default)", "Cap 5", 5, 0, 0),
-    SIDE_3("cap3s", "3L+3S", "Max 3 longs and 3 shorts (6)", "3L+3S", 6, 3, 9);
+    CAP_5("cap5", "5 L/S", "Max 5 total", "Cap 5", 5, 0, 0),
+    SIDE_3("cap3s", "3L+3S", "Max 3 per side (default)", "3L+3S", 6, 3, 9);
 
     val deltaDocPath: String
         get() = if (this == CAP_5) "brktResults/backtestDelta" else "brktResults/backtestDelta_$key"
@@ -609,7 +609,7 @@ fun wilson95(won: Int, trades: Int): BrktWinRange {
     return BrktWinRange((center - half).coerceIn(0.0, 1.0), (center + half).coerceIn(0.0, 1.0))
 }
 
-/** Frozen 5-year (2022 to 2026-12-24) Binance FULL 3+0 Cap 5 Brkt3 backtest reference per confidence tier. */
+/** Frozen 5-year (2022 to 2026-12-24) Binance FULL 3+0 3L+3S Brkt3 backtest reference per confidence tier. */
 data class BrktBacktestTier(
     val tier: BrktConfidenceTier,
     val title: String,
@@ -640,9 +640,9 @@ enum class BrktPreset(
         breakEvenPct = 34,
         medWrPct = 45,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 197.0 / 447.0, 447, 197),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 240.0 / 543.0, 543, 240),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 100.0 / 307.0, 307, 100),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 178.0 / 402.0, 402, 178),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 224.0 / 511.0, 511, 224),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 97.0 / 306.0, 306, 97),
         ),
     ),
     ATR3_RR175(
@@ -655,9 +655,9 @@ enum class BrktPreset(
         breakEvenPct = 37,
         medWrPct = 47,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 215.0 / 460.0, 460, 215),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 258.0 / 568.0, 568, 258),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 117.0 / 318.0, 318, 117),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 205.0 / 432.0, 432, 205),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 246.0 / 544.0, 544, 246),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 112.0 / 310.0, 310, 112),
         ),
     ),
     ATR35_RR15(
@@ -670,9 +670,9 @@ enum class BrktPreset(
         breakEvenPct = 41,
         medWrPct = 51,
         tierBacktest = listOf(
-            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 201.0 / 397.0, 397, 201),
-            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 301.0 / 614.0, 614, 301),
-            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 152.0 / 363.0, 363, 152),
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 197.0 / 375.0, 375, 197),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 284.0 / 589.0, 589, 284),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 146.0 / 354.0, 354, 146),
         ),
     );
 
@@ -748,8 +748,8 @@ data class BrktSettings(
     val minSl: Double = 2.0,
     val maxSl: Double = LOCKED_MAX_SL,
     val risk: Double = 0.6,
-    val maxOpen: Int = 5,
-    val maxPerSide: Int = 0,
+    val maxOpen: Int = 6,
+    val maxPerSide: Int = 3,
     val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,
     val confidenceSizing: Boolean = false,
     val tierMult: BrktTierMult = BrktTierMult(),
