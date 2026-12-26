@@ -142,12 +142,7 @@ export class FirestoreStore implements Store {
 
   /** Calls [asked] when the test button in the app is pressed. */
   watchTests(asked: () => void): void {
-    let first = true;
-    this.listen('requests/test', 'V5', () => {
-      // The first answer is what was there before the server started.
-      if (!first) asked();
-      first = false;
-    });
+    this.watchTestRequest('requests/test', 'V5', asked);
   }
 
   /** Isolated Firestore persistence for Brkt. Never reads or writes any V5 document. */
@@ -216,11 +211,7 @@ export class FirestoreStore implements Store {
     },
 
     watchTests: (asked: () => void): void => {
-      let first = true;
-      this.listen('requests/testBrkt', 'Brkt3', () => {
-        if (!first) asked();
-        first = false;
-      });
+      this.watchTestRequest('requests/testBrkt', 'Brkt3', asked);
     },
 
     loadBacktest: async (): Promise<Partial<BrktBacktestAllMemories> | null> => {
@@ -286,6 +277,22 @@ export class FirestoreStore implements Store {
     for (const stop of this.stops) stop();
   }
 
+  private watchTestRequest(path: string, tag: LogTag, asked: () => void): void {
+    let seenAt: number | null = null;
+    this.listen(path, tag, (document) => {
+      const at = testRequestTime(document);
+      // The first snapshot is what was already there before the server started.
+      if (seenAt === null) {
+        seenAt = at;
+        return;
+      }
+      if (at > seenAt) {
+        seenAt = at;
+        asked();
+      }
+    });
+  }
+
   private listen(path: string, tag: LogTag, changed: (document: DocumentSnapshot) => void): void {
     const log = tag === 'Brkt3' ? this.brktLog : tag === 'V5' ? this.v5Log : this.serverLog;
     this.stops.push(
@@ -302,6 +309,15 @@ export class FirestoreStore implements Store {
 const read = (document: DocumentSnapshot) => {
   const json: unknown = document.data()?.json;
   return typeof json === 'string' ? JSON.parse(json) : null;
+};
+
+const testRequestTime = (document: DocumentSnapshot): number => {
+  const at: unknown = document.data()?.at;
+  if (typeof at === 'object' && at !== null && 'toMillis' in at && typeof at.toMillis === 'function') {
+    return (at as { toMillis: () => number }).toMillis();
+  }
+  if (typeof at === 'number' && Number.isFinite(at)) return at;
+  return document.updateTime?.toMillis() ?? 0;
 };
 
 async function inTime<T>(work: Promise<T>): Promise<T> {

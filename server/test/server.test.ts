@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test, type TestContext } from 'node:test';
 import { resetLimits } from '../src/binance/client.ts';
 import type { Alert } from '../src/run/alerts.ts';
-import { nextCheck, Server, type LiveInputs, type Store } from '../src/run/server.ts';
+import { formatOutage, nextCheck, Server, type LiveInputs, type Store } from '../src/run/server.ts';
 import { ProgressWriter, type ScanProgress } from '../src/run/scan-progress.ts';
 import type { Changes, Saved } from '../src/run/watcher.ts';
 import { ALTCOINS } from '../src/scan/market.ts';
@@ -203,4 +203,76 @@ test('progress is saved now and then, with the newest last', async () => {
   await writer.idle();
   assert.equal(problems.length, 1);
   assert.deepEqual(saved, [50]);
+});
+
+test('formatOutage formats seconds, minutes, and hours cleanly', () => {
+  assert.equal(formatOutage(-500), '0s');
+  assert.equal(formatOutage(0), '0s');
+  assert.equal(formatOutage(45_000), '45s');
+  assert.equal(formatOutage(59_600), '1m');
+  assert.equal(formatOutage(60_000), '1m');
+  assert.equal(formatOutage(99_000), '1m 39s');
+  assert.equal(formatOutage(3_600_000), '1h');
+  assert.equal(formatOutage(3_900_000), '1h 5m');
+});
+
+test('logs connection failed once per outage and connection restored once on recovery', async (t) => {
+  const store = new FakeStore();
+  const { binance, check, log } = await start(t, store);
+  assert.equal(
+    log.filter((line) => line.includes('Connection failed') || line.includes('Connection restored')).length,
+    0,
+  );
+
+  // Single-coin blip must not mark the server offline.
+  const { fetch } = binance;
+  let blipCoin = true;
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (blipCoin && url.includes('symbol=COIN0USDT')) return Promise.reject(new Error('blip'));
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return fetch(url);
+  });
+  await check(1);
+  blipCoin = false;
+  assert.ok(log.some((line) => line.includes('Problem: COIN0USDT')));
+  assert.equal(
+    log.filter((line) => line.includes('Connection failed') || line.includes('Connection restored')).length,
+    0,
+  );
+
+  // Consecutive Firestore save failures emit one disconnect log and one recovery log with elapsed time.
+  store.failSaves = 2;
+  await check(1);
+  await check(1);
+  assert.deepEqual(
+    log.filter((line) => line.includes('Connection failed')),
+    ['[Server] Connection failed, retrying...'],
+  );
+  assert.equal(log.filter((line) => line.includes('Connection restored')).length, 0);
+
+  await check(1);
+  await check(1);
+  assert.deepEqual(
+    log.filter((line) => line.includes('Connection restored')),
+    ['[Server] Connection restored (offline for 2m)'],
+  );
+
+  // Total Binance outage across all coins also emits one disconnect and one recovery log.
+  let binanceDown = true;
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (binanceDown && url.includes('/klines')) return Promise.reject(new Error('fetch failed'));
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return fetch(url);
+  });
+  await check(1);
+  await check(1);
+  assert.equal(log.filter((line) => line.includes('Connection failed, retrying...')).length, 2);
+  assert.equal(log.filter((line) => line.includes('Connection restored')).length, 1);
+
+  binanceDown = false;
+  await check(1);
+  assert.deepEqual(
+    log.filter((line) => line.includes('Connection restored')),
+    ['[Server] Connection restored (offline for 2m)', '[Server] Connection restored (offline for 2m)'],
+  );
 });
