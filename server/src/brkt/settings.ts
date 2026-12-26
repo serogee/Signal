@@ -59,8 +59,8 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   minSl: 0.02,
   maxSl: LOCKED_BRKT3_MAX_SL,
   risk: 0.6,
-  maxOpen: 5,
-  maxPerSide: 0,
+  maxOpen: 6,
+  maxPerSide: 3,
   minConfidence: 'MED',
   confidenceSizing: false,
   tierMult: { ...DEFAULT_TIER_MULT },
@@ -141,6 +141,7 @@ export function migrateLegacyBrktSettings(settings: BrktSettings): BrktSettings 
   return {
     ...settings,
     maxOpen: legacyMaxOpen ? DEFAULT_BRKT_SETTINGS.maxOpen : settings.maxOpen,
+    maxPerSide: legacyMaxOpen ? DEFAULT_BRKT_SETTINGS.maxPerSide : settings.maxPerSide,
     tierMult: legacyTierMult ? { ...DEFAULT_TIER_MULT } : { ...settings.tierMult },
   };
 }
@@ -189,8 +190,14 @@ export function readBrktSettings(raw: Raw | undefined): BrktSettings {
   }
   const alerts = (raw.alerts ?? {}) as Raw;
   const muted = raw.muted ?? [];
-  const rawMaxOpen = oneOf('maxOpen', d.maxOpen, [0, 3, 5, 6] as const);
-  const rawMaxPerSide = oneOf('maxPerSide', d.maxPerSide, [0, 3] as const);
+  const hasMaxOpen = raw.maxOpen !== undefined;
+  const hasMaxPerSide = raw.maxPerSide !== undefined;
+  const rawMaxOpen = oneOf('maxOpen', hasMaxPerSide ? (raw.maxPerSide === 3 ? 6 : 5) : d.maxOpen, [
+    0, 3, 5, 6,
+  ] as const);
+  const rawMaxPerSide = oneOf('maxPerSide', hasMaxOpen ? (rawMaxOpen === 6 ? 3 : 0) : d.maxPerSide, [
+    0, 3,
+  ] as const);
   const maxPerSide: 0 | 3 = rawMaxPerSide === 3 || rawMaxOpen === 6 ? 3 : 0;
   const maxOpen: 0 | 3 | 5 | 6 = maxPerSide === 3 ? 6 : rawMaxOpen;
   return {
