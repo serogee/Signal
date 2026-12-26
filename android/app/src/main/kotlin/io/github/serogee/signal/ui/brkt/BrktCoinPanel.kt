@@ -86,7 +86,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BRKT_BACKTEST_END
 import io.github.serogee.signal.data.BrktBacktestData
+import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBacktestTier
 import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktChaseState
@@ -109,6 +111,7 @@ import io.github.serogee.signal.data.FundingTone
 import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.mergeBrktBacktest
 import io.github.serogee.signal.data.toDisplay
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.IconButton
@@ -151,6 +154,7 @@ data class BrktCoinView(
     val now: Long,
     val settings: BrktSettings = BrktSettings(),
     val results: BrktResults? = null,
+    val backtestDelta: BrktBacktestDelta? = null,
     val followed: Boolean = true,
     val yesterday: Yesterday? = null,
     val isFresh: Boolean = true,
@@ -344,6 +348,7 @@ fun BrktCoinPanel(
                     coin = shown.coin,
                     settings = shown.settings,
                     results = shown.results,
+                    backtestDelta = shown.backtestDelta,
                     read = shown.history,
                     palette = palette,
                     now = shown.now,
@@ -1506,6 +1511,7 @@ private fun LazyListScope.brktHistorySection(
     coin: BrktCoin,
     settings: BrktSettings,
     results: BrktResults?,
+    backtestDelta: BrktBacktestDelta?,
     read: Read<BrktHistory>?,
     palette: BrktPanelPalette,
     now: Long,
@@ -1518,6 +1524,7 @@ private fun LazyListScope.brktHistorySection(
             coin = coin,
             settings = settings,
             results = results,
+            backtestDelta = backtestDelta,
             history = read?.value,
             historyLoaded = read != null,
             palette = palette,
@@ -1573,6 +1580,7 @@ private fun BrktSetupWinRate(
     coin: BrktCoin,
     settings: BrktSettings,
     results: BrktResults?,
+    backtestDelta: BrktBacktestDelta?,
     history: BrktHistory?,
     historyLoaded: Boolean,
     palette: BrktPanelPalette,
@@ -1581,11 +1589,15 @@ private fun BrktSetupWinRate(
     val context = LocalContext.current
     val preset = settings.preset
     val capMode = settings.capMode
-    val tierBacktest = remember(context, preset, capMode) {
-        if (capMode == BrktCapMode.SIDE_3) {
+    val tierBacktest = remember(context, preset, capMode, backtestDelta) {
+        val hasFreshDelta = backtestDelta != null && backtestDelta.throughDate.isAfter(BRKT_BACKTEST_END)
+        if (capMode == BrktCapMode.SIDE_3 && !hasFreshDelta) {
             preset.tierBacktest
         } else {
-            val allTrades = runCatching { BrktBacktestData.load(context, preset, capMode).low.closedTrades }.getOrNull()
+            val allTrades = runCatching {
+                val staticBundle = BrktBacktestData.load(context, preset, capMode)
+                mergeBrktBacktest(staticBundle, backtestDelta, preset).low.closedTrades
+            }.getOrNull()
             if (allTrades.isNullOrEmpty()) {
                 preset.tierBacktest
             } else {
