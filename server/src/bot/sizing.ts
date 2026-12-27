@@ -159,7 +159,7 @@ export type OrderSizingResult =
       detail: string;
     };
 
-function decimalsOfStep(step: number): number {
+export function decimalsOfStep(step: number): number {
   const text = step.toString().toLowerCase();
   if (text.includes('e-')) return Number(text.split('e-')[1]);
   const dot = text.indexOf('.');

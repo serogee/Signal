@@ -76,6 +76,16 @@ export interface BotOpenPosition {
   decimals: number;
   confidenceScore: number | null;
   confidenceTier: BrktConfidenceTier | null;
+  /** Persisted execution metadata for crash/restart-safe precision, reconciliation, and closed-trade snapshots. */
+  stepDecimals?: number;
+  initialQty?: number;
+  entryOrderId?: string | null;
+  slAlgoId?: string | null;
+  tpOrderId?: string | null;
+  tpAlgoId?: string | null;
+  checks?: BrktConfidenceChecks | null;
+  oiChange12h?: number | null;
+  takerBuyRatio?: number | null;
 }
 
 export interface BotEvent {

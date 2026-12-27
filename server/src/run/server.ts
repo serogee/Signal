@@ -353,7 +353,7 @@ export class Server {
     if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return true;
     let ok = true;
     const bot = this.bot;
-    const botOpenSymbols = bot?.currentStatus()?.openPositions.map((p) => p.symbol) ?? [];
+    const botOpenSymbols = bot?.allOpenSymbols() ?? [];
     const botNeedsOverlay = bot !== null && (bot.isEnabled() || botOpenSymbols.length > 0);
     const botOverlay: BrktBotWatchOverlay | null = botNeedsOverlay
       ? {

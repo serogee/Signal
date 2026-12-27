@@ -291,12 +291,24 @@ export class FirestoreStore implements Store {
   readonly bot: BotStore = {
     load: async (now: number): Promise<BotSavedState> => {
       const cutoff = now - BOT_KEEP_TRADES_MS;
-      const [memoryDoc, demoSnap, liveSnap] = await Promise.all([
+      const [settingsDoc, memoryDoc, demoSnap, liveSnap] = await Promise.all([
+        inTime(this.db.doc('config/brktBotSettings').get()),
         inTime(this.db.doc('memory/brktBot').get()),
         inTime(this.db.collection('brktBotDemoTrades').where('time', '>', cutoff).get()),
         inTime(this.db.collection('brktBotLiveTrades').where('time', '>', cutoff).get()),
       ]);
+      let settings: BrktBotSettings | null = null;
+      if (settingsDoc.exists) {
+        try {
+          settings = readBrktBotSettings(settingsDoc.data());
+        } catch (error) {
+          this.brktLog(
+            `${error instanceof Error ? error.message : error}. Using default Bot settings on load`,
+          );
+        }
+      }
       return {
+        settings,
         memory: (read(memoryDoc) as BotMemoryState | null) ?? null,
         demoTrades: demoSnap.docs.map((d) => d.data() as BotClosedTrade),
         liveTrades: liveSnap.docs.map((d) => d.data() as BotClosedTrade),

@@ -123,7 +123,7 @@ export function sampleBrktBotDocuments(): SampleBrktBotDocuments {
     entry: 412.82,
     fillPrice: 412.61,
     exitPrice: 333.56,
-    slippagePct: -0.05,
+    slippagePct: -0.0005,
     stopLoss: 452.45,
     takeProfit: 333.56,
     qty: 0.025,

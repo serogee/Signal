@@ -252,14 +252,14 @@ test('summarizeBotResults aggregates compounded R, net USDT, fees, funding, skip
       entry: 1.0,
       fillPrice: 0.999,
       exitPrice: 0.84,
-      slippagePct: 0.001,
+      slippagePct: -0.001,
       stopLoss: 1.08,
       takeProfit: 0.84,
       qty: 10,
       leverage: 4,
       plannedRiskUsdt: 1.0,
       actualRiskUsdt: 0.81,
-      feeUsdt: 0.01,
+      feeUsdt: -0.01,
       fundingUsdt: -0.02,
       netUsdt: 1.56,
       tpOrderType: 'LIMIT' as const,
@@ -309,7 +309,7 @@ test('summarizeBotResults aggregates compounded R, net USDT, fees, funding, skip
   assert.equal(summary.all.won, 1);
   assert.equal(summary.all.r, 1.92);
   assert.equal(summary.all.usdt, 1.56);
-  assert.equal(summary.all.feesUsdt, 0.01);
+  assert.equal(summary.all.feesUsdt, -0.01);
   assert.equal(summary.all.fundingUsdt, -0.02);
   assert.equal(summary.all.skippedCount, 1);
   assert.ok(Math.abs((summary.all.vsPaperR ?? 0) - (1.92 - 1.98)) < 1e-4);

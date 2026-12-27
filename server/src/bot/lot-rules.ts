@@ -49,11 +49,12 @@ export class LotRulesCache {
     this.fetcher = fetcher;
   }
 
-  async get(symbol: string, now = Date.now()): Promise<DualLotRules> {
+  /** Returns live exchange lot rules, or null (fail-closed) if the symbol is absent from exchangeInfo. */
+  async get(symbol: string, now = Date.now()): Promise<DualLotRules | null> {
     if (this.loadedAt === 0 || Math.abs(now - this.loadedAt) >= LOT_CACHE_TTL || !this.rules.has(symbol)) {
       await this.refresh(now);
     }
-    return this.rules.get(symbol) ?? DEFAULT_DUAL_LOT_RULES;
+    return this.rules.get(symbol) ?? null;
   }
 
   async refresh(now = Date.now()): Promise<void> {

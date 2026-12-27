@@ -62,6 +62,9 @@ const RUNAWAY_MAX_ATTEMPTS = 6;
 const MAX_CONSECUTIVE_EXEC_ERRORS = 3;
 const RECONCILE_INTERVAL_MS = 30_000;
 const ALERT_KEEP_MS = 24 * 3_600_000;
+const LIVE_BALANCE_STALE_MS = 30_000;
+const ACTIVE_IDLE_HEARTBEAT_MS = 3 * 60_000;
+const OFF_IDLE_HEARTBEAT_MS = 10 * 60_000;
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
@@ -96,6 +99,7 @@ export interface LiveReconcileOutput {
 /** Exchange execution plugin implemented by PR 3's BinanceTrader (absent in Demo-only setups). */
 export interface LiveBotExecutor {
   hasInFlightOrder(): boolean;
+  fetchBalance?(): Promise<{ walletUsdt: number; freeMarginUsdt: number }>;
   startupRecover(savedOpen: readonly BotOpenPosition[], now: number): Promise<LiveReconcileOutput>;
   openPosition(input: {
     candidate: BotSignalCandidate;
@@ -207,6 +211,14 @@ export class BrktBot {
   private lastHealthStatus: BotHealthStatus = 'TOO_EARLY';
   private demoResultsDirty = true;
   private liveResultsDirty = true;
+  private enabledAt: Record<BotMode, number> = { DEMO: 0, LIVE: 0 };
+  /** Durable retry buffers so a transient Firestore error never drops closed trades or alerts. */
+  private pendingDemoTrades: BotClosedTrade[] = [];
+  private pendingLiveTrades: BotClosedTrade[] = [];
+  private pendingAlerts: BotAlertDocument[] = [];
+  private pendingClearDemoTrades = false;
+  private lastSavedFingerprint = '';
+  private lastSavedAt = 0;
 
   constructor(options: BrktBotOptions) {
     this.store = options.store;
@@ -268,6 +280,16 @@ export class BrktBot {
     return this.lastStatus;
   }
 
+  /** Union of all open symbols across BOTH Demo and Live modes so mode switches never freeze candle updates. */
+  allOpenSymbols(): string[] {
+    const out = new Set<string>();
+    if (this.demo) {
+      for (const pos of this.demo.openPositions()) out.add(pos.symbol);
+    }
+    for (const symbol of Object.keys(this.liveLedger.open)) out.add(symbol);
+    return [...out];
+  }
+
   async start(initialAppBrktSettings: BrktSettings = DEFAULT_BRKT_SETTINGS): Promise<void> {
     if (this.started) return;
     this.appBrktSettings = initialAppBrktSettings;
@@ -279,8 +301,12 @@ export class BrktBot {
     this.store.watchSettings((nextSettings) => {
       void this.enqueue(async () => {
         if (this.stopped) return;
-        this.applySettings(nextSettings);
-        await this.persistAndNotify([], this.nowFn());
+        const ts = this.nowFn();
+        const shouldRefreshLive = this.applySettings(nextSettings, ts);
+        if (shouldRefreshLive) {
+          await this.syncLiveBalanceIfNeeded(ts, true);
+        }
+        await this.persistAndNotify([], ts, [], [], false, true);
       }).catch((error) => this.log(`Bot settings update failed: ${messageOf(error)}`));
     });
 
@@ -292,8 +318,11 @@ export class BrktBot {
 
     await this.enqueue(async () => {
       await this.recoverLiveIfNeeded(now);
+      if (this.botSettings.mode === 'LIVE' && this.liveLedger.lastBalanceSyncAt === 0) {
+        await this.syncLiveBalanceIfNeeded(now, true);
+      }
       await this.flushUnsentAlerts(now);
-      await this.persistAndNotify([], now);
+      await this.persistAndNotify([], now, [], [], false, true);
     });
 
     if (this.reconcileIntervalMs > 0) {
@@ -358,10 +387,13 @@ export class BrktBot {
         this.evaluatePostCloseLocks('DEMO', alerts, now);
       }
 
-      // 2. If active mode is LIVE, ensure startup recovery + lease renewal ran before any :00 entry.
+      // 2. If active mode is LIVE, ensure startup recovery + lease renewal + fresh wallet balance before :00 entry.
       if (this.botSettings.mode === 'LIVE' && this.botSettings.enabled) {
         await this.recoverLiveIfNeeded(now);
         await this.renewLiveLease(now);
+        if (input.candidates.length > 0) {
+          await this.syncLiveBalanceIfNeeded(now, false);
+        }
       }
 
       // 3. Evaluate new :00 entries strictly in Top-3 daily volatility rank order.
@@ -395,8 +427,10 @@ export class BrktBot {
       if (this.stopped) return;
       const alerts: BotAlertDocument[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
+      const hasOpenLive = Object.keys(this.liveLedger.open).length > 0;
 
-      if (this.botSettings.mode === 'LIVE' && this.liveExecutor && this.hasLiveKeys) {
+      // Always reconcile Live whenever UI is on LIVE OR any Live position is still open on Binance!
+      if ((this.botSettings.mode === 'LIVE' || hasOpenLive) && this.liveExecutor && this.hasLiveKeys) {
         await this.recoverLiveIfNeeded(now);
         const leased = await this.renewLiveLease(now);
         if (leased) {
@@ -406,6 +440,9 @@ export class BrktBot {
         }
       }
 
+      if (newLiveTrades.length > 0 && this.botSettings.mode !== 'LIVE') {
+        this.evaluatePostCloseLocks('LIVE', alerts, now);
+      }
       this.evaluatePostCloseLocks(this.botSettings.mode, alerts, now);
       await this.persistAndNotify(alerts, now, [], newLiveTrades);
 
@@ -520,16 +557,20 @@ export class BrktBot {
         }
       }
 
-      await this.persistAndNotify(alerts, now, newDemoTrades, newLiveTrades, clearDemoTrades);
+      await this.persistAndNotify(alerts, now, newDemoTrades, newLiveTrades, clearDemoTrades, true);
       return executed;
     });
   }
 
   private hydrate(saved: {
+    settings?: BrktBotSettings | null;
     memory: BotMemoryState | null;
     demoTrades: BotClosedTrade[];
     liveTrades: BotClosedTrade[];
   }): void {
+    if (saved.settings) {
+      this.botSettings = structuredClone(saved.settings);
+    }
     const mem = saved.memory;
     this.demoTrades = [...saved.demoTrades].sort((a, b) => a.time - b.time);
     this.liveTrades = [...saved.liveTrades].sort((a, b) => a.time - b.time);
@@ -553,13 +594,52 @@ export class BrktBot {
     this.notifiedIncidents = [...(mem?.notifiedIncidents ?? [])].slice(-MAX_NOTIFIED_INCIDENTS);
   }
 
-  private applySettings(next: BrktBotSettings): void {
+  /** Returns true when a transition into LIVE requires an immediate Binance wallet balance refresh. */
+  private applySettings(next: BrktBotSettings, now: number): boolean {
     const prevMode = this.botSettings.mode;
+    const prevEnabled = this.botSettings.enabled;
     this.botSettings = structuredClone(next);
     this.demo.syncStartingBalance(next.demoStartingUsdt, this.demoTrades.length > 0);
+    if (next.enabled && (!prevEnabled || prevMode !== next.mode)) {
+      this.enabledAt[next.mode] = now;
+    }
     if (prevMode !== next.mode) {
       this.demoResultsDirty = true;
       this.liveResultsDirty = true;
+    }
+    const switchedToLive = next.mode === 'LIVE' && prevMode !== 'LIVE';
+    const enabledLive = next.mode === 'LIVE' && next.enabled && !prevEnabled;
+    return switchedToLive || enabledLive;
+  }
+
+  private async syncLiveBalanceIfNeeded(now: number, force: boolean): Promise<void> {
+    if (!this.liveExecutor || !this.hasLiveKeys) return;
+    if (!force && now - this.liveLedger.lastBalanceSyncAt <= LIVE_BALANCE_STALE_MS) return;
+    try {
+      if (this.liveExecutor.fetchBalance) {
+        const bal = await this.liveExecutor.fetchBalance();
+        if (this.liveLedger.startingUsdt <= 0 && bal.walletUsdt > 0) {
+          this.liveLedger.startingUsdt = bal.walletUsdt;
+        }
+        this.liveLedger.walletUsdt = bal.walletUsdt;
+        this.liveLedger.freeMarginUsdt = bal.freeMarginUsdt;
+        this.liveLedger.lastBalanceSyncAt = now;
+        return;
+      }
+      const leased = await this.renewLiveLease(now);
+      if (!leased) return;
+      const openList = Object.values(this.liveLedger.open);
+      const rec = await this.liveExecutor.reconcile(openList, this.locks.LIVE.locked, now);
+      if (!rec.degradedOutage) {
+        if (this.liveLedger.startingUsdt <= 0 && rec.walletUsdt > 0) {
+          this.liveLedger.startingUsdt = rec.walletUsdt;
+        }
+        this.liveLedger.walletUsdt = rec.walletUsdt;
+        this.liveLedger.freeMarginUsdt = rec.freeMarginUsdt;
+        this.liveLedger.lastBalanceSyncAt = now;
+      }
+    } catch (error) {
+      this.log(`Live balance refresh failed: ${messageOf(error)}`);
     }
   }
 
@@ -611,6 +691,9 @@ export class BrktBot {
     const entryKey = `${mode}:${candidate.symbol}:${candidate.barOpenTime}`;
     if (this.handledEntryKeys.includes(entryKey)) return;
 
+    // Mark entryKey seen immediately so freeing a slot or toggling on mid-hour never replays an old :00 bar.
+    this.handledEntryKeys = pushBounded(this.handledEntryKeys, entryKey, MAX_TRACKED_IDS);
+
     const openList = mode === 'DEMO' ? this.demo.openPositions() : Object.values(this.liveLedger.open);
     if (openList.some((p) => p.symbol === candidate.symbol)) return;
 
@@ -621,9 +704,6 @@ export class BrktBot {
       if (sideOpen >= strategy.maxPerSide) return;
     }
 
-    // Mark entryKey seen right before gating/execution so one bar is never attempted twice.
-    this.handledEntryKeys = pushBounded(this.handledEntryKeys, entryKey, MAX_TRACKED_IDS);
-
     const freshness = checkFreshnessAndDrift({
       now,
       barCloseTime: candidate.barCloseTime,
@@ -632,6 +712,14 @@ export class BrktBot {
       slPct: candidate.slPct,
     });
     if (!freshness.ok) {
+      // If the bot was enabled AFTER this stale bar already closed (e.g. turned On at :15), skip silently.
+      if (
+        freshness.reason === 'STALE_BAR' &&
+        this.enabledAt[mode] > 0 &&
+        candidate.barCloseTime < this.enabledAt[mode]
+      ) {
+        return;
+      }
       const reasonText =
         freshness.reason === 'STALE_BAR'
           ? `Bar age ${Math.round(freshness.ageMs / 1000)}s exceeded 120s gate`
@@ -1271,16 +1359,56 @@ export class BrktBot {
     newDemoTrades: BotClosedTrade[] = [],
     newLiveTrades: BotClosedTrade[] = [],
     clearDemoTrades = false,
+    forceSave = false,
   ): Promise<void> {
     this.demoTrades = this.demoTrades.filter((t) => t.time > now - BOT_KEEP_TRADES_MS);
     this.liveTrades = this.liveTrades.filter((t) => t.time > now - BOT_KEEP_TRADES_MS);
+    if (newDemoTrades.length > 0) {
+      this.pendingDemoTrades.push(...newDemoTrades);
+    }
+    if (newLiveTrades.length > 0) {
+      this.pendingLiveTrades.push(...newLiveTrades);
+    }
     if (newAlerts.length > 0) {
+      this.pendingAlerts.push(...newAlerts);
       this.unsentAlerts = [...this.unsentAlerts, ...newAlerts].filter((a) => a.keepUntil > now);
+    }
+    if (clearDemoTrades) {
+      this.pendingClearDemoTrades = true;
     }
 
     const strategy = this.effectiveStrategy();
     const status = this.buildStatus(now);
     this.lastStatus = status;
+
+    const { updatedAt: _ignoredUpdatedAt, ...stableStatus } = status;
+    const fingerprint = JSON.stringify({
+      status: stableStatus,
+      alertNumber: this.alertNumber,
+      eventNumber: this.eventNumber,
+      handledActionCount: this.handledActionIds.length,
+      handledEntryCount: this.handledEntryKeys.length,
+    });
+    const hasPendingWrites =
+      this.pendingDemoTrades.length > 0 ||
+      this.pendingLiveTrades.length > 0 ||
+      this.pendingAlerts.length > 0 ||
+      this.pendingClearDemoTrades ||
+      this.demoResultsDirty ||
+      this.liveResultsDirty;
+    const hasOpenPositions = this.allOpenSymbols().length > 0;
+    const heartbeatMs =
+      this.botSettings.enabled || hasOpenPositions ? ACTIVE_IDLE_HEARTBEAT_MS : OFF_IDLE_HEARTBEAT_MS;
+    const shouldWrite =
+      forceSave ||
+      hasPendingWrites ||
+      fingerprint !== this.lastSavedFingerprint ||
+      now - this.lastSavedAt >= heartbeatMs;
+
+    if (!shouldWrite) {
+      await this.flushUnsentAlerts(now);
+      return;
+    }
 
     const demoResults = this.demoResultsDirty
       ? summarizeBotResults({
@@ -1307,16 +1435,27 @@ export class BrktBot {
       status,
       demoResults,
       liveResults,
-      demoTrades: newDemoTrades,
-      liveTrades: newLiveTrades,
-      alerts: newAlerts,
+      demoTrades: [...this.pendingDemoTrades],
+      liveTrades: [...this.pendingLiveTrades],
+      alerts: [...this.pendingAlerts],
       memory: this.buildMemory(),
-      ...(clearDemoTrades ? { clearDemoTrades: true } : {}),
+      ...(this.pendingClearDemoTrades ? { clearDemoTrades: true } : {}),
     };
 
-    await this.store.save(changes);
-    this.demoResultsDirty = false;
-    this.liveResultsDirty = false;
+    try {
+      await this.store.save(changes);
+      this.pendingDemoTrades = [];
+      this.pendingLiveTrades = [];
+      this.pendingAlerts = [];
+      this.pendingClearDemoTrades = false;
+      this.demoResultsDirty = false;
+      this.liveResultsDirty = false;
+      this.lastSavedFingerprint = fingerprint;
+      this.lastSavedAt = now;
+    } catch (error) {
+      this.log(`Bot Firestore save failed (buffered for retry): ${messageOf(error)}`);
+      return;
+    }
 
     await this.flushUnsentAlerts(now);
   }

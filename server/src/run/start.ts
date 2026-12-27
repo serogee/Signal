@@ -1,15 +1,19 @@
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { CandleStream } from '../binance/candle-stream.ts';
+import { fetchCandles, fetchSymbols } from '../binance/client.ts';
 import { BinanceTrader } from '../bot/binance-trader.ts';
 import { BrktBot } from '../bot/bot.ts';
 import { BOT_MAINNET_BASE_URL, loadRootEnvFile, readBotEnvConfig } from '../bot/settings.ts';
 import type { SendBotAlerts } from '../bot/store.ts';
 import { sampleBrktAlert } from '../brkt/alerts.ts';
 import { binanceBrktReplay, BrktCoinHistory } from '../brkt/history.ts';
+import { adaptiveSlPct, smaAtr } from '../brkt/strategy.ts';
 import { connect, isEmulator, ROOT } from '../firebase/connect.ts';
 import { brktBotPhoneSender, brktPhoneSender, phoneSender } from '../firebase/send.ts';
 import { FirestoreStore } from '../firebase/store.ts';
+import { priceRules, roundPrice } from '../price.ts';
+import { directionOf } from '../strategy/setup.ts';
 import { archiveReplay, CoinHistory } from './coin-history.ts';
 import { fileLog, printConsole, tagLog } from './log.ts';
 import { sampleAlert } from './samples.ts';
@@ -40,6 +44,7 @@ export async function runServer(): Promise<void> {
   const brktHistory = new BrktCoinHistory(binanceBrktReplay(), brktLog);
   let syncedNowRef = () => Date.now();
   let syncClockRef: () => Promise<void> = async () => {};
+  let botRef: BrktBot | null = null;
   const liveExecutor =
     botEnv.mainnetApiKey && botEnv.mainnetApiSecret
       ? new BinanceTrader({
@@ -50,6 +55,42 @@ export async function runServer(): Promise<void> {
           now: () => syncedNowRef(),
           syncClock: () => syncClockRef(),
           log: brktLog,
+          recomputeOrphanLevels: async (symbol, barOpenTime, side) => {
+            const strategy = botRef?.effectiveStrategy();
+            if (!strategy) return null;
+            const hourMs = 3_600_000;
+            const start = Math.max(0, barOpenTime - 40 * hourMs);
+            const [candles, symbols] = await Promise.all([
+              fetchCandles({
+                symbol,
+                interval: '1h',
+                startTime: start,
+                endTime: barOpenTime + hourMs,
+                limit: 60,
+              }),
+              fetchSymbols(),
+            ]);
+            const idx = candles.findIndex((c) => c.openTime === barOpenTime);
+            if (idx < strategy.atrLen) return null;
+            const atr = smaAtr(candles, strategy.atrLen)[idx];
+            if (!Number.isFinite(atr)) return null;
+            const symInfo = symbols.find((s) => s.symbol === symbol);
+            if (!symInfo) return null;
+            const tickSize = symInfo.filters.find((f) => f.filterType === 'PRICE_FILTER')?.tickSize;
+            if (!tickSize) return null;
+            const rules = priceRules(tickSize);
+            const bar = candles[idx];
+            const slPct = adaptiveSlPct(atr, bar.close, strategy);
+            const tpPct = slPct * strategy.rr;
+            const dir = directionOf(side);
+            return {
+              stopLoss: roundPrice(bar.close * (1 - dir * slPct), rules),
+              takeProfit: roundPrice(bar.close * (1 + dir * tpPct), rules),
+              slPct,
+              tpPct,
+              decimals: rules.decimals,
+            };
+          },
         })
       : null;
   const bot = new BrktBot({
@@ -60,6 +101,7 @@ export async function runServer(): Promise<void> {
     now: () => syncedNowRef(),
     liveExecutor,
   });
+  botRef = bot;
   const server = new Server(store, send, log, new CandleStream(), history, sendBrkt, brktHistory, bot);
   syncedNowRef = () => server.syncedNow();
   syncClockRef = () => server.readClock(true);
