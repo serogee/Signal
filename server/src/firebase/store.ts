@@ -49,21 +49,49 @@ const DAY = 86_400_000;
 /** Firestore tries for minutes when it is offline, which would hold up the next checks. */
 const PATIENCE = 30_000;
 const LISTEN_AGAIN = 30_000;
+const DEFAULT_STALL_THRESHOLD = 2;
+const DEFAULT_RECONNECT_COOLDOWN_MS = 60_000;
+
+export interface FirestoreStoreOptions {
+  /** Called after consecutive 30s timeouts to tear down a wedged gRPC socket and return a fresh client. */
+  reconnect?: () => Promise<Firestore>;
+  timeoutMs?: number;
+  stallThreshold?: number;
+  reconnectCooldownMs?: number;
+}
 
 /** Saves everything in Firestore. docs/PLAN.md lists the documents. */
 export class FirestoreStore implements Store {
-  private readonly db: Firestore;
+  private db: Firestore;
   private readonly v5Log: Log;
   private readonly brktLog: Log;
   private readonly serverLog: Log;
+  private readonly reconnectFn?: () => Promise<Firestore>;
+  private readonly timeoutMs: number;
+  private readonly stallThreshold: number;
+  private readonly reconnectCooldownMs: number;
   private readonly stops: (() => void)[] = [];
+  private readonly registrations: ((generation: number) => void)[] = [];
+  private generation = 0;
+  private consecutiveTimeouts = 0;
+  private lastReconnectAt = 0;
+  private reconnecting: Promise<void> | null = null;
   private stopped = false;
 
-  constructor(db: Firestore, log: Log) {
+  constructor(db: Firestore, log: Log, options: FirestoreStoreOptions = {}) {
     this.db = db;
     this.v5Log = tagLog(log, 'V5');
     this.brktLog = tagLog(log, 'Brkt3');
     this.serverLog = tagLog(log, 'Server');
+    this.reconnectFn = options.reconnect;
+    this.timeoutMs = options.timeoutMs ?? PATIENCE;
+    this.stallThreshold = options.stallThreshold ?? DEFAULT_STALL_THRESHOLD;
+    this.reconnectCooldownMs = options.reconnectCooldownMs ?? DEFAULT_RECONNECT_COOLDOWN_MS;
+  }
+
+  /** Returns the active Firestore instance (updates automatically after a stall reconnect). */
+  currentDb(): Firestore {
+    return this.db;
   }
 
   async load(now: number): Promise<Saved> {
@@ -99,25 +127,25 @@ export class FirestoreStore implements Store {
     }
     if (changes.orders) remember('orders', changes.orders);
     remember('server', changes.memory);
-    await inTime(batch.commit());
+    await this.timed(batch.commit());
   }
 
   async saveProgress(progress: ScanProgress): Promise<void> {
-    await inTime(this.db.doc('scan/progress').set({ ...progress }));
+    await this.timed(this.db.doc('scan/progress').set({ ...progress }));
   }
 
   async deleteOld(now: number): Promise<void> {
     const before = now - 30 * DAY;
     const old = (collection: string, field: string) =>
-      inTime(this.db.collection(collection).where(field, '<', before).limit(200).get());
+      this.timed(this.db.collection(collection).where(field, '<', before).limit(200).get());
     const [alerts, histories] = await Promise.all([old('alerts', 'time'), old('history', 'updatedAt')]);
     const batch = this.db.batch();
     for (const { ref } of [...alerts.docs, ...histories.docs]) batch.delete(ref);
-    await inTime(batch.commit());
+    await this.timed(batch.commit());
   }
 
   async loadV5Backtest(): Promise<V5BacktestMemory | null> {
-    const doc = await inTime(this.db.doc('memory/v5Backtest').get());
+    const doc = await this.timed(this.db.doc('memory/v5Backtest').get());
     return (read(doc) as V5BacktestMemory | null) ?? null;
   }
 
@@ -125,7 +153,7 @@ export class FirestoreStore implements Store {
     const batch = this.db.batch();
     batch.set(this.db.doc('memory/v5Backtest'), { json: JSON.stringify(memory) });
     batch.set(this.db.doc('results/backtestDelta'), delta);
-    await inTime(batch.commit());
+    await this.timed(batch.commit());
   }
 
   watch(changed: (inputs: LiveInputs) => void): void {
@@ -197,20 +225,20 @@ export class FirestoreStore implements Store {
       for (const history of changes.history.values()) set(`brktHistory/${history.symbol}`, history);
       if (changes.results) set('brktResults/summary', changes.results);
       set('memory/brkt', { json: JSON.stringify(changes.memory) });
-      await inTime(batch.commit());
+      await this.timed(batch.commit());
     },
 
     deleteOld: async (now: number): Promise<void> => {
       const before = now - 30 * DAY;
       const old = (collection: string, field: string) =>
-        inTime(this.db.collection(collection).where(field, '<', before).limit(200).get());
+        this.timed(this.db.collection(collection).where(field, '<', before).limit(200).get());
       const [alerts, histories] = await Promise.all([
         old('brktAlerts', 'time'),
         old('brktHistory', 'updatedAt'),
       ]);
       const batch = this.db.batch();
       for (const { ref } of [...alerts.docs, ...histories.docs]) batch.delete(ref);
-      await inTime(batch.commit());
+      await this.timed(batch.commit());
     },
 
     watch: (changed: (inputs: BrktInputs) => void): void => {
@@ -243,7 +271,7 @@ export class FirestoreStore implements Store {
 
     loadBacktest: async (): Promise<Partial<BrktBacktestAllMemories> | null> => {
       const refs = BRKT_CAP_MODES.map((mode) => this.db.doc(brktBacktestDocPaths(mode).memoryDoc));
-      const docs = await inTime(this.db.getAll(...refs));
+      const docs = await this.timed(this.db.getAll(...refs));
       const out: Partial<BrktBacktestAllMemories> = {};
       let found = false;
       BRKT_CAP_MODES.forEach((mode, idx) => {
@@ -271,12 +299,12 @@ export class FirestoreStore implements Store {
         batch.set(this.db.doc('memory/brktBacktest'), { json: JSON.stringify(memory) });
         batch.set(this.db.doc('brktResults/backtestDelta'), delta);
       }
-      await inTime(batch.commit());
+      await this.timed(batch.commit());
     },
 
     migrateBrkt2Settings: async (memory: BrktMemory | null): Promise<BrktMemory> => {
       if (memory?.brkt2SettingsMigrated) return memory;
-      const doc = await inTime(this.db.doc('config/brktSettings').get());
+      const doc = await this.timed(this.db.doc('config/brktSettings').get());
       const batch = this.db.batch();
       if (doc.exists) {
         try {
@@ -294,7 +322,7 @@ export class FirestoreStore implements Store {
         ? { ...memory, brkt2SettingsMigrated: true }
         : { alertNumber: 0, lastScanDay: 0, coins: {}, unsent: [], brkt2SettingsMigrated: true };
       batch.set(this.db.doc('memory/brkt'), { json: JSON.stringify(nextMemory) });
-      await inTime(batch.commit());
+      await this.timed(batch.commit());
       return nextMemory;
     },
   };
@@ -304,10 +332,10 @@ export class FirestoreStore implements Store {
     load: async (now: number): Promise<BotSavedState> => {
       const cutoff = now - BOT_KEEP_TRADES_MS;
       const [settingsDoc, memoryDoc, demoSnap, liveSnap] = await Promise.all([
-        inTime(this.db.doc('config/brktBotSettings').get()),
-        inTime(this.db.doc('memory/brktBot').get()),
-        inTime(this.db.collection('brktBotDemoTrades').where('time', '>', cutoff).get()),
-        inTime(this.db.collection('brktBotLiveTrades').where('time', '>', cutoff).get()),
+        this.timed(this.db.doc('config/brktBotSettings').get()),
+        this.timed(this.db.doc('memory/brktBot').get()),
+        this.timed(this.db.collection('brktBotDemoTrades').where('time', '>', cutoff).get()),
+        this.timed(this.db.collection('brktBotLiveTrades').where('time', '>', cutoff).get()),
       ]);
       let settings: BrktBotSettings | null = null;
       if (settingsDoc.exists) {
@@ -343,11 +371,13 @@ export class FirestoreStore implements Store {
     },
 
     watchActions: (onAction: (action: BotActionRequest) => void): void => {
-      const subscribe = () => {
+      const subscribe = (gen: number) => {
+        if (this.stopped || gen !== this.generation) return;
         const query = this.db.collection('brktBotActions').orderBy('at', 'desc').limit(50);
         this.stops.push(
           query.onSnapshot(
             (snapshot) => {
+              if (this.stopped || gen !== this.generation) return;
               const parsed: BotActionRequest[] = [];
               for (const doc of snapshot.docs) {
                 const action = parseBotAction(doc);
@@ -357,22 +387,24 @@ export class FirestoreStore implements Store {
               for (const action of parsed) onAction(action);
             },
             (error) => {
+              if (this.stopped || gen !== this.generation) return;
               this.brktLog(`Changes of brktBotActions could not be read: ${error.message}`);
-              setTimeout(() => !this.stopped && subscribe(), LISTEN_AGAIN).unref();
+              setTimeout(() => subscribe(gen), LISTEN_AGAIN).unref();
             },
           ),
         );
       };
-      subscribe();
+      this.registrations.push(subscribe);
+      subscribe(this.generation);
     },
 
     save: async (changes: BotPersistenceChanges): Promise<void> => {
       if (changes.clearDemoTrades) {
-        const oldDemo = await inTime(this.db.collection('brktBotDemoTrades').get());
+        const oldDemo = await this.timed(this.db.collection('brktBotDemoTrades').get());
         for (let i = 0; i < oldDemo.docs.length; i += 400) {
           const delBatch = this.db.batch();
           for (const doc of oldDemo.docs.slice(i, i + 400)) delBatch.delete(doc.ref);
-          await inTime(delBatch.commit());
+          await this.timed(delBatch.commit());
         }
       }
       const batch = this.db.batch();
@@ -384,19 +416,19 @@ export class FirestoreStore implements Store {
       for (const trade of changes.liveTrades) set(`brktBotLiveTrades/${trade.tradeId}`, trade);
       for (const alert of changes.alerts) set(`brktBotAlerts/${alert.id}`, alert);
       set('memory/brktBot', { json: JSON.stringify(changes.memory) });
-      await inTime(batch.commit());
+      await this.timed(batch.commit());
     },
 
     deleteOld: async (now: number): Promise<void> => {
       const [oldAlerts, oldActions] = await Promise.all([
-        inTime(
+        this.timed(
           this.db
             .collection('brktBotAlerts')
             .where('time', '<', now - 30 * DAY)
             .limit(200)
             .get(),
         ),
-        inTime(
+        this.timed(
           this.db
             .collection('brktBotActions')
             .where('at', '<', Timestamp.fromMillis(now - DAY))
@@ -408,12 +440,12 @@ export class FirestoreStore implements Store {
       if (docs.length === 0) return;
       const batch = this.db.batch();
       for (const { ref } of docs) batch.delete(ref);
-      await inTime(batch.commit());
+      await this.timed(batch.commit());
     },
 
     acquireOrRenewLease: async (ownerId: string, now: number, ttlMs: number): Promise<BotLeaseResult> => {
       const ref = this.db.doc('memory/brktBotLease');
-      return inTime(
+      return this.timed(
         this.db.runTransaction(async (tx) => {
           const snap = await tx.get(ref);
           const data = snap.data();
@@ -431,7 +463,7 @@ export class FirestoreStore implements Store {
 
     releaseLease: async (ownerId: string): Promise<void> => {
       const ref = this.db.doc('memory/brktBotLease');
-      await inTime(
+      await this.timed(
         this.db.runTransaction(async (tx) => {
           const snap = await tx.get(ref);
           if (snap.exists && snap.data()?.ownerId === ownerId) {
@@ -444,7 +476,64 @@ export class FirestoreStore implements Store {
 
   stop(): void {
     this.stopped = true;
+    this.generation++;
     for (const stop of this.stops) stop();
+    this.stops.length = 0;
+  }
+
+  private async timed<T>(work: Promise<T>): Promise<T> {
+    try {
+      const result = await inTime(work, this.timeoutMs);
+      this.consecutiveTimeouts = 0;
+      return result;
+    } catch (error) {
+      if (error instanceof FirestoreTimeoutError) {
+        this.consecutiveTimeouts++;
+        if (
+          this.reconnectFn &&
+          !this.stopped &&
+          !this.reconnecting &&
+          this.consecutiveTimeouts >= this.stallThreshold &&
+          Date.now() - this.lastReconnectAt >= this.reconnectCooldownMs
+        ) {
+          void this.recoverStalledConnection();
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async recoverStalledConnection(): Promise<void> {
+    if (!this.reconnectFn || this.stopped || this.reconnecting) return;
+    this.lastReconnectAt = Date.now();
+    this.reconnecting = (async () => {
+      this.serverLog('Firestore connection stalled; reconnecting...');
+      try {
+        this.generation++;
+        for (const stop of this.stops) stop();
+        this.stops.length = 0;
+        const nextDb = await this.reconnectFn!();
+        if (this.stopped) return;
+        this.db = nextDb;
+        this.consecutiveTimeouts = 0;
+        const gen = this.generation;
+        for (const register of this.registrations) register(gen);
+        this.serverLog('Firestore client reconnected');
+      } catch (error) {
+        this.serverLog(
+          `Firestore reconnect failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        if (!this.stopped) {
+          const gen = this.generation;
+          for (const register of this.registrations) register(gen);
+        }
+      }
+    })();
+    try {
+      await this.reconnecting;
+    } finally {
+      this.reconnecting = null;
+    }
   }
 
   private watchTestRequest(path: string, tag: LogTag, asked: () => void): void {
@@ -465,13 +554,25 @@ export class FirestoreStore implements Store {
 
   private listen(path: string, tag: LogTag, changed: (document: DocumentSnapshot) => void): void {
     const log = tag === 'Brkt3' ? this.brktLog : tag === 'V5' ? this.v5Log : this.serverLog;
-    this.stops.push(
-      this.db.doc(path).onSnapshot(changed, (error) => {
-        // Firestore connects again by itself after a short break. This is for the rest.
-        log(`Changes of ${path} could not be read: ${error.message}`);
-        setTimeout(() => !this.stopped && this.listen(path, tag, changed), LISTEN_AGAIN).unref();
-      }),
-    );
+    const attach = (gen: number) => {
+      if (this.stopped || gen !== this.generation) return;
+      this.stops.push(
+        this.db.doc(path).onSnapshot(
+          (document) => {
+            if (this.stopped || gen !== this.generation) return;
+            changed(document);
+          },
+          (error) => {
+            if (this.stopped || gen !== this.generation) return;
+            // Firestore connects again by itself after a short break. This is for the rest.
+            log(`Changes of ${path} could not be read: ${error.message}`);
+            setTimeout(() => attach(gen), LISTEN_AGAIN).unref();
+          },
+        ),
+      );
+    };
+    this.registrations.push(attach);
+    attach(this.generation);
   }
 }
 
@@ -531,10 +632,17 @@ function parseBotAction(document: DocumentSnapshot): BotActionRequest | null {
   };
 }
 
-async function inTime<T>(work: Promise<T>): Promise<T> {
+class FirestoreTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`no answer in ${Math.round(ms / 1000)} seconds`);
+    this.name = 'FirestoreTimeoutError';
+  }
+}
+
+async function inTime<T>(work: Promise<T>, timeoutMs = PATIENCE): Promise<T> {
   let timer: NodeJS.Timeout;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('no answer in 30 seconds')), PATIENCE);
+    timer = setTimeout(() => reject(new FirestoreTimeoutError(timeoutMs)), timeoutMs);
   });
   return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
