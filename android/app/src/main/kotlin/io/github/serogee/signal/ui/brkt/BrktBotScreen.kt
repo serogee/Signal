@@ -450,7 +450,7 @@ fun BrktBotScreen(
                             PortfolioStat("Health", health.label, Modifier.weight(1f), valueColor = healthColor, alignEnd = true)
                         }
 
-                        if (preview.floored) {
+                        if (account.walletUsdt > 0.0 && preview.floored) {
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -467,7 +467,7 @@ fun BrktBotScreen(
                             }
                         }
 
-                        if (preview.severity == BotLeverageSeverity.INCOMPATIBLE || preview.severity == BotLeverageSeverity.TIGHT) {
+                        if (account.walletUsdt > 0.0 && (preview.severity == BotLeverageSeverity.INCOMPATIBLE || preview.severity == BotLeverageSeverity.TIGHT)) {
                             val isRed = preview.severity == BotLeverageSeverity.INCOMPATIBLE
                             Box(
                                 Modifier
@@ -729,7 +729,7 @@ fun BrktBotScreen(
                         )
                         ConfirmRow(
                             "Peak margin (${capMode.pillLabel})",
-                            if (statusLoading) "-" else "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
+                            if (statusLoading || targetAcc.walletUsdt <= 0.0) "-" else "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
                         )
                         ConfirmRow(
                             "Safety lock / Margin",
