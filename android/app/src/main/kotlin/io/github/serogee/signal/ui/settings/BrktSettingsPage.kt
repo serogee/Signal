@@ -132,7 +132,11 @@ fun BrktSettingsPage(
                     resetActive = strategyDirty,
                 ) {
                     Line("Active") {
-                        Toggle(settings.enabled, "Brkt3 active") { on -> onChange { it.copy(enabled = on) } }
+                        Toggle(settings.enabled, "Brkt3 active") { on ->
+                            guardRiskyEdit(if (on) "Enable Brkt3 strategy" else "Pause Brkt3 strategy") {
+                                it.copy(enabled = on)
+                            }
+                        }
                     }
                     Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
                     StopTargetDropdownRow(settings.preset) { picked ->
@@ -148,7 +152,7 @@ fun BrktSettingsPage(
         Group(
             "Confidence",
             onReset = {
-                onChange {
+                guardRiskyEdit("Reset Confidence to default (Med+ flat)") {
                     it.copy(
                         minConfidence = defaults.minConfidence,
                         confidenceSizing = defaults.confidenceSizing,
@@ -167,7 +171,13 @@ fun BrktSettingsPage(
                             settings.minConfidence == tier,
                             "Min confidence ${tier.filterLabel}",
                             width = width,
-                        ) { onChange { it.copy(minConfidence = tier) } }
+                        ) {
+                            if (settings.minConfidence != tier) {
+                                guardRiskyEdit("Change Min confidence to ${tier.filterLabel}") {
+                                    it.copy(minConfidence = tier)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -205,7 +215,9 @@ fun BrktSettingsPage(
                         skipped = !BrktConfidenceTier.LOW.meets(settings.minConfidence),
                         modifier = Modifier.weight(1f),
                         onStep = { d ->
-                            onChange { it.copy(tierMult = it.tierMult.copy(low = stepMultiplier(it.tierMult.low, d))) }
+                            guardRiskyEdit("Change Low tier risk multiplier") {
+                                it.copy(tierMult = it.tierMult.copy(low = stepMultiplier(it.tierMult.low, d)))
+                            }
                         },
                     )
                     TierMultTile(
@@ -215,7 +227,9 @@ fun BrktSettingsPage(
                         skipped = !BrktConfidenceTier.MED.meets(settings.minConfidence),
                         modifier = Modifier.weight(1f),
                         onStep = { d ->
-                            onChange { it.copy(tierMult = it.tierMult.copy(med = stepMultiplier(it.tierMult.med, d))) }
+                            guardRiskyEdit("Change Med tier risk multiplier") {
+                                it.copy(tierMult = it.tierMult.copy(med = stepMultiplier(it.tierMult.med, d)))
+                            }
                         },
                     )
                     TierMultTile(
@@ -225,7 +239,9 @@ fun BrktSettingsPage(
                         skipped = false,
                         modifier = Modifier.weight(1f),
                         onStep = { d ->
-                            onChange { it.copy(tierMult = it.tierMult.copy(high = stepMultiplier(it.tierMult.high, d))) }
+                            guardRiskyEdit("Change High tier risk multiplier") {
+                                it.copy(tierMult = it.tierMult.copy(high = stepMultiplier(it.tierMult.high, d)))
+                            }
                         },
                     )
                 }
@@ -291,13 +307,18 @@ fun BrktSettingsPage(
         Group(
             "Order",
             onReset = {
-                onChange {
+                val resetOrder: (BrktSettings) -> BrktSettings = {
                     it.copy(
                         risk = defaults.risk,
                         maxSl = defaults.maxSl,
                         maxOpen = defaults.maxOpen,
                         maxPerSide = defaults.maxPerSide,
                     )
+                }
+                if (settings.capMode != defaults.capMode) {
+                    guardRiskyEdit("Reset Order to default (${defaults.capMode.pillLabel})", resetOrder)
+                } else {
+                    onChange(resetOrder)
                 }
             },
             resetActive = orderDirty,
@@ -320,14 +341,22 @@ fun BrktSettingsPage(
         val coinsDirty = settings.volCoins != defaults.volCoins || settings.spikeCoins != defaults.spikeCoins
         Group(
             "Coins a day",
-            onReset = { onChange { it.copy(volCoins = defaults.volCoins, spikeCoins = defaults.spikeCoins) } },
+            onReset = {
+                guardRiskyEdit("Reset Coins a day to default (${defaults.volCoins}+${defaults.spikeCoins})") {
+                    it.copy(volCoins = defaults.volCoins, spikeCoins = defaults.spikeCoins)
+                }
+            },
             resetActive = coinsDirty,
         ) {
             Line("Top volatility") {
                 Row {
                     for (count in BrktSettings.VOL_CHOICES) {
                         CountChoice(count, count == settings.volCoins, "$count volatility coins") {
-                            onChange { it.copy(volCoins = count) }
+                            if (count != settings.volCoins) {
+                                guardRiskyEdit("Change Top volatility to $count coins") {
+                                    it.copy(volCoins = count)
+                                }
+                            }
                         }
                     }
                 }
@@ -337,7 +366,11 @@ fun BrktSettingsPage(
                     for (count in BrktSettings.SPIKE_CHOICES) {
                         val label = if (count == 1) "1 volume spike coin" else "$count volume spike coins"
                         CountChoice(count, count == settings.spikeCoins, label) {
-                            onChange { it.copy(spikeCoins = count) }
+                            if (count != settings.spikeCoins) {
+                                guardRiskyEdit("Change Top volume spike to $count coins") {
+                                    it.copy(spikeCoins = count)
+                                }
+                            }
                         }
                     }
                 }

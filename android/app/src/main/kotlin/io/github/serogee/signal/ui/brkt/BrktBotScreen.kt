@@ -157,6 +157,7 @@ fun BrktBotScreen(
     onTurnOffNow: () -> Unit,
     onClosePosition: (BotOpenPosition) -> Unit,
     onUnlock: () -> Unit,
+    onUnlockAndDisableHealthLock: () -> Unit = onUnlock,
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     if (strategy == Strategy.V5) {
@@ -226,6 +227,7 @@ fun BrktBotScreen(
     var historySpan by rememberSaveable { mutableStateOf(BotHistorySpan.Month) }
     var pendingConfirm by remember { mutableStateOf<PendingBotConfirm?>(null) }
     var pendingClose by remember { mutableStateOf<BotOpenPosition?>(null) }
+    var unlockConfirmOpen by remember { mutableStateOf(false) }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val period = results?.let { historySpan.of(it) }
@@ -282,7 +284,7 @@ fun BrktBotScreen(
                                     Modifier
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Colors.Red)
-                                        .press("Unlock bot", onClick = onUnlock)
+                                        .press("Unlock bot") { unlockConfirmOpen = true }
                                         .padding(horizontal = 10.dp, vertical = 4.dp),
                                 ) {
                                     Txt("Unlock", size = 11.5, color = Colors.OnRed, weight = FontWeight.SemiBold)
@@ -687,15 +689,79 @@ fun BrktBotScreen(
                             last = true,
                         )
                     }
+                    val statusLoading = isLiveTarget && liveStatus == null
                     val missingLiveKeys = isLiveTarget && liveStatus != null && !liveStatus.hasLiveKeys
                     WideButton(
-                        text = if (missingLiveKeys) "API keys required in .env" else confirm.ctaLabel,
+                        text = when {
+                            statusLoading -> "Waiting for server status"
+                            missingLiveKeys -> "API keys required in .env"
+                            else -> confirm.ctaLabel
+                        },
                         onClick = {
                             pendingConfirm = null
                             onEnableOrSwitchMode(confirm.targetMode, confirm.enableAfter)
                         },
-                        enabled = !missingLiveKeys,
+                        enabled = !statusLoading && !missingLiveKeys,
                     )
+                }
+            }
+        }
+
+        // Unlock confirmation sheet (prevents accidental 1-tap unlock after safety lock)
+        if (unlockConfirmOpen) {
+            DragDismissSheet(
+                visible = true,
+                onDismiss = { unlockConfirmOpen = false },
+                scrimLabel = "Cancel unlock",
+                paneTitleText = "Unlock ${activeMode.title}",
+                sheetBackground = Colors.Sheet,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
+                    Arrangement.spacedBy(12.dp),
+                ) {
+                    Txt("Unlock ${activeMode.title}?", size = 16, weight = FontWeight.SemiBold)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Colors.RedBack)
+                            .padding(11.dp),
+                    ) {
+                        Txt(
+                            liveStatus?.lockReason ?: "Safety lock engaged. New entries are halted until unlocked.",
+                            size = 12,
+                            color = Colors.Red,
+                            maxLines = 3,
+                        )
+                    }
+                    Txt(
+                        "Unlocking resumes :00 UTC entries after confirming the issue is resolved. Existing SL and TP orders stay armed.",
+                        size = 12.5,
+                        color = Colors.Muted,
+                        maxLines = 3,
+                    )
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            WideButton("Cancel", { unlockConfirmOpen = false }, main = false)
+                        }
+                        Box(Modifier.weight(1f)) {
+                            WideButton("Unlock", {
+                                unlockConfirmOpen = false
+                                onUnlock()
+                            })
+                        }
+                    }
+                    if (botSettings.lockOnFailingHealth) {
+                        WideButton(
+                            text = "Unlock & turn off Lock on Failing",
+                            onClick = {
+                                unlockConfirmOpen = false
+                                onUnlockAndDisableHealthLock()
+                            },
+                            main = false,
+                        )
+                    }
                 }
             }
         }

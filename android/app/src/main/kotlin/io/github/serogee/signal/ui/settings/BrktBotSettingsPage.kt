@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -68,6 +69,7 @@ import kotlin.math.roundToInt
 
 private val FIXED_RISK_RANGE = BrktBotSettings.MIN_RISK_FLOOR_USDT..100_000.0
 private val DEMO_BAL_RANGE = BrktBotSettings.DEMO_MIN_USDT..BrktBotSettings.DEMO_MAX_USDT
+private const val BOT_MULT_STEP = 0.25
 private val TriggerBg = Color(0xFF1B1F28)
 private val TriggerBorder = Color(0xFF2A303D)
 private val MenuBg = Color(0xFF1A1E26)
@@ -80,6 +82,12 @@ private fun fmt2(value: Double): String =
 
 private fun fmtPct1(value: Double): String =
     BigDecimal.valueOf(value).setScale(1, RoundingMode.HALF_UP).toPlainString()
+
+private fun stepBotMultiplier(current: Double, delta: Double): Double =
+    (Math.round((current + delta) * 100) / 100.0).coerceIn(
+        BrktSettings.TIER_MULT_RANGE.start,
+        BrktSettings.TIER_MULT_RANGE.endInclusive,
+    )
 
 /**
  * Clean, decluttered Brkt3 Binance Bot settings sub-page matching settings-brkt.png and frozen previews:
@@ -104,6 +112,7 @@ fun BrktBotSettingsPage(
     val effectiveCap = settings.effectiveCapMode(appBrkt)
     val preview = computeBotRiskPreview(settings, walletUsdt, effectiveCap, serverCap)
     var resetConfirmOpen by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -128,7 +137,10 @@ fun BrktBotSettingsPage(
                         onChange = { next -> onChange { it.copy(demoStartingUsdt = next) } },
                     )
                     Line("Demo ledger", last = true) {
-                        SmallButton("Reset", 30, 12, "Reset demo ledger") { resetConfirmOpen = true }
+                        SmallButton("Reset", 30, 12, "Reset demo ledger") {
+                            focus.clearFocus()
+                            resetConfirmOpen = true
+                        }
                     }
                 }
 
@@ -395,9 +407,81 @@ fun BrktBotSettingsPage(
                                 }
                             }
                         }
-                        Line("Variable risk") {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .then(if (settings.custom.confidenceSizing) Modifier else Modifier.lineBelow()),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Txt("Variable risk")
                             Toggle(settings.custom.confidenceSizing, "Bot variable risk") { on ->
                                 onChange { it.copy(custom = it.custom.copy(confidenceSizing = on)) }
+                            }
+                        }
+                        if (settings.custom.confidenceSizing) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .lineBelow()
+                                    .padding(bottom = 10.dp),
+                                Arrangement.spacedBy(8.dp),
+                            ) {
+                                BotTierMultTile(
+                                    tier = BrktConfidenceTier.LOW,
+                                    value = settings.custom.tierMult.low,
+                                    baseRiskUsdt = preview.effectiveRiskUsdt,
+                                    skipped = !BrktConfidenceTier.LOW.meets(settings.custom.minConfidence),
+                                    modifier = Modifier.weight(1f),
+                                    onStep = { d ->
+                                        onChange {
+                                            it.copy(
+                                                custom = it.custom.copy(
+                                                    tierMult = it.custom.tierMult.copy(
+                                                        low = stepBotMultiplier(it.custom.tierMult.low, d),
+                                                    ),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                                BotTierMultTile(
+                                    tier = BrktConfidenceTier.MED,
+                                    value = settings.custom.tierMult.med,
+                                    baseRiskUsdt = preview.effectiveRiskUsdt,
+                                    skipped = !BrktConfidenceTier.MED.meets(settings.custom.minConfidence),
+                                    modifier = Modifier.weight(1f),
+                                    onStep = { d ->
+                                        onChange {
+                                            it.copy(
+                                                custom = it.custom.copy(
+                                                    tierMult = it.custom.tierMult.copy(
+                                                        med = stepBotMultiplier(it.custom.tierMult.med, d),
+                                                    ),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                                BotTierMultTile(
+                                    tier = BrktConfidenceTier.HIGH,
+                                    value = settings.custom.tierMult.high,
+                                    baseRiskUsdt = preview.effectiveRiskUsdt,
+                                    skipped = false,
+                                    modifier = Modifier.weight(1f),
+                                    onStep = { d ->
+                                        onChange {
+                                            it.copy(
+                                                custom = it.custom.copy(
+                                                    tierMult = it.custom.tierMult.copy(
+                                                        high = stepBotMultiplier(it.custom.tierMult.high, d),
+                                                    ),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
                             }
                         }
                         Column(
@@ -572,6 +656,55 @@ private fun InlineSegChip(text: String, selected: Boolean, label: String, onClic
             color = if (selected) Colors.Text else Colors.Muted,
             weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
+    }
+}
+
+@Composable
+private fun BotTierMultTile(
+    tier: BrktConfidenceTier,
+    value: Double,
+    baseRiskUsdt: Double,
+    skipped: Boolean,
+    modifier: Modifier,
+    onStep: (Double) -> Unit,
+) {
+    val labelColor: Color = when (tier) {
+        BrktConfidenceTier.HIGH -> Colors.Green
+        BrktConfidenceTier.MED -> Colors.Yellow
+        BrktConfidenceTier.LOW -> Colors.Muted
+    }
+    Column(
+        modifier
+            .graphicsLayer { alpha = if (skipped) 0.45f else 1f }
+            .background(Colors.Raised, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        Arrangement.spacedBy(5.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Txt(tier.label, size = 11, color = labelColor, weight = FontWeight.SemiBold)
+            Txt(
+                if (skipped) "Skip" else "$${fmt2(baseRiskUsdt * value)}",
+                size = 11,
+                color = Colors.Muted,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .background(Colors.Selected, RoundedCornerShape(5.dp))
+                    .press("Lower bot ${tier.label.lowercase()} multiplier") { onStep(-BOT_MULT_STEP) },
+                Alignment.Center,
+            ) { Txt("\u2212", size = 14, color = Colors.Muted) }
+            Txt("${short(value)}x", size = 12.5, weight = FontWeight.SemiBold)
+            Box(
+                Modifier
+                    .size(22.dp)
+                    .background(Colors.Selected, RoundedCornerShape(5.dp))
+                    .press("Raise bot ${tier.label.lowercase()} multiplier") { onStep(BOT_MULT_STEP) },
+                Alignment.Center,
+            ) { Txt("+", size = 14, color = Colors.Muted) }
+        }
     }
 }
 
