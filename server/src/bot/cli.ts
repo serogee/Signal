@@ -1,7 +1,8 @@
 import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { ROOT } from '../firebase/connect.ts';
 import { printConsole, printConsoleError } from '../run/log.ts';
-import { BinanceFuturesClient, BinanceTrader } from './binance-trader.ts';
+import { BinanceApiError, BinanceFuturesClient, BinanceTrader } from './binance-trader.ts';
 import { parseDualLotRules } from './lot-rules.ts';
 import {
   BOT_DEMO_API_BASE_URL,
@@ -69,6 +70,21 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
   });
 
   printConsole('Brkt3', `Running Demo Trading API smoke test on ${BOT_DEMO_API_BASE_URL} (${symbol})...`);
+  const demoTrader = new BinanceTrader({
+    apiKey: env.demoApiKey,
+    apiSecret: env.demoApiSecret,
+    baseUrl: BOT_DEMO_API_BASE_URL,
+    pendingFilePath: join(ROOT, '.local', 'bot-smoke-pending.json'),
+  });
+  const preflight = await demoTrader.checkAccountPreflight();
+  printConsole(
+    'Brkt3',
+    `0. Demo preflight: wallet=${preflight.walletUsdt.toFixed(2)} USDT (free ${preflight.availableUsdt.toFixed(2)}), One-Way=${preflight.oneWayMode ? 'OK' : 'FAIL'}, Single-Asset=${preflight.singleAssetMode ? 'OK' : 'FAIL'}, clockOffset=${preflight.clockOffsetMs}ms`,
+  );
+  if (!preflight.ok) {
+    for (const problem of preflight.problems) printConsoleError('Brkt3', `  Problem: ${problem}`);
+    throw new Error('Demo Trading preflight failed.');
+  }
   const [infoResp, tickerResp] = await Promise.all([
     client.publicGet<{
       symbols: {
@@ -118,8 +134,8 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
     .catch(() => {});
   await client.signedRequest('POST', '/fapi/v1/leverage', { symbol, leverage: 4 });
 
-  // 1. Market entry
-  const entry = await client.signedRequest<{ orderId: number; executedQty: string; avgPrice: string }>(
+  // 1. Market entry (verify via GET /fapi/v1/order if immediate POST omits avgPrice)
+  const entry = await client.signedRequest<{ orderId: number; executedQty?: string; avgPrice?: string }>(
     'POST',
     '/fapi/v1/order',
     {
@@ -131,9 +147,20 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
       newOrderRespType: 'RESULT',
     },
   );
+  let executedQty = Number(entry.executedQty ?? 0);
+  let avgPrice = Number(entry.avgPrice ?? 0);
+  if (executedQty <= 0 || avgPrice <= 0) {
+    const verified = await client.signedRequest<{ executedQty?: string; avgPrice?: string }>(
+      'GET',
+      '/fapi/v1/order',
+      { symbol, origClientOrderId: entryId },
+    );
+    executedQty = Number(verified.executedQty ?? executedQty);
+    avgPrice = Number(verified.avgPrice ?? avgPrice);
+  }
   printConsole(
     'Brkt3',
-    `1. Entry filled: orderId=${entry.orderId} qty=${entry.executedQty} avg=${entry.avgPrice}`,
+    `1. Entry filled: orderId=${entry.orderId} qty=${executedQty} avg=${avgPrice > 0 ? avgPrice : 'pending'}`,
   );
 
   try {
@@ -158,21 +185,42 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
       type: 'LIMIT',
       timeInForce: 'GTC',
       price: tpPrice.toFixed(decimals),
-      quantity: Number(entry.executedQty).toFixed(stepDecimals),
+      quantity: executedQty.toFixed(stepDecimals),
       reduceOnly: 'true',
       newClientOrderId: tpId,
       newOrderRespType: 'RESULT',
     });
     printConsole('Brkt3', `3. LIMIT TP armed: orderId=${tp.orderId} status=${tp.status}`);
 
-    // 4. Inspect GET /fapi/v1/algoOrder schema (including actualOrderId field presence on Demo Trading)
-    const queriedAlgo = await client.signedRequest<Record<string, unknown>>('GET', '/fapi/v1/algoOrder', {
-      symbol,
-      clientAlgoId: slId,
-    });
+    // 4. Inspect GET /fapi/v1/algoOrder schema (retrying briefly across Algo Service replica lag)
+    let queriedAlgo: Record<string, unknown> | null = null;
+    for (const delayMs of [300, 700, 1200]) {
+      try {
+        queriedAlgo = await client.signedRequest<Record<string, unknown>>('GET', '/fapi/v1/algoOrder', {
+          symbol,
+          algoId: sl.algoId !== undefined ? String(sl.algoId) : undefined,
+          clientAlgoId: sl.algoId === undefined ? slId : undefined,
+        });
+        break;
+      } catch (err) {
+        if (err instanceof BinanceApiError && err.code === -2013) {
+          await wait(delayMs);
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!queriedAlgo) throw new Error('GET /fapi/v1/algoOrder returned -2013 after retries.');
+    const openAlgos = await client.signedRequest<Record<string, unknown>[]>(
+      'GET',
+      '/fapi/v1/openAlgoOrders',
+      {
+        symbol,
+      },
+    );
     printConsole(
       'Brkt3',
-      `4. GET /fapi/v1/algoOrder keys: ${Object.keys(queriedAlgo).join(', ')} (actualOrderId=${String(queriedAlgo.actualOrderId ?? 'unset')})`,
+      `4. Algo schema verified: orderType=${String(queriedAlgo.orderType ?? queriedAlgo.type)}, actualOrderIdKey=${'actualOrderId' in queriedAlgo}, openAlgoOrders=${openAlgos.length}`,
     );
   } finally {
     // 5. Cleanup: cancel open orders + algo orders and flatten position
@@ -185,7 +233,7 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
         symbol,
         side: 'SELL',
         type: 'MARKET',
-        quantity: Number(entry.executedQty).toFixed(stepDecimals),
+        quantity: executedQty.toFixed(stepDecimals),
         reduceOnly: 'true',
         newOrderRespType: 'RESULT',
       })

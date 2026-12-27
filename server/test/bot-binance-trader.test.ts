@@ -760,3 +760,121 @@ test('reconcile handles idle 60s throttle, 7d pagination, actualOrderId, BNB fee
     rmSync(tmp.dir, { recursive: true, force: true });
   }
 });
+
+test('reconcile recognizes Binance Algo orderType field and ignores empty actualOrderId string', async () => {
+  let slReArmCalls = 0;
+  let openMode = true;
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '200', availableBalance: '200' }]);
+    if (call.path === '/fapi/v2/positionRisk') {
+      return jsonResp(
+        openMode
+          ? [
+              {
+                symbol: 'BTCUSDT',
+                positionAmt: '0.01',
+                entryPrice: '50000',
+                markPrice: '50500',
+                unRealizedProfit: '5',
+                leverage: '4',
+              },
+            ]
+          : [],
+      );
+    }
+    // Live Binance Algo Service returns `orderType` (not `type`) and `actualOrderId: ""` when untriggered.
+    if (call.path === '/fapi/v1/openAlgoOrders') {
+      return jsonResp([
+        {
+          algoId: 1001,
+          clientAlgoId: 'other_sl_id',
+          orderType: 'STOP_MARKET',
+          algoStatus: 'NEW',
+          actualOrderId: '',
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders') {
+      return jsonResp([{ orderId: 2002, clientOrderId: 'tp_id', side: 'SELL', status: 'NEW' }]);
+    }
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      slReArmCalls++;
+      return jsonResp({ algoId: 1002 });
+    }
+    if (call.method === 'GET' && call.path === '/fapi/v1/algoOrder') {
+      return jsonResp({ algoId: 1001, orderType: 'STOP_MARKET', actualOrderId: '' });
+    }
+    if (call.path === '/fapi/v1/userTrades') {
+      return jsonResp([
+        {
+          id: 1,
+          orderId: 3003,
+          symbol: 'BTCUSDT',
+          side: 'SELL',
+          price: '51000',
+          qty: '0.01',
+          realizedPnl: '10',
+          commission: '0.05',
+          commissionAsset: 'USDT',
+          time: BASE + 1000,
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/income') return jsonResp([]);
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const pos: BotOpenPosition = {
+      tradeId: 'live_BTCUSDT_1',
+      mode: 'LIVE',
+      symbol: 'BTCUSDT',
+      side: 'LONG',
+      openedAt: BASE - HOUR,
+      barOpenTime: BASE - 2 * HOUR,
+      qty: 0.01,
+      entrySignal: 50000,
+      fillPrice: 50000,
+      markPrice: 50500,
+      stopLoss: 47000,
+      takeProfit: 56000,
+      slPct: 0.06,
+      tpPct: 0.12,
+      leverage: 4,
+      plannedRiskUsdt: 30,
+      actualRiskUsdt: 30,
+      marginUsdt: 125,
+      unrealizedPnlUsdt: 5,
+      unrealizedR: 0.1667,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      decimals: 1,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    };
+
+    const openOut = await trader.reconcile([pos], false, BASE);
+    assert.equal(openOut.openPositions[0].slArmed, true);
+    assert.equal(slReArmCalls, 0, 'Must recognize orderType=STOP_MARKET without re-arming SL');
+
+    // Closed trade when algoOrder returns actualOrderId: "" must not filter out closing userTrades!
+    openMode = false;
+    const closedOut = await trader.reconcile([pos], false, BASE + 5000);
+    assert.equal(closedOut.closedTrades.length, 1);
+    assert.equal(closedOut.closedTrades[0].exitPrice, 51000);
+    assert.equal(closedOut.closedTrades[0].netUsdt, 9.95);
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
