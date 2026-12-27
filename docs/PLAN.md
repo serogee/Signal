@@ -354,6 +354,7 @@ Until this phase, an alert opens its coin in the preview.
 - [x] 0.6.1: Brkt3 Max open cap modes (Off, 3 L/S, 5 L/S, 3L+3S), multi-cap BK3 backtest bundles and 36-book per-cap forward sync, cap-label UI polish, and per-cap brkt:reset archiving
 - [x] 0.6.2: Brkt3 3L+3S default cap, watchlist slot isolation, midnight market persistence, UTC live results and snapshots, live 1h price freshness guard, hardened Forward Health gates, and history/sync reliability fixes
 - [x] 0.6.3: dynamic Brkt3 coin preview height measurement eliminating bottom dead space across Waiting, Active, Enter now, and context-strip states
+- [x] 0.7.0: self-hosted Brkt3 Binance Bot (Demo and Live USD-M Futures execution, safety locks, crash recovery, bot:check and bot:smoke CLIs), Android Bot tab and settings, 4-way Results filter with Bot snapshots, unified Results Alerts, and Firestore gRPC keepalive auto-reconnect
 
 **Updates:** the version row in Settings asks GitHub for the latest release only when it is pressed. It downloads the app, checks its name, version, and signing key, and opens Android's installer. A version from `npm run app:dev` has another key, so it has to be uninstalled once before the first release.
 

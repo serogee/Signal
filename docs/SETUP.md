@@ -38,7 +38,7 @@ npm run firebase:deploy
 npm run server:run
 ```
 
-The server needs no environment variables and no `.env` file.
+Signal-only mode and Demo Bot need no environment variables and no `.env` file. See Section 10 below if you want to enable optional Brkt3 Live Bot execution on Binance USD-M Futures.
 
 ## 5. Your phone
 
@@ -107,3 +107,28 @@ npm run brkt:reset -- --apply
 ```
 
 The archive is written to `.local/brkt2-archive-YYYYMMDD.json` (or move completed backups into `.local/backups/`).
+
+## 10. Brkt3 Binance Bot (optional)
+
+Demo Bot works out of the box with no API keys. To run **Live Bot** on Binance USD-M Futures (or run the Demo Trading API smoke test):
+
+1. In Binance Futures Preferences, set **Position Mode = One-Way** and **Asset Mode = Single-Asset**. Use a dedicated Futures wallet or sub-account with no manual orders on traded symbols.
+2. Create a Binance API key with **Enable Reading** and **Enable Futures** only (keep **Withdrawals OFF** and whitelist your host IP).
+3. Save the keys in gitignored root `.env`:
+
+   ```env
+   BINANCE_API_KEY=<mainnet api key>
+   BINANCE_API_SECRET=<mainnet api secret>
+   BOT_MAX_RISK_USD=10
+   ```
+
+   (`BOT_MAX_RISK_USD` defaults to `10` as a server-side fat-finger cap; set `0` to disable for unlimited compounding. To run `npm run bot:smoke` against `https://demo-fapi.binance.com`, also set `BINANCE_DEMO_API_KEY` and `BINANCE_DEMO_API_SECRET` from Binance Demo Trading.)
+
+4. Verify your Mainnet account before enabling Live Bot in the app:
+
+   ```powershell
+   npm run bot:check
+   npm run bot:smoke
+   ```
+
+   `bot:check` is strictly read-only on Mainnet; `bot:smoke` is hardcoded to Binance Demo Trading and never touches Mainnet or Firestore. Restart the server after editing `.env`.
