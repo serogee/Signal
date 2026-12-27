@@ -265,6 +265,9 @@ private fun MainScreens(app: SignalApp) {
                                 backtestDelta = brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value,
                                 strategyActive = brktValue.enabled,
                                 onSwitchStrategy = toggleStrategy,
+                                botSettings = botValue,
+                                botDemoResults = botDemoResults,
+                                botLiveResults = botLiveResults,
                                 loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                             )
                         }
@@ -400,6 +403,7 @@ private fun MainScreens(app: SignalApp) {
                 rememberEnterNow = brktRememberEnterNow,
                 savedEnterNowMode = brktSavedEnterNowMode,
                 onSaveEnterNowMode = app::setBrktSavedEnterNowMode,
+                botPositions = botStatus?.value?.openPositions.orEmpty().filter { it.mode == botValue.mode },
             )
         } else {
             CoinPanelHost(coins, now)
