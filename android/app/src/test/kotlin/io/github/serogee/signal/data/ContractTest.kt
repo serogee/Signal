@@ -356,10 +356,10 @@ class ContractTest {
             setOf(BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS, BrktAlertType.FORMING),
             legacyClosedOff.alertsOff,
         )
-        assertEquals(5.0, BrktSettings().smallestSize, 0.001)
-        assertEquals(2.5, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
-        assertEquals(3.75, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
-        assertEquals(6.25, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(0.65 / 0.12, BrktSettings().smallestSize, 0.001)
+        assertEquals(0.65 * 0.5 / 0.12, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(0.65 * 0.75 / 0.12, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(0.65 * 1.25 / 0.12, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
     }
 
     @Test

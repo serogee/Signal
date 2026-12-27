@@ -111,16 +111,16 @@ class SettingsTest : Screenshots() {
         assertEquals(listOf("v5", "brkt", "notifications", "phone"), pressed)
 
         // Settings hub summary displays each cap mode accurately, defaulting to 3L+3S.
-        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, 3L+3S").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("$0.65, Med+ flat, 3+0 list, 3L+3S").performScrollTo().assertIsDisplayed()
         brktSettings = BrktSettings(maxOpen = 5, maxPerSide = 0)
         compose.waitForIdle()
-        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, max 5").assertIsDisplayed()
+        compose.onNodeWithText("$0.65, Med+ flat, 3+0 list, max 5").assertIsDisplayed()
         brktSettings = BrktSettings(maxOpen = 3, maxPerSide = 0)
         compose.waitForIdle()
-        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, max 3").assertIsDisplayed()
+        compose.onNodeWithText("$0.65, Med+ flat, 3+0 list, max 3").assertIsDisplayed()
         brktSettings = BrktSettings(maxOpen = 0, maxPerSide = 0)
         compose.waitForIdle()
-        compose.onNodeWithText("$0.60, Med+ flat, 3+0 list, unlimited").assertIsDisplayed()
+        compose.onNodeWithText("$0.65, Med+ flat, 3+0 list, unlimited").assertIsDisplayed()
     }
 
     @Test
@@ -259,7 +259,7 @@ class SettingsTest : Screenshots() {
         assertEquals(1.5, brktSettings.tierMult.high)
         compose.onNodeWithContentDescription("Min confidence Low+").performClick()
         assertEquals(BrktConfidenceTier.LOW, brktSettings.minConfidence)
-        compose.onNodeWithText("$2.50, min is $5").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("$2.71, min is $5").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Reset Confidence to default").performScrollTo().performClick()
         assertEquals(BrktConfidenceTier.MED, brktSettings.minConfidence)
         assertEquals(false, brktSettings.confidenceSizing)

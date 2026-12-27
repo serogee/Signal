@@ -747,7 +747,7 @@ data class BrktSettings(
     val rr: Double = 2.0,
     val minSl: Double = 2.0,
     val maxSl: Double = LOCKED_MAX_SL,
-    val risk: Double = 0.6,
+    val risk: Double = 0.65,
     val maxOpen: Int = 6,
     val maxPerSide: Int = 3,
     val minConfidence: BrktConfidenceTier = BrktConfidenceTier.MED,

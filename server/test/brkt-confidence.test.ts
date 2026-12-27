@@ -171,14 +171,14 @@ test('Brkt3 defaults (3L+3S, 0.5/0.75/1.25), legacy migration, waiting checks, a
   assert.equal(riskMultForTier('LOW', DEFAULT_BRKT_SETTINGS), 1);
   assert.equal(riskMultForTier('MED', DEFAULT_BRKT_SETTINGS), 1);
   assert.equal(riskMultForTier('HIGH', DEFAULT_BRKT_SETTINGS), 1);
-  assert.ok(Math.abs(riskUsdForTier('HIGH', DEFAULT_BRKT_SETTINGS) - 0.6) < 1e-12);
+  assert.ok(Math.abs(riskUsdForTier('HIGH', DEFAULT_BRKT_SETTINGS) - 0.65) < 1e-12);
 
   // Scaled sizing: 0.5x / 0.75x / 1.25x
   const scaled = readBrktSettings({ confidenceSizing: true });
   assert.equal(riskMultForTier('LOW', scaled), 0.5);
   assert.equal(riskMultForTier('MED', scaled), 0.75);
   assert.equal(riskMultForTier('HIGH', scaled), 1.25);
-  assert.ok(Math.abs(riskUsdForTier('HIGH', scaled) - 0.75) < 1e-12);
+  assert.ok(Math.abs(riskUsdForTier('HIGH', scaled) - 0.8125) < 1e-12);
 
   // One-time legacy settings migration only upgrades v0.4.x defaults while preserving user customizations.
   const legacy = readBrktSettings({

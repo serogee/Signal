@@ -94,7 +94,7 @@ test('Brkt defaults match the frozen 3+0 handoff and validate bounds', () => {
       DEFAULT_BRKT_SETTINGS.minSl,
       DEFAULT_BRKT_SETTINGS.maxSl,
     ],
-    [3, 0, 6, 3, false, 0.6, 0.02, 0.12],
+    [3, 0, 6, 3, false, 0.65, 0.02, 0.12],
   );
 
   const custom = readBrktSettings({
@@ -824,7 +824,7 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
   assert.ok(activeEntry);
   assert.equal(activeEntry.confidence?.tier, 'HIGH');
   assert.equal(activeEntry.riskMult, 1.25);
-  assert.ok(Math.abs(activeEntry.risk - 0.75) < 1e-12);
+  assert.ok(Math.abs(activeEntry.risk - 0.8125) < 1e-12);
   assert.equal(c3.results?.allByTier.low.trades, 1);
   assert.equal(c3.results?.month.trades, 0, 'shadow trade excluded from active portfolio stats');
 
@@ -836,7 +836,7 @@ test('shadow trades run independently alongside active trades, feed 365d allByTi
   assert.ok(closedAlert);
   assert.ok((closedAlert.r ?? 0) > 2.3, 'scaled HIGH win reports ~2.47R at 1.25x');
   assert.equal(c4.results?.month.trades, 1);
-  assert.equal(c4.results?.month.risk, 0.6, 'base risk preserved across scaled trades');
+  assert.equal(c4.results?.month.risk, 0.65, 'base risk preserved across scaled trades');
   assert.ok((c4.results?.month.recent[0].r ?? 0) > 2.3, 'recent trade r uses scaled R');
   assert.equal(c4.results?.allByTier.high.trades, 1);
   assert.equal(c4.results?.allByTier.low.trades, 1);
@@ -1044,8 +1044,8 @@ test('simultaneous active and shadow exits stay isolated, maxOpen gates before s
     now,
     formingConf,
   );
-  assert.equal(formAlert.riskUsd, 0.75);
-  assert.equal(formAlert.sizeUsd, 8.33);
+  assert.equal(formAlert.riskUsd, 0.81);
+  assert.equal(formAlert.sizeUsd, 9.03);
   assert.equal(formAlert.confidenceScore, 4);
   assert.equal(formAlert.confidenceTier, 'HIGH');
   assert.equal(formAlert.scoreMax, 5);

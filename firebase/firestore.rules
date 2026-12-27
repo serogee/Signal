@@ -117,7 +117,7 @@ service cloud.firestore {
         && isAmount(s.get('minSl', 2), 20)
         && isAmount(s.get('maxSl', 12), 25)
         && s.get('minSl', 2) <= s.get('maxSl', 12)
-        && isAmount(s.get('risk', 0.6), 100000)
+        && isAmount(s.get('risk', 0.65), 100000)
         && s.get('maxOpen', 0) in [0, 3, 5, 6]
         && s.get('maxPerSide', 0) in [0, 3]
         && ((s.get('maxPerSide', 0) == 3 && s.get('maxOpen', 0) == 6)
