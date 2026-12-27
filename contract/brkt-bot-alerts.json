@@ -1,0 +1,34 @@
+[
+  {
+    "id": "00000001",
+    "number": 1,
+    "mode": "DEMO",
+    "type": "FILLED",
+    "time": 1797401703000,
+    "keepUntil": 1797488103000,
+    "symbol": "ARCUSDT",
+    "side": "SHORT",
+    "title": "Demo Bot: ARC Short filled",
+    "body": "Fill 0.04935 (-0.10%), SL & TP armed, 1.04 USDT risk (Iso 4x)",
+    "silent": true,
+    "tradeId": "ARCUSDT-1797399003000",
+    "r": null,
+    "netUsdt": null
+  },
+  {
+    "id": "00000002",
+    "number": 2,
+    "mode": "DEMO",
+    "type": "TAKE_PROFIT",
+    "time": 1797395403000,
+    "keepUntil": 1797481803000,
+    "symbol": "TAOUSDT",
+    "side": "SHORT",
+    "title": "Demo Bot: TAO TP hit (+1.94 USDT)",
+    "body": "+1.94R after fees and funding (12h).",
+    "silent": true,
+    "tradeId": "TAOUSDT-1797352203000",
+    "r": 1.94,
+    "netUsdt": 1.94
+  }
+]
