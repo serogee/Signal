@@ -17,6 +17,8 @@
     "server:run": "node server/src/main.ts run",
     "server:stop": "node server/src/main.ts stop",
     "server:alert": "node server/src/main.ts alert",
+    "bot:check": "node server/src/main.ts bot-check",
+    "bot:smoke": "node server/src/main.ts bot-smoke",
     "brkt:reset": "node scripts/reset-brkt3.ts",
     "server:install": "node scripts/server.ts install",
     "server:autostart": "node scripts/server.ts autostart",

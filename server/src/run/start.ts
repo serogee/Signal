@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { CandleStream } from '../binance/candle-stream.ts';
+import { BinanceTrader } from '../bot/binance-trader.ts';
 import { BrktBot } from '../bot/bot.ts';
-import { loadRootEnvFile, readBotEnvConfig } from '../bot/settings.ts';
+import { BOT_MAINNET_BASE_URL, loadRootEnvFile, readBotEnvConfig } from '../bot/settings.ts';
 import type { SendBotAlerts } from '../bot/store.ts';
 import { sampleBrktAlert } from '../brkt/alerts.ts';
 import { binanceBrktReplay, BrktCoinHistory } from '../brkt/history.ts';
@@ -38,15 +39,30 @@ export async function runServer(): Promise<void> {
   const history = new CoinHistory(archiveReplay(join(ROOT, '.local', 'history')), v5Log);
   const brktHistory = new BrktCoinHistory(binanceBrktReplay(), brktLog);
   let syncedNowRef = () => Date.now();
+  let syncClockRef: () => Promise<void> = async () => {};
+  const liveExecutor =
+    botEnv.mainnetApiKey && botEnv.mainnetApiSecret
+      ? new BinanceTrader({
+          apiKey: botEnv.mainnetApiKey,
+          apiSecret: botEnv.mainnetApiSecret,
+          baseUrl: BOT_MAINNET_BASE_URL,
+          pendingFilePath: join(ROOT, '.local', 'bot-pending.json'),
+          now: () => syncedNowRef(),
+          syncClock: () => syncClockRef(),
+          log: brktLog,
+        })
+      : null;
   const bot = new BrktBot({
     store: store.bot,
     env: botEnv,
     sendAlerts: sendBot,
     log: brktLog,
     now: () => syncedNowRef(),
+    liveExecutor,
   });
   const server = new Server(store, send, log, new CandleStream(), history, sendBrkt, brktHistory, bot);
   syncedNowRef = () => server.syncedNow();
+  syncClockRef = () => server.readClock(true);
 
   let stopping = false;
   const stop = async () => {

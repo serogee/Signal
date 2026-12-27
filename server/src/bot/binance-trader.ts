@@ -1,0 +1,1906 @@
+import { createHmac } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { directionOf, type Side } from '../strategy/setup.ts';
+import type { LiveBotExecutor, LiveEntryFailure, LiveEntryResult, LiveReconcileOutput } from './bot.ts';
+import type { BotSignalCandidate } from './demo-engine.ts';
+import { BOT_MAINNET_BASE_URL, type BotLeverage, type BotTpOrderType } from './settings.ts';
+import { buildCompactClientId, isBotClientId, type DualLotRules } from './sizing.ts';
+import type { BotClosedTrade, BotExitReason, BotOpenPosition } from './types.ts';
+
+const RECV_WINDOW = 5_000;
+const DAY_MS = 86_400_000;
+const SEVEN_DAYS_MS = 7 * DAY_MS;
+const ORPHAN_LOOKBACK_DAYS = 30;
+const IDLE_BALANCE_INTERVAL_MS = 60_000;
+const LEVERAGE_BRACKET_TTL_MS = DAY_MS;
+const FUNDING_JITTER_MS = 30_000;
+const DEFAULT_RETRY_DELAYS_MS = [250, 750, 1500] as const;
+const SAFETY_TIMEOUT_MS = 4_000;
+const READ_TIMEOUT_MS = 10_000;
+
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
+const formatQty = (qty: number, decimals: number): string => qty.toFixed(Math.max(0, decimals));
+const formatPrice = (price: number, decimals: number): string => price.toFixed(Math.max(0, decimals));
+
+export class BinanceApiError extends Error {
+  readonly status: number;
+  readonly code: number | null;
+  readonly isTimeout: boolean;
+
+  constructor(message: string, status: number, code: number | null = null, isTimeout = false) {
+    super(message);
+    this.name = 'BinanceApiError';
+    this.status = status;
+    this.code = code;
+    this.isTimeout = isTimeout;
+  }
+}
+
+export interface PendingBotEntry {
+  tradeId: string;
+  symbol: string;
+  side: Side;
+  barOpenTime: number;
+  entryClientId: string;
+  slClientId: string;
+  tpClientId: string;
+  qty: number;
+  stepDecimals: number;
+  entrySignal: number;
+  stopLoss: number;
+  takeProfit: number;
+  slPct: number;
+  tpPct: number;
+  leverage: BotLeverage;
+  tpOrderType: BotTpOrderType;
+  plannedRiskUsdt: number;
+  decimals: number;
+  confidenceScore: number | null;
+  confidenceTier: BotOpenPosition['confidenceTier'];
+  createdAt: number;
+}
+
+export interface PreflightReport {
+  ok: boolean;
+  baseUrl: string;
+  serverTimeMs: number;
+  clockOffsetMs: number;
+  walletUsdt: number;
+  availableUsdt: number;
+  oneWayMode: boolean;
+  singleAssetMode: boolean;
+  bracketCount: number;
+  problems: string[];
+}
+
+export interface BinanceTraderOptions {
+  apiKey: string;
+  apiSecret: string;
+  baseUrl?: string;
+  pendingFilePath: string;
+  now?: () => number;
+  syncClock?: () => Promise<void>;
+  fetchImpl?: typeof fetch;
+  log?: (text: string) => void;
+  retryDelaysMs?: readonly number[];
+  /** Optional fallback to recompute SL/TP from 1h bars if an orphan b3e_* position survives disk loss. */
+  recomputeOrphanLevels?: (
+    symbol: string,
+    barOpenTime: number,
+  ) => Promise<{
+    stopLoss: number;
+    takeProfit: number;
+    slPct: number;
+    tpPct: number;
+    decimals: number;
+  } | null>;
+}
+
+interface RawOrderResp {
+  orderId?: number | string;
+  clientOrderId?: string;
+  status?: string;
+  executedQty?: string;
+  avgPrice?: string;
+  origQty?: string;
+  side?: string;
+  updateTime?: number;
+  time?: number;
+}
+
+interface RawAlgoOrderResp {
+  algoId?: number | string;
+  clientAlgoId?: string;
+  actualOrderId?: number | string;
+  orderId?: number | string;
+  algoStatus?: string;
+  status?: string;
+  symbol?: string;
+  type?: string;
+  side?: string;
+  triggerPrice?: string;
+}
+
+interface RawPositionRisk {
+  symbol: string;
+  positionAmt: string;
+  entryPrice: string;
+  markPrice: string;
+  unRealizedProfit: string;
+  leverage: string;
+  isolatedMargin?: string;
+  marginType?: string;
+}
+
+interface RawBalanceRow {
+  asset: string;
+  balance: string;
+  availableBalance: string;
+  crossUnPnl?: string;
+}
+
+interface RawUserTrade {
+  id: number;
+  orderId: number | string;
+  symbol: string;
+  side: string;
+  price: string;
+  qty: string;
+  realizedPnl: string;
+  commission: string;
+  commissionAsset: string;
+  time: number;
+  buyer?: boolean;
+}
+
+interface RawIncomeRow {
+  symbol?: string;
+  incomeType: string;
+  income: string;
+  asset: string;
+  time: number;
+  info?: string;
+}
+
+interface RawLeverageBracket {
+  symbol: string;
+  brackets?: { initialLeverage?: number }[];
+}
+
+const HARD_LOCK_CODES = new Set([-2014, -2015, -4061, -4168]);
+
+/**
+ * Signed Binance USDT-M Futures API client isolated from public client.ts scan throttling.
+ * Respects only real HTTP 418 IP ban headers so safety-critical SL and emergency close calls never stall.
+ */
+export class BinanceFuturesClient {
+  private readonly apiKey: string;
+  private readonly apiSecret: string;
+  readonly baseUrl: string;
+  private readonly nowFn: () => number;
+  private readonly syncClock?: () => Promise<void>;
+  private readonly fetchImpl: typeof fetch;
+  private ipBannedUntil = 0;
+
+  constructor(options: {
+    apiKey: string;
+    apiSecret: string;
+    baseUrl?: string;
+    now?: () => number;
+    syncClock?: () => Promise<void>;
+    fetchImpl?: typeof fetch;
+  }) {
+    this.apiKey = options.apiKey;
+    this.apiSecret = options.apiSecret;
+    this.baseUrl = (options.baseUrl ?? BOT_MAINNET_BASE_URL).replace(/\/+$/, '');
+    this.nowFn = options.now ?? (() => Date.now());
+    this.syncClock = options.syncClock;
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  }
+
+  async publicGet<T>(path: string, timeoutMs = READ_TIMEOUT_MS): Promise<T> {
+    this.assertNotIpBanned();
+    return this.executeRequest<T>('GET', `${this.baseUrl}${path}`, false, timeoutMs);
+  }
+
+  async signedRequest<T>(
+    method: 'GET' | 'POST' | 'DELETE',
+    path: string,
+    params: Record<string, string | number | boolean | undefined> = {},
+    timeoutMs = READ_TIMEOUT_MS,
+  ): Promise<T> {
+    this.assertNotIpBanned();
+    for (let clockAttempt = 0; clockAttempt < 2; clockAttempt++) {
+      const query = this.buildSignedQuery(params);
+      const url = method === 'POST' ? `${this.baseUrl}${path}` : `${this.baseUrl}${path}?${query}`;
+      try {
+        return await this.executeRequest<T>(
+          method,
+          url,
+          true,
+          timeoutMs,
+          method === 'POST' ? query : undefined,
+        );
+      } catch (error) {
+        if (
+          clockAttempt === 0 &&
+          error instanceof BinanceApiError &&
+          error.code === -1021 &&
+          this.syncClock
+        ) {
+          await this.syncClock();
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new BinanceApiError('Clock resync retry exhausted (-1021)', 400, -1021);
+  }
+
+  private assertNotIpBanned(): void {
+    const now = this.nowFn();
+    if (now < this.ipBannedUntil) {
+      throw new BinanceApiError(
+        `Binance 418 IP ban active until ${new Date(this.ipBannedUntil).toISOString()}`,
+        418,
+        null,
+      );
+    }
+  }
+
+  private buildSignedQuery(params: Record<string, string | number | boolean | undefined>): string {
+    const pairs: string[] = [];
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined) continue;
+      pairs.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+    }
+    pairs.push(`recvWindow=${RECV_WINDOW}`);
+    pairs.push(`timestamp=${Math.round(this.nowFn())}`);
+    const payload = pairs.join('&');
+    const signature = createHmac('sha256', this.apiSecret).update(payload).digest('hex');
+    return `${payload}&signature=${signature}`;
+  }
+
+  private async executeRequest<T>(
+    method: 'GET' | 'POST' | 'DELETE',
+    url: string,
+    signed: boolean,
+    timeoutMs: number,
+    formBody?: string,
+  ): Promise<T> {
+    const headers: Record<string, string> = {};
+    if (signed) headers['X-MBX-APIKEY'] = this.apiKey;
+    if (formBody !== undefined) {
+      headers['Content-Type'] = 'application/x-www-form-urlencoded';
+    }
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method,
+        headers,
+        body: formBody,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      const isTimeout =
+        (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) ||
+        /timeout|timed out|ETIMEDOUT/i.test(msg);
+      throw new BinanceApiError(`Network error: ${msg}`, 0, null, isTimeout);
+    }
+
+    if (response.status === 418) {
+      const retryAfterSec = Number(response.headers.get('retry-after')) || 120;
+      this.ipBannedUntil = this.nowFn() + retryAfterSec * 1000;
+    }
+
+    const rawText = await response.text();
+    let parsed: unknown = null;
+    if (rawText) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = null;
+      }
+    }
+
+    if (response.ok) return parsed as T;
+
+    const obj = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+    const code = typeof obj?.code === 'number' ? obj.code : null;
+    const msg = typeof obj?.msg === 'string' ? obj.msg : rawText || `HTTP ${response.status}`;
+    throw new BinanceApiError(
+      code !== null ? `Binance ${code}: ${msg}` : `Binance HTTP ${response.status}: ${msg}`,
+      response.status,
+      code,
+    );
+  }
+}
+
+/**
+ * Production Binance USDT-M Futures execution engine implementing LiveBotExecutor.
+ * Handles isolated margin, leverage brackets, write-ahead pending crash recovery,
+ * MARK_PRICE STOP_MARKET (priceProtect=FALSE), LIMIT/MARKET TP, and 7-day paginated reconciliation.
+ */
+export class BinanceTrader implements LiveBotExecutor {
+  readonly client: BinanceFuturesClient;
+  private readonly pendingFilePath: string;
+  private readonly nowFn: () => number;
+  private readonly log: (text: string) => void;
+  private readonly retryDelaysMs: readonly number[];
+  private readonly recomputeOrphanLevels?: BinanceTraderOptions['recomputeOrphanLevels'];
+
+  private inFlight = false;
+  private leverageBrackets = new Map<string, number>();
+  private bracketsLoadedAt = 0;
+  private lastIdleBalanceAt = 0;
+  private lastBalance: { walletUsdt: number; freeMarginUsdt: number; unrealizedPnlUsdt: number } = {
+    walletUsdt: 0,
+    freeMarginUsdt: 0,
+    unrealizedPnlUsdt: 0,
+  };
+  /** Tracks order/algo metadata per managed open symbol for exact fill attribution. */
+  private readonly orderMeta = new Map<
+    string,
+    {
+      entryOrderId: string | null;
+      slClientId: string;
+      slAlgoId: string | null;
+      tpClientId: string;
+      tpOrderId: string | null;
+      tpAlgoId: string | null;
+      stepDecimals: number;
+    }
+  >();
+
+  constructor(options: BinanceTraderOptions) {
+    this.client = new BinanceFuturesClient({
+      apiKey: options.apiKey,
+      apiSecret: options.apiSecret,
+      baseUrl: options.baseUrl ?? BOT_MAINNET_BASE_URL,
+      now: options.now,
+      syncClock: options.syncClock,
+      fetchImpl: options.fetchImpl,
+    });
+    this.pendingFilePath = options.pendingFilePath;
+    this.nowFn = options.now ?? (() => Date.now());
+    this.log = options.log ?? (() => {});
+    this.retryDelaysMs = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+    this.recomputeOrphanLevels = options.recomputeOrphanLevels;
+  }
+
+  hasInFlightOrder(): boolean {
+    return this.inFlight;
+  }
+
+  /** Strictly read-only preflight check used by npm run bot:check (Mainnet-safe). */
+  async checkAccountPreflight(): Promise<PreflightReport> {
+    const problems: string[] = [];
+    const localBefore = this.nowFn();
+    const timeResp = await this.client.publicGet<{ serverTime: number }>('/fapi/v1/time');
+    const clockOffsetMs = Math.round(timeResp.serverTime - (localBefore + this.nowFn()) / 2);
+
+    const [balances, dual, multiAssets, brackets] = await Promise.all([
+      this.client.signedRequest<RawBalanceRow[]>('GET', '/fapi/v2/balance'),
+      this.client.signedRequest<{ dualSidePosition: boolean }>('GET', '/fapi/v1/positionSide/dual'),
+      this.client.signedRequest<{ multiAssetsMargin: boolean }>('GET', '/fapi/v1/multiAssetsMargin'),
+      this.client.signedRequest<RawLeverageBracket[]>('GET', '/fapi/v1/leverageBracket'),
+    ]);
+
+    const usdt = balances.find((b) => b.asset === 'USDT');
+    const walletUsdt = Number(usdt?.balance ?? 0);
+    const availableUsdt = Number(usdt?.availableBalance ?? 0);
+    const oneWayMode = dual.dualSidePosition === false;
+    const singleAssetMode = multiAssets.multiAssetsMargin === false;
+
+    if (!oneWayMode) problems.push('Account is in Hedge Mode: switch Binance Futures to One-Way Mode.');
+    if (!singleAssetMode) {
+      problems.push(
+        'Account is in Multi-Assets Mode: switch Binance Futures to Single-Asset Mode (required for Isolated margin).',
+      );
+    }
+    if (Math.abs(clockOffsetMs) > 5_000) {
+      problems.push(`Local clock differs from Binance server time by ${clockOffsetMs}ms.`);
+    }
+
+    return {
+      ok: problems.length === 0,
+      baseUrl: this.client.baseUrl,
+      serverTimeMs: timeResp.serverTime,
+      clockOffsetMs,
+      walletUsdt: round2(walletUsdt),
+      availableUsdt: round2(availableUsdt),
+      oneWayMode,
+      singleAssetMode,
+      bracketCount: Array.isArray(brackets) ? brackets.length : 0,
+      problems,
+    };
+  }
+
+  /** Resolves daily-cached max allowed leverage for [symbol] via signed GET /fapi/v1/leverageBracket. */
+  async getSymbolMaxLeverage(symbol: string, now = this.nowFn()): Promise<number> {
+    if (this.bracketsLoadedAt === 0 || Math.abs(now - this.bracketsLoadedAt) >= LEVERAGE_BRACKET_TTL_MS) {
+      try {
+        const rows = await this.client.signedRequest<RawLeverageBracket[]>('GET', '/fapi/v1/leverageBracket');
+        const next = new Map<string, number>();
+        for (const row of rows) {
+          const maxLev = Number(row.brackets?.[0]?.initialLeverage);
+          if (row.symbol && Number.isFinite(maxLev) && maxLev >= 1) next.set(row.symbol, maxLev);
+        }
+        if (next.size > 0) {
+          this.leverageBrackets = next;
+          this.bracketsLoadedAt = now;
+        }
+      } catch (error) {
+        this.log(`leverageBracket refresh failed: ${messageOf(error)}`);
+      }
+    }
+    return this.leverageBrackets.get(symbol) ?? 5;
+  }
+
+  /**
+   * Executes the exact 6-step Binance USDT-M Futures entry sequence:
+   * 1. Clean-symbol check (0 pos, 0 openOrders, 0 openAlgoOrders, entry ID not already filled)
+   * 2. ISOLATED margin + clamped leverage
+   * 3. Synchronous write-ahead .local/bot-pending.json
+   * 4. MARKET entry with newOrderRespType=RESULT (+ symbol-scoped order verification on timeout)
+   * 5. STOP_MARKET SL FIRST (MARK_PRICE, closePosition=true, priceProtect=FALSE)
+   * 6. LIMIT (reduceOnly=true) or TAKE_PROFIT_MARKET TP
+   */
+  async openPosition(input: {
+    candidate: BotSignalCandidate;
+    qty: number;
+    stepDecimals: number;
+    leverage: BotLeverage;
+    tpOrderType: BotTpOrderType;
+    plannedRiskUsdt: number;
+    lotRules: DualLotRules;
+    now: number;
+  }): Promise<LiveEntryResult | LiveEntryFailure> {
+    const { candidate, qty, stepDecimals, leverage, tpOrderType, plannedRiskUsdt, now } = input;
+    const { symbol, side, decimals } = candidate;
+    const barOpenSec = Math.floor(candidate.barOpenTime / 1000);
+    const entryClientId = buildCompactClientId('e', symbol, barOpenSec);
+    const slClientId = buildCompactClientId('s', symbol, barOpenSec);
+    const tpClientId = buildCompactClientId('t', symbol, barOpenSec);
+    const tradeId = `live_${symbol}_${barOpenSec}`;
+    const entrySide = side === 'LONG' ? 'BUY' : 'SELL';
+    const exitSide = side === 'LONG' ? 'SELL' : 'BUY';
+
+    this.inFlight = true;
+    try {
+      // Step 1: Pre-entry clean-symbol check (prevents -4047, -4130, and never stomps manual positions).
+      const clean = await this.checkCleanSymbol(symbol, entryClientId);
+      if (!clean.ok) return clean.failure;
+
+      // Step 2: Set ISOLATED margin (ignore -4046) and clamped leverage.
+      const maxLev = await this.getSymbolMaxLeverage(symbol, now);
+      const effectiveLev = Math.min(leverage, maxLev) as BotLeverage;
+      try {
+        await this.client.signedRequest(
+          'POST',
+          '/fapi/v1/marginType',
+          { symbol, marginType: 'ISOLATED' },
+          SAFETY_TIMEOUT_MS,
+        );
+      } catch (error) {
+        if (error instanceof BinanceApiError && error.code === -4046) {
+          // Already ISOLATED.
+        } else {
+          return this.classifyPreEntryError(error);
+        }
+      }
+      try {
+        await this.client.signedRequest(
+          'POST',
+          '/fapi/v1/leverage',
+          { symbol, leverage: effectiveLev },
+          SAFETY_TIMEOUT_MS,
+        );
+      } catch (error) {
+        return this.classifyPreEntryError(error);
+      }
+
+      // Step 3: Synchronous write-ahead intent BEFORE placing entry order.
+      const pending: PendingBotEntry = {
+        tradeId,
+        symbol,
+        side,
+        barOpenTime: candidate.barOpenTime,
+        entryClientId,
+        slClientId,
+        tpClientId,
+        qty,
+        stepDecimals,
+        entrySignal: candidate.entryPrice,
+        stopLoss: candidate.stopLoss,
+        takeProfit: candidate.takeProfit,
+        slPct: candidate.slPct,
+        tpPct: candidate.tpPct,
+        leverage: effectiveLev,
+        tpOrderType,
+        plannedRiskUsdt,
+        decimals,
+        confidenceScore: candidate.confidence.score,
+        confidenceTier: candidate.confidence.tier,
+        createdAt: now,
+      };
+      this.savePendingEntry(pending);
+
+      // Step 4: MARKET entry with newOrderRespType=RESULT (+ symbol-scoped verification on timeout/0 qty).
+      let entryOrder: RawOrderResp | null = null;
+      try {
+        entryOrder = await this.client.signedRequest<RawOrderResp>(
+          'POST',
+          '/fapi/v1/order',
+          {
+            symbol,
+            side: entrySide,
+            type: 'MARKET',
+            quantity: formatQty(qty, stepDecimals),
+            newClientOrderId: entryClientId,
+            newOrderRespType: 'RESULT',
+          },
+          SAFETY_TIMEOUT_MS,
+        );
+      } catch (error) {
+        if (error instanceof BinanceApiError) {
+          if (error.code === -2019) {
+            this.removePendingEntry(symbol);
+            return { ok: false, kind: 'MARGIN', reason: error.message };
+          }
+          if (error.code !== null && HARD_LOCK_CODES.has(error.code)) {
+            this.removePendingEntry(symbol);
+            return { ok: false, kind: 'LOCK', reason: error.message };
+          }
+          if (!error.isTimeout && error.status >= 400 && error.status < 500) {
+            this.removePendingEntry(symbol);
+            return { ok: false, kind: 'ERROR', reason: error.message };
+          }
+        }
+        // Timeout or 5xx: verify order + positionRisk before ever assuming unfilled!
+        entryOrder = await this.verifyEntryOrder(symbol, entryClientId);
+      }
+
+      let filledQty = Number(entryOrder?.executedQty ?? 0);
+      let fillPrice = Number(entryOrder?.avgPrice ?? 0);
+      if (filledQty <= 0 || fillPrice <= 0) {
+        const verified = await this.verifyEntryOrder(symbol, entryClientId);
+        if (verified) {
+          entryOrder = verified;
+          filledQty = Number(verified.executedQty ?? 0);
+          fillPrice = Number(verified.avgPrice ?? 0);
+        }
+      }
+      if (filledQty <= 0) {
+        const riskRow = await this.fetchSymbolPosition(symbol).catch(() => null);
+        const posAmt = Math.abs(Number(riskRow?.positionAmt ?? 0));
+        if (posAmt > 0) {
+          filledQty = posAmt;
+          fillPrice = Number(riskRow?.entryPrice ?? candidate.livePrice) || candidate.livePrice;
+        }
+      }
+      if (filledQty <= 0) {
+        this.removePendingEntry(symbol);
+        return {
+          ok: false,
+          kind: 'ERROR',
+          reason: `Entry order ${entryClientId} did not fill (status=${entryOrder?.status ?? 'UNKNOWN'})`,
+        };
+      }
+      if (fillPrice <= 0) fillPrice = candidate.livePrice;
+
+      const actualRiskUsdt = Math.max(1e-9, filledQty * Math.abs(fillPrice - candidate.stopLoss));
+      const marginUsdt = (filledQty * fillPrice) / effectiveLev;
+      const basePosition: BotOpenPosition = {
+        tradeId,
+        mode: 'LIVE',
+        symbol,
+        side,
+        openedAt: now,
+        barOpenTime: candidate.barOpenTime,
+        qty: filledQty,
+        entrySignal: candidate.entryPrice,
+        fillPrice,
+        markPrice: fillPrice,
+        stopLoss: candidate.stopLoss,
+        takeProfit: candidate.takeProfit,
+        slPct: candidate.slPct,
+        tpPct: candidate.tpPct,
+        leverage: effectiveLev,
+        plannedRiskUsdt: round4(plannedRiskUsdt),
+        actualRiskUsdt: round4(actualRiskUsdt),
+        marginUsdt: round4(marginUsdt),
+        unrealizedPnlUsdt: 0,
+        unrealizedR: 0,
+        slArmed: false,
+        tpArmed: false,
+        tpOrderType,
+        decimals,
+        confidenceScore: candidate.confidence.score,
+        confidenceTier: candidate.confidence.tier,
+      };
+      this.orderMeta.set(symbol, {
+        entryOrderId: entryOrder?.orderId !== undefined ? String(entryOrder.orderId) : null,
+        slClientId,
+        slAlgoId: null,
+        tpClientId,
+        tpOrderId: null,
+        tpAlgoId: null,
+        stepDecimals,
+      });
+
+      // Step 5: Stop Loss FIRST (STOP_MARKET, MARK_PRICE, closePosition=true, priceProtect=FALSE).
+      const slOutcome = await this.armStopLossWithFailsafe(
+        basePosition,
+        slClientId,
+        exitSide,
+        stepDecimals,
+        now,
+      );
+      if (!slOutcome.ok) {
+        if (!slOutcome.failure.unprotectedPosition) {
+          this.removePendingEntry(symbol);
+          this.orderMeta.delete(symbol);
+        }
+        return slOutcome.failure;
+      }
+      basePosition.slArmed = true;
+      const meta = this.orderMeta.get(symbol)!;
+      meta.slAlgoId = slOutcome.algoId;
+
+      // Step 6: Take Profit (LIMIT reduceOnly=true default, or TAKE_PROFIT_MARKET).
+      const tpOutcome = await this.armTakeProfit(basePosition, tpClientId, exitSide, stepDecimals, now);
+      this.removePendingEntry(symbol);
+
+      if (tpOutcome.kind === 'ALREADY_CLOSED') {
+        this.orderMeta.delete(symbol);
+        return {
+          ok: false,
+          kind: 'IMMEDIATE_SL',
+          reason: tpOutcome.reason,
+          closedTrade: tpOutcome.closedTrade,
+        };
+      }
+      if (tpOutcome.kind === 'ARMED') {
+        basePosition.tpArmed = true;
+        meta.tpOrderId = tpOutcome.orderId;
+        meta.tpAlgoId = tpOutcome.algoId;
+        return { ok: true, position: basePosition };
+      }
+      // TP failed after retries: keep SL armed and retry TP on next reconcile!
+      basePosition.tpArmed = false;
+      return { ok: true, position: basePosition, tpWarning: tpOutcome.warning };
+    } finally {
+      this.inFlight = false;
+    }
+  }
+
+  /** Manually closes an open live position and reconciles its exact fills, fees, and funding. */
+  async closePositionManual(position: BotOpenPosition, now: number): Promise<BotClosedTrade | null> {
+    this.inFlight = true;
+    try {
+      const exitSide = position.side === 'LONG' ? 'SELL' : 'BUY';
+      const stepDecimals = this.orderMeta.get(position.symbol)?.stepDecimals ?? 4;
+      await this.cancelAllSymbolOrders(position.symbol);
+      const risk = await this.fetchSymbolPosition(position.symbol);
+      const liveQty = Math.abs(Number(risk?.positionAmt ?? 0));
+      let closeOrderId: string | null = null;
+      if (liveQty > 0) {
+        try {
+          const resp = await this.client.signedRequest<RawOrderResp>(
+            'POST',
+            '/fapi/v1/order',
+            {
+              symbol: position.symbol,
+              side: exitSide,
+              type: 'MARKET',
+              quantity: formatQty(liveQty, stepDecimals),
+              reduceOnly: 'true',
+              newOrderRespType: 'RESULT',
+            },
+            SAFETY_TIMEOUT_MS,
+          );
+          if (resp.orderId !== undefined) closeOrderId = String(resp.orderId);
+        } catch (error) {
+          if (!(error instanceof BinanceApiError && error.code === -2022)) throw error;
+        }
+      }
+      const closed = await this.reconcileClosedTrade(position, 'MANUAL_CLOSE', closeOrderId, now);
+      this.orderMeta.delete(position.symbol);
+      this.removePendingEntry(position.symbol);
+      return closed;
+    } finally {
+      this.inFlight = false;
+    }
+  }
+
+  /**
+   * Startup crash recovery running before any new :00 bar check:
+   * - Replays .local/bot-pending.json entries
+   * - Scans positionRisk for non-zero symbols, checking openAlgoOrders/openOrders for b3s_/b3t_ FIRST,
+   *   then paginating allOrders backwards in 7d chunks up to 30d for b3e_* orphans
+   * - Arms missing SL/TP (checking markPrice first) or emergency-closes unrecoverable orphans
+   * - Settles any saved positions closed while offline.
+   */
+  async startupRecover(savedOpen: readonly BotOpenPosition[], now: number): Promise<LiveReconcileOutput> {
+    const errors: LiveReconcileOutput['errors'] = [];
+    const closedTrades: BotClosedTrade[] = [];
+    let lockReason: string | null = null;
+
+    const pendingMap = this.readPendingFile();
+    const [bal, allPositions] = await Promise.all([
+      this.fetchBalanceSummary(),
+      this.client.signedRequest<RawPositionRisk[]>('GET', '/fapi/v2/positionRisk'),
+    ]);
+    this.lastBalance = bal;
+
+    const nonZeroBySymbol = new Map<string, RawPositionRisk>();
+    for (const row of allPositions) {
+      if (Math.abs(Number(row.positionAmt)) > 0) nonZeroBySymbol.set(row.symbol, row);
+    }
+
+    const managed = new Map<string, BotOpenPosition>();
+    for (const pos of savedOpen) managed.set(pos.symbol, { ...pos });
+
+    // 1. Replay .local/bot-pending.json write-ahead intents.
+    for (const pending of Object.values(pendingMap)) {
+      if (managed.has(pending.symbol)) {
+        this.removePendingEntry(pending.symbol);
+        continue;
+      }
+      const risk = nonZeroBySymbol.get(pending.symbol);
+      if (!risk) {
+        this.removePendingEntry(pending.symbol);
+        continue;
+      }
+      const filledQty = Math.abs(Number(risk.positionAmt));
+      const fillPrice = Number(risk.entryPrice) || pending.entrySignal;
+      const actualRisk = Math.max(1e-9, filledQty * Math.abs(fillPrice - pending.stopLoss));
+      managed.set(pending.symbol, {
+        tradeId: pending.tradeId,
+        mode: 'LIVE',
+        symbol: pending.symbol,
+        side: pending.side,
+        openedAt: pending.createdAt,
+        barOpenTime: pending.barOpenTime,
+        qty: filledQty,
+        entrySignal: pending.entrySignal,
+        fillPrice,
+        markPrice: Number(risk.markPrice) || fillPrice,
+        stopLoss: pending.stopLoss,
+        takeProfit: pending.takeProfit,
+        slPct: pending.slPct,
+        tpPct: pending.tpPct,
+        leverage: pending.leverage,
+        plannedRiskUsdt: round4(pending.plannedRiskUsdt),
+        actualRiskUsdt: round4(actualRisk),
+        marginUsdt: round4((filledQty * fillPrice) / pending.leverage),
+        unrealizedPnlUsdt: round2(Number(risk.unRealizedProfit) || 0),
+        unrealizedR: round4((Number(risk.unRealizedProfit) || 0) / actualRisk),
+        slArmed: false,
+        tpArmed: false,
+        tpOrderType: pending.tpOrderType,
+        decimals: pending.decimals,
+        confidenceScore: pending.confidenceScore,
+        confidenceTier: pending.confidenceTier,
+      });
+      this.orderMeta.set(pending.symbol, {
+        entryOrderId: null,
+        slClientId: pending.slClientId,
+        slAlgoId: null,
+        tpClientId: pending.tpClientId,
+        tpOrderId: null,
+        tpAlgoId: null,
+        stepDecimals: pending.stepDecimals,
+      });
+      this.removePendingEntry(pending.symbol);
+    }
+
+    // 2. Detect crash-orphaned bot positions (even >7d old!) on Binance not present in managed map.
+    for (const [symbol, risk] of nonZeroBySymbol) {
+      if (managed.has(symbol)) continue;
+      const detected = await this.detectOrphanBotPosition(symbol, risk, now);
+      if (!detected) continue; // Unrelated manual position -> leave untouched!
+
+      if (detected.stopLoss !== null && detected.takeProfit !== null) {
+        managed.set(symbol, detected.position);
+      } else {
+        // Disk wiped / no SL/TP recoverable -> immediately emergency-close + hard-lock!
+        const exitSide = detected.position.side === 'LONG' ? 'SELL' : 'BUY';
+        await this.cancelAllSymbolOrders(symbol);
+        const emClose = await this.emergencyMarketClose(
+          symbol,
+          exitSide,
+          Math.abs(Number(risk.positionAmt)),
+          4,
+        );
+        lockReason = `Unrecoverable orphan bot position on ${symbol}: emergency closed and locked`;
+        if (emClose.closed) {
+          const closed = await this.reconcileClosedTrade(
+            detected.position,
+            'EMERGENCY_CLOSE',
+            emClose.orderId,
+            now,
+          );
+          closedTrades.push(closed);
+        } else {
+          managed.set(symbol, { ...detected.position, slArmed: false, tpArmed: false });
+        }
+      }
+    }
+
+    // 3. Reconcile all managed symbols (settle closed ones, verify/arm missing SL & TP on open ones).
+    const surviving: BotOpenPosition[] = [];
+    for (const pos of managed.values()) {
+      const risk = nonZeroBySymbol.get(pos.symbol);
+      if (!risk) {
+        await this.cancelAllSymbolOrders(pos.symbol);
+        const closed = await this.reconcileClosedTrade(pos, null, null, now);
+        closedTrades.push(closed);
+        this.orderMeta.delete(pos.symbol);
+        continue;
+      }
+      const checked = await this.verifyAndProtectOpenPosition(pos, risk, now);
+      if (checked.closedTrade) {
+        closedTrades.push(checked.closedTrade);
+        this.orderMeta.delete(pos.symbol);
+      } else {
+        surviving.push(checked.position);
+      }
+      if (checked.error) errors.push(checked.error);
+      if (checked.lockReason && !lockReason) lockReason = checked.lockReason;
+    }
+
+    return {
+      walletUsdt: bal.walletUsdt,
+      freeMarginUsdt: bal.freeMarginUsdt,
+      lockedMarginUsdt: round2(surviving.reduce((sum, p) => sum + p.marginUsdt, 0)),
+      unrealizedPnlUsdt: round2(surviving.reduce((sum, p) => sum + p.unrealizedPnlUsdt, 0)),
+      openPositions: surviving,
+      closedTrades,
+      errors,
+      lockReason,
+      degradedOutage: false,
+    };
+  }
+
+  /**
+   * Symbol-scoped 30s reconciliation (5 weight/min idle):
+   * - Idle (0 open): GET /fapi/v2/balance at most once per 60s.
+   * - Active: balance + positionRisk + symbol-scoped openOrders/openAlgoOrders only for managed symbols.
+   * - Even when [locked] is true, keeps retrying SL arming / emergency close on any slArmed=false position!
+   */
+  async reconcile(
+    openPositions: readonly BotOpenPosition[],
+    _locked: boolean,
+    now: number,
+  ): Promise<LiveReconcileOutput> {
+    if (openPositions.length === 0) {
+      if (this.lastIdleBalanceAt > 0 && now - this.lastIdleBalanceAt < IDLE_BALANCE_INTERVAL_MS) {
+        return {
+          walletUsdt: this.lastBalance.walletUsdt,
+          freeMarginUsdt: this.lastBalance.freeMarginUsdt,
+          lockedMarginUsdt: 0,
+          unrealizedPnlUsdt: 0,
+          openPositions: [],
+          closedTrades: [],
+          errors: [],
+          lockReason: null,
+          degradedOutage: false,
+        };
+      }
+      try {
+        const bal = await this.fetchBalanceSummary();
+        this.lastBalance = bal;
+        this.lastIdleBalanceAt = now;
+        return {
+          walletUsdt: bal.walletUsdt,
+          freeMarginUsdt: bal.freeMarginUsdt,
+          lockedMarginUsdt: 0,
+          unrealizedPnlUsdt: 0,
+          openPositions: [],
+          closedTrades: [],
+          errors: [],
+          lockReason: null,
+          degradedOutage: false,
+        };
+      } catch (error) {
+        return this.handleReconcileError(error, openPositions);
+      }
+    }
+
+    try {
+      const [bal, allPositions] = await Promise.all([
+        this.fetchBalanceSummary(),
+        this.client.signedRequest<RawPositionRisk[]>('GET', '/fapi/v2/positionRisk'),
+      ]);
+      this.lastBalance = bal;
+      const riskBySymbol = new Map<string, RawPositionRisk>();
+      for (const r of allPositions) riskBySymbol.set(r.symbol, r);
+
+      const surviving: BotOpenPosition[] = [];
+      const closedTrades: BotClosedTrade[] = [];
+      const errors: LiveReconcileOutput['errors'] = [];
+      let lockReason: string | null = null;
+
+      for (const pos of openPositions) {
+        const risk = riskBySymbol.get(pos.symbol);
+        const liveAmt = Math.abs(Number(risk?.positionAmt ?? 0));
+        if (liveAmt <= 0) {
+          await this.cancelAllSymbolOrders(pos.symbol);
+          const closed = await this.reconcileClosedTrade(pos, null, null, now);
+          closedTrades.push(closed);
+          this.orderMeta.delete(pos.symbol);
+          continue;
+        }
+
+        // Check unexpected manual size addition (> 5% larger than bot tracked qty -> hard lock).
+        if (liveAmt > pos.qty * 1.05) {
+          lockReason ??= `Unexpected position size mismatch on ${pos.symbol} (expected ${pos.qty}, found ${liveAmt})`;
+        }
+
+        const checked = await this.verifyAndProtectOpenPosition(pos, risk!, now);
+        if (checked.closedTrade) {
+          closedTrades.push(checked.closedTrade);
+          this.orderMeta.delete(pos.symbol);
+        } else {
+          surviving.push(checked.position);
+        }
+        if (checked.error) errors.push(checked.error);
+        if (checked.lockReason && !lockReason) lockReason = checked.lockReason;
+      }
+
+      return {
+        walletUsdt: bal.walletUsdt,
+        freeMarginUsdt: bal.freeMarginUsdt,
+        lockedMarginUsdt: round2(surviving.reduce((sum, p) => sum + p.marginUsdt, 0)),
+        unrealizedPnlUsdt: round2(surviving.reduce((sum, p) => sum + p.unrealizedPnlUsdt, 0)),
+        openPositions: surviving,
+        closedTrades,
+        errors,
+        lockReason,
+        degradedOutage: false,
+      };
+    } catch (error) {
+      return this.handleReconcileError(error, openPositions);
+    }
+  }
+
+  private handleReconcileError(
+    error: unknown,
+    openPositions: readonly BotOpenPosition[],
+  ): LiveReconcileOutput {
+    const isAuthLock =
+      error instanceof BinanceApiError && error.code !== null && HARD_LOCK_CODES.has(error.code);
+    return {
+      walletUsdt: this.lastBalance.walletUsdt,
+      freeMarginUsdt: this.lastBalance.freeMarginUsdt,
+      lockedMarginUsdt: round2(openPositions.reduce((sum, p) => sum + p.marginUsdt, 0)),
+      unrealizedPnlUsdt: round2(openPositions.reduce((sum, p) => sum + p.unrealizedPnlUsdt, 0)),
+      openPositions: [...openPositions],
+      closedTrades: [],
+      errors: [],
+      lockReason: isAuthLock ? `Binance auth/mode error: ${messageOf(error)}` : null,
+      degradedOutage: !isAuthLock,
+    };
+  }
+
+  private async checkCleanSymbol(
+    symbol: string,
+    entryClientId: string,
+  ): Promise<{ ok: true } | { ok: false; failure: LiveEntryFailure }> {
+    try {
+      const [risk, openOrders, openAlgoOrders] = await Promise.all([
+        this.fetchSymbolPosition(symbol),
+        this.client.signedRequest<RawOrderResp[]>(
+          'GET',
+          '/fapi/v1/openOrders',
+          { symbol },
+          SAFETY_TIMEOUT_MS,
+        ),
+        this.client.signedRequest<RawAlgoOrderResp[]>(
+          'GET',
+          '/fapi/v1/openAlgoOrders',
+          { symbol },
+          SAFETY_TIMEOUT_MS,
+        ),
+      ]);
+      if (Math.abs(Number(risk?.positionAmt ?? 0)) > 0) {
+        return { ok: false, failure: { ok: false, kind: 'SKIP', reason: `Existing position on ${symbol}` } };
+      }
+      if (openOrders.length > 0 || openAlgoOrders.length > 0) {
+        return {
+          ok: false,
+          failure: { ok: false, kind: 'SKIP', reason: `Existing open order on ${symbol}` },
+        };
+      }
+      // Verify deterministic entry ID was not already filled (ignore -2013 Order does not exist).
+      try {
+        const existing = await this.client.signedRequest<RawOrderResp>(
+          'GET',
+          '/fapi/v1/order',
+          { symbol, origClientOrderId: entryClientId },
+          SAFETY_TIMEOUT_MS,
+        );
+        if (existing && Number(existing.executedQty ?? 0) > 0) {
+          return {
+            ok: false,
+            failure: { ok: false, kind: 'SKIP', reason: `Entry ${entryClientId} already filled` },
+          };
+        }
+      } catch (error) {
+        if (!(error instanceof BinanceApiError && error.code === -2013)) throw error;
+      }
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, failure: this.classifyPreEntryError(error) };
+    }
+  }
+
+  private classifyPreEntryError(error: unknown): LiveEntryFailure {
+    if (error instanceof BinanceApiError) {
+      if (error.code === -2019) return { ok: false, kind: 'MARGIN', reason: error.message };
+      if (error.code !== null && HARD_LOCK_CODES.has(error.code)) {
+        return { ok: false, kind: 'LOCK', reason: error.message };
+      }
+    }
+    return { ok: false, kind: 'ERROR', reason: messageOf(error) };
+  }
+
+  private async verifyEntryOrder(symbol: string, origClientOrderId: string): Promise<RawOrderResp | null> {
+    for (let i = 0; i < 3; i++) {
+      try {
+        const resp = await this.client.signedRequest<RawOrderResp>(
+          'GET',
+          '/fapi/v1/order',
+          { symbol, origClientOrderId },
+          SAFETY_TIMEOUT_MS,
+        );
+        if (
+          resp &&
+          (Number(resp.executedQty ?? 0) > 0 || resp.status === 'EXPIRED' || resp.status === 'CANCELED')
+        ) {
+          return resp;
+        }
+      } catch (error) {
+        if (error instanceof BinanceApiError && error.code === -2013) return null;
+      }
+      if (i < 2) await wait(this.retryDelaysMs[0] ?? 250);
+    }
+    return null;
+  }
+
+  private async armStopLossWithFailsafe(
+    position: BotOpenPosition,
+    slClientId: string,
+    exitSide: 'BUY' | 'SELL',
+    stepDecimals: number,
+    now: number,
+  ): Promise<{ ok: true; algoId: string | null } | { ok: false; failure: LiveEntryFailure }> {
+    const { symbol, stopLoss, decimals, side, qty } = position;
+    let lastError = 'Unknown SL placement error';
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const resp = await this.client.signedRequest<RawAlgoOrderResp>(
+          'POST',
+          '/fapi/v1/algoOrder',
+          {
+            algoType: 'CONDITIONAL',
+            symbol,
+            side: exitSide,
+            type: 'STOP_MARKET',
+            triggerPrice: formatPrice(stopLoss, decimals),
+            closePosition: 'true',
+            workingType: 'MARK_PRICE',
+            priceProtect: 'FALSE',
+            clientAlgoId: slClientId,
+          },
+          SAFETY_TIMEOUT_MS,
+        );
+        return { ok: true, algoId: resp.algoId !== undefined ? String(resp.algoId) : null };
+      } catch (error) {
+        lastError = messageOf(error);
+        if (error instanceof BinanceApiError) {
+          // Timeout or -4116 duplicate clientAlgoId: verify openAlgoOrders before retrying or failing!
+          if (error.isTimeout || error.code === -4116) {
+            const existing = await this.findOpenAlgoOrder(symbol, slClientId);
+            if (existing) {
+              return { ok: true, algoId: existing.algoId !== undefined ? String(existing.algoId) : null };
+            }
+          }
+          // Immediate-trigger -2021: verify markPrice actually breached stopLoss!
+          if (error.code === -2021) {
+            const markPrice = await this.fetchMarkPrice(symbol);
+            const breached =
+              markPrice !== null && (side === 'LONG' ? markPrice <= stopLoss : markPrice >= stopLoss);
+            const emClose = await this.emergencyMarketClose(symbol, exitSide, qty, stepDecimals);
+            const closedTrade = emClose.closed
+              ? await this.reconcileClosedTrade(
+                  position,
+                  breached ? 'STOP_LOSS' : 'EMERGENCY_CLOSE',
+                  emClose.orderId,
+                  now,
+                )
+              : undefined;
+            if (breached && emClose.closed) {
+              return {
+                ok: false,
+                failure: {
+                  ok: false,
+                  kind: 'IMMEDIATE_SL',
+                  reason: `Mark price ${markPrice} crossed SL ${stopLoss} immediately (-2021)`,
+                  closedTrade,
+                },
+              };
+            }
+            return {
+              ok: false,
+              failure: {
+                ok: false,
+                kind: 'LOCK',
+                reason: breached
+                  ? `SL -2021 immediate close failed on ${symbol}`
+                  : `SL rejected with -2021 without markPrice breach (mark=${markPrice}, SL=${stopLoss})`,
+                closedTrade,
+                unprotectedPosition: emClose.closed
+                  ? undefined
+                  : { ...position, slArmed: false, tpArmed: false },
+              },
+            };
+          }
+        }
+        if (attempt < 2) await wait(this.retryDelaysMs[attempt] ?? 250);
+      }
+    }
+
+    // All 3 SL retries failed: attempt emergency MARKET reduceOnly=true close + hard lock!
+    const emClose = await this.emergencyMarketClose(symbol, exitSide, qty, stepDecimals);
+    const closedTrade = emClose.closed
+      ? await this.reconcileClosedTrade(position, 'EMERGENCY_CLOSE', emClose.orderId, now)
+      : undefined;
+    return {
+      ok: false,
+      failure: {
+        ok: false,
+        kind: 'LOCK',
+        reason: emClose.closed
+          ? `SL failed 3x (${lastError}); position emergency-closed`
+          : `CRITICAL: SL failed 3x (${lastError}) and emergency close also failed; retrying SL on reconcile`,
+        closedTrade,
+        unprotectedPosition: emClose.closed ? undefined : { ...position, slArmed: false, tpArmed: false },
+      },
+    };
+  }
+
+  private async armTakeProfit(
+    position: BotOpenPosition,
+    tpClientId: string,
+    exitSide: 'BUY' | 'SELL',
+    stepDecimals: number,
+    now: number,
+  ): Promise<
+    | { kind: 'ARMED'; orderId: string | null; algoId: string | null }
+    | { kind: 'ALREADY_CLOSED'; reason: string; closedTrade: BotClosedTrade }
+    | { kind: 'PENDING_RETRY'; warning: string }
+  > {
+    const { symbol, takeProfit, decimals, qty, tpOrderType } = position;
+    let lastError = 'Unknown TP error';
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        if (tpOrderType === 'LIMIT') {
+          const resp = await this.client.signedRequest<RawOrderResp>(
+            'POST',
+            '/fapi/v1/order',
+            {
+              symbol,
+              side: exitSide,
+              type: 'LIMIT',
+              timeInForce: 'GTC',
+              price: formatPrice(takeProfit, decimals),
+              quantity: formatQty(qty, stepDecimals),
+              reduceOnly: 'true',
+              newClientOrderId: tpClientId,
+              newOrderRespType: 'RESULT',
+            },
+            SAFETY_TIMEOUT_MS,
+          );
+          if (resp.status === 'FILLED') {
+            await this.cancelAllSymbolOrders(symbol);
+            const closedTrade = await this.reconcileClosedTrade(
+              position,
+              'TAKE_PROFIT',
+              resp.orderId !== undefined ? String(resp.orderId) : null,
+              now,
+            );
+            return { kind: 'ALREADY_CLOSED', reason: 'Limit TP filled immediately', closedTrade };
+          }
+          return {
+            kind: 'ARMED',
+            orderId: resp.orderId !== undefined ? String(resp.orderId) : null,
+            algoId: null,
+          };
+        }
+
+        const resp = await this.client.signedRequest<RawAlgoOrderResp>(
+          'POST',
+          '/fapi/v1/algoOrder',
+          {
+            algoType: 'CONDITIONAL',
+            symbol,
+            side: exitSide,
+            type: 'TAKE_PROFIT_MARKET',
+            triggerPrice: formatPrice(takeProfit, decimals),
+            closePosition: 'true',
+            workingType: 'CONTRACT_PRICE',
+            clientAlgoId: tpClientId,
+          },
+          SAFETY_TIMEOUT_MS,
+        );
+        return {
+          kind: 'ARMED',
+          orderId: null,
+          algoId: resp.algoId !== undefined ? String(resp.algoId) : null,
+        };
+      } catch (error) {
+        lastError = messageOf(error);
+        if (error instanceof BinanceApiError) {
+          if (error.code === -2022) {
+            const risk = await this.fetchSymbolPosition(symbol).catch(() => null);
+            if (Math.abs(Number(risk?.positionAmt ?? 0)) <= 0) {
+              await this.cancelAllSymbolOrders(symbol);
+              const closedTrade = await this.reconcileClosedTrade(position, null, null, now);
+              return {
+                kind: 'ALREADY_CLOSED',
+                reason: 'Position already closed before TP (-2022)',
+                closedTrade,
+              };
+            }
+          }
+          if (error.isTimeout || error.code === -4116) {
+            if (tpOrderType === 'LIMIT') {
+              const found = await this.findOpenOrder(symbol, tpClientId);
+              if (found) {
+                return {
+                  kind: 'ARMED',
+                  orderId: found.orderId !== undefined ? String(found.orderId) : null,
+                  algoId: null,
+                };
+              }
+            } else {
+              const found = await this.findOpenAlgoOrder(symbol, tpClientId);
+              if (found) {
+                return {
+                  kind: 'ARMED',
+                  orderId: null,
+                  algoId: found.algoId !== undefined ? String(found.algoId) : null,
+                };
+              }
+            }
+          }
+        }
+        if (attempt < 2) await wait(this.retryDelaysMs[attempt] ?? 250);
+      }
+    }
+
+    return {
+      kind: 'PENDING_RETRY',
+      warning: `SL is armed, but ${tpOrderType} TP failed (${lastError}); will retry on reconcile`,
+    };
+  }
+
+  private async verifyAndProtectOpenPosition(
+    pos: BotOpenPosition,
+    risk: RawPositionRisk,
+    now: number,
+  ): Promise<{
+    position: BotOpenPosition;
+    closedTrade?: BotClosedTrade;
+    error?: LiveReconcileOutput['errors'][number];
+    lockReason?: string;
+  }> {
+    const symbol = pos.symbol;
+    const markPrice = Number(risk.markPrice) || pos.markPrice;
+    const liveQty = Math.abs(Number(risk.positionAmt));
+    const unrealizedPnlUsdt = round2(Number(risk.unRealizedProfit) || 0);
+    const updated: BotOpenPosition = {
+      ...pos,
+      qty: liveQty,
+      markPrice,
+      unrealizedPnlUsdt,
+      unrealizedR: round4(unrealizedPnlUsdt / Math.max(1e-9, pos.actualRiskUsdt)),
+    };
+
+    const [openOrders, openAlgos] = await Promise.all([
+      this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/openOrders', { symbol }),
+      this.client.signedRequest<RawAlgoOrderResp[]>('GET', '/fapi/v1/openAlgoOrders', { symbol }),
+    ]);
+
+    const barOpenSec = Math.floor(pos.barOpenTime / 1000);
+    const slClientId =
+      this.orderMeta.get(symbol)?.slClientId ?? buildCompactClientId('s', symbol, barOpenSec);
+    const tpClientId =
+      this.orderMeta.get(symbol)?.tpClientId ?? buildCompactClientId('t', symbol, barOpenSec);
+    const stepDecimals = this.orderMeta.get(symbol)?.stepDecimals ?? 4;
+    const exitSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
+
+    const hasSl = openAlgos.some((a) => a.type === 'STOP_MARKET' || a.clientAlgoId === slClientId);
+    const hasTp =
+      pos.tpOrderType === 'LIMIT'
+        ? openOrders.some((o) => o.clientOrderId === tpClientId || o.side === exitSide)
+        : openAlgos.some((a) => a.type === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId);
+
+    updated.slArmed = hasSl;
+    updated.tpArmed = hasTp;
+
+    if (!hasSl) {
+      const breached = pos.side === 'LONG' ? markPrice <= pos.stopLoss : markPrice >= pos.stopLoss;
+      if (breached) {
+        const emClose = await this.emergencyMarketClose(symbol, exitSide, liveQty, stepDecimals);
+        if (emClose.closed) {
+          await this.cancelAllSymbolOrders(symbol);
+          const closedTrade = await this.reconcileClosedTrade(updated, 'STOP_LOSS', emClose.orderId, now);
+          return { position: updated, closedTrade };
+        }
+        return {
+          position: updated,
+          lockReason: `Unprotected ${symbol} breached SL (${markPrice}) and emergency close failed`,
+        };
+      }
+      const armed = await this.armStopLossWithFailsafe(updated, slClientId, exitSide, stepDecimals, now);
+      if (armed.ok) {
+        updated.slArmed = true;
+      } else {
+        return {
+          position: armed.failure.unprotectedPosition ?? updated,
+          closedTrade: armed.failure.closedTrade,
+          lockReason: armed.failure.kind === 'LOCK' ? armed.failure.reason : undefined,
+        };
+      }
+    }
+
+    if (!hasTp) {
+      const tpRes = await this.armTakeProfit(updated, tpClientId, exitSide, stepDecimals, now);
+      if (tpRes.kind === 'ALREADY_CLOSED') {
+        return { position: updated, closedTrade: tpRes.closedTrade };
+      }
+      if (tpRes.kind === 'ARMED') {
+        updated.tpArmed = true;
+      } else {
+        return {
+          position: updated,
+          error: {
+            key: `tp-retry:${symbol}:${pos.barOpenTime}`,
+            symbol,
+            title: 'TP failed to arm',
+            detail: tpRes.warning,
+          },
+        };
+      }
+    }
+
+    return { position: updated };
+  }
+
+  private async detectOrphanBotPosition(
+    symbol: string,
+    risk: RawPositionRisk,
+    now: number,
+  ): Promise<{ position: BotOpenPosition; stopLoss: number | null; takeProfit: number | null } | null> {
+    const [openAlgos, openOrders] = await Promise.all([
+      this.client.signedRequest<RawAlgoOrderResp[]>('GET', '/fapi/v1/openAlgoOrders', { symbol }),
+      this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/openOrders', { symbol }),
+    ]);
+
+    const botSl = openAlgos.find((a) => isBotClientId(a.clientAlgoId, 's'));
+    const botTpAlgo = openAlgos.find((a) => isBotClientId(a.clientAlgoId, 't'));
+    const botTpLimit = openOrders.find((o) => isBotClientId(o.clientOrderId, 't'));
+
+    let matchedId = botSl?.clientAlgoId ?? botTpAlgo?.clientAlgoId ?? botTpLimit?.clientOrderId ?? null;
+
+    // If no open bot SL/TP orders exist, paginate allOrders backwards in 7-day chunks up to 30 days for b3e_*.
+    if (!matchedId) {
+      for (let chunk = 0; chunk < Math.ceil(ORPHAN_LOOKBACK_DAYS / 7); chunk++) {
+        const endTime = now - chunk * SEVEN_DAYS_MS;
+        const startTime = Math.max(0, endTime - SEVEN_DAYS_MS);
+        const orders = await this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/allOrders', {
+          symbol,
+          startTime,
+          endTime,
+          limit: 500,
+        });
+        const entry = [...orders]
+          .reverse()
+          .find((o) => isBotClientId(o.clientOrderId, 'e') && Number(o.executedQty ?? 0) > 0);
+        if (entry?.clientOrderId) {
+          matchedId = entry.clientOrderId;
+          break;
+        }
+      }
+    }
+
+    if (!matchedId) return null;
+
+    const barOpenSec = parseBarOpenSecFromClientId(matchedId) ?? Math.floor(now / 1000);
+    const barOpenTime = barOpenSec * 1000;
+    const rawAmt = Number(risk.positionAmt);
+    const side: Side = rawAmt >= 0 ? 'LONG' : 'SHORT';
+    const qty = Math.abs(rawAmt);
+    const fillPrice = Number(risk.entryPrice) || Number(risk.markPrice) || 0;
+    const markPrice = Number(risk.markPrice) || fillPrice;
+    const leverage = Math.min(5, Math.max(1, Number(risk.leverage) || 4)) as BotLeverage;
+
+    let stopLoss = botSl?.triggerPrice ? Number(botSl.triggerPrice) : null;
+    let takeProfit = botTpAlgo?.triggerPrice
+      ? Number(botTpAlgo.triggerPrice)
+      : botTpLimit && 'price' in botTpLimit
+        ? Number((botTpLimit as { price?: string }).price ?? 0) || null
+        : null;
+    let slPct = stopLoss && fillPrice > 0 ? Math.abs(fillPrice - stopLoss) / fillPrice : 0.1;
+    let tpPct = takeProfit && fillPrice > 0 ? Math.abs(takeProfit - fillPrice) / fillPrice : slPct * 2;
+    let decimals = 4;
+
+    if ((stopLoss === null || takeProfit === null) && this.recomputeOrphanLevels) {
+      const recomputed = await this.recomputeOrphanLevels(symbol, barOpenTime).catch(() => null);
+      if (recomputed) {
+        stopLoss ??= recomputed.stopLoss;
+        takeProfit ??= recomputed.takeProfit;
+        slPct = recomputed.slPct;
+        tpPct = recomputed.tpPct;
+        decimals = recomputed.decimals;
+      }
+    }
+
+    const actualRisk = Math.max(
+      1e-9,
+      stopLoss !== null ? qty * Math.abs(fillPrice - stopLoss) : qty * fillPrice * slPct,
+    );
+    const position: BotOpenPosition = {
+      tradeId: `live_${symbol}_${barOpenSec}`,
+      mode: 'LIVE',
+      symbol,
+      side,
+      openedAt: barOpenTime + 3_600_000,
+      barOpenTime,
+      qty,
+      entrySignal: fillPrice,
+      fillPrice,
+      markPrice,
+      stopLoss: stopLoss ?? 0,
+      takeProfit: takeProfit ?? 0,
+      slPct,
+      tpPct,
+      leverage,
+      plannedRiskUsdt: round4(actualRisk),
+      actualRiskUsdt: round4(actualRisk),
+      marginUsdt: round4((qty * fillPrice) / leverage),
+      unrealizedPnlUsdt: round2(Number(risk.unRealizedProfit) || 0),
+      unrealizedR: round4((Number(risk.unRealizedProfit) || 0) / actualRisk),
+      slArmed: Boolean(botSl),
+      tpArmed: Boolean(botTpAlgo || botTpLimit),
+      tpOrderType: botTpAlgo ? 'MARKET' : 'LIMIT',
+      decimals,
+      confidenceScore: null,
+      confidenceTier: null,
+    };
+
+    return { position, stopLoss, takeProfit };
+  }
+
+  private async emergencyMarketClose(
+    symbol: string,
+    exitSide: 'BUY' | 'SELL',
+    qty: number,
+    stepDecimals: number,
+  ): Promise<{ closed: boolean; orderId: string | null }> {
+    try {
+      const resp = await this.client.signedRequest<RawOrderResp>(
+        'POST',
+        '/fapi/v1/order',
+        {
+          symbol,
+          side: exitSide,
+          type: 'MARKET',
+          quantity: formatQty(qty, stepDecimals),
+          reduceOnly: 'true',
+          newOrderRespType: 'RESULT',
+        },
+        SAFETY_TIMEOUT_MS,
+      );
+      return { closed: true, orderId: resp.orderId !== undefined ? String(resp.orderId) : null };
+    } catch (error) {
+      if (error instanceof BinanceApiError && error.code === -2022) {
+        const risk = await this.fetchSymbolPosition(symbol).catch(() => null);
+        if (Math.abs(Number(risk?.positionAmt ?? 0)) <= 0) {
+          return { closed: true, orderId: null };
+        }
+      }
+      this.log(`Emergency close failed for ${symbol}: ${messageOf(error)}`);
+      return { closed: false, orderId: null };
+    }
+  }
+
+  /**
+   * Reconciles a closed live trade across 7-day paginated userTrades + income:
+   * - Resolves triggered algo child actualOrderId from GET /fapi/v1/algoOrder
+   * - Converts non-USDT (BNB) commissions via BNBUSDT price
+   * - Queries funding through closedAt + 30s and filters to settlement boundaries inside (openedAt, closedAt]
+   * - Classifies TAKE_PROFIT, STOP_LOSS, PARTIAL_TP_SL, MANUAL_CLOSE, EMERGENCY_CLOSE, LIQUIDATION, ADL, SETTLEMENT.
+   */
+  private async reconcileClosedTrade(
+    pos: BotOpenPosition,
+    forcedReason: BotExitReason | null,
+    knownCloseOrderId: string | null,
+    now: number,
+  ): Promise<BotClosedTrade> {
+    const meta = this.orderMeta.get(pos.symbol);
+    const barOpenSec = Math.floor(pos.barOpenTime / 1000);
+    const slClientId = meta?.slClientId ?? buildCompactClientId('s', pos.symbol, barOpenSec);
+    const tpClientId = meta?.tpClientId ?? buildCompactClientId('t', pos.symbol, barOpenSec);
+
+    // Resolve triggered algo child orderIds when available.
+    const slChildOrderId = await this.resolveAlgoChildOrderId(pos.symbol, meta?.slAlgoId ?? null, slClientId);
+    const tpChildOrderId =
+      pos.tpOrderType === 'MARKET'
+        ? await this.resolveAlgoChildOrderId(pos.symbol, meta?.tpAlgoId ?? null, tpClientId)
+        : (meta?.tpOrderId ?? null);
+
+    const trades = await this.fetchPaginatedUserTrades(pos.symbol, pos.openedAt - 60_000, now);
+    const exitSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
+
+    const knownExitIds = new Set(
+      [knownCloseOrderId, slChildOrderId, tpChildOrderId].filter((id): id is string => Boolean(id)),
+    );
+    const matchedClosingFills = trades.filter(
+      (t) =>
+        t.side === exitSide &&
+        t.time >= pos.openedAt - 5_000 &&
+        (knownExitIds.size === 0 || knownExitIds.has(String(t.orderId))),
+    );
+    const closingFills =
+      matchedClosingFills.length > 0
+        ? matchedClosingFills
+        : trades.filter((t) => t.side === exitSide && t.time >= pos.openedAt - 5_000);
+
+    const entryFills = trades.filter(
+      (t) =>
+        t.side !== exitSide &&
+        t.time >= pos.openedAt - 60_000 &&
+        (meta?.entryOrderId ? String(t.orderId) === meta.entryOrderId : true),
+    );
+
+    const closedAt = closingFills.reduce((max, t) => Math.max(max, t.time), now);
+    const incomeRows = await this.fetchPaginatedIncome(
+      pos.symbol,
+      pos.openedAt,
+      closedAt + FUNDING_JITTER_MS,
+    );
+
+    // Filter FUNDING_FEE to scheduled hourly settlement boundaries strictly inside (openedAt, closedAt].
+    const fundingUsdt = incomeRows
+      .filter((row) => row.incomeType === 'FUNDING_FEE')
+      .filter((row) => {
+        const boundary = Math.floor(row.time / 3_600_000) * 3_600_000;
+        return boundary > pos.openedAt && boundary <= closedAt;
+      })
+      .reduce((sum, row) => sum + Number(row.income), 0);
+
+    const hasSettlement = incomeRows.some((r) => r.incomeType === 'DELIVERED_SETTELMENT');
+    const hasLiquidation = incomeRows.some(
+      (r) => r.incomeType === 'INSURANCE_CLEAR' || /liquidation/i.test(r.info ?? ''),
+    );
+    const hasAdl = incomeRows.some((r) => /adl/i.test(r.info ?? '') || r.incomeType === 'ADL');
+
+    // Compute fees (converting BNB or other non-USDT commission assets to USDT).
+    const allTradeFills = [...entryFills, ...closingFills];
+    let bnbPrice: number | null = null;
+    let feeUsdt = 0;
+    for (const fill of allTradeFills) {
+      const comm = Math.abs(Number(fill.commission) || 0);
+      if (comm <= 0) continue;
+      if (
+        fill.commissionAsset === 'USDT' ||
+        fill.commissionAsset === 'BUSD' ||
+        fill.commissionAsset === 'USDC'
+      ) {
+        feeUsdt += comm;
+      } else if (fill.commissionAsset === 'BNB') {
+        if (bnbPrice === null) bnbPrice = await this.fetchSymbolPrice('BNBUSDT');
+        feeUsdt += comm * (bnbPrice ?? 0);
+      } else {
+        const assetPrice = await this.fetchSymbolPrice(`${fill.commissionAsset}USDT`);
+        feeUsdt += comm * (assetPrice ?? 0);
+      }
+    }
+
+    // VWAP exit price & gross realized PnL across all closing fills (handles partial TP + SL cleanly!).
+    const totalExitQty = closingFills.reduce((sum, f) => sum + Number(f.qty), 0);
+    const vwapExit =
+      totalExitQty > 0
+        ? closingFills.reduce((sum, f) => sum + Number(f.price) * Number(f.qty), 0) / totalExitQty
+        : pos.markPrice;
+    const dir = directionOf(pos.side);
+    const realizedFromTrades = closingFills.reduce((sum, f) => sum + Number(f.realizedPnl), 0);
+    const settlementIncome = hasSettlement
+      ? incomeRows
+          .filter((r) => r.incomeType === 'DELIVERED_SETTELMENT')
+          .reduce((sum, r) => sum + Number(r.income), 0)
+      : 0;
+    const grossUsdt =
+      closingFills.length > 0
+        ? realizedFromTrades
+        : hasSettlement
+          ? settlementIncome
+          : dir * pos.qty * (vwapExit - pos.fillPrice);
+
+    const netUsdt = grossUsdt - feeUsdt + fundingUsdt;
+    const actualRisk = Math.max(1e-9, pos.actualRiskUsdt);
+    const priceR = (grossUsdt - feeUsdt) / actualRisk;
+    const fundingR = fundingUsdt / actualRisk;
+    const tradeR = netUsdt / actualRisk;
+
+    // Classify exit reason accurately (including PARTIAL_TP_SL, LIQUIDATION, ADL, SETTLEMENT).
+    const hasSlFill =
+      slChildOrderId !== null && closingFills.some((f) => String(f.orderId) === slChildOrderId);
+    const hasTpFill =
+      tpChildOrderId !== null && closingFills.some((f) => String(f.orderId) === tpChildOrderId);
+    let exitReason: BotExitReason;
+    if (forcedReason) {
+      exitReason = forcedReason;
+    } else if (hasSettlement) {
+      exitReason = 'SETTLEMENT';
+    } else if (hasLiquidation) {
+      exitReason = 'LIQUIDATION';
+    } else if (hasAdl) {
+      exitReason = 'ADL';
+    } else if (hasTpFill && hasSlFill) {
+      exitReason = 'PARTIAL_TP_SL';
+    } else if (hasTpFill) {
+      exitReason = 'TAKE_PROFIT';
+    } else if (hasSlFill) {
+      exitReason = 'STOP_LOSS';
+    } else {
+      exitReason = grossUsdt > 0 ? 'TAKE_PROFIT' : 'STOP_LOSS';
+    }
+
+    const slippagePct = pos.entrySignal > 0 ? Math.abs(pos.fillPrice - pos.entrySignal) / pos.entrySignal : 0;
+
+    return {
+      tradeId: pos.tradeId,
+      mode: 'LIVE',
+      symbol: pos.symbol,
+      side: pos.side,
+      won: netUsdt > 0,
+      exitWon:
+        exitReason === 'TAKE_PROFIT' ||
+        ((exitReason === 'MANUAL_CLOSE' || exitReason === 'PARTIAL_TP_SL') && grossUsdt > 0),
+      r: round4(tradeR),
+      priceR: round4(priceR),
+      fundingR: round4(fundingR),
+      slPct: pos.slPct,
+      tpPct: pos.tpPct,
+      openedAt: pos.openedAt,
+      time: closedAt,
+      barOpenTime: pos.barOpenTime,
+      entry: pos.entrySignal,
+      fillPrice: pos.fillPrice,
+      exitPrice: Number(vwapExit.toFixed(pos.decimals)),
+      slippagePct: round4(slippagePct),
+      stopLoss: pos.stopLoss,
+      takeProfit: pos.takeProfit,
+      qty: pos.qty,
+      leverage: pos.leverage,
+      plannedRiskUsdt: pos.plannedRiskUsdt,
+      actualRiskUsdt: pos.actualRiskUsdt,
+      feeUsdt: round4(feeUsdt),
+      fundingUsdt: round4(fundingUsdt),
+      netUsdt: round2(netUsdt),
+      tpOrderType: pos.tpOrderType,
+      exitReason,
+      orderId: meta?.entryOrderId ?? knownCloseOrderId ?? null,
+      decimals: pos.decimals,
+      confidenceScore: pos.confidenceScore,
+      confidenceTier: pos.confidenceTier,
+      checks: null,
+      oiChange12h: null,
+      takerBuyRatio: null,
+    };
+  }
+
+  private async resolveAlgoChildOrderId(
+    symbol: string,
+    algoId: string | null,
+    clientAlgoId: string,
+  ): Promise<string | null> {
+    try {
+      const params: Record<string, string> = algoId ? { algoId } : { clientAlgoId };
+      const resp = await this.client.signedRequest<RawAlgoOrderResp>('GET', '/fapi/v1/algoOrder', {
+        symbol,
+        ...params,
+      });
+      const child = resp.actualOrderId ?? resp.orderId;
+      return child !== undefined && String(child) !== '0' ? String(child) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchPaginatedUserTrades(
+    symbol: string,
+    startTime: number,
+    endTime: number,
+  ): Promise<RawUserTrade[]> {
+    const out: RawUserTrade[] = [];
+    const seen = new Set<number>();
+    let cursor = Math.max(0, startTime);
+    while (cursor <= endTime) {
+      const chunkEnd = Math.min(endTime, cursor + SEVEN_DAYS_MS - 1);
+      const rows = await this.client.signedRequest<RawUserTrade[]>('GET', '/fapi/v1/userTrades', {
+        symbol,
+        startTime: cursor,
+        endTime: chunkEnd,
+        limit: 1000,
+      });
+      for (const row of rows) {
+        if (!seen.has(row.id)) {
+          seen.add(row.id);
+          out.push(row);
+        }
+      }
+      cursor = chunkEnd + 1;
+    }
+    return out.sort((a, b) => a.time - b.time);
+  }
+
+  private async fetchPaginatedIncome(
+    symbol: string,
+    startTime: number,
+    endTime: number,
+  ): Promise<RawIncomeRow[]> {
+    const out: RawIncomeRow[] = [];
+    let cursor = Math.max(0, startTime);
+    while (cursor <= endTime) {
+      const chunkEnd = Math.min(endTime, cursor + SEVEN_DAYS_MS - 1);
+      const rows = await this.client.signedRequest<RawIncomeRow[]>('GET', '/fapi/v1/income', {
+        symbol,
+        startTime: cursor,
+        endTime: chunkEnd,
+        limit: 1000,
+      });
+      out.push(...rows);
+      cursor = chunkEnd + 1;
+    }
+    return out;
+  }
+
+  private async fetchBalanceSummary(): Promise<{
+    walletUsdt: number;
+    freeMarginUsdt: number;
+    unrealizedPnlUsdt: number;
+  }> {
+    const rows = await this.client.signedRequest<RawBalanceRow[]>('GET', '/fapi/v2/balance');
+    const usdt = rows.find((r) => r.asset === 'USDT');
+    return {
+      walletUsdt: round2(Number(usdt?.balance ?? 0)),
+      freeMarginUsdt: round2(Number(usdt?.availableBalance ?? 0)),
+      unrealizedPnlUsdt: round2(Number(usdt?.crossUnPnl ?? 0)),
+    };
+  }
+
+  private async fetchSymbolPosition(symbol: string): Promise<RawPositionRisk | null> {
+    const rows = await this.client.signedRequest<RawPositionRisk[]>(
+      'GET',
+      '/fapi/v2/positionRisk',
+      { symbol },
+      SAFETY_TIMEOUT_MS,
+    );
+    return rows.find((r) => r.symbol === symbol) ?? null;
+  }
+
+  private async fetchMarkPrice(symbol: string): Promise<number | null> {
+    try {
+      const resp = await this.client.publicGet<{ markPrice?: string }>(
+        `/fapi/v1/premiumIndex?symbol=${encodeURIComponent(symbol)}`,
+        SAFETY_TIMEOUT_MS,
+      );
+      const val = Number(resp.markPrice);
+      return Number.isFinite(val) && val > 0 ? val : null;
+    } catch {
+      const pos = await this.fetchSymbolPosition(symbol).catch(() => null);
+      const val = Number(pos?.markPrice);
+      return Number.isFinite(val) && val > 0 ? val : null;
+    }
+  }
+
+  private async fetchSymbolPrice(symbol: string): Promise<number | null> {
+    try {
+      const resp = await this.client.publicGet<{ price?: string }>(
+        `/fapi/v1/ticker/price?symbol=${encodeURIComponent(symbol)}`,
+        SAFETY_TIMEOUT_MS,
+      );
+      const val = Number(resp.price);
+      return Number.isFinite(val) && val > 0 ? val : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async findOpenAlgoOrder(symbol: string, clientAlgoId: string): Promise<RawAlgoOrderResp | null> {
+    try {
+      const rows = await this.client.signedRequest<RawAlgoOrderResp[]>(
+        'GET',
+        '/fapi/v1/openAlgoOrders',
+        { symbol },
+        SAFETY_TIMEOUT_MS,
+      );
+      return rows.find((r) => r.clientAlgoId === clientAlgoId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async findOpenOrder(symbol: string, clientOrderId: string): Promise<RawOrderResp | null> {
+    try {
+      const rows = await this.client.signedRequest<RawOrderResp[]>(
+        'GET',
+        '/fapi/v1/openOrders',
+        { symbol },
+        SAFETY_TIMEOUT_MS,
+      );
+      return rows.find((r) => r.clientOrderId === clientOrderId) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async cancelAllSymbolOrders(symbol: string): Promise<void> {
+    await Promise.allSettled([
+      this.client.signedRequest('DELETE', '/fapi/v1/allOpenOrders', { symbol }, SAFETY_TIMEOUT_MS),
+      this.client.signedRequest('DELETE', '/fapi/v1/algoOpenOrders', { symbol }, SAFETY_TIMEOUT_MS),
+    ]);
+  }
+
+  private readPendingFile(): Record<string, PendingBotEntry> {
+    try {
+      if (!existsSync(this.pendingFilePath)) return {};
+      const parsed = JSON.parse(readFileSync(this.pendingFilePath, 'utf8'));
+      return typeof parsed === 'object' && parsed !== null ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private savePendingEntry(entry: PendingBotEntry): void {
+    const map = this.readPendingFile();
+    map[entry.symbol] = entry;
+    this.writePendingFile(map);
+  }
+
+  private removePendingEntry(symbol: string): void {
+    const map = this.readPendingFile();
+    if (!(symbol in map)) return;
+    delete map[symbol];
+    this.writePendingFile(map);
+  }
+
+  private writePendingFile(map: Record<string, PendingBotEntry>): void {
+    mkdirSync(dirname(this.pendingFilePath), { recursive: true });
+    const tmp = `${this.pendingFilePath}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(map, null, 2)}\n`, 'utf8');
+    renameSync(tmp, this.pendingFilePath);
+  }
+}
+
+function parseBarOpenSecFromClientId(id: string): number | null {
+  const parts = id.split('_');
+  if (parts.length < 4) return null;
+  const parsed = Number.parseInt(parts[1], 36);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
