@@ -119,6 +119,7 @@ interface RawAlgoOrderResp {
   algoStatus?: string;
   status?: string;
   symbol?: string;
+  orderType?: string;
   type?: string;
   side?: string;
   triggerPrice?: string;
@@ -1062,8 +1063,13 @@ export class BinanceTrader implements LiveBotExecutor {
         );
         if (
           resp &&
-          (Number(resp.executedQty ?? 0) > 0 || resp.status === 'EXPIRED' || resp.status === 'CANCELED')
+          ((Number(resp.executedQty ?? 0) > 0 && Number(resp.avgPrice ?? 0) > 0) ||
+            resp.status === 'EXPIRED' ||
+            resp.status === 'CANCELED')
         ) {
+          return resp;
+        }
+        if (i === 2 && resp && Number(resp.executedQty ?? 0) > 0) {
           return resp;
         }
       } catch (error) {
@@ -1329,11 +1335,15 @@ export class BinanceTrader implements LiveBotExecutor {
     const stepDecimals = this.orderMeta.get(symbol)?.stepDecimals ?? 4;
     const exitSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
 
-    const hasSl = openAlgos.some((a) => a.type === 'STOP_MARKET' || a.clientAlgoId === slClientId);
+    const hasSl = openAlgos.some(
+      (a) => (a.orderType ?? a.type) === 'STOP_MARKET' || a.clientAlgoId === slClientId,
+    );
     const hasTp =
       pos.tpOrderType === 'LIMIT'
         ? openOrders.some((o) => o.clientOrderId === tpClientId || o.side === exitSide)
-        : openAlgos.some((a) => a.type === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId);
+        : openAlgos.some(
+            (a) => (a.orderType ?? a.type) === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId,
+          );
 
     updated.slArmed = hasSl;
     updated.tpArmed = hasTp;
@@ -1724,7 +1734,8 @@ export class BinanceTrader implements LiveBotExecutor {
         ...params,
       });
       const child = resp.actualOrderId ?? resp.orderId;
-      return child !== undefined && String(child) !== '0' ? String(child) : null;
+      const text = child !== undefined ? String(child).trim() : '';
+      return text !== '' && text !== '0' ? text : null;
     } catch {
       return null;
     }
@@ -1838,7 +1849,21 @@ export class BinanceTrader implements LiveBotExecutor {
         { symbol },
         SAFETY_TIMEOUT_MS,
       );
-      return rows.find((r) => r.clientAlgoId === clientAlgoId) ?? null;
+      const hit = rows.find((r) => r.clientAlgoId === clientAlgoId);
+      if (hit) return hit;
+    } catch {
+      // Fall back to direct algoOrder lookup below.
+    }
+    try {
+      const direct = await this.client.signedRequest<RawAlgoOrderResp>(
+        'GET',
+        '/fapi/v1/algoOrder',
+        { symbol, clientAlgoId },
+        SAFETY_TIMEOUT_MS,
+      );
+      const status = (direct.algoStatus ?? direct.status ?? '').toUpperCase();
+      if (status === 'NEW' || status === 'WORKING') return direct;
+      return null;
     } catch {
       return null;
     }
