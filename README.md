@@ -13,7 +13,7 @@
   </a>
 </p>
 
-V-Signal watches two systematic Binance USDT-M futures setups (**Brkt3** and **V5**) on a self-hosted Node.js server and delivers live trade signals, charts, and forward-health tracking to an Android phone. It only shows signals: it never places orders and needs no Binance API key.
+V-Signal watches two systematic Binance USDT-M futures setups (**Brkt3** and **V5**) on a self-hosted Node.js server and delivers live trade signals, charts, forward-health tracking, and an optional **Brkt3 Binance Bot** (Demo and Live USD-M Futures execution) to an Android phone. V5 is strictly signal-only; Brkt3 works signal-only or with Demo Bot using no API keys, and optionally executes Live Bot orders using local Binance API keys in `.env`.
 
 **[Download the latest release](https://github.com/serogee/Signal/releases/latest)** | [Setup guide](docs/SETUP.md) | [Strategies and research](docs/research/README.md) | [Release notes](releases)
 
@@ -104,7 +104,7 @@ Screenshots below are rendered directly from the app's automated UI suite (`andr
 
 ## 📈 3. About the strategies
 
-Not financial advice. Both strategies are strictly signal-only and backed by zero-survivorship historical simulations that include delisted Binance USDT-M perpetual contracts, realistic fee/slippage costs, and exact settled funding where applicable.
+Not financial advice. Both strategies are backed by zero-survivorship historical simulations that include delisted Binance USDT-M perpetual contracts, realistic fee/slippage costs, and exact settled funding where applicable. V5 is strictly signal-only; Brkt3 supports signal-only tracking, virtual Demo Bot simulation, and optional self-hosted Live Bot execution.
 
 | Property             | **Brkt3** (Primary)                                                                                                                        | **V5** ("On the Cross")                                                         |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
@@ -146,9 +146,15 @@ Read the frozen strategy specifications, pre-registered forward audits, and comp
 - Built-in order calculator with 1R risk sizing, position size, estimated liquidation, and **Enter now** late-entry pricing with pullback and freshness guards.
 - Drag-to-dismiss sheets, copy-price toasts, and per-coin mute toggles.
 
+### Brkt3 Binance Bot (optional)
+
+- Switch between **Demo Bot** (real Mainnet prices and funding on an editable virtual USDT balance, zero keys required) and **Live Bot** (Binance USD-M Futures Isolated margin via local `.env` API keys) directly from the **Bot** tab.
+- Supports `% Balance` (`0.5%` to `2.0%`) or Fixed USDT risk with a `$0.65` minimum floor, `1x` to `5x` Isolated leverage (`4x` default), `STOP_MARKET` Algo stop-losses (`MARK_PRICE`, `closePosition=true`), `LIMIT` or `MARKET` take profits, Strategy Sync or independent overrides, and one-tap manual close.
+- Built-in safeguards: `BOT_MAX_RISK_USD` server-side risk cap, freshness and SL-relative price drift gates, write-ahead crash recovery and orphan adoption, multi-host Firestore lease, and auto-locks on Failing Forward Health or rolling `-5R / 24h` and `-12R / 7d` drawdown.
+
 ### Unified Live and Backtest Results
 
-- Inspect Live and Backtest results side by side with UTC daily/monthly heatmaps, interactive tap-to-filter ranges, equity curves, split breakdowns, and monthly-grouped trade histories.
+- Inspect Live and Backtest results side by side with UTC daily/monthly heatmaps, interactive tap-to-filter ranges, equity curves, split breakdowns, monthly-grouped trade histories, integrated Alerts, and a 4-way Brkt3 source filter (`All`, `Paper`, `Demo`, `Live`).
 - Tap any closed trade (Live, Backtest, or Coin History) to open an entry-anchored **Trade Snapshot** sheet with confidence checks and Brkt3 OI/taker gate readings.
 - Monitor real-time strategy drift on Backtest Results with the always-visible **Forward Health** card.
 
@@ -162,10 +168,10 @@ Read the frozen strategy specifications, pre-registered forward audits, and comp
 
 ## 🔒 5. Privacy and security
 
-- **No Binance account or API key.** V-Signal only reads public Binance market data and never connects to your exchange account or places orders.
-- **Self-hosted server.** All strategy math, candle caches, and logs stay on your own computer.
+- **Optional local Binance API keys.** Signal-only mode and Demo Bot use public market data only and need no API keys. Live Bot reads `BINANCE_API_KEY` and `BINANCE_API_SECRET` strictly from your local gitignored `.env` file (never stored in Firestore or the Android app; keep Withdrawals OFF and IP restriction ON).
+- **Self-hosted server.** All strategy math, order execution, candle caches, and logs stay on your own computer.
 - **Private single-owner Firebase project.** Firestore security rules ([firebase/firestore.rules](firebase/firestore.rules)) lock every read and write to your own Google account's `owner` custom claim.
-- **Secrets stay local and gitignored.** `.local/keys/service-account.json`, `android/app/google-services.json`, signing keystores, and local market datasets are excluded by [.gitignore](.gitignore).
+- **Secrets stay local and gitignored.** `.env`, `.local/keys/service-account.json`, `android/app/google-services.json`, signing keystores, and local market datasets are excluded by [.gitignore](.gitignore).
 - **On-demand updates.** Update checks only contact GitHub Releases when requested.
 
 ### Android permissions and external endpoints
