@@ -18,6 +18,10 @@ service cloud.firestore {
     match /brktResults/{id} { allow read: if isOwner(); }
     match /brktHistory/{symbol} { allow read: if isOwner(); }
     match /brktAlerts/{id} { allow read: if isOwner(); }
+    match /brktBot/{id} { allow read: if isOwner(); }
+    match /brktBotDemoTrades/{id} { allow read: if isOwner(); }
+    match /brktBotLiveTrades/{id} { allow read: if isOwner(); }
+    match /brktBotAlerts/{id} { allow read: if isOwner(); }
 
     match /config/settings {
       allow read: if isOwner();
@@ -40,6 +44,16 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['symbols'])
         && request.resource.data.symbols is list
         && request.resource.data.symbols.size() <= 20;
+    }
+    match /config/brktBotSettings {
+      allow read: if isOwner();
+      allow create: if isOwner() && areBrktBotSettings(request.resource.data);
+      allow update: if isOwner()
+        && (areBrktBotSettings(request.resource.data) || isEmergencyBotDisable());
+    }
+    match /brktBotActions/{requestId} {
+      allow read: if isOwner();
+      allow create: if isOwner() && isBotAction(requestId, request.resource.data);
     }
     match /requests/{name} {
       allow create, update: if isOwner()
@@ -139,6 +153,77 @@ service cloud.firestore {
         && a.get('takeProfit', true) is bool
         && a.get('stopLoss', true) is bool
         && a.get('forming', false) is bool;
+    }
+    function isEmergencyBotDisable() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled'])
+        && request.resource.data.enabled == false;
+    }
+    // The same limits as readBrktBotSettings in the server.
+    function areBrktBotSettings(s) {
+      return s.keys().hasOnly(['enabled', 'mode', 'syncStrategy', 'riskMode', 'riskPct', 'fixedRiskUsdt',
+          'leverage', 'tpOrderType', 'lockOnFailingHealth', 'demoStartingUsdt', 'notifications', 'custom'])
+        && s.get('enabled', false) is bool
+        && s.get('mode', 'DEMO') in ['DEMO', 'LIVE']
+        && s.get('syncStrategy', true) is bool
+        && s.get('riskMode', 'PCT') in ['FIXED', 'PCT']
+        && s.get('riskPct', 1) in [0.5, 1, 1.5, 2]
+        && s.get('fixedRiskUsdt', 0.65) is number
+        && s.get('fixedRiskUsdt', 0.65) >= 0.65
+        && s.get('fixedRiskUsdt', 0.65) <= 100000
+        && s.get('leverage', 4) in [1, 2, 3, 4, 5]
+        && s.get('tpOrderType', 'LIMIT') in ['LIMIT', 'MARKET']
+        && s.get('lockOnFailingHealth', true) is bool
+        && s.get('demoStartingUsdt', 100) is number
+        && s.get('demoStartingUsdt', 100) >= 10
+        && s.get('demoStartingUsdt', 100) <= 100000
+        && areBotNotifications(s.get('notifications', {}))
+        && areBotCustomStrategy(s.get('custom', {}));
+    }
+    function areBotNotifications(n) {
+      return n is map
+        && n.keys().hasOnly(['enabled', 'errors', 'filled', 'takeProfit', 'stopLoss', 'skipped',
+            'mutePaperWhileOn', 'silentDemo'])
+        && n.get('enabled', true) is bool
+        && n.get('errors', true) is bool
+        && n.get('filled', true) is bool
+        && n.get('takeProfit', true) is bool
+        && n.get('stopLoss', true) is bool
+        && n.get('skipped', true) is bool
+        && n.get('mutePaperWhileOn', true) is bool
+        && n.get('silentDemo', true) is bool;
+    }
+    function areBotCustomStrategy(c) {
+      return c is map
+        && c.keys().hasOnly(['atrMult', 'rr', 'minConfidence', 'confidenceSizing', 'tierMult', 'maxOpen',
+            'maxPerSide', 'volCoins', 'spikeCoins'])
+        && isAmount(c.get('atrMult', 3), 10)
+        && isAmount(c.get('rr', 2), 10)
+        && c.get('minConfidence', 'MED') in ['LOW', 'MED', 'HIGH']
+        && c.get('confidenceSizing', false) is bool
+        && areTierMult(c.get('tierMult', {}))
+        && c.get('maxOpen', 6) in [0, 3, 5, 6]
+        && c.get('maxPerSide', 3) in [0, 3]
+        && ((c.get('maxPerSide', 3) == 3 && c.get('maxOpen', 6) == 6)
+            || (c.get('maxPerSide', 3) == 0 && c.get('maxOpen', 6) in [0, 3, 5]))
+        && c.get('volCoins', 3) in [1, 2, 3]
+        && c.get('spikeCoins', 0) in [0, 1, 2];
+    }
+    function isBotAction(requestId, a) {
+      return a.keys().hasOnly(['requestId', 'action', 'mode', 'symbol', 'tradeId', 'expectedLockAt',
+          'expectedDemoEpoch', 'statusObservedAt', 'at'])
+        && a.requestId is string
+        && a.requestId == requestId
+        && a.requestId.size() > 0
+        && a.requestId.size() <= 128
+        && a.action in ['CLOSE_POSITION', 'RESET_DEMO', 'UNLOCK']
+        && a.mode in ['DEMO', 'LIVE']
+        && a.statusObservedAt is number
+        && a.statusObservedAt >= 0
+        && a.at == request.time
+        && (!('symbol' in a) || (a.symbol is string && a.symbol.size() > 0 && a.symbol.size() <= 32))
+        && (!('tradeId' in a) || (a.tradeId is string && a.tradeId.size() > 0 && a.tradeId.size() <= 96))
+        && (!('expectedLockAt' in a) || (a.expectedLockAt is number && a.expectedLockAt >= 0))
+        && (!('expectedDemoEpoch' in a) || (a.expectedDemoEpoch is number && a.expectedDemoEpoch >= 0));
     }
   }
 }

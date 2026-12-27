@@ -1,6 +1,6 @@
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import type { RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, setLogLevel } from 'firebase/firestore';
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, setLogLevel, updateDoc } from 'firebase/firestore';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 
@@ -34,12 +34,19 @@ const READABLE = [
   'brktHistory/KAIAUSDT',
   'alerts/1',
   'brktAlerts/1',
+  'brktBot/status',
+  'brktBot/demoResults',
+  'brktBot/liveResults',
+  'brktBotDemoTrades/1',
+  'brktBotLiveTrades/1',
+  'brktBotAlerts/1',
 ];
 const WRITABLE = {
   'config/settings': { bigger: '15m' },
   'config/watchlist': { symbols: ['KAIAUSDT'] },
   'config/brktSettings': { maxOpen: 0, volCoins: 3, spikeCoins: 0 },
   'config/brktWatchlist': { symbols: ['ARCUSDT'] },
+  'config/brktBotSettings': { enabled: false, mode: 'DEMO', leverage: 4 },
   'requests/rescan': { at: serverTimestamp() },
   'requests/test': { at: serverTimestamp() },
   'requests/testBrkt': { at: serverTimestamp() },
@@ -72,6 +79,8 @@ test('the memory of the server and unknown documents stay closed', async () => {
   for (const path of [
     'memory/server',
     'memory/brkt',
+    'memory/brktBot',
+    'memory/brktBotLease',
     'trades/1',
     'brktTrades/1',
     'other/1',
@@ -185,4 +194,134 @@ test('at most 20 watched coins, and requests carry the time of the server', asyn
   await assertFails(setDoc(doc(owner(), 'requests/rescan'), { at: new Date(2030, 1, 1) }));
   await assertFails(setDoc(doc(owner(), 'requests/testBrkt'), { at: new Date(2030, 1, 1) }));
   await assertFails(setDoc(doc(owner(), 'devices/phone'), { token: '', updatedAt: serverTimestamp() }));
+});
+
+test('only valid Brkt bot settings are accepted, and emergency disable update always works', async () => {
+  const ref = doc(owner(), 'config/brktBotSettings');
+  await assertSucceeds(
+    setDoc(ref, {
+      enabled: false,
+      mode: 'DEMO',
+      syncStrategy: true,
+      riskMode: 'PCT',
+      riskPct: 1,
+      fixedRiskUsdt: 0.65,
+      leverage: 4,
+      tpOrderType: 'LIMIT',
+      lockOnFailingHealth: true,
+      demoStartingUsdt: 100,
+      notifications: {
+        enabled: true,
+        errors: true,
+        filled: true,
+        takeProfit: true,
+        stopLoss: true,
+        skipped: true,
+        mutePaperWhileOn: true,
+        silentDemo: true,
+      },
+      custom: {
+        atrMult: 3,
+        rr: 2,
+        minConfidence: 'MED',
+        confidenceSizing: false,
+        tierMult: { low: 0.5, med: 0.75, high: 1.25 },
+        maxOpen: 6,
+        maxPerSide: 3,
+        volCoins: 3,
+        spikeCoins: 0,
+      },
+    }),
+  );
+
+  for (const wrong of [
+    { enabled: 'yes' },
+    { mode: 'TESTNET' },
+    { riskPct: 3 },
+    { fixedRiskUsdt: 0.5 },
+    { leverage: 6 },
+    { leverage: 0 },
+    { tpOrderType: 'IOC' },
+    { demoStartingUsdt: 5 },
+    { demoStartingUsdt: 200_000 },
+    { custom: { maxOpen: 6, maxPerSide: 0 } },
+    { custom: { maxOpen: 5, maxPerSide: 3 } },
+    { notifications: { bogus: true } },
+    { extraField: 1 },
+  ]) {
+    await assertFails(setDoc(ref, wrong));
+  }
+
+  // Seed a legacy/drifted doc via admin bypass and confirm emergency .update({ enabled: false }) still succeeds.
+  await environment.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'config/brktBotSettings'), {
+      enabled: true,
+      mode: 'LIVE',
+      legacyField: 'stale',
+    });
+  });
+  await assertSucceeds(updateDoc(ref, { enabled: false }));
+  // Re-enabling via partial bypass must NOT bypass full schema validation.
+  await assertFails(updateDoc(ref, { enabled: true }));
+  await assertFails(deleteDoc(ref));
+});
+
+test('brktBotActions enforces create-only UUID actions with server time and statusObservedAt', async () => {
+  const validId = 'act-close-001';
+  const ref = doc(owner(), `brktBotActions/${validId}`);
+  await assertSucceeds(
+    setDoc(ref, {
+      requestId: validId,
+      action: 'CLOSE_POSITION',
+      mode: 'DEMO',
+      symbol: 'ARCUSDT',
+      tradeId: 'ARCUSDT-1797401703000',
+      statusObservedAt: 1_797_402_603_000,
+      at: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(getDoc(ref));
+  // Immutable once created: no update or delete by client.
+  await assertFails(updateDoc(ref, { mode: 'LIVE' }));
+  await assertFails(deleteDoc(ref));
+
+  // Reject mismatched requestId, client timestamp, missing statusObservedAt, or unknown action.
+  await assertFails(
+    setDoc(doc(owner(), 'brktBotActions/act-bad-1'), {
+      requestId: 'other-id',
+      action: 'UNLOCK',
+      mode: 'LIVE',
+      statusObservedAt: 1,
+      at: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(owner(), 'brktBotActions/act-bad-2'), {
+      requestId: 'act-bad-2',
+      action: 'UNLOCK',
+      mode: 'LIVE',
+      statusObservedAt: 1,
+      at: new Date(2030, 1, 1),
+    }),
+  );
+  await assertFails(
+    setDoc(doc(owner(), 'brktBotActions/act-bad-3'), {
+      requestId: 'act-bad-3',
+      action: 'CLOSE_ALL',
+      mode: 'LIVE',
+      statusObservedAt: 1,
+      at: serverTimestamp(),
+    }),
+  );
+  for (const db of others()) {
+    await assertFails(
+      setDoc(doc(db, 'brktBotActions/act-other'), {
+        requestId: 'act-other',
+        action: 'UNLOCK',
+        mode: 'DEMO',
+        statusObservedAt: 1,
+        at: serverTimestamp(),
+      }),
+    );
+  }
 });
