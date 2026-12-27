@@ -126,6 +126,7 @@ fun NotificationsScreen(
     settings: Settings,
     brktSettings: BrktSettings = BrktSettings(),
     botSettings: BrktBotSettings? = null,
+    botLocked: Boolean = false,
     offlineOn: Boolean,
     sounds: Map<AlertChannel, String>,
     playing: AlertChannel?,
@@ -142,7 +143,7 @@ fun NotificationsScreen(
     val defaultBrkt = BrktSettings()
     val defaultBotNotif = BotNotificationSettings()
     val botNotif = botSettings?.notifications
-    val paperMutedByBot = botSettings != null && botSettings.enabled && botSettings.notifications.mutePaperWhileOn
+    val paperMutedByBot = botSettings != null && botSettings.enabled && !botLocked && botSettings.notifications.mutePaperWhileOn
     Column(
         Modifier
             .fillMaxSize()
@@ -234,7 +235,7 @@ fun NotificationsScreen(
                     channel = channel,
                     sound = sounds[channel] ?: channel.sound,
                     isOn = brktSettings.alertsEnabled && type !in brktSettings.alertsOff,
-                    dimmed = !brktSettings.alertsEnabled,
+                    dimmed = !brktSettings.alertsEnabled || paperMutedByBot,
                     isPlaying = playing == channel,
                     last = index == AlertChannel.BRKT.lastIndex,
                     onPlay = { onPlay(channel) },

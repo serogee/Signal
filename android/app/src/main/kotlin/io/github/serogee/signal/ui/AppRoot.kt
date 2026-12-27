@@ -398,7 +398,16 @@ private fun MainScreens(app: SignalApp) {
                     onBack = closePage,
                 )
             }
-            Page.Notifications -> FullPage { NotificationsPage(app, settings, brktSettings, brktBotSettings, closePage) }
+            Page.Notifications -> FullPage {
+                NotificationsPage(
+                    app = app,
+                    state = settings,
+                    brktState = brktSettings,
+                    botState = brktBotSettings,
+                    botLocked = botStatus?.value?.locked == true,
+                    onBack = closePage,
+                )
+            }
             Page.PhoneSetup -> FullPage { PhoneSetupPage(app, strategy, closePage) }
             null -> Unit
         }

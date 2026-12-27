@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -64,7 +65,9 @@ import io.github.serogee.signal.data.toExecutionInfo
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.SideTag
+import io.github.serogee.signal.ui.StrategyTitleBar
 import io.github.serogee.signal.ui.WideButton
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.coins.profitColor
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.lineBelow
@@ -167,6 +170,7 @@ fun BrktBotScreen(
                 enabled = false,
                 locked = false,
                 strategy = Strategy.V5,
+                strategyActive = true,
                 onPickMode = null,
                 onSwitchStrategy = onSwitchStrategy,
                 onOpenSettings = onOpenSettings,
@@ -247,6 +251,7 @@ fun BrktBotScreen(
                 enabled = isEnabled,
                 locked = isLocked,
                 strategy = Strategy.BRKT,
+                strategyActive = appBrkt.enabled,
                 onPickMode = { picked ->
                     if (picked != activeMode) {
                         pendingConfirm = PendingBotConfirm(
@@ -262,6 +267,28 @@ fun BrktBotScreen(
             )
 
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 18.dp)) {
+                // Waiting for server bot status banner (e.g. server running pre-bot version)
+                if (status != null && liveStatus == null) {
+                    item("no-bot-status") {
+                        Box(
+                            Modifier
+                                .padding(start = 16.dp, top = 12.dp, end = 16.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Colors.YellowBack)
+                                .padding(12.dp),
+                        ) {
+                            Txt(
+                                "Waiting for server bot status. Update or restart the server to run Demo or Live Bot.",
+                                size = 12,
+                                color = Colors.Yellow,
+                                weight = FontWeight.Medium,
+                                maxLines = 2,
+                            )
+                        }
+                    }
+                }
+
                 // Locked banner
                 if (isLocked) {
                     item("locked-banner") {
@@ -380,6 +407,8 @@ fun BrktBotScreen(
                                     onToggle = { wantOn ->
                                         if (!wantOn) {
                                             onTurnOffNow()
+                                        } else if (isLocked) {
+                                            unlockConfirmOpen = true
                                         } else {
                                             pendingConfirm = PendingBotConfirm(
                                                 targetMode = activeMode,
@@ -618,9 +647,20 @@ fun BrktBotScreen(
 
         // Confirmation / Warning sheet on enable or mode switch
         pendingConfirm?.let { confirm ->
+            val isLiveTarget = confirm.targetMode == BotMode.LIVE
+            val statusLoading = isLiveTarget && liveStatus == null
             val targetAcc = when (confirm.targetMode) {
-                BotMode.DEMO -> liveStatus?.demo ?: account
-                BotMode.LIVE -> liveStatus?.live ?: account
+                BotMode.DEMO -> liveStatus?.demo ?: BotAccountSummary(
+                    walletUsdt = botSettings.demoStartingUsdt,
+                    freeMarginUsdt = botSettings.demoStartingUsdt,
+                    startingUsdt = botSettings.demoStartingUsdt,
+                )
+                BotMode.LIVE -> liveStatus?.live ?: BotAccountSummary(
+                    walletUsdt = 0.0,
+                    freeMarginUsdt = 0.0,
+                    startingUsdt = 0.0,
+                    runwayR = 0,
+                )
             }
             val targetPreview = computeBotRiskPreview(
                 botSettings.copy(mode = confirm.targetMode),
@@ -628,7 +668,16 @@ fun BrktBotScreen(
                 capMode,
                 serverCap,
             )
-            val isLiveTarget = confirm.targetMode == BotMode.LIVE
+            val warningText = when {
+                isLiveTarget && confirm.enableAfter ->
+                    "Real Binance USDT-M Futures orders will execute automatically at :00 UTC using Isolated ${botSettings.leverage}x margin."
+                isLiveTarget ->
+                    "Switches to Live Bot (stays paused). Turning it On will execute real Binance USDT-M Futures orders at :00 UTC using Isolated ${botSettings.leverage}x margin."
+                confirm.enableAfter ->
+                    "Virtual Demo Bot runs on live Mainnet prices with 0.10% slippage, real funding, and zero real money at risk."
+                else ->
+                    "Switches to Virtual Demo Bot (stays paused). Runs on live Mainnet prices with zero real money at risk once turned On."
+            }
             DragDismissSheet(
                 visible = true,
                 onDismiss = { pendingConfirm = null },
@@ -657,8 +706,7 @@ fun BrktBotScreen(
                             .padding(11.dp),
                     ) {
                         Txt(
-                            if (isLiveTarget) "Real Binance USDT-M Futures orders will execute automatically at :00 UTC using Isolated ${botSettings.leverage}x margin."
-                            else "Virtual Demo Bot runs on live Mainnet prices with 0.10% slippage, real funding, and zero real money at risk.",
+                            warningText,
                             size = 12,
                             color = if (isLiveTarget) Colors.Red else Colors.Yellow,
                             maxLines = 3,
@@ -673,15 +721,15 @@ fun BrktBotScreen(
                     ) {
                         ConfirmRow(
                             if (isLiveTarget) "Futures wallet" else "Demo portfolio",
-                            "${fmtUsdt(targetAcc.walletUsdt)} USDT",
+                            if (statusLoading) "Waiting for server" else "${fmtUsdt(targetAcc.walletUsdt)} USDT",
                         )
                         ConfirmRow(
                             "Effective 1R / Runway",
-                            "${fmtUsdt(targetPreview.effectiveRiskUsdt)} USDT (${targetPreview.runwayR}R)",
+                            if (statusLoading) "-" else "${fmtUsdt(targetPreview.effectiveRiskUsdt)} USDT (${targetPreview.runwayR}R)",
                         )
                         ConfirmRow(
                             "Peak margin (${capMode.pillLabel})",
-                            "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
+                            if (statusLoading) "-" else "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
                         )
                         ConfirmRow(
                             "Safety lock / Margin",
@@ -689,7 +737,6 @@ fun BrktBotScreen(
                             last = true,
                         )
                     }
-                    val statusLoading = isLiveTarget && liveStatus == null
                     val missingLiveKeys = isLiveTarget && liveStatus != null && !liveStatus.hasLiveKeys
                     WideButton(
                         text = when {
@@ -816,6 +863,7 @@ private fun BotHeaderBar(
     enabled: Boolean,
     locked: Boolean,
     strategy: Strategy,
+    strategyActive: Boolean = true,
     onPickMode: ((BotMode) -> Unit)?,
     onSwitchStrategy: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -824,92 +872,90 @@ private fun BotHeaderBar(
     val dotColor = when {
         locked -> Colors.Red
         mode == BotMode.LIVE -> Colors.Green
-        else -> Colors.Yellow
+        else -> Colors.Orange
     }
-    Row(
-        Modifier.fillMaxWidth().height(52.dp).lineBelow().padding(horizontal = 16.dp),
-        Arrangement.SpaceBetween,
-        Alignment.CenterVertically,
+    val modeColor = if (mode == BotMode.LIVE) Colors.Green else Colors.Orange
+    val modeBg = if (mode == BotMode.LIVE) Colors.GreenBack else Colors.OrangeBack
+    val modeShort = if (mode == BotMode.LIVE) "Live" else "Demo"
+    val chevronRot = animatedChevronRotation(menuOpen)
+
+    StrategyTitleBar(
+        title = "Bot",
+        strategy = strategy,
+        active = strategyActive,
+        onSwitch = onSwitchStrategy,
+        leadingDot = if (strategy == Strategy.BRKT) dotColor else null,
     ) {
-        Box {
-            Row(
-                Modifier
-                    .height(44.dp)
-                    .then(
-                        if (onPickMode != null) {
-                            Modifier.press("Bot mode, ${mode.title}") { menuOpen = !menuOpen }
-                        } else {
-                            Modifier
-                        },
-                    ),
-                Arrangement.spacedBy(8.dp),
-                Alignment.CenterVertically,
-            ) {
-                if (strategy == Strategy.BRKT) {
-                    Box(Modifier.size(8.dp).background(dotColor, CircleShape))
-                    Txt(mode.title, size = 18, weight = FontWeight.SemiBold)
-                    IconView(Icon.UpDown, 13, Colors.Muted, 2.2)
-                } else {
-                    Txt("Bot", size = 18, weight = FontWeight.SemiBold)
-                }
-            }
-            if (onPickMode != null) {
-                AnimatedDropdownPopup(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    alignment = Alignment.TopStart,
-                    yOffset = 46.dp,
-                ) {
-                    Column(
+        if (strategy == Strategy.BRKT) {
+            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Box {
+                    Row(
                         Modifier
-                            .width(228.dp)
-                            .shadow(16.dp, RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MenuBg)
-                            .border(1.dp, MenuBorder, RoundedCornerShape(12.dp))
-                            .padding(6.dp),
-                        Arrangement.spacedBy(2.dp),
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(modeBg)
+                            .border(1.dp, modeColor.copy(alpha = 0.42f), RoundedCornerShape(7.dp))
+                            .then(
+                                if (onPickMode != null) {
+                                    Modifier.press("Bot mode, ${mode.title}") { menuOpen = !menuOpen }
+                                } else {
+                                    Modifier
+                                },
+                            )
+                            .padding(start = 8.dp, end = 6.dp),
+                        Arrangement.spacedBy(5.dp),
+                        Alignment.CenterVertically,
                     ) {
-                        BotModeMenuRow(
-                            title = "Demo Bot",
-                            subtitle = "Virtual USDT, real Mainnet prices",
-                            dotColor = Colors.Yellow,
-                            selected = mode == BotMode.DEMO,
+                        Box(Modifier.size(6.dp).background(modeColor, CircleShape))
+                        Txt(modeShort, size = 12, color = modeColor, weight = FontWeight.SemiBold)
+                        IconView(
+                            Icon.Down,
+                            11,
+                            modeColor,
+                            2.2,
+                            Modifier.graphicsLayer { rotationZ = chevronRot },
+                        )
+                    }
+                    if (onPickMode != null) {
+                        AnimatedDropdownPopup(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            alignment = Alignment.TopEnd,
+                            yOffset = 34.dp,
                         ) {
-                            menuOpen = false
-                            onPickMode(BotMode.DEMO)
-                        }
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
-                        BotModeMenuRow(
-                            title = "Live Bot",
-                            subtitle = "Real Binance Futures USDT",
-                            dotColor = Colors.Green,
-                            selected = mode == BotMode.LIVE,
-                        ) {
-                            menuOpen = false
-                            onPickMode(BotMode.LIVE)
+                            Column(
+                                Modifier
+                                    .width(228.dp)
+                                    .shadow(16.dp, RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MenuBg)
+                                    .border(1.dp, MenuBorder, RoundedCornerShape(12.dp))
+                                    .padding(6.dp),
+                                Arrangement.spacedBy(2.dp),
+                            ) {
+                                BotModeMenuRow(
+                                    title = "Demo Bot",
+                                    subtitle = "Virtual USDT, real Mainnet prices",
+                                    dotColor = Colors.Orange,
+                                    selected = mode == BotMode.DEMO,
+                                ) {
+                                    menuOpen = false
+                                    onPickMode(BotMode.DEMO)
+                                }
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
+                                BotModeMenuRow(
+                                    title = "Live Bot",
+                                    subtitle = "Real Binance Futures USDT",
+                                    dotColor = Colors.Green,
+                                    selected = mode == BotMode.LIVE,
+                                ) {
+                                    menuOpen = false
+                                    onPickMode(BotMode.LIVE)
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-
-        Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-            Row(
-                Modifier
-                    .height(28.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(Colors.Surface)
-                    .border(1.dp, PillBorder, RoundedCornerShape(7.dp))
-                    .press("Switch strategy, ${strategy.label}", onClick = onSwitchStrategy)
-                    .padding(horizontal = 8.dp),
-                Arrangement.spacedBy(4.dp),
-                Alignment.CenterVertically,
-            ) {
-                Txt(strategy.label, size = 12, weight = FontWeight.SemiBold)
-                IconView(Icon.UpDown, 11, Colors.Muted, 2.2)
-            }
-            if (strategy == Strategy.BRKT) {
                 Box(
                     Modifier
                         .size(28.dp)

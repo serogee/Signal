@@ -555,14 +555,15 @@ fun BrktBotSettingsPage(
                 // 5. Compact Limits footer
                 Group("Limits") {
                     Line("Loss lock") {
-                        Txt("-5R / 24h, -12R / 7d", size = 13, weight = FontWeight.SemiBold)
+                        Txt("\u22125R / 24h, \u221212R / 7d", size = 13, weight = FontWeight.SemiBold)
                     }
                     Line("Server cap (.env)", last = true) {
-                        Txt(
-                            if (serverCap > 0.0) dollars(serverCap) else "Off",
-                            size = 13,
-                            weight = FontWeight.SemiBold,
-                        )
+                        val capText = when {
+                            status == null -> "-"
+                            status.serverMaxRiskUsd > 0.0 -> "${short(status.serverMaxRiskUsd)} USDT"
+                            else -> "Off"
+                        }
+                        Txt(capText, size = 13, weight = FontWeight.SemiBold)
                     }
                 }
             }
