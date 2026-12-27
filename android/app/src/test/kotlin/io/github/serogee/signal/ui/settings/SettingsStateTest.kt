@@ -1,5 +1,7 @@
 package io.github.serogee.signal.ui.settings
 
+import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -7,6 +9,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -40,5 +43,41 @@ class SettingsStateTest {
         val state = SettingsState(this) { saved += it }
         state.onRead(Read(Settings(risk = 2.0)))
         assertEquals(2.0, state.value?.risk)
+    }
+
+    @Test
+    fun `bot emergency disable preserves existing settings and flushNow commits pending balance immediately`() = runTest {
+        val fullSaves = mutableListOf<BrktBotSettings>()
+        val emergencyDisables = mutableListOf<BrktBotSettings>()
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = { fullSaves += it },
+            emergencyDisable = { emergencyDisables += it },
+        )
+        val initial = BrktBotSettings(
+            enabled = true,
+            mode = BotMode.LIVE,
+            leverage = 3,
+            demoStartingUsdt = 250.0,
+            syncStrategy = false,
+        )
+        state.onRead(Read(initial))
+
+        // Debounced starting balance edit is flushed immediately before RESET_DEMO
+        state.change { it.copy(demoStartingUsdt = 500.0) }
+        assertEquals(emptyList(), fullSaves)
+        state.flushNow()
+        assertEquals(listOf(initial.copy(demoStartingUsdt = 500.0)), fullSaves)
+        // Advancing past debounce does not double-save
+        advanceTimeBy(5_000)
+        assertEquals(1, fullSaves.size)
+
+        // Emergency turn-off passes preserved settings (enabled = false), never default BrktBotSettings()
+        state.turnOffNow()
+        assertEquals(listOf(initial.copy(demoStartingUsdt = 500.0, enabled = false)), emergencyDisables)
+        assertFalse(state.value!!.enabled)
+        assertEquals(BotMode.LIVE, state.value!!.mode)
+        assertEquals(3, state.value!!.leverage)
+        assertEquals(500.0, state.value!!.demoStartingUsdt, 0.001)
     }
 }

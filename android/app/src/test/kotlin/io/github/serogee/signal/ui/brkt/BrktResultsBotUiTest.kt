@@ -75,7 +75,7 @@ class BrktResultsBotUiTest : Screenshots() {
             entry = 0.052,
             fillPrice = 0.05195,
             exitPrice = 0.04326,
-            slippagePct = -0.09,
+            slippagePct = -0.0009,
             stopLoss = 0.05637,
             takeProfit = 0.04326,
             qty = 248.0,

@@ -145,11 +145,11 @@ class Database(
     }
 
     /** Uses partial update(enabled=false) to trigger the emergency off bypass in firestore.rules. */
-    fun emergencyDisableBrktBot() {
+    fun emergencyDisableBrktBot(fallback: BrktBotSettings) {
         firestore.document("config/brktBotSettings").update("enabled", false)
             .addOnFailureListener { error ->
                 Log.w("Database", "Emergency disable update failed, retrying full set", error)
-                saveBrktBot(BrktBotSettings(enabled = false))
+                saveBrktBot(fallback.copy(enabled = false))
             }
     }
 
