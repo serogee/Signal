@@ -73,6 +73,7 @@ fun NotificationsPage(
     state: SettingsState,
     brktState: BrktSettingsState,
     botState: BrktBotSettingsState? = null,
+    botLocked: Boolean = false,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -85,6 +86,7 @@ fun NotificationsPage(
         settings = state.value ?: Settings(),
         brktSettings = brktState.value ?: BrktSettings(),
         botSettings = botState?.value ?: BrktBotSettings(),
+        botLocked = botLocked,
         offlineOn = offlineOn,
         sounds = sounds,
         playing = playing,

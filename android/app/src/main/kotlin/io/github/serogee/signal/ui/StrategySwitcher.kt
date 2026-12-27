@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -117,6 +118,7 @@ fun StrategyTitleBar(
     strategy: Strategy?,
     active: Boolean = true,
     onSwitch: (() -> Unit)? = null,
+    leadingDot: Color? = null,
     end: @Composable () -> Unit = {},
 ) {
     Row(
@@ -136,6 +138,9 @@ fun StrategyTitleBar(
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
+                if (leadingDot != null) {
+                    Box(Modifier.size(8.dp).background(leadingDot, CircleShape))
+                }
                 Txt(title, Modifier.semantics { heading() }, 18, weight = FontWeight.SemiBold)
                 Row(
                     Modifier

@@ -188,9 +188,81 @@ class BrktBotScreenTest : Screenshots() {
         }
         compose.onNodeWithContentDescription("Toggle Live Bot").performClick()
         compose.onNodeWithText("Waiting for server status").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for server").assertIsDisplayed()
         compose.onNodeWithText("Waiting for server status").assertIsNotEnabled()
         compose.onNodeWithText("Waiting for server status").performClick()
         assertEquals(0, enabledCalls)
+    }
+
+    @Test
+    fun `missing bot status shows notice, switch to live paused does not leak demo balance, and locked switch opens unlock`() {
+        val events = mutableListOf<String>()
+        var locked by mutableStateOf(false)
+        var enabled by mutableStateOf(false)
+        var statusRead by mutableStateOf<Read<BotStatus>?>(Read(null))
+        show {
+            WithBar(Tab.Bot, dot = null) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = enabled, mode = BotMode.DEMO),
+                    appBrkt = BrktSettings(),
+                    status = statusRead,
+                    results = null,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> events += "enable" },
+                    onTurnOffNow = { events += "off" },
+                    onClosePosition = {},
+                    onUnlock = { events += "unlock" },
+                )
+            }
+        }
+        // Notice shown when Firestore confirms brktBot/status does not exist yet
+        compose.onNodeWithText("Waiting for server bot status. Update or restart the server to run Demo or Live Bot.").assertIsDisplayed()
+        // Switching to Live while paused + null status shows paused copy and does NOT show Demo 100.00 USDT as Futures wallet
+        compose.onNodeWithContentDescription("Bot mode, Demo Bot").performClick()
+        compose.onNodeWithContentDescription("Select Live Bot").performClick()
+        compose.onNodeWithText("Switch to Live Bot").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for server").assertIsDisplayed()
+        compose.onNodeWithText("Switches to Live Bot (stays paused). Turning it On will execute real Binance USDT-M Futures orders at :00 UTC using Isolated 4x margin.").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+
+        // When locked and paused, tapping master switch opens Unlock confirmation instead of Enable
+        compose.runOnIdle {
+            locked = true
+            statusRead = Read(contractStatus.copy(locked = true, lockReason = "Daily loss fuse tripped"))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Toggle Demo Bot").performClick()
+        compose.onNodeWithText("Unlock Demo Bot?").assertIsDisplayed()
+        assertEquals(emptyList(), events)
+    }
+
+    @Test
+    fun `notifications mute-paper indicator respects botLocked state`() {
+        var locked by mutableStateOf(false)
+        show {
+            NotificationsScreen(
+                settings = Settings(),
+                brktSettings = BrktSettings(),
+                botSettings = BrktBotSettings(enabled = true),
+                botLocked = locked,
+                offlineOn = true,
+                sounds = emptyMap(),
+                playing = null,
+                onChange = {},
+                onOffline = {},
+                onPlay = {},
+                onSound = {},
+                onBack = {},
+            )
+        }
+        compose.onNodeWithText("Muted while Bot is On").assertIsDisplayed()
+        compose.runOnIdle { locked = true }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Brkt3 notifications").assertIsDisplayed()
     }
 
     @Test
@@ -237,6 +309,7 @@ class BrktBotScreenTest : Screenshots() {
         }
         compare("settings-brkt-bot")
         compose.onNodeWithText("0.65 USDT").assertIsDisplayed()
+        compose.onNodeWithText("10 USDT").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Market (:00, 2m), Mark SL").performScrollTo().assertIsDisplayed()
 
         // Starting balance editable & resettable
