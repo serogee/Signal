@@ -1,5 +1,6 @@
 import type { CandleStream } from '../binance/candle-stream.ts';
 import { fetchTime } from '../binance/client.ts';
+import type { BrktBot } from '../bot/bot.ts';
 import type { BrktAlert } from '../brkt/alerts.ts';
 import {
   BrktBacktestSync,
@@ -12,6 +13,7 @@ import type { BrktCoinHistory } from '../brkt/history.ts';
 import {
   BrktWatcher,
   joinBrktChanges,
+  type BrktBotWatchOverlay,
   type BrktChanges,
   type BrktInputs,
   type BrktMemory,
@@ -31,7 +33,8 @@ import { joinChanges, Watcher } from './watcher.ts';
 import type { Changes, Inputs, Saved } from './watcher.ts';
 
 const MINUTE = 60_000;
-const HOUR = 60 * MINUTE;
+const CLOCK_SYNC_INTERVAL = 15 * MINUTE;
+const SLEEP_JUMP_THRESHOLD = 2 * MINUTE;
 /** Binance needs a moment to finish a candle. */
 const AFTER_CLOSE = 3000;
 const SCAN_AT = 30_000;
@@ -103,6 +106,7 @@ export class Server {
   private readonly stream: CandleStream | null;
   private readonly history: CoinHistory | null;
   private readonly brktHistory: BrktCoinHistory | null;
+  private readonly bot: BrktBot | null;
   private watcher: Watcher | null = null;
   private v5BacktestSync: V5BacktestSync | null = null;
   private brktWatcher: BrktWatcher | null = null;
@@ -127,6 +131,7 @@ export class Server {
   /** How far Binance's clock is ahead of ours. */
   private offset = 0;
   private clockReadAt = 0;
+  private lastTickWallMs = 0;
   private offlineSince: number | null = null;
 
   constructor(
@@ -137,6 +142,7 @@ export class Server {
     history: CoinHistory | null = null,
     sendBrkt: SendBrkt | null = null,
     brktHistory: BrktCoinHistory | null = null,
+    bot: BrktBot | null = null,
   ) {
     this.store = store;
     this.send = send;
@@ -147,13 +153,21 @@ export class Server {
     this.stream = stream;
     this.history = history;
     this.brktHistory = brktHistory;
+    this.bot = bot;
     this.progress = new ProgressWriter(
       (progress) => store.saveProgress(progress),
       (error) => this.serverLog(`The progress of the scan could not be saved: ${messageOf(error)}`),
     );
   }
 
-  private now = (): number => Date.now() + this.offset;
+  /** Shared Binance-synced timestamp used by Server, BrktWatcher, BrktBot, and BinanceTrader. */
+  syncedNow = (): number => Date.now() + this.offset;
+
+  private now = (): number => this.syncedNow();
+
+  hasInFlightBotOrder(): boolean {
+    return Boolean(this.bot?.hasInFlightOrder());
+  }
 
   async start(): Promise<void> {
     const saved = await this.store.load(this.now());
@@ -186,10 +200,20 @@ export class Server {
         }
         this.store.brkt.watch((inputs) => {
           this.brktInputs = inputs;
+          this.bot?.updateAppBrktSettings(inputs.settings);
           this.checkNow();
         });
       } catch (error) {
         this.brktLog(`Could not start: ${messageOf(error)}. V5 keeps running`);
+      }
+    }
+
+    if (this.bot) {
+      try {
+        await this.readClock(true);
+        await this.bot.start(this.brktInputs?.settings);
+      } catch (error) {
+        this.brktLog(`Bot could not start: ${messageOf(error)}. Brkt3 and V5 keep running`);
       }
     }
 
@@ -207,6 +231,7 @@ export class Server {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     await this.running;
+    await this.bot?.stop();
     this.brktWatcher?.stop();
     this.stream?.close();
   }
@@ -258,9 +283,22 @@ export class Server {
     if (!this.inputs || !this.watcher) return;
     let failed = false;
     const { rescanAt } = this.inputs;
-    const rescan = rescanAt > this.scannedFor;
+    await this.readClock();
+    const tickNow = this.now();
+    const tickMinute = new Date(tickNow).getUTCMinutes();
+    const hasScan = this.watcher.currentScan !== null;
+    const isTopOfHourPriority = hasScan && this.brktWatcher !== null && tickMinute === 0;
+    // Defer manual rescans within 60s of :00 until after the :00 Brkt check finishes when Brkt/Bot is active.
+    const deferRescan =
+      hasScan && this.brktWatcher !== null && this.bot?.isEnabled() === true && tickMinute === 59;
+    const rescan = rescanAt > this.scannedFor && !deferRescan;
+
+    // On :00 UTC ticks (once a scan exists), run BrktWatcher + BrktBot FIRST so V5 never delays :00:03 entries.
+    if (isTopOfHourPriority) {
+      if (!(await this.runBrkt(false))) failed = true;
+    }
+
     try {
-      await this.readClock();
       const changes = await this.watcher.check(this.inputs, this.now(), rescan, (done, total) => {
         if (rescan) this.report(rescanAt, 'SCANNING', done, total);
       });
@@ -280,8 +318,14 @@ export class Server {
     }
     if (!(await this.saveAndSend())) failed = true;
     const scan = this.watcher.currentScan;
-    if (scan) await this.runV5BacktestSync(scan.scan.symbols);
-    if (!(await this.runBrkt())) failed = true;
+    // Defer heavy daily backtest syncs past :01 UTC so :00 entries never stall.
+    const allowBacktestSync = new Date(this.now()).getUTCMinutes() !== 0;
+    if (scan && allowBacktestSync) await this.runV5BacktestSync(scan.scan.symbols);
+    if (!isTopOfHourPriority) {
+      if (!(await this.runBrkt(allowBacktestSync))) failed = true;
+    } else if (scan && allowBacktestSync) {
+      await this.runBrktBacktestSync(scan.scan.symbols);
+    }
     if (!failed) this.markConnected();
   }
 
@@ -303,13 +347,26 @@ export class Server {
   }
 
   /** Runs Brkt in complete isolation so any Brkt error can never interrupt V5 checks, saves, or alerts. */
-  private async runBrkt(): Promise<boolean> {
+  private async runBrkt(runBacktestSync = true): Promise<boolean> {
     const brktStore = this.store.brkt;
     const scan = this.watcher?.currentScan;
     if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return true;
     let ok = true;
+    const bot = this.bot;
+    const botOpenSymbols = bot?.currentStatus()?.openPositions.map((p) => p.symbol) ?? [];
+    const botNeedsOverlay = bot !== null && (bot.isEnabled() || botOpenSymbols.length > 0);
+    const botOverlay: BrktBotWatchOverlay | null = botNeedsOverlay
+      ? {
+          strategy: bot.effectiveStrategy(),
+          evaluateEntries: bot.isActive(),
+          openSymbols: botOpenSymbols,
+          onSignals: async (payload) => {
+            await bot.onBarSignals(payload);
+          },
+        }
+      : null;
     try {
-      const changes = await this.brktWatcher.check(scan, this.brktInputs, this.now());
+      const changes = await this.brktWatcher.check(scan, this.brktInputs, this.now(), botOverlay);
       for (const problem of changes.problems) this.brktLog(`Problem: ${problem}`);
       for (const alert of changes.alerts) this.brktLog(describeBrkt(alert));
       this.brktUnsaved = joinBrktChanges(this.brktUnsaved, changes);
@@ -323,7 +380,11 @@ export class Server {
       if (changes) {
         await brktStore.save(changes);
         this.brktUnsaved = null;
-        this.brktWaiting.push(...changes.alerts.filter((a) => a.notify));
+        const mutePaper = this.bot?.shouldMutePaperAlerts() ?? false;
+        const pushable = changes.alerts.filter(
+          (a) => a.notify && !(mutePaper && (a.type === 'ENTRY' || a.type === 'CLOSED')),
+        );
+        this.brktWaiting.push(...pushable);
         if (scan.scan.day !== this.brktCleanedDay) {
           this.brktCleanedDay = scan.scan.day;
           await brktStore.deleteOld(this.now());
@@ -339,7 +400,7 @@ export class Server {
       this.brktLog(`Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
       this.markDisconnected();
     }
-    await this.runBrktBacktestSync(scan.scan.symbols);
+    if (runBacktestSync) await this.runBrktBacktestSync(scan.scan.symbols);
     return ok;
   }
 
@@ -385,9 +446,13 @@ export class Server {
     }
   }
 
-  private async readClock(): Promise<void> {
-    if (Date.now() - this.clockReadAt < HOUR) return;
-    this.clockReadAt = Date.now();
+  /** Syncs shared Binance clock offset on startup, every 15m, on -1021, and after host sleep/wake jumps (> 2m). */
+  async readClock(force = false): Promise<void> {
+    const wall = Date.now();
+    const slept = this.lastTickWallMs > 0 && Math.abs(wall - this.lastTickWallMs) > SLEEP_JUMP_THRESHOLD;
+    this.lastTickWallMs = wall;
+    if (!force && !slept && this.clockReadAt > 0 && wall - this.clockReadAt < CLOCK_SYNC_INTERVAL) return;
+    this.clockReadAt = wall;
     try {
       const before = Date.now();
       const time = await fetchTime();

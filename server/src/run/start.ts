@@ -1,10 +1,13 @@
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { CandleStream } from '../binance/candle-stream.ts';
+import { BrktBot } from '../bot/bot.ts';
+import { loadRootEnvFile, readBotEnvConfig } from '../bot/settings.ts';
+import type { SendBotAlerts } from '../bot/store.ts';
 import { sampleBrktAlert } from '../brkt/alerts.ts';
 import { binanceBrktReplay, BrktCoinHistory } from '../brkt/history.ts';
 import { connect, isEmulator, ROOT } from '../firebase/connect.ts';
-import { brktPhoneSender, phoneSender } from '../firebase/send.ts';
+import { brktBotPhoneSender, brktPhoneSender, phoneSender } from '../firebase/send.ts';
 import { FirestoreStore } from '../firebase/store.ts';
 import { archiveReplay, CoinHistory } from './coin-history.ts';
 import { fileLog, printConsole, tagLog } from './log.ts';
@@ -15,6 +18,8 @@ import { serverVersion } from './version.ts';
 
 /** npm run server:run */
 export async function runServer(): Promise<void> {
+  loadRootEnvFile(ROOT);
+  const botEnv = readBotEnvConfig();
   const log = fileLog(join(ROOT, '.local', 'logs'));
   const serverLog = tagLog(log, 'Server');
   const v5Log = tagLog(log, 'V5');
@@ -27,9 +32,21 @@ export async function runServer(): Promise<void> {
   const sendBrkt: SendBrkt = isEmulator()
     ? async (alerts) => brktLog(`${alerts.length} alerts not sent, because the emulator has no phones`)
     : brktPhoneSender(db, log);
+  const sendBot: SendBotAlerts = isEmulator()
+    ? async (alerts) => brktLog(`${alerts.length} bot alerts not sent, because the emulator has no phones`)
+    : brktBotPhoneSender(db, log);
   const history = new CoinHistory(archiveReplay(join(ROOT, '.local', 'history')), v5Log);
   const brktHistory = new BrktCoinHistory(binanceBrktReplay(), brktLog);
-  const server = new Server(store, send, log, new CandleStream(), history, sendBrkt, brktHistory);
+  let syncedNowRef = () => Date.now();
+  const bot = new BrktBot({
+    store: store.bot,
+    env: botEnv,
+    sendAlerts: sendBot,
+    log: brktLog,
+    now: () => syncedNowRef(),
+  });
+  const server = new Server(store, send, log, new CandleStream(), history, sendBrkt, brktHistory, bot);
+  syncedNowRef = () => server.syncedNow();
 
   let stopping = false;
   const stop = async () => {
@@ -37,8 +54,9 @@ export async function runServer(): Promise<void> {
     stopping = true;
     serverLog('Stopping');
     store.stop();
-    // A check that takes long is dropped. Nothing is lost, because the next start catches up.
-    await Promise.race([server.stop(), wait(5000)]);
+    // Extend shutdown drain to 20s when a bot order is in-flight so entry + SL + persistence finish cleanly.
+    const drainMs = server.hasInFlightBotOrder() ? 20_000 : 5_000;
+    await Promise.race([server.stop(), wait(drainMs)]);
     process.exit(0);
   };
   if (!(await claim(stop))) throw new Error('The server is already running on this computer.');
