@@ -299,6 +299,7 @@ class BrktScreensTest : Screenshots() {
                         onTouch = {},
                         onOpen = { events += it.symbol },
                         onAdd = { events += "add" },
+                        onScan = { events += "scan" },
                         view = rowView,
                         onView = { rowView = rowView.next },
                         onSwitchStrategy = { events += "switch" },

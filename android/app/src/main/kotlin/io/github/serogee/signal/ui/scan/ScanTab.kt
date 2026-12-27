@@ -35,6 +35,7 @@ fun ScanTab(
     onAdd: () -> Unit,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
 ) {
     val scan by app.database.scan.collectAsStateWithLifecycle(null)
     val scoped = scan?.let { Read(it.value?.forStrategy(strategy, v5Settings, brktSettings)) }
@@ -50,6 +51,7 @@ fun ScanTab(
         strategy = strategy,
         strategyActive = strategyActive,
         onSwitchStrategy = onSwitchStrategy,
+        onBack = onBack,
     )
 }
 

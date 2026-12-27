@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextReplacement
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.BrktSettings
@@ -68,6 +69,8 @@ class SettingsTest : Screenshots() {
             onUpdate = { pressed += "update" },
             openDirection = openDirection,
             onOpenDirection = { openDirection = it },
+            botSettings = BrktBotSettings(),
+            onBrktBot = { pressed += "bot" },
         )
     }
 
@@ -105,10 +108,11 @@ class SettingsTest : Screenshots() {
         assertEquals(OpenDirection.ENTRY, openDirection)
         compose.onNodeWithContentDescription("Open V5 settings").performClick()
         compose.onNodeWithContentDescription("Open Brkt3 settings").performClick()
+        compose.onNodeWithContentDescription("Open Brkt3 Binance Bot settings").performScrollTo().performClick()
         for (row in listOf("Notifications", "Phone setup")) {
             compose.onNodeWithText(row).performScrollTo().performClick()
         }
-        assertEquals(listOf("v5", "brkt", "notifications", "phone"), pressed)
+        assertEquals(listOf("v5", "brkt", "bot", "notifications", "phone"), pressed)
 
         // Settings hub summary displays each cap mode accurately, defaulting to 3L+3S.
         compose.onNodeWithText("$0.65, Med+ flat, 3+0 list, 3L+3S").performScrollTo().assertIsDisplayed()
