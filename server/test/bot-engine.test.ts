@@ -791,3 +791,132 @@ test('BrktBot reconciles open Live trades while viewing Demo, buffers failed Fir
 
   await bot.stop();
 });
+
+test('startup recovery evaluates -5R blowup lock immediately and emits specific titles for non-SL/TP exits', async () => {
+  const now = BASE + 24 * HOUR;
+  const sentAlerts: BotAlertDocument[] = [];
+  const makeClosed = (id: string, r: number, exitReason: BotClosedTrade['exitReason']): BotClosedTrade => ({
+    tradeId: id,
+    mode: 'LIVE',
+    symbol: 'ARCUSDT',
+    side: 'SHORT',
+    won: false,
+    exitWon: false,
+    r,
+    priceR: r,
+    fundingR: 0,
+    slPct: 0.1,
+    tpPct: 0.2,
+    openedAt: now - 4 * HOUR,
+    time: now - HOUR,
+    barOpenTime: now - 5 * HOUR,
+    entry: 1.0,
+    fillPrice: 1.0,
+    exitPrice: 1.1,
+    slippagePct: 0,
+    stopLoss: 1.1,
+    takeProfit: 0.8,
+    qty: 100,
+    leverage: 4,
+    plannedRiskUsdt: 1.0,
+    actualRiskUsdt: 1.0,
+    feeUsdt: -0.02,
+    fundingUsdt: 0,
+    netUsdt: r,
+    tpOrderType: 'LIMIT',
+    exitReason,
+    orderId: `ord-${id}`,
+    decimals: 4,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+    checks: null,
+    oiChange12h: null,
+    takerBuyRatio: null,
+  });
+
+  const store: BotStore = {
+    load: async () => ({
+      settings: { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true },
+      memory: null,
+      demoTrades: [],
+      liveTrades: [],
+    }),
+    watchSettings: () => {},
+    watchActions: () => {},
+    save: async () => {},
+    deleteOld: async () => {},
+  };
+
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    startupRecover: async () => ({
+      walletUsdt: 95,
+      freeMarginUsdt: 95,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [
+        makeClosed('t1', -1.2, 'LIQUIDATION'),
+        makeClosed('t2', -1.1, 'ADL'),
+        makeClosed('t3', -1.0, 'EMERGENCY_CLOSE'),
+        makeClosed('t4', -1.0, 'SETTLEMENT'),
+        makeClosed('t5', -1.0, 'PARTIAL_TP_SL'),
+      ],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'should not open while locked' }),
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 95,
+      freeMarginUsdt: 95,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    sendAlerts: async (a) => {
+      sentAlerts.push(...a);
+    },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start();
+  assert.equal(bot.currentStatus()?.locked, true, 'Startup recovery must engage -5R blowup lock immediately');
+  assert.match(bot.currentStatus()?.lockReason ?? '', /-5R|24h/i);
+
+  const titles = sentAlerts.map((a) => a.title);
+  assert.ok(
+    titles.some((t) => t.includes('liquidated')),
+    `Expected liquidated title: ${titles.join('; ')}`,
+  );
+  assert.ok(
+    titles.some((t) => t.includes('auto-deleveraged')),
+    `Expected auto-deleveraged title: ${titles.join('; ')}`,
+  );
+  assert.ok(
+    titles.some((t) => t.includes('emergency close')),
+    `Expected emergency close title: ${titles.join('; ')}`,
+  );
+  assert.ok(
+    titles.some((t) => t.includes('settled')),
+    `Expected settled title: ${titles.join('; ')}`,
+  );
+  assert.ok(
+    titles.some((t) => t.includes('partial TP + SL')),
+    `Expected partial TP + SL title: ${titles.join('; ')}`,
+  );
+  await bot.stop();
+});

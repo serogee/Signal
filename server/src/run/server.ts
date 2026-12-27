@@ -10,6 +10,7 @@ import {
   type BrktBacktestMemory,
 } from '../brkt/backtest-sync.ts';
 import type { BrktCoinHistory } from '../brkt/history.ts';
+import type { BrktSettings } from '../brkt/settings.ts';
 import {
   BrktWatcher,
   joinBrktChanges,
@@ -183,9 +184,11 @@ export class Server {
       this.v5BacktestSync = new V5BacktestSync(v5BtMemory);
     }
 
+    let loadedBrktSettings: BrktSettings | undefined;
     if (this.store.brkt) {
       try {
         const brktSaved = await this.store.brkt.load(this.now());
+        loadedBrktSettings = brktSaved.settings ?? undefined;
         if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
           brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
         }
@@ -211,7 +214,7 @@ export class Server {
     if (this.bot) {
       try {
         await this.readClock(true);
-        await this.bot.start(this.brktInputs?.settings);
+        await this.bot.start(this.brktInputs?.settings ?? loadedBrktSettings);
       } catch (error) {
         this.brktLog(`Bot could not start: ${messageOf(error)}. Brkt3 and V5 keep running`);
       }

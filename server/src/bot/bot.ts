@@ -652,6 +652,9 @@ export class BrktBot {
       const alerts: BotAlertDocument[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
       this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
+      if (newLiveTrades.length > 0) {
+        this.evaluatePostCloseLocks('LIVE', alerts, now);
+      }
       this.startupRecovered = true;
       if (alerts.length > 0 || newLiveTrades.length > 0) {
         await this.persistAndNotify(alerts, now, [], newLiveTrades);
@@ -1097,12 +1100,27 @@ export class BrktBot {
   ): void {
     const type: BotAlertType = trade.exitWon ? 'TAKE_PROFIT' : 'STOP_LOSS';
     const label = mode === 'LIVE' ? 'Live Bot' : 'Demo Bot';
-    const outcome =
-      trade.exitReason === 'MANUAL_CLOSE'
-        ? 'manual close'
-        : trade.exitWon
-          ? 'take profit hit'
-          : 'stop loss hit';
+    const outcome = (() => {
+      switch (trade.exitReason) {
+        case 'MANUAL_CLOSE':
+          return 'manual close';
+        case 'PARTIAL_TP_SL':
+          return 'partial TP + SL';
+        case 'EMERGENCY_CLOSE':
+          return 'emergency close';
+        case 'LIQUIDATION':
+          return 'liquidated';
+        case 'ADL':
+          return 'auto-deleveraged';
+        case 'SETTLEMENT':
+          return 'settled';
+        case 'TAKE_PROFIT':
+          return 'take profit hit';
+        case 'STOP_LOSS':
+        default:
+          return trade.exitWon ? 'take profit hit' : 'stop loss hit';
+      }
+    })();
     const rSign = trade.r >= 0 ? '+' : '';
     const uSign = trade.netUsdt >= 0 ? '+' : '';
     const title = `${label}: ${trade.symbol} ${outcome}`;

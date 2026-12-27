@@ -241,6 +241,68 @@ class BrktBotScreenTest : Screenshots() {
     }
 
     @Test
+    fun `zero balance live switch sheet hides 3750 percent peak margin and small wallet tier tiles clamp to 0_65 floor`() {
+        val zeroLiveStatus = contractStatus.copy(
+            hasLiveKeys = false,
+            live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+        )
+        show {
+            WithBar(Tab.Bot, dot = null) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.DEMO),
+                    appBrkt = BrktSettings(),
+                    status = Read(zeroLiveStatus),
+                    results = null,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Bot mode, Demo Bot").performClick()
+        compose.onNodeWithContentDescription("Select Live Bot").performClick()
+        compose.onNodeWithText("Switch to Live Bot").assertIsDisplayed()
+        compose.onNodeWithText("0.00 USDT").assertIsDisplayed()
+        compose.onNodeWithText("-").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("3750% of wallet").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `custom tier multiplier preview clamps small wallet risk to 0_65 USDT floor`() {
+        var botSettings by mutableStateOf(
+            BrktBotSettings(
+                demoStartingUsdt = 28.0,
+                syncStrategy = false,
+                custom = io.github.serogee.signal.data.BotStrategyOverride(
+                    minConfidence = BrktConfidenceTier.LOW,
+                    confidenceSizing = true,
+                ),
+            ),
+        )
+        show {
+            BrktBotSettingsPage(
+                settings = botSettings,
+                appBrkt = BrktSettings(),
+                status = contractStatus.copy(
+                    demo = BotAccountSummary(walletUsdt = 28.0, freeMarginUsdt = 28.0, startingUsdt = 28.0),
+                ),
+                onChange = { botSettings = it(botSettings) },
+                onResetDemoLedger = {},
+                onBack = {},
+            )
+        }
+        compose.onNodeWithContentDescription("Bot variable risk").performScrollTo()
+        // Low (0.5x), Med (0.75x), and High (1.25x) on a 28 USDT wallet (1% = 0.28) all clamp to $0.65
+        assertEquals(3, compose.onAllNodesWithText("$0.65").fetchSemanticsNodes().size)
+    }
+
+    @Test
     fun `notifications mute-paper indicator respects botLocked state`() {
         var locked by mutableStateOf(false)
         show {

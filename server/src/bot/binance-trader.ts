@@ -8,7 +8,13 @@ import type { LiveBotExecutor, LiveEntryFailure, LiveEntryResult, LiveReconcileO
 import type { BotSignalCandidate } from './demo-engine.ts';
 import { parseDualLotRules } from './lot-rules.ts';
 import { BOT_MAINNET_BASE_URL, type BotLeverage, type BotTpOrderType } from './settings.ts';
-import { buildCompactClientId, decimalsOfStep, isBotClientId, type DualLotRules } from './sizing.ts';
+import {
+  buildCompactClientId,
+  commonLotStep,
+  decimalsOfStep,
+  isBotClientId,
+  type DualLotRules,
+} from './sizing.ts';
 import type { BotClosedTrade, BotExitReason, BotOpenPosition } from './types.ts';
 
 const RECV_WINDOW = 5_000;
@@ -1942,10 +1948,11 @@ export class BinanceTrader implements LiveBotExecutor {
     endTime: number,
   ): Promise<RawForceOrder[]> {
     try {
+      const clampedStart = Math.max(0, startTime, endTime - SEVEN_DAYS_MS + 60_000);
       const rows = await this.client.signedRequest<RawForceOrder[]>(
         'GET',
         '/fapi/v1/allForceOrders',
-        { symbol, startTime: Math.max(0, startTime), endTime, limit: 50 },
+        { symbol, startTime: clampedStart, endTime, limit: 50 },
         SAFETY_TIMEOUT_MS,
       );
       return Array.isArray(rows) ? rows : [];
@@ -2157,7 +2164,7 @@ export class BinanceTrader implements LiveBotExecutor {
       for (const s of info.symbols ?? []) {
         const lot = parseDualLotRules(s);
         if (!lot) continue;
-        const step = Math.max(lot.marketLot.stepSize, lot.limitLot.stepSize);
+        const step = commonLotStep(lot.marketLot.stepSize, lot.limitLot.stepSize);
         const tickStr = s.filters.find((f) => f.filterType === 'PRICE_FILTER')?.tickSize ?? '0.0001';
         const priceDecimals = tickStr.replace(/0+$/, '').split('.')[1]?.length ?? 0;
         next.set(s.symbol, { stepDecimals: decimalsOfStep(step), priceDecimals });

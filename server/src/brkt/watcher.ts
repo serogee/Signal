@@ -109,6 +109,8 @@ export interface BrktMemory {
 export interface BrktSaved {
   memory: BrktMemory | null;
   trades: BrktTradeRecord[];
+  /** Loaded synchronously on startup so synced Bot recovery uses real settings before watch() fires. */
+  settings?: BrktSettings | null;
 }
 
 export interface BrktInputs {

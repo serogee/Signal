@@ -421,6 +421,15 @@ fun BrktBotSettingsPage(
                             }
                         }
                         if (settings.custom.confidenceSizing) {
+                            val rawBaseRiskUsdt = if (settings.riskMode == BotRiskMode.FIXED) {
+                                settings.fixedRiskUsdt
+                            } else {
+                                walletUsdt.coerceAtLeast(0.0) * (settings.riskPct / 100.0)
+                            }
+                            fun tierEffectiveRisk(mult: Double): Double {
+                                val afterFloor = maxOf(rawBaseRiskUsdt * mult, BrktBotSettings.MIN_RISK_FLOOR_USDT)
+                                return if (serverCap > 0.0) minOf(afterFloor, serverCap) else afterFloor
+                            }
                             Row(
                                 Modifier
                                     .fillMaxWidth()
@@ -431,7 +440,7 @@ fun BrktBotSettingsPage(
                                 BotTierMultTile(
                                     tier = BrktConfidenceTier.LOW,
                                     value = settings.custom.tierMult.low,
-                                    baseRiskUsdt = preview.effectiveRiskUsdt,
+                                    effectiveRiskUsdt = tierEffectiveRisk(settings.custom.tierMult.low),
                                     skipped = !BrktConfidenceTier.LOW.meets(settings.custom.minConfidence),
                                     modifier = Modifier.weight(1f),
                                     onStep = { d ->
@@ -449,7 +458,7 @@ fun BrktBotSettingsPage(
                                 BotTierMultTile(
                                     tier = BrktConfidenceTier.MED,
                                     value = settings.custom.tierMult.med,
-                                    baseRiskUsdt = preview.effectiveRiskUsdt,
+                                    effectiveRiskUsdt = tierEffectiveRisk(settings.custom.tierMult.med),
                                     skipped = !BrktConfidenceTier.MED.meets(settings.custom.minConfidence),
                                     modifier = Modifier.weight(1f),
                                     onStep = { d ->
@@ -467,7 +476,7 @@ fun BrktBotSettingsPage(
                                 BotTierMultTile(
                                     tier = BrktConfidenceTier.HIGH,
                                     value = settings.custom.tierMult.high,
-                                    baseRiskUsdt = preview.effectiveRiskUsdt,
+                                    effectiveRiskUsdt = tierEffectiveRisk(settings.custom.tierMult.high),
                                     skipped = false,
                                     modifier = Modifier.weight(1f),
                                     onStep = { d ->
@@ -664,7 +673,7 @@ private fun InlineSegChip(text: String, selected: Boolean, label: String, onClic
 private fun BotTierMultTile(
     tier: BrktConfidenceTier,
     value: Double,
-    baseRiskUsdt: Double,
+    effectiveRiskUsdt: Double,
     skipped: Boolean,
     modifier: Modifier,
     onStep: (Double) -> Unit,
@@ -684,7 +693,7 @@ private fun BotTierMultTile(
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Txt(tier.label, size = 11, color = labelColor, weight = FontWeight.SemiBold)
             Txt(
-                if (skipped) "Skip" else "$${fmt2(baseRiskUsdt * value)}",
+                if (skipped) "Skip" else "$${fmt2(effectiveRiskUsdt)}",
                 size = 11,
                 color = Colors.Muted,
             )

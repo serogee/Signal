@@ -12,8 +12,7 @@ import { adaptiveSlPct, smaAtr } from '../brkt/strategy.ts';
 import { connect, isEmulator, ROOT } from '../firebase/connect.ts';
 import { brktBotPhoneSender, brktPhoneSender, phoneSender } from '../firebase/send.ts';
 import { FirestoreStore } from '../firebase/store.ts';
-import { priceRules, roundPrice } from '../price.ts';
-import { directionOf } from '../strategy/setup.ts';
+import { priceRules, roundOrder } from '../price.ts';
 import { archiveReplay, CoinHistory } from './coin-history.ts';
 import { fileLog, printConsole, tagLog } from './log.ts';
 import { sampleAlert } from './samples.ts';
@@ -82,10 +81,10 @@ export async function runServer(): Promise<void> {
             const bar = candles[idx];
             const slPct = adaptiveSlPct(atr, bar.close, strategy);
             const tpPct = slPct * strategy.rr;
-            const dir = directionOf(side);
+            const levels = roundOrder(side, bar.close, { stopLoss: slPct, takeProfit: tpPct }, rules);
             return {
-              stopLoss: roundPrice(bar.close * (1 - dir * slPct), rules),
-              takeProfit: roundPrice(bar.close * (1 + dir * tpPct), rules),
+              stopLoss: levels.stopLoss,
+              takeProfit: levels.takeProfit,
               slPct,
               tpPct,
               decimals: rules.decimals,
