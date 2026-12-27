@@ -164,14 +164,26 @@ export class FirestoreStore implements Store {
   readonly brkt: BrktStore = {
     load: async (now: number): Promise<BrktSaved> => {
       const trades = this.db.collection('brktTrades');
-      const [memory, open, closed] = await Promise.all([
+      const [settingsDoc, memory, open, closed] = await Promise.all([
+        this.db.doc('config/brktSettings').get(),
         this.db.doc('memory/brkt').get(),
         trades.where('closedAt', '==', null).get(),
         trades.where('closedAt', '>', now - BRKT_KEEP_TRADES).get(),
       ]);
+      let settings: BrktSettings | null = null;
+      if (settingsDoc.exists) {
+        try {
+          settings = readBrktSettings(settingsDoc.data());
+        } catch (error) {
+          this.brktLog(
+            `${error instanceof Error ? error.message : error}. Using default Brkt settings on load`,
+          );
+        }
+      }
       return {
         memory: read(memory) ?? null,
         trades: [...open.docs, ...closed.docs].map((d) => d.data() as BrktTradeRecord),
+        settings,
       };
     },
 

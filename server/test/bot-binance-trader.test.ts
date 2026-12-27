@@ -1065,3 +1065,94 @@ test('persisted stepDecimals prevents -1111 after restart, catches direction fli
     rmSync(tmp.dir, { recursive: true, force: true });
   }
 });
+
+test('fetchForceOrders clamps startTime to <= 7 days on multi-week holds so liquidation classifies', async () => {
+  const closedAt = BASE;
+  const openedAt = closedAt - 14 * DAY; // 14-day swing trade (> 7d Binance allForceOrders limit)
+  let seenForceSpan = 0;
+
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '100' }]);
+    if (call.path === '/fapi/v2/positionRisk') return jsonResp([]);
+    if (call.method === 'DELETE') return jsonResp({ code: 200 });
+    if (call.path === '/fapi/v1/allForceOrders') {
+      const s = Number(call.params.get('startTime'));
+      const e = Number(call.params.get('endTime'));
+      seenForceSpan = e - s;
+      assert.ok(seenForceSpan <= 7 * DAY, `allForceOrders span ${seenForceSpan} must stay <= 7d`);
+      return jsonResp([{ orderId: 555, symbol: 'ARCUSDT', autoCloseType: 'LIQUIDATION', time: closedAt }]);
+    }
+    if (call.path === '/fapi/v1/userTrades') {
+      const s = Number(call.params.get('startTime'));
+      const e = Number(call.params.get('endTime'));
+      if (closedAt >= s && closedAt <= e) {
+        return jsonResp([
+          {
+            id: 42,
+            orderId: 555,
+            symbol: 'ARCUSDT',
+            side: 'SELL',
+            price: '0.82',
+            qty: '10',
+            realizedPnl: '-1.80',
+            commission: '0.02',
+            commissionAsset: 'USDT',
+            time: closedAt,
+          },
+        ]);
+      }
+      return jsonResp([]);
+    }
+    if (call.path === '/fapi/v1/income') return jsonResp([]);
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => closedAt + 5_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const longHoldPos: BotOpenPosition = {
+      tradeId: 'live_ARCUSDT_14d',
+      mode: 'LIVE',
+      symbol: 'ARCUSDT',
+      side: 'LONG',
+      openedAt,
+      barOpenTime: openedAt - HOUR,
+      qty: 10,
+      initialQty: 10,
+      stepDecimals: 0,
+      entrySignal: 1.0,
+      fillPrice: 1.0,
+      markPrice: 0.82,
+      stopLoss: 0.88,
+      takeProfit: 1.24,
+      slPct: 0.12,
+      tpPct: 0.24,
+      leverage: 5,
+      plannedRiskUsdt: 1.2,
+      actualRiskUsdt: 1.2,
+      marginUsdt: 2.0,
+      unrealizedPnlUsdt: 0,
+      unrealizedR: 0,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    };
+    const out = await trader.reconcile([longHoldPos], false, closedAt + 5_000);
+    assert.ok(seenForceSpan > 0 && seenForceSpan <= 7 * DAY);
+    assert.equal(out.closedTrades.length, 1);
+    assert.equal(out.closedTrades[0].exitReason, 'LIQUIDATION');
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});

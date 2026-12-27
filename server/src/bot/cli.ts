@@ -10,7 +10,7 @@ import {
   loadRootEnvFile,
   readBotEnvConfig,
 } from './settings.ts';
-import { buildCompactClientId, ceilToStep } from './sizing.ts';
+import { buildCompactClientId, ceilToStep, commonLotStep, decimalsOfStep } from './sizing.ts';
 
 async function createSyncedClock(baseUrl: string): Promise<{
   now: () => number;
@@ -149,8 +149,8 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
   const tickStr = symInfo.filters.find((f) => f.filterType === 'PRICE_FILTER')?.tickSize ?? '0.1';
   const decimals = tickStr.replace(/0+$/, '').split('.')[1]?.length ?? 0;
   const price = Number(tickerResp.price);
-  const step = Math.max(lotRules.marketLot.stepSize, lotRules.limitLot.stepSize);
-  const stepDecimals = step.toString().includes('.') ? step.toString().split('.')[1].length : 0;
+  const step = commonLotStep(lotRules.marketLot.stepSize, lotRules.limitLot.stepSize);
+  const stepDecimals = decimalsOfStep(step);
   const minQty = Math.max(
     lotRules.marketLot.minQty,
     lotRules.limitLot.minQty,
