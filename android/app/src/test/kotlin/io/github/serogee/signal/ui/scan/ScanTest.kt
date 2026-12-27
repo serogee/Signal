@@ -27,10 +27,8 @@ import io.github.serogee.signal.data.Scan
 import io.github.serogee.signal.data.ScannedCoin
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.Ticker
-import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Samples
 import io.github.serogee.signal.ui.Screenshots
-import io.github.serogee.signal.ui.Tab
 import io.github.serogee.signal.ui.coins.ChartData
 import io.github.serogee.signal.ui.coins.CoinActions
 import io.github.serogee.signal.ui.coins.CoinPanel
@@ -84,9 +82,9 @@ class ScanTest : Screenshots() {
                 onOpen = { pressed += it.coin.symbol },
                 strategy = Strategy.V5,
                 onSwitchStrategy = {},
+                onBack = { pressed += "back" },
             )
         }
-        BottomBar(Tab.Scan) {}
     }
 
     @Test

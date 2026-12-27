@@ -17,11 +17,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BotRiskMode
+import io.github.serogee.signal.data.BotStatus
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.OpenDirection
@@ -63,6 +69,9 @@ fun SettingsScreen(
     onUpdate: () -> Unit,
     openDirection: OpenDirection = OpenDirection.ENTRY,
     onOpenDirection: (OpenDirection) -> Unit = {},
+    botSettings: BrktBotSettings? = null,
+    botStatus: BotStatus? = null,
+    onBrktBot: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
     TitleBar("Settings")
     if (settings == null) return@Column
@@ -102,6 +111,53 @@ fun SettingsScreen(
                 last = true,
                 onClick = onBrkt,
             )
+        }
+        if (onBrktBot != null) {
+            val bot = botSettings ?: BrktBotSettings()
+            val locked = botStatus?.locked == true
+            val riskText = if (bot.riskMode == BotRiskMode.FIXED) {
+                "${cents(bot.fixedRiskUsdt)} USDT"
+            } else {
+                "${short(bot.riskPct)}% (0.65 floor)"
+            }
+            val botSummary = "$riskText, Iso ${bot.leverage}x, ${bot.tpOrderType.label} TP"
+            val chipLabel = when {
+                locked -> "Locked"
+                bot.mode == BotMode.LIVE -> "Live"
+                else -> "Demo"
+            }
+            val chipColor = when {
+                locked -> Colors.Red
+                bot.mode == BotMode.LIVE -> Colors.Green
+                else -> Colors.Yellow
+            }
+            val chipBg = when {
+                locked -> Colors.RedBack
+                bot.mode == BotMode.LIVE -> Colors.GreenBack
+                else -> Colors.YellowBack
+            }
+            val stateColor = when {
+                locked -> Colors.Red
+                bot.enabled && bot.mode == BotMode.DEMO -> Colors.Yellow
+                bot.enabled -> Colors.Green
+                else -> Colors.Muted
+            }
+            val stateText = when {
+                locked -> "Locked"
+                bot.enabled -> "On"
+                else -> "Off"
+            }
+            Group("Execution") {
+                BotExecutionRow(
+                    summary = botSummary,
+                    chipLabel = chipLabel,
+                    chipColor = chipColor,
+                    chipBg = chipBg,
+                    stateText = stateText,
+                    stateColor = stateColor,
+                    onClick = onBrktBot,
+                )
+            }
         }
         Group("App") {
             OpenDirectionLine(openDirection, onOpenDirection)
@@ -187,6 +243,45 @@ private fun StrategyRow(
         }
         Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Txt(if (active) "On" else "Off", size = 12, color = if (active) Colors.Green else Colors.Muted)
+            Arrow()
+        }
+    }
+}
+
+@Composable
+private fun BotExecutionRow(
+    summary: String,
+    chipLabel: String,
+    chipColor: Color,
+    chipBg: Color,
+    stateText: String,
+    stateColor: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .press("Open Brkt3 Binance Bot settings", onClick = onClick),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Txt("Brkt3 Binance Bot", weight = FontWeight.SemiBold)
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(chipBg)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Txt(chipLabel, size = 10.5, color = chipColor, weight = FontWeight.Medium)
+                }
+            }
+            Txt(summary, size = 12, color = Colors.Muted)
+        }
+        Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Txt(stateText, size = 12, color = stateColor)
             Arrow()
         }
     }

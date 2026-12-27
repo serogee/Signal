@@ -48,6 +48,7 @@ import io.github.serogee.signal.data.RescanState
 import io.github.serogee.signal.data.Scan
 import io.github.serogee.signal.data.ScannedCoin
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.ui.BackBar
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.StrategyTitleBar
@@ -81,12 +82,22 @@ fun ScanScreen(
     strategy: Strategy? = null,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
 ) =
     Column(Modifier.fillMaxSize()) {
-        StrategyTitleBar("Scan", strategy, active = strategyActive, onSwitch = onSwitchStrategy) {
-            Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                ScanButton(rescan, onScan)
-                IconButton(Icon.Plus, "Add coin", onAdd, stroke = 1.9)
+        if (onBack != null) {
+            BackBar("Daily scan", onBack) {
+                Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ScanButton(rescan, onScan)
+                    IconButton(Icon.Plus, "Add coin", onAdd, stroke = 1.9)
+                }
+            }
+        } else {
+            StrategyTitleBar("Scan", strategy, active = strategyActive, onSwitch = onSwitchStrategy) {
+                Row(Modifier.offset(x = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ScanButton(rescan, onScan)
+                    IconButton(Icon.Plus, "Add coin", onAdd, stroke = 1.9)
+                }
             }
         }
         val value = scan?.value
