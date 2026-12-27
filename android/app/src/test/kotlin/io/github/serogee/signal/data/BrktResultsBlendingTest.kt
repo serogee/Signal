@@ -50,13 +50,13 @@ class BrktResultsBlendingTest {
         fundingR = -0.02,
         slPct = 0.08,
         tpPct = 0.16,
-        openedAt = barOpen,
+        openedAt = barOpen + hour + 3_000L,
         time = closedAt,
         barOpenTime = barOpen,
         entry = 1.0,
         fillPrice = 1.001,
         exitPrice = if (r > 0) 1.16 else 0.92,
-        slippagePct = -0.10,
+        slippagePct = -0.0010,
         stopLoss = 0.92,
         takeProfit = 1.16,
         qty = 10.0,
@@ -138,9 +138,10 @@ class BrktResultsBlendingTest {
             dollars = 1.92,
             risk = 0.65,
             recent = listOf(
-                paperTrade("WIFUSDT", Side.SHORT, t0 + 2 * hour, t0 + 6 * hour, 1.98),
-                paperTrade("TAOUSDT", Side.LONG, t0 + hour, t0 + 5 * hour, -1.01),
-                paperTrade("ARCUSDT", Side.SHORT, t0, t0 + 4 * hour, 1.98),
+                // Paper openedAt is barCloseTime + 1 = barOpenTime + 1h
+                paperTrade("WIFUSDT", Side.SHORT, t0 + 3 * hour, t0 + 6 * hour, 1.98),
+                paperTrade("TAOUSDT", Side.LONG, t0 + 2 * hour, t0 + 5 * hour, -1.01),
+                paperTrade("ARCUSDT", Side.SHORT, t0 + hour, t0 + 4 * hour, 1.98),
             ),
         )
 
@@ -227,5 +228,36 @@ class BrktResultsBlendingTest {
         val demoOnly = blendBrktResults(BrktResultsSource.DEMO, null, demo, null, BrktSettings(), customBot)
         assertFalse(demoOnly.mixedPresets)
         assertEquals("1 Demo Bot", demoOnly.sourceSubtitle)
+    }
+
+    @Test
+    fun `ALL aligns bot barOpenTime plus 1h with paper openedAt at barCloseTime plus 1 without double counting`() {
+        // 13:00 bar closes at 13:59:59.999 -> Paper opens at 14:00:00.000, Bot has barOpenTime=13:00 and fills at 14:00:03
+        val live = BotResultsPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 1.90,
+            usdt = 1.90,
+            recent = listOf(botTrade("live-13", BotMode.LIVE, "ARCUSDT", Side.SHORT, t0, t0 + 4 * hour, 1.90, 1.90)),
+        )
+        val paper = paperPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 0.98,
+            dollars = 0.64,
+            recent = listOf(
+                // Same bar (14:00 entry) -> deduplicated against live-13
+                paperTrade("ARCUSDT", Side.SHORT, t0 + hour, t0 + 4 * hour, 1.98),
+                // Next hour bar (15:00 entry) -> distinct trade, preserved
+                paperTrade("ARCUSDT", Side.SHORT, t0 + 2 * hour, t0 + 5 * hour, -1.00),
+            ),
+        )
+        val blended = blendBrktResults(BrktResultsSource.ALL, paper, null, live, BrktSettings(), BrktBotSettings())
+        assertEquals(2, blended.trades)
+        assertEquals(1, blended.liveCount)
+        assertEquals(1, blended.paperCount)
+        assertEquals(0.90, blended.r, 0.001)
     }
 }

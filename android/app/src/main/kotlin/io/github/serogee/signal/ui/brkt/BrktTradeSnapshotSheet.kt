@@ -760,7 +760,7 @@ private fun BotExecutionSnapshotCard(exec: BotExecutionInfo, decimals: Int) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(QuietSheetDivider))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BotExecCell(
-                label = "Fill (${signed(exec.slippagePct, 2)}%)",
+                label = "Fill (${signed(exec.slippagePct * 100.0, 2)}%)",
                 value = price(exec.fillPrice, decimals),
                 valueColor = Colors.Text,
                 modifier = Modifier.weight(1f),

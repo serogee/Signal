@@ -301,6 +301,8 @@ class NotifierTest {
         val crit2 = crit1.copy(id = "c2", number = 2, title = "Live Bot locked: -5R in 24h")
         assertTrue(notifier.showBot(crit1, now))
         assertTrue(notifier.showBot(crit2, now))
+        // Replaying the exact same critical alert (e.g. after server crash) is deduped
+        assertFalse(notifier.showBot(crit1, now + 5_000L))
         val n1 = assertNotNull(shown("bot:crit:c1"))
         val n2 = assertNotNull(shown("bot:crit:c2"))
         assertEquals(AlertChannel.BotCritical.id, n1.channelId)
@@ -309,13 +311,17 @@ class NotifierTest {
 
         val silentDemo = Contract.list("brkt-bot-alerts").first().toBotAlert()
         assertTrue(notifier.showBot(silentDemo, silentDemo.time + 1_000L))
+        // Duplicate replay of same demo alert is dropped while a newer alert for same symbol shows
+        assertFalse(notifier.showBot(silentDemo, silentDemo.time + 2_000L))
         val demoNotif = assertNotNull(shown("bot:ARCUSDT"))
-        assertEquals(AlertChannel.BotFilled.id, demoNotif.channelId)
-        assertEquals("bot-silent", demoNotif.group)
-        assertEquals(Notification.GROUP_ALERT_SUMMARY, demoNotif.groupAlertBehavior)
+        assertEquals(AlertChannel.BotSilent.id, demoNotif.channelId)
+        assertEquals(
+            NotificationManager.IMPORTANCE_LOW,
+            context.notifications.getNotificationChannel(AlertChannel.BotSilent.id).importance,
+        )
 
         // Expired bot alert is dropped
-        assertFalse(notifier.showBot(silentDemo, silentDemo.keepUntil + 1L))
+        assertFalse(notifier.showBot(silentDemo.copy(number = silentDemo.number + 1), silentDemo.keepUntil + 1L))
     }
 
     @Test

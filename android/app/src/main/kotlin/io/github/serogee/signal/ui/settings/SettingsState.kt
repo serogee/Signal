@@ -89,7 +89,7 @@ class BrktSettingsState(private val scope: CoroutineScope, private val save: (Br
 class BrktBotSettingsState(
     private val scope: CoroutineScope,
     private val save: (BrktBotSettings) -> Unit,
-    private val emergencyDisable: () -> Unit = {},
+    private val emergencyDisable: (BrktBotSettings) -> Unit = {},
 ) {
     private var read by mutableStateOf<Read<BrktBotSettings>?>(null)
     private var draft by mutableStateOf<BrktBotSettings?>(null)
@@ -110,6 +110,12 @@ class BrktBotSettingsState(
         }
     }
 
+    /** Flushes any pending debounced edit immediately (e.g. starting balance before RESET_DEMO). */
+    fun flushNow() {
+        saving?.cancel()
+        saveNow()
+    }
+
     /** Writes immediately without debounce (used on confirmation sheet acceptance). */
     fun saveImmediately(with: (BrktBotSettings) -> BrktBotSettings) {
         val next = with(value ?: return)
@@ -119,14 +125,14 @@ class BrktBotSettingsState(
         save(next)
     }
 
-    /** Instant emergency disable using partial update(enabled=false) rules bypass. */
+    /** Instant emergency disable using partial update(enabled=false) rules bypass without wiping settings. */
     fun turnOffNow() {
         val current = value ?: BrktBotSettings()
         val next = current.copy(enabled = false)
         saving?.cancel()
         draft = null
         read = Read(next)
-        emergencyDisable()
+        emergencyDisable(next)
     }
 
     private fun saveNow() {

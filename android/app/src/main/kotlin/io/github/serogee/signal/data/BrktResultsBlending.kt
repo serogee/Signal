@@ -123,10 +123,18 @@ data class BlendedResultsView(
 private fun utcDay(ms: Long): LocalDate =
     Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
 
-private fun dedupeKey(symbol: String, side: Side, barOpenTime: Long?, openedAt: Long?, closedAt: Long): String {
-    val anchor = barOpenTime ?: openedAt ?: closedAt
-    val hour = anchor / HOUR_MS
-    return "$symbol:${side.name}:$hour"
+/**
+ * Aligns both Bot trades (which store 1h candle barOpenTime, e.g. 13:00) and Paper trades
+ * (which store openedAt = barCloseTime + 1, e.g. 14:00) onto the same UTC entry hour bucket.
+ */
+private fun botDedupeKey(symbol: String, side: Side, barOpenTime: Long, openedAt: Long): String {
+    val entryAnchor = if (barOpenTime > 0L) barOpenTime + HOUR_MS else openedAt
+    return "$symbol:${side.name}:${(entryAnchor + 1_000L) / HOUR_MS}"
+}
+
+private fun paperDedupeKey(symbol: String, side: Side, openedAt: Long?, closedAt: Long): String {
+    val anchor = openedAt ?: closedAt
+    return "$symbol:${side.name}:${(anchor + 1_000L) / HOUR_MS}"
 }
 
 private fun BotClosedTrade.toBlended(origin: BrktTradeOrigin): BlendedTrade = BlendedTrade(
@@ -193,7 +201,8 @@ private fun isMixedPresets(appBrkt: BrktSettings, botSettings: BrktBotSettings?)
         c.capMode != appBrkt.capMode ||
         c.volCoins != appBrkt.volCoins ||
         c.spikeCoins != appBrkt.spikeCoins ||
-        c.confidenceSizing != appBrkt.confidenceSizing
+        c.confidenceSizing != appBrkt.confidenceSizing ||
+        (c.confidenceSizing && c.tierMult != appBrkt.tierMult)
 }
 
 private fun compactPresetTag(atrMult: Double, rr: Double): String {
@@ -348,7 +357,7 @@ fun blendBrktResults(
 
             var liveCount = 0
             for (tr in liveTrades) {
-                val k = dedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt, tr.time)
+                val k = botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt)
                 if (claimed.add(k)) {
                     merged += tr.toBlended(BrktTradeOrigin.LIVE)
                     liveCount++
@@ -356,7 +365,7 @@ fun blendBrktResults(
             }
             var demoCount = 0
             for (tr in demoTrades) {
-                val k = dedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt, tr.time)
+                val k = botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt)
                 if (claimed.add(k)) {
                     merged += tr.toBlended(BrktTradeOrigin.DEMO)
                     demoCount++
@@ -365,7 +374,7 @@ fun blendBrktResults(
             var paperCount = 0
             val paperRows = paper?.recent.orEmpty()
             for ((idx, tr) in paperRows.withIndex()) {
-                val k = dedupeKey(tr.symbol, tr.side, tr.openedAt, tr.openedAt, tr.time)
+                val k = paperDedupeKey(tr.symbol, tr.side, tr.openedAt, tr.time)
                 if (claimed.add(k)) {
                     merged += tr.toBlended(idx, paperRisk)
                     paperCount++

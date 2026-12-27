@@ -88,25 +88,36 @@ class Notifier(
     }
 
     /**
-     * Shows an isolated Brkt3 Binance Bot push notification.
+     * Shows an isolated Brkt3 Binance Bot push notification with dedupe across server restarts.
      * Critical alerts use unique per-id tags so consecutive safety locks never overwrite each other.
+     * Silent Demo alerts route to the dedicated IMPORTANCE_LOW BotSilent channel for reliable OEM silence.
      */
     fun showBot(alert: BotAlert, now: Long = System.currentTimeMillis()): Boolean {
-        if (now > alert.keepUntil) return false
-        val channel = AlertChannel.of(alert.type)
-        val text = textOf(alert)
+        if (now > alert.keepUntil || !isNewestBot(alert)) return false
         val isCritical = alert.type == BotAlertType.CRITICAL
+        val channel = if (alert.silent && !isCritical) AlertChannel.BotSilent else AlertChannel.of(alert.type)
+        val text = textOf(alert)
         val tag = if (isCritical) "bot:crit:${alert.id}" else "bot:${alert.symbol ?: alert.type.name}"
         val builder = builder(channel, text.title, alert.time, lookBot(alert.type))
             .setContentText(text.lines[0])
             .setStyle(Notification.BigTextStyle().bigText(text.lines.joinToString("\n")))
             .setContentIntent(openApp(alert.symbol, Strategy.BRKT))
-        if (alert.silent && !isCritical) {
-            builder.setGroup("bot-silent").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-        }
         val built = builder.build()
         context.notifications.notify(tag, ID, built)
         return true
+    }
+
+    private fun isNewestBot(alert: BotAlert): Boolean {
+        if (alert.number == 0L) return true
+        val key = if (alert.type == BotAlertType.CRITICAL) {
+            "bot:crit:${alert.id}"
+        } else {
+            "bot:${alert.mode.name}:${alert.symbol ?: alert.type.name}"
+        }
+        val last = saved.getString(key, null)?.split(' ')?.map { it.toLong() }
+        val isNewer = last == null || alert.time > last[0] || (alert.time == last[0] && alert.number > last[1])
+        if (isNewer) saved.edit { putString(key, "${alert.time} ${alert.number}") }
+        return isNewer
     }
 
     private fun isNewestBrkt(alert: BrktAlert): Boolean {

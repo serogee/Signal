@@ -239,6 +239,15 @@ private fun MainScreens(app: SignalApp) {
                                 expectedLockAt = botStatus?.value?.lockAt,
                             )
                         },
+                        onUnlockAndDisableHealthLock = {
+                            brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
+                            app.database.sendBrktBotAction(
+                                action = BotActionKind.UNLOCK,
+                                mode = botValue.mode,
+                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                expectedLockAt = botStatus?.value?.lockAt,
+                            )
+                        },
                         loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                     )
                     Tab.Results -> when (strategy) {
@@ -378,6 +387,7 @@ private fun MainScreens(app: SignalApp) {
                     status = botStatus?.value,
                     onChange = brktBotSettings::change,
                     onResetDemoLedger = {
+                        brktBotSettings.flushNow()
                         app.database.sendBrktBotAction(
                             action = BotActionKind.RESET_DEMO,
                             mode = BotMode.DEMO,

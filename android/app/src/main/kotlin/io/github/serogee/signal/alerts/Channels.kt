@@ -63,6 +63,13 @@ enum class AlertChannel(
         NotificationManager.IMPORTANCE_DEFAULT,
         subtitle = "Quiet",
     ),
+    BotSilent(
+        "bot-silent",
+        "Demo Bot (silent)",
+        "Silent",
+        null,
+        NotificationManager.IMPORTANCE_LOW,
+    ),
     BrktEntry("brkt-entry", "Breakout entry", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
     BrktTakeProfit("brkt-tp-sparkle", "Take profit hit", "Sparkle", R.raw.tone_sparkle, NotificationManager.IMPORTANCE_DEFAULT),
     BrktStopLoss("brkt-sl-sink", "Stop loss hit", "Sink", R.raw.tone_sink, NotificationManager.IMPORTANCE_DEFAULT),

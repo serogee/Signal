@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -114,8 +116,8 @@ class BrktBotScreenTest : Screenshots() {
     }
 
     @Test
-    fun `locked live bot shows lock banner and unlock button`() {
-        val unlocked = mutableListOf<Boolean>()
+    fun `locked live bot requires unlock confirmation and supports disabling Lock on Failing`() {
+        val events = mutableListOf<String>()
         val lockedStatus = contractStatus.copy(
             mode = BotMode.LIVE,
             enabled = true,
@@ -129,7 +131,7 @@ class BrktBotScreenTest : Screenshots() {
             WithBar(Tab.Bot, Colors.Red) {
                 BrktBotScreen(
                     strategy = Strategy.BRKT,
-                    botSettings = BrktBotSettings(enabled = true, mode = BotMode.LIVE),
+                    botSettings = BrktBotSettings(enabled = true, mode = BotMode.LIVE, lockOnFailingHealth = true),
                     appBrkt = BrktSettings(),
                     status = Read(lockedStatus),
                     results = contractResults.copy(mode = BotMode.LIVE),
@@ -140,14 +142,55 @@ class BrktBotScreenTest : Screenshots() {
                     onEnableOrSwitchMode = { _, _ -> },
                     onTurnOffNow = {},
                     onClosePosition = {},
-                    onUnlock = { unlocked += true },
+                    onUnlock = { events += "unlock" },
+                    onUnlockAndDisableHealthLock = { events += "unlock-disable" },
                 )
             }
         }
         compare("brkt-bot-locked")
         compose.onNodeWithText("Bot locked").assertIsDisplayed()
+        // First tap opens confirmation sheet rather than unlocking immediately
         compose.onNodeWithContentDescription("Unlock bot").performClick()
-        assertEquals(listOf(true), unlocked)
+        assertEquals(emptyList(), events)
+        compose.onNodeWithText("Unlock Live Bot?").assertIsDisplayed()
+        compose.onNodeWithText("Unlock & turn off Lock on Failing").assertIsDisplayed()
+        compose.onNodeWithText("Unlock & turn off Lock on Failing").performClick()
+        assertEquals(listOf("unlock-disable"), events)
+
+        // Second tap confirming plain Unlock
+        compose.onNodeWithContentDescription("Unlock bot").performClick()
+        compose.onNodeWithText("Unlock Live Bot?").assertIsDisplayed()
+        compose.onAllNodesWithText("Unlock")[1].performClick()
+        assertEquals(listOf("unlock-disable", "unlock"), events)
+    }
+
+    @Test
+    fun `live bot enable button stays disabled while server status is null`() {
+        var enabledCalls = 0
+        show {
+            WithBar(Tab.Bot, dot = null) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.LIVE),
+                    appBrkt = BrktSettings(),
+                    status = null,
+                    results = null,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> enabledCalls++ },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Toggle Live Bot").performClick()
+        compose.onNodeWithText("Waiting for server status").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for server status").assertIsNotEnabled()
+        compose.onNodeWithText("Waiting for server status").performClick()
+        assertEquals(0, enabledCalls)
     }
 
     @Test
@@ -223,16 +266,19 @@ class BrktBotScreenTest : Screenshots() {
         assertEquals(4, botSettings.leverage)
         assertEquals(BotTpOrderType.LIMIT, botSettings.tpOrderType)
 
-        // Unsync strategy reveals custom controls & resets cleanly
+        // Unsync strategy reveals custom controls including custom tierMult steppers & resets cleanly
         compose.onNodeWithContentDescription("Sync with Brkt3").performScrollTo().performClick()
         assertFalse(botSettings.syncStrategy)
         compose.onNodeWithContentDescription("Bot min confidence High").performScrollTo().performClick()
         assertEquals(BrktConfidenceTier.HIGH, botSettings.custom.minConfidence)
         compose.onNodeWithContentDescription("Bot variable risk").performScrollTo().performClick()
         assertTrue(botSettings.custom.confidenceSizing)
+        compose.onNodeWithContentDescription("Raise bot high multiplier").performScrollTo().performClick()
+        assertEquals(1.5, botSettings.custom.tierMult.high, 0.001)
         compose.onNodeWithContentDescription("Reset Strategy to default").performScrollTo().performClick()
         assertTrue(botSettings.syncStrategy)
         assertEquals(BrktConfidenceTier.MED, botSettings.custom.minConfidence)
+        assertEquals(1.25, botSettings.custom.tierMult.high, 0.001)
 
         // Reset Demo ledger requires confirmation sheet
         compose.onNodeWithContentDescription("Reset demo ledger").performScrollTo().performClick()
@@ -259,6 +305,27 @@ class BrktBotScreenTest : Screenshots() {
         assertFalse(brkt.confidenceSizing)
         compose.onNodeWithText("Apply").performClick()
         assertTrue(brkt.confidenceSizing)
+
+        // Min confidence and Coins a day also require live-sync confirmation
+        compose.onNodeWithContentDescription("Min confidence High").performScrollTo().performClick()
+        compose.onNodeWithText("Live Bot is synced and On").assertIsDisplayed()
+        assertEquals(BrktConfidenceTier.MED, brkt.minConfidence)
+        compose.onNodeWithText("Apply").performClick()
+        assertEquals(BrktConfidenceTier.HIGH, brkt.minConfidence)
+
+        compose.onNodeWithContentDescription("2 volatility coins").performScrollTo().performClick()
+        compose.onNodeWithText("Live Bot is synced and On").assertIsDisplayed()
+        assertEquals(3, brkt.volCoins)
+        compose.onNodeWithText("Apply").performClick()
+        assertEquals(2, brkt.volCoins)
+
+        // Confidence reset also confirms before mutating live-synced settings
+        compose.onNodeWithContentDescription("Reset Confidence to default").performScrollTo().performClick()
+        compose.onNodeWithText("Live Bot is synced and On").assertIsDisplayed()
+        assertEquals(BrktConfidenceTier.HIGH, brkt.minConfidence)
+        compose.onNodeWithText("Apply").performClick()
+        assertEquals(BrktConfidenceTier.MED, brkt.minConfidence)
+        assertFalse(brkt.confidenceSizing)
     }
 
     @Test
