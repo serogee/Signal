@@ -2,6 +2,7 @@ package io.github.serogee.signal.alerts
 
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BotAlert
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktLevelHints
@@ -139,3 +140,9 @@ fun textOf(alert: BrktAlert, hints: BrktLevelHints = BrktLevelHints()): AlertTex
         else -> AlertText("Brkt3: ${alert.type.label}", listOf(alert.text ?: percent(0.0, 0, plus = false)))
     }
 }
+
+/** Notification copy for isolated Brkt3 Binance Bot pushes. */
+fun textOf(alert: BotAlert): AlertText = AlertText(
+    title = alert.title,
+    lines = listOf(alert.body.ifBlank { alert.title }),
+)

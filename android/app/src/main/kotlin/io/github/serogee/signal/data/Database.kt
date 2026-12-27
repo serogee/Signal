@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 /** A document that was read. [value] is null when the server has not written it yet. */
 data class Read<T>(val value: T?)
@@ -41,6 +42,10 @@ class Database(
     fun brktBacktestDelta(capMode: BrktCapMode): Flow<Read<BrktBacktestDelta>> = brktBacktestDeltas.getValue(capMode)
     val settings = document("config/settings") { settingsOf(it) }
     val brktSettings = document("config/brktSettings") { brktSettingsOf(it) }
+    val brktBotSettings = document("config/brktBotSettings") { brktBotSettingsOf(it) }
+    val brktBotStatus = document("brktBot/status") { Fields(it).toBotStatus() }
+    val brktBotDemoResults = document("brktBot/demoResults") { Fields(it).toBotResults() }
+    val brktBotLiveResults = document("brktBot/liveResults") { Fields(it).toBotResults() }
     val watched = document("config/watchlist") { Fields(it).strings("symbols") }
     val brktWatched = document("config/brktWatchlist") { Fields(it).strings("symbols") }
 
@@ -102,6 +107,19 @@ class Database(
         awaitClose { listener.remove() }
     }
 
+    /** Isolated Brkt3 Binance Bot alerts, newest first. */
+    val brktBotAlerts: Flow<List<BotAlert>> = callbackFlow {
+        val query = firestore.collection("brktBotAlerts").orderBy("number", Query.Direction.DESCENDING).limit(ALERTS)
+        val listener = query.addSnapshotListener { result, error ->
+            if (error != null) {
+                refused(error)
+            } else if (result != null) {
+                trySend(result.documents.mapNotNull { read(it.reference.path, it.data) { data -> Fields(data).toBotAlert() } })
+            }
+        }
+        awaitClose { listener.remove() }
+    }
+
     fun save(settings: Settings) {
         firestore.document("config/settings").set(settings.toMap())
             .addOnFailureListener { error ->
@@ -115,6 +133,52 @@ class Database(
             .addOnFailureListener { error ->
                 Log.w("Database", "Could not save Brkt3 settings", error)
                 onWriteFailed("Could not save settings")
+            }
+    }
+
+    fun saveBrktBot(settings: BrktBotSettings) {
+        firestore.document("config/brktBotSettings").set(settings.toMap())
+            .addOnFailureListener { error ->
+                Log.w("Database", "Could not save Brkt3 Bot settings", error)
+                onWriteFailed("Could not save bot settings")
+            }
+    }
+
+    /** Uses partial update(enabled=false) to trigger the emergency off bypass in firestore.rules. */
+    fun emergencyDisableBrktBot() {
+        firestore.document("config/brktBotSettings").update("enabled", false)
+            .addOnFailureListener { error ->
+                Log.w("Database", "Emergency disable update failed, retrying full set", error)
+                saveBrktBot(BrktBotSettings(enabled = false))
+            }
+    }
+
+    /** Enqueues a unique UUID action stamped with serverTimestamp and statusObservedAt for offline-safe TTL. */
+    fun sendBrktBotAction(
+        action: BotActionKind,
+        mode: BotMode,
+        statusObservedAt: Long,
+        symbol: String? = null,
+        tradeId: String? = null,
+        expectedLockAt: Long? = null,
+        expectedDemoEpoch: Int? = null,
+    ) {
+        val requestId = UUID.randomUUID().toString()
+        val payload = buildMap<String, Any> {
+            put("requestId", requestId)
+            put("action", action.name)
+            put("mode", mode.name)
+            put("statusObservedAt", statusObservedAt)
+            put("at", FieldValue.serverTimestamp())
+            if (symbol != null) put("symbol", symbol)
+            if (tradeId != null) put("tradeId", tradeId)
+            if (expectedLockAt != null) put("expectedLockAt", expectedLockAt)
+            if (expectedDemoEpoch != null) put("expectedDemoEpoch", expectedDemoEpoch)
+        }
+        firestore.document("brktBotActions/$requestId").set(payload)
+            .addOnFailureListener { error ->
+                Log.w("Database", "Could not queue bot action $action", error)
+                onWriteFailed("Could not send bot action")
             }
     }
 

@@ -35,6 +35,8 @@ import io.github.serogee.signal.MainActivity
 import io.github.serogee.signal.R
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BotAlert
+import io.github.serogee.signal.data.BotAlertType
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktLevelHints
@@ -82,6 +84,28 @@ class Notifier(
             .setContentIntent(openApp(alert.symbol, Strategy.BRKT))
         for (button in text.buttons) builder.addAction(copyAction(tag, button))
         context.notifications.notify(tag, ID, builder.build())
+        return true
+    }
+
+    /**
+     * Shows an isolated Brkt3 Binance Bot push notification.
+     * Critical alerts use unique per-id tags so consecutive safety locks never overwrite each other.
+     */
+    fun showBot(alert: BotAlert, now: Long = System.currentTimeMillis()): Boolean {
+        if (now > alert.keepUntil) return false
+        val channel = AlertChannel.of(alert.type)
+        val text = textOf(alert)
+        val isCritical = alert.type == BotAlertType.CRITICAL
+        val tag = if (isCritical) "bot:crit:${alert.id}" else "bot:${alert.symbol ?: alert.type.name}"
+        val builder = builder(channel, text.title, alert.time, lookBot(alert.type))
+            .setContentText(text.lines[0])
+            .setStyle(Notification.BigTextStyle().bigText(text.lines.joinToString("\n")))
+            .setContentIntent(openApp(alert.symbol, Strategy.BRKT))
+        if (alert.silent && !isCritical) {
+            builder.setGroup("bot-silent").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+        }
+        val built = builder.build()
+        context.notifications.notify(tag, ID, built)
         return true
     }
 
@@ -198,6 +222,16 @@ class Notifier(
         BrktAlertType.FORMING -> Look(Icon.Clock, Colors.Text, Colors.Tag)
         BrktAlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
         BrktAlertType.NEW_LIST -> Look(Icon.List, Colors.Text, Colors.Tag)
+    }
+
+    private fun lookBot(type: BotAlertType) = when (type) {
+        BotAlertType.CRITICAL -> Look(Icon.Warning, Colors.Red, Colors.RedBack)
+        BotAlertType.ERROR -> Look(Icon.Warning, Colors.Yellow, Colors.YellowBack)
+        BotAlertType.FILLED -> Look(Icon.Plus, Colors.Blue, Colors.BlueBack)
+        BotAlertType.TAKE_PROFIT -> Look(Icon.ArrowUpRight, Colors.Green, Colors.GreenBack)
+        BotAlertType.STOP_LOSS -> Look(Icon.ArrowDownRight, Colors.Red, Colors.RedBack)
+        BotAlertType.SKIPPED, BotAlertType.WATCH -> Look(Icon.Clock, Colors.Yellow, Colors.YellowBack)
+        BotAlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
     }
 
     /** The round symbol at the right of the card. */
