@@ -746,8 +746,8 @@ test('reconcile handles idle 60s throttle, 7d pagination, actualOrderId, BNB fee
     assert.ok(userTradesWindows.length >= 2, 'Paginated 10-day hold into <=7d chunks');
     // VWAP = (4*1.20 + 6*0.90) / 10 = 1.02
     assert.equal(tr.exitPrice, 1.02);
-    // Fees = 0.0001*600 (BNB) + 0.04 (USDT) = 0.10; funding = -0.05; gross = 0.80 - 0.60 = 0.20; net = 0.20 - 0.10 - 0.05 = 0.05
-    assert.equal(tr.feeUsdt, 0.1);
+    // Fees = -(0.0001*600 (BNB) + 0.04 (USDT)) = -0.10 (signed negative cashflow); funding = -0.05; gross = 0.20; net = 0.05
+    assert.equal(tr.feeUsdt, -0.1);
     assert.equal(tr.fundingUsdt, -0.05);
     assert.equal(tr.netUsdt, 0.05);
 
@@ -874,6 +874,193 @@ test('reconcile recognizes Binance Algo orderType field and ignores empty actual
     assert.equal(closedOut.closedTrades.length, 1);
     assert.equal(closedOut.closedTrades[0].exitPrice, 51000);
     assert.equal(closedOut.closedTrades[0].netUsdt, 9.95);
+    // closedAt must come from actual closing fill timestamp (BASE + 1000), not wall-clock now (BASE + 5000)!
+    assert.equal(closedOut.closedTrades[0].time, BASE + 1000);
+    assert.equal(closedOut.closedTrades[0].feeUsdt, -0.05);
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('persisted stepDecimals prevents -1111 after restart, catches direction flip, preserves initialQty, cancels after emergency close, and classifies ADL/checks', async () => {
+  const closedQtyStrings: string[] = [];
+  let cancelFails = false;
+  let riskRows: Record<string, string>[] = [];
+  let openOrdersRows: Record<string, unknown>[] = [];
+  let openAlgoRows: Record<string, unknown>[] = [];
+  let forceOrdersRows: Record<string, unknown>[] = [];
+  let incomeRows: Record<string, unknown>[] = [];
+  let userTradeRows: Record<string, unknown>[] = [];
+  let tpPostCount = 0;
+
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '200', availableBalance: '200' }]);
+    if (call.path === '/fapi/v2/positionRisk') return jsonResp(riskRows);
+    if (call.path === '/fapi/v1/openOrders') return jsonResp(openOrdersRows);
+    if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp(openAlgoRows);
+    if (call.path === '/fapi/v1/allForceOrders') return jsonResp(forceOrdersRows);
+    if (call.path === '/fapi/v1/income') return jsonResp(incomeRows);
+    if (call.path === '/fapi/v1/userTrades') return jsonResp(userTradeRows);
+    if (call.method === 'GET' && call.path === '/fapi/v1/algoOrder') {
+      assert.equal(call.params.get('symbol'), null, 'GET /fapi/v1/algoOrder must omit symbol');
+      return jsonResp({ algoId: 10, actualOrderId: '' });
+    }
+    if (
+      call.method === 'DELETE' &&
+      (call.path === '/fapi/v1/allOpenOrders' || call.path === '/fapi/v1/algoOpenOrders')
+    ) {
+      if (cancelFails) return jsonResp({ code: -1001, msg: 'Internal error' }, 500);
+      return jsonResp({ code: 200 });
+    }
+    if (call.method === 'POST' && call.path === '/fapi/v1/order') {
+      if (call.params.get('type') === 'LIMIT') {
+        tpPostCount++;
+        return jsonResp({ orderId: 900, status: 'NEW' });
+      }
+      closedQtyStrings.push(call.params.get('quantity')!);
+      return jsonResp({
+        orderId: 901,
+        status: 'FILLED',
+        executedQty: call.params.get('quantity')!,
+        avgPrice: '1.0',
+      });
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    // Fresh trader simulating a brand-new process after restart (empty in-memory orderMeta!)
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const integerPos: BotOpenPosition = {
+      tradeId: 'live_DOGEUSDT_1',
+      mode: 'LIVE',
+      symbol: 'DOGEUSDT',
+      side: 'LONG',
+      openedAt: BASE - HOUR,
+      barOpenTime: BASE - 2 * HOUR,
+      qty: 1234,
+      initialQty: 1234,
+      stepDecimals: 0, // Persisted integer precision!
+      entryOrderId: '500',
+      slAlgoId: '10',
+      tpOrderId: null,
+      tpAlgoId: null,
+      entrySignal: 0.1,
+      fillPrice: 0.1001,
+      markPrice: 0.1,
+      stopLoss: 0.09,
+      takeProfit: 0.12,
+      slPct: 0.1,
+      tpPct: 0.2,
+      leverage: 4,
+      plannedRiskUsdt: 12.34,
+      actualRiskUsdt: 12.46,
+      marginUsdt: 30.88,
+      unrealizedPnlUsdt: 0,
+      unrealizedR: 0,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      decimals: 5,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+      checks: {
+        isShort: false,
+        decisiveBreak: true,
+        slUncapped: true,
+        highLiquidity: true,
+        retailTrapped: true,
+      },
+      oiChange12h: 0.04,
+      takerBuyRatio: 0.61,
+    };
+
+    // 1. Manual close after restart uses persisted stepDecimals=0 ("1234", NOT "1234.0000") and preserves checks/slippage!
+    riskRows = [
+      {
+        symbol: 'DOGEUSDT',
+        positionAmt: '1234',
+        entryPrice: '0.1001',
+        markPrice: '0.102',
+        unRealizedProfit: '2.3',
+        leverage: '4',
+      },
+    ];
+    userTradeRows = [
+      {
+        id: 1,
+        orderId: 901,
+        symbol: 'DOGEUSDT',
+        side: 'SELL',
+        price: '0.102',
+        qty: '1234',
+        realizedPnl: '2.34',
+        commission: '0.06',
+        commissionAsset: 'USDT',
+        time: BASE - 2000,
+      },
+    ];
+    const manual = await trader.closePositionManual(integerPos, BASE);
+    assert.deepEqual(closedQtyStrings, ['1234']);
+    assert.ok(manual);
+    assert.equal(manual!.time, BASE - 2000);
+    assert.equal(manual!.qty, 1234);
+    assert.equal(manual!.checks?.decisiveBreak, true);
+    assert.equal(manual!.oiChange12h, 0.04);
+    assert.equal(manual!.takerBuyRatio, 0.61);
+    assert.ok(manual!.slippagePct < 0, 'Adverse LONG fill > signal must be negative fractional slippage');
+    assert.equal(manual!.feeUsdt, -0.06);
+
+    // 2. Manual direction flip (LONG -> SHORT equal size) triggers immediate hard-lock without arming SL/TP!
+    riskRows = [
+      {
+        symbol: 'DOGEUSDT',
+        positionAmt: '-1234',
+        entryPrice: '0.10',
+        markPrice: '0.10',
+        unRealizedProfit: '0',
+        leverage: '4',
+      },
+    ];
+    const flipOut = await trader.reconcile([integerPos], false, BASE + 10_000);
+    assert.match(flipOut.lockReason ?? '', /direction flipped/i);
+
+    // 3. Size mismatch locks AND refuses to re-arm TP for enlarged manual size, while preserving initialQty!
+    riskRows = [
+      {
+        symbol: 'DOGEUSDT',
+        positionAmt: '2000',
+        entryPrice: '0.10',
+        markPrice: '0.10',
+        unRealizedProfit: '0',
+        leverage: '4',
+      },
+    ];
+    openAlgoRows = [{ algoId: 10, clientAlgoId: 's', orderType: 'STOP_MARKET' }];
+    openOrdersRows = [];
+    tpPostCount = 0;
+    const mismatchOut = await trader.reconcile([integerPos], false, BASE + 20_000);
+    assert.match(mismatchOut.lockReason ?? '', /size mismatch/i);
+    assert.equal(tpPostCount, 0, 'Must NOT re-arm TP on manual size mismatch');
+    assert.equal(mismatchOut.openPositions[0].qty, 1234, 'initialQty stays immutable');
+
+    // 4. Failed orphan cancel surfaces an error alert, and allForceOrders ADL classifies exitReason = ADL!
+    riskRows = [];
+    cancelFails = true;
+    forceOrdersRows = [{ orderId: 901, symbol: 'DOGEUSDT', autoCloseType: 'ADL', time: BASE + 25_000 }];
+    const adlOut = await trader.reconcile([integerPos], false, BASE + 30_000);
+    assert.equal(adlOut.errors.length, 1);
+    assert.match(adlOut.errors[0].title, /cancel failed/i);
+    assert.equal(adlOut.closedTrades[0].exitReason, 'ADL');
   } finally {
     rmSync(tmp.dir, { recursive: true, force: true });
   }

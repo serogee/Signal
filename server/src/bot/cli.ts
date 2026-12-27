@@ -12,6 +12,34 @@ import {
 } from './settings.ts';
 import { buildCompactClientId, ceilToStep } from './sizing.ts';
 
+async function createSyncedClock(baseUrl: string): Promise<{
+  now: () => number;
+  syncClock: () => Promise<void>;
+  offsetMs: () => number;
+}> {
+  let offset = 0;
+  const syncClock = async () => {
+    try {
+      const before = Date.now();
+      const resp = await fetch(`${baseUrl}/fapi/v1/time`, { signal: AbortSignal.timeout(5_000) });
+      if (!resp.ok) return;
+      const body = (await resp.json()) as { serverTime?: number };
+      const after = Date.now();
+      if (typeof body.serverTime === 'number' && Number.isFinite(body.serverTime)) {
+        offset = Math.round(body.serverTime - (before + after) / 2);
+      }
+    } catch {
+      // Keep last offset if time check fails transiently.
+    }
+  };
+  await syncClock();
+  return {
+    now: () => Date.now() + offset,
+    syncClock,
+    offsetMs: () => offset,
+  };
+}
+
 /**
  * npm run bot:check
  * Strictly read-only Mainnet preflight using BINANCE_API_KEY / BINANCE_API_SECRET.
@@ -23,11 +51,14 @@ export async function runBotCheck(): Promise<void> {
   if (!env.mainnetApiKey || !env.mainnetApiSecret) {
     throw new Error('Set BINANCE_API_KEY and BINANCE_API_SECRET in root .env before running bot:check.');
   }
+  const clock = await createSyncedClock(BOT_MAINNET_BASE_URL);
   const trader = new BinanceTrader({
     apiKey: env.mainnetApiKey,
     apiSecret: env.mainnetApiSecret,
     baseUrl: BOT_MAINNET_BASE_URL,
     pendingFilePath: join(ROOT, '.local', 'bot-pending.json'),
+    now: clock.now,
+    syncClock: clock.syncClock,
   });
   const report = await trader.checkAccountPreflight();
   printConsole('Brkt3', `Binance Mainnet preflight (${report.baseUrl}):`);
@@ -35,7 +66,7 @@ export async function runBotCheck(): Promise<void> {
     'Brkt3',
     `  Wallet USDT:      ${report.walletUsdt.toFixed(2)} (free ${report.availableUsdt.toFixed(2)})`,
   );
-  printConsole('Brkt3', `  Clock offset:     ${report.clockOffsetMs}ms`);
+  printConsole('Brkt3', `  Clock offset:     ${clock.offsetMs()}ms`);
   printConsole('Brkt3', `  One-Way mode:     ${report.oneWayMode ? 'OK' : 'FAIL (Hedge mode enabled)'}`);
   printConsole(
     'Brkt3',
@@ -63,10 +94,13 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
       'Set BINANCE_DEMO_API_KEY and BINANCE_DEMO_API_SECRET (from demo.binance.com) in root .env before running bot:smoke.',
     );
   }
+  const clock = await createSyncedClock(BOT_DEMO_API_BASE_URL);
   const client = new BinanceFuturesClient({
     apiKey: env.demoApiKey,
     apiSecret: env.demoApiSecret,
     baseUrl: BOT_DEMO_API_BASE_URL,
+    now: clock.now,
+    syncClock: clock.syncClock,
   });
 
   printConsole('Brkt3', `Running Demo Trading API smoke test on ${BOT_DEMO_API_BASE_URL} (${symbol})...`);
@@ -75,11 +109,13 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
     apiSecret: env.demoApiSecret,
     baseUrl: BOT_DEMO_API_BASE_URL,
     pendingFilePath: join(ROOT, '.local', 'bot-smoke-pending.json'),
+    now: clock.now,
+    syncClock: clock.syncClock,
   });
   const preflight = await demoTrader.checkAccountPreflight();
   printConsole(
     'Brkt3',
-    `0. Demo preflight: wallet=${preflight.walletUsdt.toFixed(2)} USDT (free ${preflight.availableUsdt.toFixed(2)}), One-Way=${preflight.oneWayMode ? 'OK' : 'FAIL'}, Single-Asset=${preflight.singleAssetMode ? 'OK' : 'FAIL'}, clockOffset=${preflight.clockOffsetMs}ms`,
+    `0. Demo preflight: wallet=${preflight.walletUsdt.toFixed(2)} USDT (free ${preflight.availableUsdt.toFixed(2)}), One-Way=${preflight.oneWayMode ? 'OK' : 'FAIL'}, Single-Asset=${preflight.singleAssetMode ? 'OK' : 'FAIL'}, clockOffset=${clock.offsetMs()}ms`,
   );
   if (!preflight.ok) {
     for (const problem of preflight.problems) printConsoleError('Brkt3', `  Problem: ${problem}`);
@@ -197,7 +233,6 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
     for (const delayMs of [300, 700, 1200]) {
       try {
         queriedAlgo = await client.signedRequest<Record<string, unknown>>('GET', '/fapi/v1/algoOrder', {
-          symbol,
           algoId: sl.algoId !== undefined ? String(sl.algoId) : undefined,
           clientAlgoId: sl.algoId === undefined ? slId : undefined,
         });

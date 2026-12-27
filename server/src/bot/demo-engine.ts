@@ -311,7 +311,8 @@ export class VirtualDemoEngine {
     const priceR = (grossUsdt - feeUsdt) / actualRisk;
     const fundingR = fundingUsdt / actualRisk;
     const tradeR = netUsdt / actualRisk;
-    const slippagePct = pos.entrySignal > 0 ? Math.abs(pos.fillPrice - pos.entrySignal) / pos.entrySignal : 0;
+    // Signed fractional slippage: negative = adverse fill vs signal price, positive = favorable fill.
+    const slippagePct = pos.entrySignal > 0 ? (dir * (pos.entrySignal - pos.fillPrice)) / pos.entrySignal : 0;
 
     delete this.state.open[pos.symbol];
     this.state.realizedBalance = round4(Math.max(0, this.state.realizedBalance + netUsdt));
@@ -341,7 +342,8 @@ export class VirtualDemoEngine {
       leverage: pos.leverage,
       plannedRiskUsdt: pos.plannedRiskUsdt,
       actualRiskUsdt: pos.actualRiskUsdt,
-      feeUsdt: round4(feeUsdt),
+      // Signed negative cashflow convention matching fundingUsdt and contract/brkt-bot-results.json.
+      feeUsdt: round4(-feeUsdt),
       fundingUsdt: round4(fundingUsdt),
       netUsdt: round2(netUsdt),
       tpOrderType: pos.tpOrderType,
