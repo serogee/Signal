@@ -1,0 +1,559 @@
+package io.github.serogee.signal.ui.brkt
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import io.github.serogee.signal.data.BotAccountSummary
+import io.github.serogee.signal.data.BotAlert
+import io.github.serogee.signal.data.BotAlertType
+import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BotRiskMode
+import io.github.serogee.signal.data.BotStatus
+import io.github.serogee.signal.data.BotTpOrderType
+import io.github.serogee.signal.data.BrktBotSettings
+import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktSettings
+import io.github.serogee.signal.data.Contract
+import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.toBotAlert
+import io.github.serogee.signal.data.toBotResults
+import io.github.serogee.signal.data.toBotStatus
+import io.github.serogee.signal.data.toBrktAlert
+import io.github.serogee.signal.data.toBrktLive
+import io.github.serogee.signal.ui.BottomBar
+import io.github.serogee.signal.ui.Screenshots
+import io.github.serogee.signal.ui.Tab
+import io.github.serogee.signal.ui.settings.BrktBotSettingsPage
+import io.github.serogee.signal.ui.settings.BrktSettingsPage
+import io.github.serogee.signal.ui.settings.NotificationsScreen
+import io.github.serogee.signal.ui.theme.Colors
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class BrktBotScreenTest : Screenshots() {
+    private val now = 1_797_402_603_000L
+    private val contractStatus = Contract.fields("brkt-bot-status").toBotStatus()
+    private val contractResults = Contract.fields("brkt-bot-results").toBotResults()
+    private val contractAlerts = Contract.list("brkt-bot-alerts").map { it.toBotAlert() }
+
+    @Composable
+    private fun WithBar(
+        tab: Tab = Tab.Bot,
+        dot: androidx.compose.ui.graphics.Color? = Colors.Yellow,
+        content: @Composable () -> Unit,
+    ) = Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) { content() }
+        BottomBar(tab, botDotColor = dot) {}
+    }
+
+    @Test
+    fun `demo bot screen shows portfolio, open position, results-style history, and confirm sheets`() {
+        var botSettings by mutableStateOf(BrktBotSettings(enabled = true, mode = BotMode.DEMO))
+        val events = mutableListOf<String>()
+        show {
+            WithBar(Tab.Bot, Colors.Yellow) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = botSettings,
+                    appBrkt = BrktSettings(),
+                    status = Read(contractStatus),
+                    results = contractResults,
+                    now = now,
+                    onSwitchStrategy = { events += "switch" },
+                    onOpenSettings = { events += "settings" },
+                    onOpenResults = { events += "results" },
+                    onEnableOrSwitchMode = { m, on ->
+                        botSettings = botSettings.copy(mode = m, enabled = on)
+                        events += "mode:${m.name}:$on"
+                    },
+                    onTurnOffNow = {
+                        botSettings = botSettings.copy(enabled = false)
+                        events += "off"
+                    },
+                    onClosePosition = { events += "close:${it.symbol}" },
+                    onUnlock = { events += "unlock" },
+                )
+            }
+        }
+        compare("brkt-bot-demo")
+        compose.onNodeWithText("107.94").assertIsDisplayed()
+        compose.onNodeWithText("ARCUSDT.P").assertIsDisplayed()
+        compose.onNodeWithText("TAOUSDT.P").assertIsDisplayed()
+
+        // Close position requires confirmation sheet
+        compose.onNodeWithContentDescription("Close ARCUSDT").performClick()
+        compose.onNodeWithText("Close ARCUSDT.P?").assertIsDisplayed()
+        compose.onNodeWithText("Close position").performClick()
+        assertTrue("close:ARCUSDT" in events)
+
+        // Turning off calls emergency turn-off immediately
+        compose.onNodeWithContentDescription("Toggle Demo Bot").performClick()
+        assertFalse(botSettings.enabled)
+        assertTrue("off" in events)
+
+        // Turning back on opens confirmation sheet
+        compose.onNodeWithContentDescription("Toggle Demo Bot").performClick()
+        compose.onNodeWithText("Turn Demo Bot On").performClick()
+        assertTrue(botSettings.enabled)
+    }
+
+    @Test
+    fun `locked live bot requires unlock confirmation and supports disabling Lock on Failing`() {
+        val events = mutableListOf<String>()
+        val lockedStatus = contractStatus.copy(
+            mode = BotMode.LIVE,
+            enabled = true,
+            locked = true,
+            lockReason = "Realized loss reached -5.1R in 24h.",
+            hasLiveKeys = true,
+            live = BotAccountSummary(walletUsdt = 120.0, freeMarginUsdt = 120.0, startingUsdt = 120.0, runwayR = 100),
+            openPositions = emptyList(),
+        )
+        show {
+            WithBar(Tab.Bot, Colors.Red) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = true, mode = BotMode.LIVE, lockOnFailingHealth = true),
+                    appBrkt = BrktSettings(),
+                    status = Read(lockedStatus),
+                    results = contractResults.copy(mode = BotMode.LIVE),
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = { events += "unlock" },
+                    onUnlockAndDisableHealthLock = { events += "unlock-disable" },
+                )
+            }
+        }
+        compare("brkt-bot-locked")
+        compose.onNodeWithText("Bot locked").assertIsDisplayed()
+        // First tap opens confirmation sheet rather than unlocking immediately
+        compose.onNodeWithContentDescription("Unlock bot").performClick()
+        assertEquals(emptyList(), events)
+        compose.onNodeWithText("Unlock Live Bot?").assertIsDisplayed()
+        compose.onNodeWithText("Unlock & turn off Lock on Failing").assertIsDisplayed()
+        compose.onNodeWithText("Unlock & turn off Lock on Failing").performClick()
+        assertEquals(listOf("unlock-disable"), events)
+
+        // Second tap confirming plain Unlock
+        compose.onNodeWithContentDescription("Unlock bot").performClick()
+        compose.onNodeWithText("Unlock Live Bot?").assertIsDisplayed()
+        compose.onAllNodesWithText("Unlock")[1].performClick()
+        assertEquals(listOf("unlock-disable", "unlock"), events)
+    }
+
+    @Test
+    fun `live bot enable button stays disabled while server status is null`() {
+        var enabledCalls = 0
+        show {
+            WithBar(Tab.Bot, dot = null) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.LIVE),
+                    appBrkt = BrktSettings(),
+                    status = null,
+                    results = null,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> enabledCalls++ },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Toggle Live Bot").performClick()
+        compose.onNodeWithText("Waiting for server status").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for server").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for server status").assertIsNotEnabled()
+        compose.onNodeWithText("Waiting for server status").performClick()
+        assertEquals(0, enabledCalls)
+    }
+
+    @Test
+    fun `missing bot status shows notice, switch to live paused does not leak demo balance, and locked switch opens unlock`() {
+        val events = mutableListOf<String>()
+        var locked by mutableStateOf(false)
+        var enabled by mutableStateOf(false)
+        var statusRead by mutableStateOf<Read<BotStatus>?>(Read(null))
+        show {
+            WithBar(Tab.Bot, dot = null) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = enabled, mode = BotMode.DEMO),
+                    appBrkt = BrktSettings(),
+                    status = statusRead,
+                    results = null,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> events += "enable" },
+                    onTurnOffNow = { events += "off" },
+                    onClosePosition = {},
+                    onUnlock = { events += "unlock" },
+                )
+            }
+        }
+        // Notice shown when Firestore confirms brktBot/status does not exist yet
+        compose.onNodeWithText("Waiting for server bot status. Update or restart the server to run Demo or Live Bot.").assertIsDisplayed()
+        // Switching to Live while paused + null status shows paused copy and does NOT show Demo 100.00 USDT as Futures wallet
+        compose.onNodeWithContentDescription("Bot mode, Demo Bot").performClick()
+        compose.onNodeWithContentDescription("Select Live Bot").performClick()
+        compose.onNodeWithText("Switch to Live Bot").assertIsDisplayed()
+        compose.onNodeWithText("Waiting for server").assertIsDisplayed()
+        compose.onNodeWithText("Switches to Live Bot (stays paused). Turning it On will execute real Binance USDT-M Futures orders at :00 UTC using Isolated 4x margin.").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+
+        // When locked and paused, tapping master switch opens Unlock confirmation instead of Enable
+        compose.runOnIdle {
+            locked = true
+            statusRead = Read(contractStatus.copy(locked = true, lockReason = "Daily loss fuse tripped"))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Toggle Demo Bot").performClick()
+        compose.onNodeWithText("Unlock Demo Bot?").assertIsDisplayed()
+        assertEquals(emptyList(), events)
+    }
+
+    @Test
+    fun `zero balance live switch sheet hides 3750 percent peak margin and small wallet tier tiles clamp to 0_65 floor`() {
+        val zeroLiveStatus = contractStatus.copy(
+            hasLiveKeys = false,
+            live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+        )
+        show {
+            WithBar(Tab.Bot, dot = null) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.DEMO),
+                    appBrkt = BrktSettings(),
+                    status = Read(zeroLiveStatus),
+                    results = null,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Bot mode, Demo Bot").performClick()
+        compose.onNodeWithContentDescription("Select Live Bot").performClick()
+        compose.onNodeWithText("Switch to Live Bot").assertIsDisplayed()
+        compose.onNodeWithText("0.00 USDT").assertIsDisplayed()
+        compose.onNodeWithText("-").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("3750% of wallet").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `custom tier multiplier preview clamps small wallet risk to 0_65 USDT floor`() {
+        var botSettings by mutableStateOf(
+            BrktBotSettings(
+                demoStartingUsdt = 28.0,
+                syncStrategy = false,
+                custom = io.github.serogee.signal.data.BotStrategyOverride(
+                    minConfidence = BrktConfidenceTier.LOW,
+                    confidenceSizing = true,
+                ),
+            ),
+        )
+        show {
+            BrktBotSettingsPage(
+                settings = botSettings,
+                appBrkt = BrktSettings(),
+                status = contractStatus.copy(
+                    demo = BotAccountSummary(walletUsdt = 28.0, freeMarginUsdt = 28.0, startingUsdt = 28.0),
+                ),
+                onChange = { botSettings = it(botSettings) },
+                onResetDemoLedger = {},
+                onBack = {},
+            )
+        }
+        compose.onNodeWithContentDescription("Bot variable risk").performScrollTo()
+        // Low (0.5x), Med (0.75x), and High (1.25x) on a 28 USDT wallet (1% = 0.28) all clamp to $0.65
+        assertEquals(3, compose.onAllNodesWithText("$0.65").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `notifications mute-paper indicator respects botLocked state`() {
+        var locked by mutableStateOf(false)
+        show {
+            NotificationsScreen(
+                settings = Settings(),
+                brktSettings = BrktSettings(),
+                botSettings = BrktBotSettings(enabled = true),
+                botLocked = locked,
+                offlineOn = true,
+                sounds = emptyMap(),
+                playing = null,
+                onChange = {},
+                onOffline = {},
+                onPlay = {},
+                onSound = {},
+                onBack = {},
+            )
+        }
+        compose.onNodeWithText("Muted while Bot is On").assertIsDisplayed()
+        compose.runOnIdle { locked = true }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Brkt3 notifications").assertIsDisplayed()
+    }
+
+    @Test
+    fun `v5 shows clean empty state with Switch to Brkt3`() {
+        var switched = false
+        show {
+            WithBar(Tab.Bot, dot = null) {
+                BrktBotScreen(
+                    strategy = Strategy.V5,
+                    botSettings = BrktBotSettings(),
+                    appBrkt = BrktSettings(),
+                    status = Read(contractStatus),
+                    results = contractResults,
+                    now = now,
+                    onSwitchStrategy = { switched = true },
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                )
+            }
+        }
+        compare("brkt-bot-v5")
+        compose.onNodeWithText("No bot available for V5").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Switch to Brkt3").performClick()
+        assertTrue(switched)
+    }
+
+    @Test
+    fun `decluttered bot settings supports balance, risk modes, leverage warnings, custom sync, and resets`() {
+        var botSettings by mutableStateOf(BrktBotSettings())
+        var demoResetCount = 0
+        show {
+            BrktBotSettingsPage(
+                settings = botSettings,
+                appBrkt = BrktSettings(),
+                status = contractStatus,
+                onChange = { botSettings = it(botSettings) },
+                onResetDemoLedger = { demoResetCount++ },
+                onBack = {},
+            )
+        }
+        compare("settings-brkt-bot")
+        compose.onNodeWithText("0.65 USDT").assertIsDisplayed()
+        compose.onNodeWithText("10 USDT").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Market (:00, 2m), Mark SL").performScrollTo().assertIsDisplayed()
+
+        // Starting balance editable & resettable
+        compose.onNodeWithContentDescription("Starting balance").performScrollTo().performTextReplacement("250")
+        assertEquals(250.0, botSettings.demoStartingUsdt, 0.001)
+        compose.onNodeWithContentDescription("Reset Demo to default").performScrollTo().performClick()
+        assertEquals(100.0, botSettings.demoStartingUsdt, 0.001)
+
+        // Risk % choices & Fixed toggle
+        compose.onNodeWithContentDescription("Risk 2.0%").performScrollTo().performClick()
+        assertEquals(2.0, botSettings.riskPct, 0.001)
+        compose.onNodeWithContentDescription("Size by Fixed").performScrollTo().performClick()
+        assertEquals(BotRiskMode.FIXED, botSettings.riskMode)
+        compose.onNodeWithContentDescription("Reset Risk to default").performScrollTo().performClick()
+        assertEquals(BotRiskMode.PCT, botSettings.riskMode)
+        assertEquals(1.0, botSettings.riskPct, 0.001)
+
+        // Leverage 5x caution + 1x incompatible warning + TP Market + Reset Execution
+        compose.onNodeWithContentDescription("Raise leverage").performScrollTo().performClick()
+        assertEquals(5, botSettings.leverage)
+        compose.onNodeWithText("Tight liq (~18%). Prefer 4x.").performScrollTo().assertIsDisplayed()
+        repeat(4) { compose.onNodeWithContentDescription("Lower leverage").performScrollTo().performClick() }
+        assertEquals(1, botSettings.leverage)
+        compose.onNodeWithContentDescription("Take profit Market").performScrollTo().performClick()
+        assertEquals(BotTpOrderType.MARKET, botSettings.tpOrderType)
+        compose.onNodeWithContentDescription("Reset Execution to default").performScrollTo().performClick()
+        assertEquals(4, botSettings.leverage)
+        assertEquals(BotTpOrderType.LIMIT, botSettings.tpOrderType)
+
+        // Unsync strategy reveals custom controls including custom tierMult steppers & resets cleanly
+        compose.onNodeWithContentDescription("Sync with Brkt3").performScrollTo().performClick()
+        assertFalse(botSettings.syncStrategy)
+        compose.onNodeWithContentDescription("Bot min confidence High").performScrollTo().performClick()
+        assertEquals(BrktConfidenceTier.HIGH, botSettings.custom.minConfidence)
+        compose.onNodeWithContentDescription("Bot variable risk").performScrollTo().performClick()
+        assertTrue(botSettings.custom.confidenceSizing)
+        compose.onNodeWithContentDescription("Raise bot high multiplier").performScrollTo().performClick()
+        assertEquals(1.5, botSettings.custom.tierMult.high, 0.001)
+        compose.onNodeWithContentDescription("Reset Strategy to default").performScrollTo().performClick()
+        assertTrue(botSettings.syncStrategy)
+        assertEquals(BrktConfidenceTier.MED, botSettings.custom.minConfidence)
+        assertEquals(1.25, botSettings.custom.tierMult.high, 0.001)
+
+        // Reset Demo ledger requires confirmation sheet
+        compose.onNodeWithContentDescription("Reset demo ledger").performScrollTo().performClick()
+        compose.onNodeWithText("Reset Demo").performClick()
+        assertEquals(1, demoResetCount)
+    }
+
+    @Test
+    fun `brkt settings shows live bot sync banner and confirms edits`() {
+        var brkt by mutableStateOf(BrktSettings())
+        show {
+            BrktSettingsPage(
+                settings = brkt,
+                stopped = emptyMap(),
+                onChange = { brkt = it(brkt) },
+                onBack = {},
+                botSettings = BrktBotSettings(enabled = true, mode = BotMode.LIVE, syncStrategy = true),
+            )
+        }
+        compose.onNodeWithText("Synced with Live Bot: edits affect live orders").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Variable risk").performClick()
+        // Confirmation dialog intercepts before mutating live-synced settings
+        compose.onNodeWithText("Live Bot is synced and On").assertIsDisplayed()
+        assertFalse(brkt.confidenceSizing)
+        compose.onNodeWithText("Apply").performClick()
+        assertTrue(brkt.confidenceSizing)
+
+        // Min confidence and Coins a day also require live-sync confirmation
+        compose.onNodeWithContentDescription("Min confidence High").performScrollTo().performClick()
+        compose.onNodeWithText("Live Bot is synced and On").assertIsDisplayed()
+        assertEquals(BrktConfidenceTier.MED, brkt.minConfidence)
+        compose.onNodeWithText("Apply").performClick()
+        assertEquals(BrktConfidenceTier.HIGH, brkt.minConfidence)
+
+        compose.onNodeWithContentDescription("2 volatility coins").performScrollTo().performClick()
+        compose.onNodeWithText("Live Bot is synced and On").assertIsDisplayed()
+        assertEquals(3, brkt.volCoins)
+        compose.onNodeWithText("Apply").performClick()
+        assertEquals(2, brkt.volCoins)
+
+        // Confidence reset also confirms before mutating live-synced settings
+        compose.onNodeWithContentDescription("Reset Confidence to default").performScrollTo().performClick()
+        compose.onNodeWithText("Live Bot is synced and On").assertIsDisplayed()
+        assertEquals(BrktConfidenceTier.HIGH, brkt.minConfidence)
+        compose.onNodeWithText("Apply").performClick()
+        assertEquals(BrktConfidenceTier.MED, brkt.minConfidence)
+        assertFalse(brkt.confidenceSizing)
+    }
+
+    @Test
+    fun `notifications screen shows bot group with locked-on critical switch and anti-spam toggles`() {
+        var v5 by mutableStateOf(Settings())
+        var brkt by mutableStateOf(BrktSettings())
+        var bot by mutableStateOf(BrktBotSettings())
+        show {
+            NotificationsScreen(
+                settings = v5,
+                brktSettings = brkt,
+                offlineOn = true,
+                sounds = emptyMap(),
+                playing = null,
+                onChange = { v5 = it(v5) },
+                onBrktChange = { brkt = it(brkt) },
+                onOffline = {},
+                onPlay = {},
+                onSound = {},
+                onBack = {},
+                botSettings = bot,
+                onBotChange = { bot = it(bot) },
+            )
+        }
+        compare("notifications-bot")
+        compose.onNodeWithText("Brkt3 Binance Bot").assertIsDisplayed()
+        compose.onNodeWithText("Bot locked / critical").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Bot errors").performScrollTo().performClick()
+        assertFalse(bot.notifications.errors)
+        compose.onNodeWithContentDescription("Mute paper alerts while Bot is On").performScrollTo().performClick()
+        assertFalse(bot.notifications.mutePaperWhileOn)
+        compose.onNodeWithContentDescription("Silent Demo notifications").performScrollTo().performClick()
+        assertFalse(bot.notifications.silentDemo)
+        compose.onNodeWithContentDescription("Reset Brkt3 Binance Bot to default").performScrollTo().performClick()
+        assertTrue(bot.notifications.errors)
+        assertTrue(bot.notifications.mutePaperWhileOn)
+        assertTrue(bot.notifications.silentDemo)
+    }
+
+    @Test
+    fun `alerts tab merges bot events cleanly alongside brkt signals`() {
+        val paperAlerts = Contract.list("brkt-alerts").map { it.toBrktAlert() }
+        val extraBot = contractAlerts + BotAlert(
+            id = "00000003",
+            number = 3,
+            mode = BotMode.LIVE,
+            type = BotAlertType.ERROR,
+            time = now - 600_000L,
+            keepUntil = now + 86_400_000L,
+            symbol = "WIFUSDT",
+            side = Side.LONG,
+            title = "Live Bot error: WIFUSDT (-2019)",
+            body = "Insufficient free margin for entry. Existing positions unaffected.",
+            silent = false,
+        )
+        show {
+            WithBar(Tab.Alerts, Colors.Yellow) {
+                BrktAlertsScreen(
+                    alerts = paperAlerts,
+                    now = now,
+                    minConfidence = BrktConfidenceTier.MED,
+                    onSwitchStrategy = {},
+                    botAlerts = extraBot,
+                )
+            }
+        }
+        compare("brkt-alerts-bot")
+        compose.onNodeWithText("Fill 0.04935 (-0.10%), SL & TP armed, 1.04 USDT risk (Iso 4x)").assertIsDisplayed()
+        compose.onNodeWithText("Insufficient free margin for entry. Existing positions unaffected.").assertIsDisplayed()
+        compose.onNodeWithText("Error").assertIsDisplayed()
+    }
+
+    @Test
+    fun `brkt coins screen renders S3 footer with Add coin and Daily scan`() {
+        val pressed = mutableListOf<String>()
+        val live = Contract.fields("live-brkt").toBrktLive()
+        show {
+            WithBar(Tab.Coins, Colors.Yellow) {
+                BrktCoinsScreen(
+                    live = Read(live),
+                    now = now,
+                    watched = emptyList(),
+                    muted = emptySet(),
+                    onOpen = {},
+                    onTouch = {},
+                    onAdd = { pressed += "add" },
+                    onScan = { pressed += "scan" },
+                    onSwitchStrategy = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Add coin").performClick()
+        compose.onNodeWithContentDescription("Daily scan").performClick()
+        assertEquals(listOf("add", "scan"), pressed)
+    }
+}

@@ -5,10 +5,12 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { sampleBrktAlert } from '../src/brkt/alerts.ts';
 import { initialBrktBacktestMemories, initialBrktBacktestMemory } from '../src/brkt/backtest-sync.ts';
 import type { BrktChanges, BrktInputs } from '../src/brkt/watcher.ts';
-import { brktPhoneSender, phoneSender } from '../src/firebase/send.ts';
+import { closeFirestore, connect, reconnectFirestore } from '../src/firebase/connect.ts';
+import { brktBotPhoneSender, brktPhoneSender, phoneSender } from '../src/firebase/send.ts';
 import { FirestoreStore } from '../src/firebase/store.ts';
 import { sampleAlert } from '../src/run/samples.ts';
 import type { LiveInputs } from '../src/run/server.ts';
+import { sampleBrktBotDocuments } from '../test/support/sample-brkt-bot.ts';
 import { sampleBrktDocuments } from '../test/support/sample-brkt.ts';
 import { sampleChanges, SAMPLE_TIME } from '../test/support/sample-changes.ts';
 
@@ -322,4 +324,232 @@ test('Brkt persistence, alerts, and settings stay completely isolated from V5 co
   assert.deepEqual((await db.doc('brktResults/backtestDelta').get()).data(), sample.backtestDelta);
   assert.deepEqual((await db.doc('brktResults/backtestDelta_cap3s').get()).data(), sample.backtestDelta);
   assert.equal(initialBrktBacktestMemory('cap3s').books['3_2'].MED.equity, 301.2217);
+});
+
+test('Brkt Bot persistence, queued actions, leases, cleanup, and FCM payloads stay isolated', async () => {
+  const sample = sampleBrktBotDocuments();
+  const store = open();
+  await store.bot.save({
+    status: sample.status,
+    demoResults: sample.results,
+    liveResults: null,
+    demoTrades: sample.results.all.recent,
+    liveTrades: [],
+    alerts: sample.alerts,
+    memory: {
+      alertNumber: 2,
+      eventNumber: 2,
+      demo: { epoch: 1, startingUsdt: 100, realizedBalance: 101.56, open: {} },
+      live: {
+        walletUsdt: 0,
+        freeMarginUsdt: 0,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        startingUsdt: 0,
+        open: {},
+        lastBalanceSyncAt: 0,
+      },
+      locks: {
+        DEMO: {
+          locked: false,
+          reason: null,
+          at: null,
+          healthDismissedBotTrades: 0,
+          healthDismissedPaperTrades: 0,
+          blowupDismissedAt: 0,
+          consecutiveExecErrors: 0,
+          recentAttempts: [],
+        },
+        LIVE: {
+          locked: false,
+          reason: null,
+          at: null,
+          healthDismissedBotTrades: 0,
+          healthDismissedPaperTrades: 0,
+          blowupDismissedAt: 0,
+          consecutiveExecErrors: 0,
+          recentAttempts: [],
+        },
+      },
+      handledActionIds: [],
+      handledEntryKeys: [],
+      skips: [],
+      recentEvents: sample.status.recentEvents,
+      unsentAlerts: [],
+      notifiedIncidents: [],
+    },
+  });
+
+  const loaded = await store.bot.load(sample.status.updatedAt);
+  assert.equal(loaded.memory?.demo.realizedBalance, 101.56);
+  assert.equal(loaded.demoTrades.length, sample.results.all.recent.length);
+  assert.equal((await db.doc('brktBot/status').get()).exists, true);
+  assert.equal((await db.doc('brktBot/demoResults').get()).exists, true);
+
+  // Multi-machine lease: owner-1 acquires, owner-2 is refused while active, owner-2 cannot release owner-1's lease.
+  const lease1 = await store.bot.acquireOrRenewLease!('owner-1', SAMPLE_TIME, 90_000);
+  assert.equal(lease1.acquired, true);
+  const lease2 = await store.bot.acquireOrRenewLease!('owner-2', SAMPLE_TIME + 10_000, 90_000);
+  assert.equal(lease2.acquired, false);
+  assert.equal(lease2.holder, 'owner-1');
+  await store.bot.releaseLease!('owner-2');
+  assert.equal((await db.doc('memory/brktBotLease').get()).exists, true);
+  await store.bot.releaseLease!('owner-1');
+  assert.equal((await db.doc('memory/brktBotLease').get()).exists, false);
+
+  // Queued brktBotActions listener + >24h action cleanup.
+  const seenActions: string[] = [];
+  let actionReady = () => {};
+  const actionPromise = new Promise<void>((done) => (actionReady = done));
+  store.bot.watchActions((a) => {
+    seenActions.push(a.requestId);
+    actionReady();
+  });
+  await db.doc('brktBotActions/req-1').set({
+    requestId: 'req-1',
+    action: 'RESET_DEMO',
+    mode: 'DEMO',
+    statusObservedAt: SAMPLE_TIME,
+    at: FieldValue.serverTimestamp(),
+  });
+  await actionPromise;
+  assert.deepEqual(seenActions, ['req-1']);
+
+  await db.doc('brktBotActions/req-old').set({
+    requestId: 'req-old',
+    action: 'RESET_DEMO',
+    mode: 'DEMO',
+    statusObservedAt: SAMPLE_TIME - 48 * 3_600_000,
+    at: new Date(SAMPLE_TIME - 25 * 3_600_000),
+  });
+  await db.doc('brktBotAlerts/old-bot').set({ time: SAMPLE_TIME - 31 * 86_400_000 });
+  await store.bot.deleteOld(SAMPLE_TIME);
+  assert.equal((await db.doc('brktBotActions/req-old').get()).exists, false);
+  assert.equal((await db.doc('brktBotAlerts/old-bot').get()).exists, false);
+
+  // brktBotPhoneSender uses isolated brktBotAlert FCM payload key < 4 KB.
+  await db.doc('devices/a').set({ token: 'A' });
+  const payloads: Record<string, string>[] = [];
+  const sendBot = brktBotPhoneSender(
+    db,
+    (text) => log.push(text),
+    async ({ data }) => {
+      payloads.push(data as Record<string, string>);
+      return { responses: [{ success: true }] };
+    },
+  );
+  await sendBot([sample.alerts[0]]);
+  assert.equal(payloads.length, 1);
+  assert.ok('brktBotAlert' in payloads[0]);
+  assert.ok(!('brktAlert' in payloads[0]));
+  assert.ok(Buffer.byteLength(payloads[0].brktBotAlert, 'utf8') < 4096);
+});
+
+test('FirestoreStore auto-reconnects after consecutive timeouts and restores writes and listeners', async () => {
+  await db.doc('requests/test').set({ at: FieldValue.serverTimestamp() });
+  const initialRealDb = connect();
+  const stalledDb = new Proxy(initialRealDb, {
+    get(target, prop, receiver) {
+      if (prop === 'doc') {
+        return (path: string) => {
+          const ref = target.doc(path);
+          if (path !== 'scan/progress') return ref;
+          return new Proxy(ref, {
+            get(refTarget, refProp, refReceiver) {
+              if (refProp === 'set') return () => new Promise<never>(() => {});
+              const value = Reflect.get(refTarget, refProp, refReceiver);
+              return typeof value === 'function' ? value.bind(refTarget) : value;
+            },
+          });
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
+  let reconnectCalls = 0;
+  const store = new FirestoreStore(stalledDb, (text) => log.push(text), {
+    reconnect: async () => {
+      reconnectCalls++;
+      return reconnectFirestore();
+    },
+    timeoutMs: 80,
+    stallThreshold: 2,
+    reconnectCooldownMs: 0,
+  });
+
+  try {
+    let latestInputs: LiveInputs | null = null;
+    let inputsHeard = () => {};
+    const nextInputs = () => new Promise<void>((done) => (inputsHeard = done));
+    let inputsReady = nextInputs();
+    store.watch((inputs) => {
+      latestInputs = inputs;
+      inputsHeard();
+    });
+    await inputsReady;
+
+    let testAsked = 0;
+    let testHeard = () => {};
+    store.watchTests(() => {
+      testAsked++;
+      testHeard();
+    });
+
+    const seenActions: string[] = [];
+    let actionHeard = () => {};
+    store.bot.watchActions((action) => {
+      seenActions.push(action.requestId);
+      actionHeard();
+    });
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(testAsked, 0);
+
+    const progress = { request: SAMPLE_TIME, state: 'SCANNING', done: 1, total: 5 } as const;
+    await assert.rejects(() => store.saveProgress(progress), /no answer in 0 seconds/);
+    assert.equal(reconnectCalls, 0);
+    await assert.rejects(() => store.saveProgress(progress), /no answer in 0 seconds/);
+
+    const deadline = Date.now() + 5_000;
+    while (!log.some((entry) => entry.includes('Firestore client reconnected'))) {
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for reconnect. Logs: ${log.join(' | ')}`);
+      await new Promise((done) => setTimeout(done, 25));
+    }
+    assert.equal(reconnectCalls, 1);
+    assert.notEqual(store.currentDb(), stalledDb);
+
+    // Writes now succeed on the fresh client.
+    await store.saveProgress({ ...progress, state: 'DONE' });
+    assert.deepEqual((await db.doc('scan/progress').get()).data(), { ...progress, state: 'DONE' });
+
+    // Re-attached watchTests must not replay the pre-existing requests/test document.
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(testAsked, 0);
+
+    // Live updates on re-attached watch, watchTests, and watchActions all arrive cleanly.
+    const testArrived = new Promise<void>((done) => (testHeard = done));
+    await db.doc('requests/test').set({ at: FieldValue.serverTimestamp() });
+    await testArrived;
+    assert.equal(testAsked, 1);
+
+    inputsReady = nextInputs();
+    await db.doc('config/settings').set({ bigger: '1h' });
+    await inputsReady;
+    assert.equal(latestInputs!.settings.bigger, '1h');
+
+    const actionArrived = new Promise<void>((done) => (actionHeard = done));
+    await db.doc('brktBotActions/after-reconnect').set({
+      requestId: 'after-reconnect',
+      action: 'RESET_DEMO',
+      mode: 'DEMO',
+      statusObservedAt: SAMPLE_TIME,
+      at: FieldValue.serverTimestamp(),
+    });
+    await actionArrived;
+    assert.deepEqual(seenActions, ['after-reconnect']);
+  } finally {
+    store.stop();
+    await closeFirestore();
+  }
 });

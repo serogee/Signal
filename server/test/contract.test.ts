@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import type { V5BacktestDeltaDocument } from '../src/results/backtest-sync.ts';
 import type { ScanProgress } from '../src/run/scan-progress.ts';
+import { sampleBrktBotDocuments } from './support/sample-brkt-bot.ts';
 import { sampleBrktDocuments } from './support/sample-brkt.ts';
 import { SAMPLE_TIME, sampleChanges } from './support/sample-changes.ts';
 
@@ -101,6 +102,24 @@ test('the Brkt documents for the app match contract/', () => {
     'brkt-results-summary': results,
     'brkt-alerts': alerts,
     'brkt-backtest-delta': backtestDelta,
+  };
+  for (const [name, document] of Object.entries(documents)) {
+    const file = join(FOLDER, `${name}.json`);
+    if (process.env.UPDATE_CONTRACT) {
+      mkdirSync(FOLDER, { recursive: true });
+      writeFileSync(file, toJson(document));
+    }
+    assert.equal(toJson(document), readFileSync(file, 'utf8'), `contract/${name}.json is different`);
+  }
+});
+
+test('the Brkt Bot documents for the app match contract/', () => {
+  process.env.TZ = 'UTC';
+  const { status, results, alerts } = sampleBrktBotDocuments();
+  const documents = {
+    'brkt-bot-status': status,
+    'brkt-bot-results': results,
+    'brkt-bot-alerts': alerts,
   };
   for (const [name, document] of Object.entries(documents)) {
     const file = join(FOLDER, `${name}.json`);

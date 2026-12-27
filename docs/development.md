@@ -30,32 +30,34 @@ Signal/
 
 Run all commands from the repository root (`package.json`):
 
-| Command                                                   | Purpose                                                                                |
-| --------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `npm run doctor`                                          | Verify Node, Java, Android SDK, `adb`, `gh`, `.local/` folders, and key files          |
-| `npm run check`                                           | Run `format:check`, `typecheck`, `test`, and `test:firebase` (matches CI `Server` job) |
-| `npm run format` / `npm run format:check`                 | Format or verify files with Prettier (`.prettierrc.json`)                              |
-| `npm run typecheck`                                       | Type-check `scripts/`, `firebase/`, and `server/` via TypeScript                       |
-| `npm test`                                                | Run all server unit tests (`server/test/**/*.test.ts`)                                 |
-| `npm run test:firebase`                                   | Run Firestore security rules and `FirestoreStore` tests under local emulators          |
-| `npm run firebase:emulators`                              | Start persistent local Firestore and Auth emulators                                    |
-| `npm run firebase:deploy`                                 | Publish `firebase/firestore.rules` to your Firebase project                            |
-| `npm run firebase:owner -- <email>`                       | Grant the `owner: true` custom claim to your Google account                            |
-| `npm run server:scan`                                     | Run one live Binance scan and print today's V5 coin list                               |
-| `npm run server:check`                                    | Check today's V5 coins once and print setups                                           |
-| `npm run server:compare`                                  | Compare live server math against `reference/V5 coin scanner.html`                      |
-| `npm run server:dev`                                      | Run the server in watch mode against local Firebase emulators                          |
-| `npm run server:run`                                      | Run the live server against your Firebase project                                      |
-| `npm run server:stop`                                     | Gracefully stop the running local server                                               |
-| `npm run server:alert -- <type>`                          | Send a sample V5 or Brkt (`brkt-entry`, `brkt-closed`, `brkt-forming`) test alert      |
-| `npm run server:autostart` (`-- --on`/`--off`/`--status`) | Toggle Windows startup launch in a visible terminal (re-opens after `Ctrl+C`)          |
-| `npm run server:install` (`-- --remove`)                  | Enable or remove Windows startup launch in a visible terminal                          |
-| `npm run brkt:reset` (`-- --apply`)                       | Dry-run or archive and reset live Brkt Firestore collections without touching V5       |
-| `npm run app:dev`                                         | Build the optimized `phone` APK and install it over ADB                                |
-| `npm run app:build`                                       | Run Android tests and build the debug APK                                              |
-| `npm run app:pictures`                                    | Re-record Roborazzi visual baselines after an intentional UI change                    |
-| `npm run app:tones`                                       | Regenerate notification `.wav` tones in `android/app/src/main/res/raw/`                |
-| `npm run app:release -- <version>`                        | Run tests, build signed APK, tag `v<version>`, and create a GitHub release             |
+| Command                                                   | Purpose                                                                                 |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `npm run doctor`                                          | Verify Node, Java, Android SDK, `adb`, `gh`, `.local/` folders, and key files           |
+| `npm run check`                                           | Run `format:check`, `typecheck`, `test`, and `test:firebase` (matches CI `Server` job)  |
+| `npm run format` / `npm run format:check`                 | Format or verify files with Prettier (`.prettierrc.json`)                               |
+| `npm run typecheck`                                       | Type-check `scripts/`, `firebase/`, and `server/` via TypeScript                        |
+| `npm test`                                                | Run all server unit tests (`server/test/**/*.test.ts`)                                  |
+| `npm run test:firebase`                                   | Run Firestore security rules and `FirestoreStore` tests under local emulators           |
+| `npm run firebase:emulators`                              | Start persistent local Firestore and Auth emulators                                     |
+| `npm run firebase:deploy`                                 | Publish `firebase/firestore.rules` to your Firebase project                             |
+| `npm run firebase:owner -- <email>`                       | Grant the `owner: true` custom claim to your Google account                             |
+| `npm run server:scan`                                     | Run one live Binance scan and print today's V5 coin list                                |
+| `npm run server:check`                                    | Check today's V5 coins once and print setups                                            |
+| `npm run server:compare`                                  | Compare live server math against `reference/V5 coin scanner.html`                       |
+| `npm run server:dev`                                      | Run the server in watch mode against local Firebase emulators                           |
+| `npm run server:run`                                      | Run the live server against your Firebase project                                       |
+| `npm run server:stop`                                     | Gracefully stop the running local server                                                |
+| `npm run server:alert -- <type>`                          | Send a sample V5 or Brkt (`brkt-entry`, `brkt-closed`, `brkt-forming`) test alert       |
+| `npm run bot:check`                                       | Read-only Binance Mainnet preflight for Brkt3 Live Bot (keys, modes, balance, brackets) |
+| `npm run bot:smoke`                                       | End-to-end bracket smoke test against `demo-fapi.binance.com` using Demo keys only      |
+| `npm run server:autostart` (`-- --on`/`--off`/`--status`) | Toggle Windows startup launch in a visible terminal (re-opens after `Ctrl+C`)           |
+| `npm run server:install` (`-- --remove`)                  | Enable or remove Windows startup launch in a visible terminal                           |
+| `npm run brkt:reset` (`-- --apply`)                       | Dry-run or archive and reset live Brkt Firestore collections without touching V5        |
+| `npm run app:dev`                                         | Build the optimized `phone` APK and install it over ADB                                 |
+| `npm run app:build`                                       | Run Android tests and build the debug APK                                               |
+| `npm run app:pictures`                                    | Re-record Roborazzi visual baselines after an intentional UI change                     |
+| `npm run app:tones`                                       | Regenerate notification `.wav` tones in `android/app/src/main/res/raw/`                 |
+| `npm run app:release -- <version>`                        | Run tests, build signed APK, tag `v<version>`, and create a GitHub release              |
 
 ## Contract Fixtures
 

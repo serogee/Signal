@@ -11,6 +11,7 @@ import {
   type LiveFunding,
   type OpenInterestPoint,
 } from '../binance/client.ts';
+import type { BotMarketBarUpdate, BotSignalCandidate } from '../bot/demo-engine.ts';
 import type { PriceRules } from '../price.ts';
 import type { Picked } from '../results/trades.ts';
 import type { SavedScan } from '../run/watcher.ts';
@@ -108,11 +109,27 @@ export interface BrktMemory {
 export interface BrktSaved {
   memory: BrktMemory | null;
   trades: BrktTradeRecord[];
+  /** Loaded synchronously on startup so synced Bot recovery uses real settings before watch() fires. */
+  settings?: BrktSettings | null;
 }
 
 export interface BrktInputs {
   settings: BrktSettings;
   watchlist: string[];
+}
+
+export interface BrktBotStep2Payload {
+  candidates: BotSignalCandidate[];
+  barUpdates: BotMarketBarUpdate[];
+  paperTrades: BrktTradeRecord[];
+  now: number;
+}
+
+export interface BrktBotWatchOverlay {
+  strategy: BrktSettings;
+  evaluateEntries: boolean;
+  openSymbols?: readonly string[];
+  onSignals: (payload: BrktBotStep2Payload) => Promise<void> | void;
 }
 
 export interface BrktChanges {
@@ -169,6 +186,8 @@ interface BrktCoin extends BrktCoinRecord {
  */
 export class BrktWatcher {
   private readonly coins = new Map<string, BrktCoin>();
+  /** Extra coins needed only by BrktBot (Sync = Off or rotated open bot trades); never written to Paper docs. */
+  private readonly botExtraCoins = new Map<string, BrktCoin>();
   private trades: BrktTradeRecord[];
   private alertNumber: number;
   private lastScanDay: number;
@@ -250,13 +269,24 @@ export class BrktWatcher {
 
   stop(): void {
     for (const coin of this.coins.values()) coin.h1.close();
+    for (const coin of this.botExtraCoins.values()) coin.h1.close();
   }
 
-  async check(savedScan: SavedScan, inputs: BrktInputs, now: number): Promise<BrktChanges> {
+  async check(
+    savedScan: SavedScan,
+    inputs: BrktInputs,
+    now: number,
+    botOverlay?: BrktBotWatchOverlay | null,
+  ): Promise<BrktChanges> {
     const { settings } = inputs;
     const { scan } = savedScan;
     const picked = pickCoins(scan.coins, settings.spikeCoins, settings.volCoins);
     const listed = this.updateList(savedScan, picked, inputs.watchlist);
+    const botPicked = botOverlay
+      ? pickCoins(scan.coins, botOverlay.strategy.spikeCoins, botOverlay.strategy.volCoins)
+      : [];
+    const botPickedMap = new Map<string, PickedCoin>(botPicked.map((p) => [p.symbol, p]));
+    const botExtraSymbols = this.updateBotExtraCoins(savedScan, botPicked, botOverlay?.openSymbols ?? []);
 
     const problems: string[] = [];
     const alerts: BrktAlert[] = [];
@@ -292,11 +322,12 @@ export class BrktWatcher {
       }
     >();
 
-    // Step 1: fetch 1h candles (and daily chart/range/volume once per UTC day) in parallel.
+    // Step 1: fetch 1h candles (and daily chart/range/volume once per UTC day) in parallel across union of Paper + Bot.
     let failed = 0;
     const activeSymbols = [...this.coins.keys()];
-    await pool(activeSymbols, 4, async (symbol) => {
-      const coin = this.coins.get(symbol)!;
+    const fetchSymbolsList = [...activeSymbols, ...botExtraSymbols];
+    await pool(fetchSymbolsList, 4, async (symbol) => {
+      const coin = this.coins.get(symbol) ?? this.botExtraCoins.get(symbol)!;
       try {
         await this.ensureDaily(coin, scanBySymbol.get(symbol), scan.day, now);
         const all = await coin.h1.read(now);
@@ -305,7 +336,7 @@ export class BrktWatcher {
         closed.forEach((c, idx) => indexByTime.set(c.openTime, idx));
         loaded.set(symbol, { closed, live, all, atr: smaAtr(closed, settings.atrLen), indexByTime });
       } catch (error) {
-        failed++;
+        if (this.coins.has(symbol)) failed++;
         problems.push(`Brkt ${symbol}: ${error instanceof Error ? error.message : error}`);
       }
     });
@@ -390,6 +421,15 @@ export class BrktWatcher {
           addAlert,
         );
         if (openedSide) adjustOpen(openedSide, 1);
+      }
+    }
+
+    // Step 2b: fire BrktBot immediately after Step 2 (1h candles + OI/LS + breakouts) and BEFORE Step 3 (history/funding).
+    if (botOverlay) {
+      try {
+        await this.dispatchBotSignals(botOverlay, botPickedMap, loaded, scan, now);
+      } catch (error) {
+        this.log(`Bot signal handoff failed: ${error instanceof Error ? error.message : error}`);
       }
     }
 
@@ -554,6 +594,179 @@ export class BrktWatcher {
       }
     }
     return new Set(picks.keys());
+  }
+
+  /** Tracks Bot-only symbols (Sync = Off or rotated open bot trades) isolated from Paper coins. */
+  private updateBotExtraCoins(
+    savedScan: SavedScan,
+    botPicked: PickedCoin[],
+    openSymbols: readonly string[],
+  ): string[] {
+    const needed = new Map<string, Picked>();
+    for (const p of botPicked) needed.set(p.symbol, { kind: p.kind, rank: p.rank });
+    for (const sym of openSymbols) {
+      if (!needed.has(sym)) needed.set(sym, { kind: 'volatile', rank: 99 });
+    }
+    const extra: string[] = [];
+    for (const [symbol, pick] of needed) {
+      if (this.coins.has(symbol)) {
+        const old = this.botExtraCoins.get(symbol);
+        if (old) {
+          old.h1.close();
+          this.botExtraCoins.delete(symbol);
+        }
+        continue;
+      }
+      const rules = savedScan.rules[symbol];
+      if (!rules) continue;
+      const existing = this.botExtraCoins.get(symbol);
+      if (existing) {
+        Object.assign(existing, { pick, rules });
+      } else {
+        this.botExtraCoins.set(symbol, {
+          symbol,
+          pick,
+          rules,
+          memory: { candle: 0, formingCandle: 0, trade: null, shadowTrade: null },
+          h1: new CandleCache(symbol, '1h', 120, this.stream),
+          d1Day: 0,
+          d1FetchedAt: 0,
+          d1: [],
+          prevHigh: 0,
+          prevLow: 0,
+          yestVolume: 0,
+          lsByBarTime: new Map(),
+          oiByBarTime: new Map(),
+          last: null,
+        });
+      }
+      extra.push(symbol);
+    }
+    for (const [symbol, coin] of this.botExtraCoins) {
+      if (needed.has(symbol)) continue;
+      coin.h1.close();
+      this.botExtraCoins.delete(symbol);
+    }
+    return extra;
+  }
+
+  /**
+   * Evaluates Bot breakouts on the latest closed 1h bar completely independent of Paper's open trades,
+   * Paper's enabled toggle, and Paper's maxOpen caps, strictly excluding watched coins.
+   */
+  private async dispatchBotSignals(
+    overlay: BrktBotWatchOverlay,
+    botPickedMap: ReadonlyMap<string, PickedCoin>,
+    loaded: ReadonlyMap<
+      string,
+      {
+        closed: Candle[];
+        live: Candle | null;
+        all: Candle[];
+        atr: number[];
+        indexByTime: Map<number, number>;
+      }
+    >,
+    scan: SavedScan['scan'],
+    now: number,
+  ): Promise<void> {
+    const botSettings = overlay.strategy;
+    const candidates: BotSignalCandidate[] = [];
+    const barUpdates: BotMarketBarUpdate[] = [];
+
+    for (const [symbol, data] of loaded) {
+      const coin = this.coins.get(symbol) ?? this.botExtraCoins.get(symbol);
+      if (!coin) continue;
+      const markPrice = (data.live ?? data.closed.at(-1))?.close ?? 0;
+      barUpdates.push({
+        symbol,
+        closedBars: data.closed,
+        liveBar: data.live,
+        markPrice,
+        decimals: coin.rules.decimals,
+        tick: coin.rules.tick,
+      });
+
+      const pick = overlay.evaluateEntries ? botPickedMap.get(symbol) : undefined;
+      if (!pick) continue;
+      const idx = data.closed.length - 1;
+      if (idx < BRKT3_MIN_BARS - 1) continue;
+
+      const barDay = startOfDay(data.closed[idx].openTime);
+      const levels = this.dailyLevelsFor(coin, barDay, scan.day);
+      if (!levels || levels.yestVolume < BRKT3_MIN_VOLUME_USD) continue;
+
+      const atrSeries = botSettings.atrLen === 14 ? data.atr : smaAtr(data.closed, botSettings.atrLen);
+      const signal = evaluateBrktBar({
+        candles: data.closed,
+        index: idx,
+        market: this.marketFor(barDay, scan),
+        settings: botSettings,
+        rules: coin.rules,
+        atr: atrSeries,
+      });
+      if (!signal) continue;
+
+      const takerGate = passesTakerFlowGate(signal.side, signal.bar);
+      if (!takerGate.passed) continue;
+
+      const [globAcc, oiPair] = await Promise.all([
+        this.globAccForBar(coin, signal.bar.openTime),
+        this.oiForBar(coin, signal.bar.openTime),
+      ]);
+      const oiGate = passesContractOiGate(oiPair.now, oiPair.prev12h);
+      if (!oiGate.passed) continue;
+
+      const confidence = scoreBrktConfidence({
+        side: signal.side,
+        barOpen: signal.bar.open,
+        barHigh: signal.bar.high,
+        barLow: signal.bar.low,
+        barClose: signal.bar.close,
+        level: signal.level,
+        atr: signal.atrValue,
+        atrMult: botSettings.atrMult,
+        maxSl: botSettings.maxSl,
+        yestQuoteVolume: levels.yestVolume,
+        rank: pick.rank,
+        globAcc,
+      });
+      if (!meetsBrkt3Confidence(confidence, botSettings.minConfidence)) continue;
+
+      const ruleCPassed =
+        confidence.score >= 4 || (confidence.score === 3 && confidence.checks.retailTrapped);
+      candidates.push({
+        symbol,
+        side: signal.side,
+        rank: pick.rank,
+        pickKind: pick.kind,
+        barOpenTime: signal.bar.openTime,
+        barCloseTime: signal.bar.closeTime,
+        openedAt: signal.openedAt,
+        entryPrice: signal.prices.entry,
+        stopLoss: signal.prices.stopLoss,
+        takeProfit: signal.prices.takeProfit,
+        slPct: signal.slPct,
+        tpPct: signal.tpPct,
+        atrMult: botSettings.atrMult,
+        rr: botSettings.rr,
+        livePrice: data.live?.close ?? signal.bar.close,
+        decimals: coin.rules.decimals,
+        tick: coin.rules.tick,
+        confidence,
+        brkt3: {
+          oiChange12h: oiGate.oiChange12h,
+          oiPassed: oiGate.passed,
+          takerBuyRatio: takerGate.takerBuyRatio,
+          takerPassed: takerGate.passed,
+          vol50Passed: true,
+          ruleCPassed,
+        },
+        tierMult: riskMultForTier(confidence.tier, botSettings),
+      });
+    }
+
+    await overlay.onSignals({ candidates, barUpdates, paperTrades: this.trades, now });
   }
 
   /** Uses scan prevHigh/prevLow/volume when present, and loads cached 1d candles once per UTC day for charts and fallback. */

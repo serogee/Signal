@@ -141,6 +141,7 @@ fun BrktCoinsScreen(
     onTouch: (BrktCoin?) -> Unit,
     onOpen: (BrktCoin) -> Unit,
     onAdd: () -> Unit,
+    onScan: (() -> Unit)? = null,
     view: BrktRowView = BrktRowView.TpSl,
     onView: () -> Unit = {},
     openDirection: OpenDirection = OpenDirection.ENTRY,
@@ -178,7 +179,7 @@ fun BrktCoinsScreen(
                 Box(Modifier.padding(16.dp, 8.dp, 16.dp, 4.dp).fillMaxWidth().height(1.dp).background(Colors.Tag))
             }
         }
-        if (!offline) item { BrktAddCoin(onAdd) }
+        if (!offline) item { BrktAddCoin(onAdd, onScan) }
     }
 }
 
@@ -699,14 +700,30 @@ private fun BrktArrow(up: Boolean) =
     }
 
 @Composable
-private fun BrktAddCoin(onAdd: () -> Unit) {
+private fun BrktAddCoin(onAdd: () -> Unit, onScan: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().height(48.dp).press(onClick = onAdd).padding(horizontal = 16.dp),
-        Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp),
+        Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        IconView(Icon.Plus, 16, Colors.Muted, 2)
-        Txt("Add coin", color = Colors.Muted, weight = FontWeight.Medium)
+        Row(
+            Modifier.fillMaxHeight().press(onClick = onAdd),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            IconView(Icon.Plus, 16, Colors.Muted, 2)
+            Txt("Add coin", color = Colors.Muted, weight = FontWeight.Medium)
+        }
+        if (onScan != null) {
+            Row(
+                Modifier.fillMaxHeight().press("Daily scan", onClick = onScan),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterVertically,
+            ) {
+                IconView(Icon.Scan, 15, Colors.Muted, 1.9)
+                Txt("Daily scan", color = Colors.Muted, weight = FontWeight.Medium)
+            }
+        }
     }
 }
 

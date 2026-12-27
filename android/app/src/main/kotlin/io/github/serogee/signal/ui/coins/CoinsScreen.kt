@@ -82,6 +82,7 @@ fun CoinsScreen(
     onTouch: (Coin?) -> Unit,
     onOpen: (Coin) -> Unit,
     onAdd: () -> Unit,
+    onScan: (() -> Unit)? = null,
     openDirection: OpenDirection = OpenDirection.ENTRY,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
@@ -117,7 +118,7 @@ fun CoinsScreen(
             }
         }
         // The server has to check a new coin, so there is nothing to add while it is offline.
-        if (!offline) item { AddCoin(onAdd) }
+        if (!offline) item { AddCoin(onAdd, onScan) }
     }
 }
 
@@ -268,14 +269,30 @@ private fun Arrow(up: Boolean) = Canvas(Modifier.size(8.dp, 7.dp).semantics { co
 }
 
 @Composable
-private fun AddCoin(onAdd: () -> Unit) {
+private fun AddCoin(onAdd: () -> Unit, onScan: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().height(48.dp).press(onClick = onAdd).padding(horizontal = 16.dp),
-        Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 16.dp),
+        Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        IconView(Icon.Plus, 16, Colors.Muted, 2)
-        Txt("Add coin", color = Colors.Muted, weight = FontWeight.Medium)
+        Row(
+            Modifier.fillMaxHeight().press(onClick = onAdd),
+            Arrangement.spacedBy(8.dp),
+            Alignment.CenterVertically,
+        ) {
+            IconView(Icon.Plus, 16, Colors.Muted, 2)
+            Txt("Add coin", color = Colors.Muted, weight = FontWeight.Medium)
+        }
+        if (onScan != null) {
+            Row(
+                Modifier.fillMaxHeight().press("Daily scan", onClick = onScan),
+                Arrangement.spacedBy(6.dp),
+                Alignment.CenterVertically,
+            ) {
+                IconView(Icon.Scan, 15, Colors.Muted, 1.9)
+                Txt("Daily scan", color = Colors.Muted, weight = FontWeight.Medium)
+            }
+        }
     }
 }
 

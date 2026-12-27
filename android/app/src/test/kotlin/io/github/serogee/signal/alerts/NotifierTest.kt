@@ -10,6 +10,9 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import io.github.serogee.signal.MainActivity
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BotAlert
+import io.github.serogee.signal.data.BotAlertType
+import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktConfidenceTier
@@ -20,6 +23,7 @@ import io.github.serogee.signal.data.Contract
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.toAlert
+import io.github.serogee.signal.data.toBotAlert
 import io.github.serogee.signal.data.toBrktAlert
 import io.github.serogee.signal.ui.OFFLINE_AFTER
 import io.github.serogee.signal.ui.Samples
@@ -267,6 +271,57 @@ class NotifierTest {
         assertNull(context.notifications.getNotificationChannel("move"))
         assertNull(context.notifications.getNotificationChannel("brkt-closed"))
         assertEquals(AlertChannel.entries.map { it.sound }, AlertChannel.entries.map { it.soundName(context) })
+    }
+
+    @Test
+    fun `Brkt bot notifications use 6 channels, unique critical tags, and silent demo delivery`() {
+        assertEquals(
+            NotificationManager.IMPORTANCE_DEFAULT,
+            context.notifications.getNotificationChannel(AlertChannel.BotSkipped.id).importance,
+        )
+        assertEquals("Tap", AlertChannel.BotSkipped.soundName(context))
+        assertEquals(
+            NotificationManager.IMPORTANCE_HIGH,
+            context.notifications.getNotificationChannel(AlertChannel.BotCritical.id).importance,
+        )
+
+        val crit1 = BotAlert(
+            id = "c1",
+            number = 1,
+            mode = BotMode.LIVE,
+            type = BotAlertType.CRITICAL,
+            time = now,
+            keepUntil = now + 86_400_000L,
+            symbol = "ARCUSDT",
+            side = Side.SHORT,
+            title = "Live Bot locked: SL failed to arm",
+            body = "Emergency market close executed for ARCUSDT.",
+            silent = true, // CRITICAL must ignore silent flag
+        )
+        val crit2 = crit1.copy(id = "c2", number = 2, title = "Live Bot locked: -5R in 24h")
+        assertTrue(notifier.showBot(crit1, now))
+        assertTrue(notifier.showBot(crit2, now))
+        // Replaying the exact same critical alert (e.g. after server crash) is deduped
+        assertFalse(notifier.showBot(crit1, now + 5_000L))
+        val n1 = assertNotNull(shown("bot:crit:c1"))
+        val n2 = assertNotNull(shown("bot:crit:c2"))
+        assertEquals(AlertChannel.BotCritical.id, n1.channelId)
+        assertEquals(AlertChannel.BotCritical.id, n2.channelId)
+        assertNull(n1.group)
+
+        val silentDemo = Contract.list("brkt-bot-alerts").first().toBotAlert()
+        assertTrue(notifier.showBot(silentDemo, silentDemo.time + 1_000L))
+        // Duplicate replay of same demo alert is dropped while a newer alert for same symbol shows
+        assertFalse(notifier.showBot(silentDemo, silentDemo.time + 2_000L))
+        val demoNotif = assertNotNull(shown("bot:ARCUSDT"))
+        assertEquals(AlertChannel.BotSilent.id, demoNotif.channelId)
+        assertEquals(
+            NotificationManager.IMPORTANCE_LOW,
+            context.notifications.getNotificationChannel(AlertChannel.BotSilent.id).importance,
+        )
+
+        // Expired bot alert is dropped
+        assertFalse(notifier.showBot(silentDemo.copy(number = silentDemo.number + 1), silentDemo.keepUntil + 1L))
     }
 
     @Test

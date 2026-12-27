@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.alerts.notifications
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Strategy
@@ -41,6 +42,20 @@ fun rememberBrktSettings(app: SignalApp): BrktSettingsState {
     return state
 }
 
+@Composable
+fun rememberBrktBotSettings(app: SignalApp): BrktBotSettingsState {
+    val state = remember {
+        BrktBotSettingsState(
+            scope = app.scope,
+            save = app.database::saveBrktBot,
+            emergencyDisable = app.database::emergencyDisableBrktBot,
+        )
+    }
+    val read = app.database.brktBotSettings.collectAsStateWithLifecycle(null).value
+    LaunchedEffect(read) { state.onRead(read) }
+    return state
+}
+
 /** Renews [read] each time the owner comes back, because they may have been on a page of the phone. */
 @Composable
 private fun <T> onEachVisit(read: () -> T): T {
@@ -53,7 +68,14 @@ private fun <T> onEachVisit(read: () -> T): T {
 }
 
 @Composable
-fun NotificationsPage(app: SignalApp, state: SettingsState, brktState: BrktSettingsState, onBack: () -> Unit) {
+fun NotificationsPage(
+    app: SignalApp,
+    state: SettingsState,
+    brktState: BrktSettingsState,
+    botState: BrktBotSettingsState? = null,
+    botLocked: Boolean = false,
+    onBack: () -> Unit,
+) {
     val context = LocalContext.current
     val sounds = onEachVisit { AlertChannel.entries.associateWith { it.soundName(context) } }
     var offlineOn by remember { mutableStateOf(app.offlineAlert.isOn) }
@@ -63,11 +85,14 @@ fun NotificationsPage(app: SignalApp, state: SettingsState, brktState: BrktSetti
     NotificationsScreen(
         settings = state.value ?: Settings(),
         brktSettings = brktState.value ?: BrktSettings(),
+        botSettings = botState?.value ?: BrktBotSettings(),
+        botLocked = botLocked,
         offlineOn = offlineOn,
         sounds = sounds,
         playing = playing,
         onChange = state::change,
         onBrktChange = brktState::change,
+        onBotChange = { update -> botState?.change(update) },
         onOffline = {
             offlineOn = it
             app.offlineAlert.isOn = it

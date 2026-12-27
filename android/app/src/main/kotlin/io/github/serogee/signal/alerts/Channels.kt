@@ -12,6 +12,7 @@ import android.provider.Settings
 import androidx.annotation.RawRes
 import io.github.serogee.signal.R
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BotAlertType
 import io.github.serogee.signal.data.BrktAlertType
 
 /**
@@ -28,6 +29,47 @@ enum class AlertChannel(
     /** Optional short clarifier shown before the tone name in Notifications settings. */
     val subtitle: String? = null,
 ) {
+    BotCritical(
+        "bot-critical",
+        "Bot locked / critical",
+        "Low",
+        R.raw.tone_low,
+        NotificationManager.IMPORTANCE_HIGH,
+        subtitle = "Always on",
+    ),
+    BotErrors(
+        "bot-errors",
+        "Bot errors",
+        "Drop",
+        R.raw.tone_drop,
+        NotificationManager.IMPORTANCE_HIGH,
+        subtitle = "Failed orders or margin",
+    ),
+    BotFilled(
+        "bot-filled",
+        "Bot order filled",
+        "Chime",
+        R.raw.tone_chime,
+        NotificationManager.IMPORTANCE_HIGH,
+        subtitle = "SL & TP armed",
+    ),
+    BotTakeProfit("bot-tp", "Bot take profit hit", "Sparkle", R.raw.tone_sparkle, NotificationManager.IMPORTANCE_DEFAULT),
+    BotStopLoss("bot-sl", "Bot stop loss hit", "Sink", R.raw.tone_sink, NotificationManager.IMPORTANCE_DEFAULT),
+    BotSkipped(
+        "bot-skipped",
+        "Bot skipped / watch",
+        "Tap",
+        R.raw.tone_tap,
+        NotificationManager.IMPORTANCE_DEFAULT,
+        subtitle = "Quiet",
+    ),
+    BotSilent(
+        "bot-silent",
+        "Demo Bot (silent)",
+        "Silent",
+        null,
+        NotificationManager.IMPORTANCE_LOW,
+    ),
     BrktEntry("brkt-entry", "Breakout entry", "Rise", R.raw.tone_rise, NotificationManager.IMPORTANCE_HIGH),
     BrktTakeProfit("brkt-tp-sparkle", "Take profit hit", "Sparkle", R.raw.tone_sparkle, NotificationManager.IMPORTANCE_DEFAULT),
     BrktStopLoss("brkt-sl-sink", "Stop loss hit", "Sink", R.raw.tone_sink, NotificationManager.IMPORTANCE_DEFAULT),
@@ -91,6 +133,7 @@ enum class AlertChannel(
         /** Channels of earlier versions, with a tone or split that the app no longer uses. */
         private val OLD = listOf("place", "move", "brkt-closed")
 
+        val BOT = listOf(BotCritical, BotErrors, BotFilled, BotTakeProfit, BotStopLoss, BotSkipped)
         val BRKT = listOf(BrktEntry, BrktTakeProfit, BrktStopLoss, BrktForming)
         val V5 = listOf(Place, Move, Remove, Triggered, V5TakeProfit, V5StopLoss, Almost)
 
@@ -118,6 +161,15 @@ enum class AlertChannel(
             BrktAlertType.CLOSED -> if (won == true) BrktTakeProfit else BrktStopLoss
             BrktAlertType.FORMING -> BrktForming
             BrktAlertType.NEW_LIST -> null
+        }
+
+        fun of(type: BotAlertType) = when (type) {
+            BotAlertType.CRITICAL -> BotCritical
+            BotAlertType.ERROR -> BotErrors
+            BotAlertType.FILLED, BotAlertType.TEST -> BotFilled
+            BotAlertType.TAKE_PROFIT -> BotTakeProfit
+            BotAlertType.STOP_LOSS -> BotStopLoss
+            BotAlertType.SKIPPED, BotAlertType.WATCH -> BotSkipped
         }
     }
 }

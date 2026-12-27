@@ -88,6 +88,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
+import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BotOpenPosition
 import io.github.serogee.signal.data.BrktBacktestData
 import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBacktestTier
@@ -131,6 +133,7 @@ import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.scan.Yesterday
 import io.github.serogee.signal.ui.scan.YesterdayNumbers
 import io.github.serogee.signal.ui.settings.short
+import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
@@ -161,6 +164,7 @@ data class BrktCoinView(
     val isFresh: Boolean = true,
     val openDirection: OpenDirection = OpenDirection.ENTRY,
     val levelHints: BrktLevelHints = BrktLevelHints(),
+    val botPosition: BotOpenPosition? = null,
 ) {
     /** Client-side Enter now plan (Signal TP/SL + Chase TP/SL + drift classification), or null when locked. */
     val enterNowPlan: BrktEnterNowPlan?
@@ -182,6 +186,9 @@ data class BrktCoinView(
     val showsBrkt3Strip: Boolean
         get() = yesterday == null && coin.brkt3 != null
 
+    val showsBotStrip: Boolean
+        get() = yesterday == null && botPosition != null
+
     /** Initial preview height estimate used before the first measured layout pass of [BrktBody]. */
     val previewHeight: Float
         get() {
@@ -194,7 +201,8 @@ data class BrktCoinView(
             }
             val checkExtra = if (showsCheckStrip) 46f else 0f
             val brkt3Extra = if (showsBrkt3Strip) 38f else 0f
-            return (if (coin.isActiveTrade) 552f else 450f) + checkExtra + contextExtra + brkt3Extra
+            val botExtra = if (showsBotStrip) 44f else 0f
+            return (if (coin.isActiveTrade) 552f else 450f) + checkExtra + contextExtra + brkt3Extra + botExtra
         }
 
     /** Preview height estimate accounting for the +42dp Enter now mode pill when active. */
@@ -683,6 +691,7 @@ private fun BrktBody(
         leverage = leverage,
         onLeverage = onLeverage,
         palette = palette,
+        botPosition = view.botPosition,
         onCopy = onCopy,
     )
 }
@@ -774,6 +783,7 @@ private fun BrktOrderAndCalculator(
     leverage: Int,
     onLeverage: (Int) -> Unit,
     palette: BrktPanelPalette,
+    botPosition: BotOpenPosition? = null,
     onCopy: (label: String, displayValue: String, clipValue: String) -> Unit,
 ) {
     var copiedKey by remember(coin.symbol) { mutableStateOf<String?>(null) }
@@ -891,6 +901,9 @@ private fun BrktOrderAndCalculator(
             now = now,
             palette = palette,
         )
+    }
+    if (botPosition != null) {
+        BrktBotPositionStrip(pos = botPosition, palette = palette)
     }
 
     val risk = coin.effectiveRisk(settings)
@@ -1520,6 +1533,53 @@ private fun CopyGlyph(copied: Boolean) {
         } else {
             IconView(Icon.Copy, 13, Colors.Muted.copy(alpha = 0.65f))
         }
+    }
+}
+
+@Composable
+private fun BrktBotPositionStrip(pos: BotOpenPosition, palette: BrktPanelPalette) {
+    val isLive = pos.mode == BotMode.LIVE
+    val modeLabel = if (isLive) "Live Bot" else "Demo Bot"
+    val modeColor = if (isLive) Colors.Green else Colors.Yellow
+    val modeBg = if (isLive) Colors.GreenBack else Colors.YellowBack
+    val armedLabel = when {
+        pos.slArmed && pos.tpArmed -> "SL/TP armed"
+        pos.slArmed -> "SL armed"
+        else -> "SL unarmed"
+    }
+    val pnlColor = profitColor(pos.unrealizedPnlUsdt)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .height(36.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(palette.surface)
+            .padding(horizontal = 10.dp),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Row(Modifier.weight(1f), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(modeBg)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Txt(modeLabel, size = 10, color = modeColor, weight = FontWeight.SemiBold)
+            }
+            Txt(
+                "Fill ${price(pos.fillPrice, pos.decimals)}, $armedLabel",
+                size = 11.5,
+                color = Colors.Muted,
+            )
+        }
+        Txt(
+            "${signed(pos.unrealizedPnlUsdt, 2)} USDT",
+            size = 11.5,
+            color = pnlColor,
+            weight = FontWeight.SemiBold,
+        )
     }
 }
 

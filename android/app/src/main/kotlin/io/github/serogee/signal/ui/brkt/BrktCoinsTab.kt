@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.serogee.signal.SignalApp
+import io.github.serogee.signal.data.BotOpenPosition
 import io.github.serogee.signal.data.BrktCoin
 import io.github.serogee.signal.data.BrktEnterNowMode
 import io.github.serogee.signal.data.BrktLevelHints
@@ -174,6 +175,7 @@ fun BrktCoinsTab(
     state: BrktCoinsState,
     now: Long,
     onAdd: () -> Unit,
+    onScan: (() -> Unit)? = null,
     openDirection: OpenDirection = OpenDirection.ENTRY,
     levelHints: BrktLevelHints = BrktLevelHints(),
     strategyActive: Boolean = true,
@@ -193,6 +195,7 @@ fun BrktCoinsTab(
         onTouch = { state.touched = it?.symbol },
         onOpen = { state.open(it.symbol) },
         onAdd = onAdd,
+        onScan = onScan,
         view = state.view,
         onView = state::toggleView,
         openDirection = openDirection,
@@ -213,6 +216,7 @@ fun BrktCoinPanelHost(
     rememberEnterNow: Boolean = false,
     savedEnterNowMode: BrktEnterNowMode = BrktEnterNowMode.SIGNAL_TPSL,
     onSaveEnterNowMode: (BrktEnterNowMode) -> Unit = {},
+    botPositions: List<BotOpenPosition> = emptyList(),
 ) {
     val density = LocalDensity.current.density
     var height by remember { mutableFloatStateOf(0f) }
@@ -234,6 +238,7 @@ fun BrktCoinPanelHost(
             rememberEnterNow = rememberEnterNow,
             savedEnterNowMode = savedEnterNowMode,
             onSaveEnterNowMode = onSaveEnterNowMode,
+            botPosition = botPositions.find { it.symbol == symbol },
         )
     }
 }
@@ -252,6 +257,7 @@ private fun OpenBrktCoin(
     rememberEnterNow: Boolean,
     savedEnterNowMode: BrktEnterNowMode,
     onSaveEnterNowMode: (BrktEnterNowMode) -> Unit,
+    botPosition: BotOpenPosition?,
 ) {
     val context = LocalContext.current
     val panel = state.panel
@@ -272,6 +278,7 @@ private fun OpenBrktCoin(
         isFresh = found != null && !isOffline(live.checkedAt, now),
         openDirection = openDirection,
         levelHints = levelHints,
+        botPosition = botPosition,
     )
     if (state.opened == null || height == 0f) return
     var enterNowActive by remember(symbol) { mutableStateOf(false) }

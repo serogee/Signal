@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktLevelHints
@@ -39,6 +41,8 @@ import io.github.serogee.signal.data.MarketChange
 import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.BackBar
+import io.github.serogee.signal.ui.DragDismissSheet
+import io.github.serogee.signal.ui.WideButton
 import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
@@ -77,37 +81,70 @@ fun BrktSettingsPage(
     onLevelHints: (BrktLevelHints) -> Unit = {},
     rememberEnterNow: Boolean = false,
     onRememberEnterNow: (Boolean) -> Unit = {},
-) = Column(Modifier.fillMaxSize()) {
-    BackBar("Brkt3", onBack)
-    val defaults = BrktSettings()
-    Column(
-        Modifier
-            .fillMaxSize()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 14.dp),
-        Arrangement.spacedBy(12.dp),
-    ) {
-        val strategyDirty = settings.enabled != defaults.enabled ||
-            settings.atrMult != defaults.atrMult ||
-            settings.rr != defaults.rr
-        Group(
-            "Strategy",
-            onReset = {
-                onChange {
-                    it.copy(enabled = defaults.enabled, atrMult = defaults.atrMult, rr = defaults.rr)
+    botSettings: BrktBotSettings? = null,
+) {
+    val liveSyncedOn = botSettings != null && botSettings.syncStrategy && botSettings.enabled && botSettings.mode == BotMode.LIVE
+    val showSyncBanner = botSettings != null && botSettings.syncStrategy && botSettings.enabled
+    var pendingLiveEdit by remember { mutableStateOf<Pair<String, (BrktSettings) -> BrktSettings>?>(null) }
+    fun guardRiskyEdit(description: String, transform: (BrktSettings) -> BrktSettings) {
+        if (liveSyncedOn) pendingLiveEdit = description to transform else onChange(transform)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            BackBar("Brkt3", onBack)
+            val defaults = BrktSettings()
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, top = 10.dp, end = 16.dp, bottom = 14.dp),
+                Arrangement.spacedBy(12.dp),
+            ) {
+                if (showSyncBanner) {
+                    val isLive = botSettings.mode == BotMode.LIVE
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isLive) Colors.RedBack else Colors.YellowBack)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Txt(
+                            if (isLive) "Synced with Live Bot: edits affect live orders" else "Synced with Demo Bot (On)",
+                            size = 12,
+                            color = if (isLive) Colors.Red else Colors.Yellow,
+                            weight = FontWeight.Medium,
+                        )
+                    }
                 }
-            },
-            resetActive = strategyDirty,
-        ) {
-            Line("Active") {
-                Toggle(settings.enabled, "Brkt3 active") { on -> onChange { it.copy(enabled = on) } }
-            }
-            Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
-            StopTargetDropdownRow(settings.preset) { picked ->
-                onChange { it.copy(atrMult = picked.atrMult, rr = picked.rr) }
-            }
-        }
+                val strategyDirty = settings.enabled != defaults.enabled ||
+                    settings.atrMult != defaults.atrMult ||
+                    settings.rr != defaults.rr
+                Group(
+                    "Strategy",
+                    onReset = {
+                        guardRiskyEdit("Reset Strategy to default (3x ATR / 2R)") {
+                            it.copy(enabled = defaults.enabled, atrMult = defaults.atrMult, rr = defaults.rr)
+                        }
+                    },
+                    resetActive = strategyDirty,
+                ) {
+                    Line("Active") {
+                        Toggle(settings.enabled, "Brkt3 active") { on ->
+                            guardRiskyEdit(if (on) "Enable Brkt3 strategy" else "Pause Brkt3 strategy") {
+                                it.copy(enabled = on)
+                            }
+                        }
+                    }
+                    Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
+                    StopTargetDropdownRow(settings.preset) { picked ->
+                        guardRiskyEdit("Change Stop / Target to ${picked.label}") {
+                            it.copy(atrMult = picked.atrMult, rr = picked.rr)
+                        }
+                    }
+                }
 
         val confDirty = settings.minConfidence != defaults.minConfidence ||
             settings.confidenceSizing != defaults.confidenceSizing ||
@@ -115,7 +152,7 @@ fun BrktSettingsPage(
         Group(
             "Confidence",
             onReset = {
-                onChange {
+                guardRiskyEdit("Reset Confidence to default (Med+ flat)") {
                     it.copy(
                         minConfidence = defaults.minConfidence,
                         confidenceSizing = defaults.confidenceSizing,
@@ -134,7 +171,13 @@ fun BrktSettingsPage(
                             settings.minConfidence == tier,
                             "Min confidence ${tier.filterLabel}",
                             width = width,
-                        ) { onChange { it.copy(minConfidence = tier) } }
+                        ) {
+                            if (settings.minConfidence != tier) {
+                                guardRiskyEdit("Change Min confidence to ${tier.filterLabel}") {
+                                    it.copy(minConfidence = tier)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -155,7 +198,9 @@ fun BrktSettingsPage(
                     )
                 }
                 Toggle(settings.confidenceSizing, "Variable risk") { on ->
-                    onChange { it.copy(confidenceSizing = on) }
+                    guardRiskyEdit(if (on) "Enable Variable risk on Live Bot" else "Disable Variable risk on Live Bot") {
+                        it.copy(confidenceSizing = on)
+                    }
                 }
             }
             if (settings.confidenceSizing) {
@@ -170,7 +215,9 @@ fun BrktSettingsPage(
                         skipped = !BrktConfidenceTier.LOW.meets(settings.minConfidence),
                         modifier = Modifier.weight(1f),
                         onStep = { d ->
-                            onChange { it.copy(tierMult = it.tierMult.copy(low = stepMultiplier(it.tierMult.low, d))) }
+                            guardRiskyEdit("Change Low tier risk multiplier") {
+                                it.copy(tierMult = it.tierMult.copy(low = stepMultiplier(it.tierMult.low, d)))
+                            }
                         },
                     )
                     TierMultTile(
@@ -180,7 +227,9 @@ fun BrktSettingsPage(
                         skipped = !BrktConfidenceTier.MED.meets(settings.minConfidence),
                         modifier = Modifier.weight(1f),
                         onStep = { d ->
-                            onChange { it.copy(tierMult = it.tierMult.copy(med = stepMultiplier(it.tierMult.med, d))) }
+                            guardRiskyEdit("Change Med tier risk multiplier") {
+                                it.copy(tierMult = it.tierMult.copy(med = stepMultiplier(it.tierMult.med, d)))
+                            }
                         },
                     )
                     TierMultTile(
@@ -190,7 +239,9 @@ fun BrktSettingsPage(
                         skipped = false,
                         modifier = Modifier.weight(1f),
                         onStep = { d ->
-                            onChange { it.copy(tierMult = it.tierMult.copy(high = stepMultiplier(it.tierMult.high, d))) }
+                            guardRiskyEdit("Change High tier risk multiplier") {
+                                it.copy(tierMult = it.tierMult.copy(high = stepMultiplier(it.tierMult.high, d)))
+                            }
                         },
                     )
                 }
@@ -256,13 +307,18 @@ fun BrktSettingsPage(
         Group(
             "Order",
             onReset = {
-                onChange {
+                val resetOrder: (BrktSettings) -> BrktSettings = {
                     it.copy(
                         risk = defaults.risk,
                         maxSl = defaults.maxSl,
                         maxOpen = defaults.maxOpen,
                         maxPerSide = defaults.maxPerSide,
                     )
+                }
+                if (settings.capMode != defaults.capMode) {
+                    guardRiskyEdit("Reset Order to default (${defaults.capMode.pillLabel})", resetOrder)
+                } else {
+                    onChange(resetOrder)
                 }
             },
             resetActive = orderDirty,
@@ -271,7 +327,9 @@ fun BrktSettingsPage(
                 onChange { it.copy(risk = risk) }
             }
             MaxOpenCapBlock(settings.capMode) { picked ->
-                onChange { it.copy(maxOpen = picked.maxOpen, maxPerSide = picked.maxPerSide) }
+                guardRiskyEdit("Change Max open cap to ${picked.pillLabel}") {
+                    it.copy(maxOpen = picked.maxOpen, maxPerSide = picked.maxPerSide)
+                }
             }
             Line("Smallest size", last = true) {
                 val small = settings.smallestSize < BRKT_SMALLEST
@@ -283,14 +341,22 @@ fun BrktSettingsPage(
         val coinsDirty = settings.volCoins != defaults.volCoins || settings.spikeCoins != defaults.spikeCoins
         Group(
             "Coins a day",
-            onReset = { onChange { it.copy(volCoins = defaults.volCoins, spikeCoins = defaults.spikeCoins) } },
+            onReset = {
+                guardRiskyEdit("Reset Coins a day to default (${defaults.volCoins}+${defaults.spikeCoins})") {
+                    it.copy(volCoins = defaults.volCoins, spikeCoins = defaults.spikeCoins)
+                }
+            },
             resetActive = coinsDirty,
         ) {
             Line("Top volatility") {
                 Row {
                     for (count in BrktSettings.VOL_CHOICES) {
                         CountChoice(count, count == settings.volCoins, "$count volatility coins") {
-                            onChange { it.copy(volCoins = count) }
+                            if (count != settings.volCoins) {
+                                guardRiskyEdit("Change Top volatility to $count coins") {
+                                    it.copy(volCoins = count)
+                                }
+                            }
                         }
                     }
                 }
@@ -300,7 +366,11 @@ fun BrktSettingsPage(
                     for (count in BrktSettings.SPIKE_CHOICES) {
                         val label = if (count == 1) "1 volume spike coin" else "$count volume spike coins"
                         CountChoice(count, count == settings.spikeCoins, label) {
-                            onChange { it.copy(spikeCoins = count) }
+                            if (count != settings.spikeCoins) {
+                                guardRiskyEdit("Change Top volume spike to $count coins") {
+                                    it.copy(spikeCoins = count)
+                                }
+                            }
                         }
                     }
                 }
@@ -319,6 +389,43 @@ fun BrktSettingsPage(
             }
             Line("Risk & filters", last = true) {
                 Txt("Max SL 12%, Alt14 + BTC7", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
+            }
+        }
+            }
+        }
+
+        pendingLiveEdit?.let { (desc, transform) ->
+            DragDismissSheet(
+                visible = true,
+                onDismiss = { pendingLiveEdit = null },
+                scrimLabel = "Cancel change",
+                paneTitleText = "Update live strategy",
+                sheetBackground = Colors.Sheet,
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
+                    Arrangement.spacedBy(12.dp),
+                ) {
+                    Txt("Live Bot is synced and On", size = 16, weight = FontWeight.SemiBold)
+                    Txt(
+                        "$desc? This takes effect on the next :00 UTC live order.",
+                        size = 13,
+                        color = Colors.Muted,
+                        maxLines = 3,
+                    )
+                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) {
+                            WideButton("Cancel", { pendingLiveEdit = null }, main = false)
+                        }
+                        Box(Modifier.weight(1f)) {
+                            WideButton("Apply", {
+                                val run = transform
+                                pendingLiveEdit = null
+                                onChange(run)
+                            })
+                        }
+                    }
+                }
             }
         }
     }

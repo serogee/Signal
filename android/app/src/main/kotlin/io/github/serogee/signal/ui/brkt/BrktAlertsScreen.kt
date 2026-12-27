@@ -1,5 +1,6 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -23,6 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.alerts.brktClosedHitTarget
 import io.github.serogee.signal.alerts.label
+import io.github.serogee.signal.data.BotAlert
+import io.github.serogee.signal.data.BotAlertType
+import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktConfidenceTier
@@ -42,7 +48,22 @@ import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.timeOf
 
-/** Isolated Brkt alerts feed, newest first, with n/4 tier badges, shadow-logged rows, and zero forbidden punctuation. */
+private sealed interface UnifiedBrktAlert {
+    val key: String
+    val time: Long
+
+    data class Signal(val alert: BrktAlert) : UnifiedBrktAlert {
+        override val key: String = "sig-${alert.id}"
+        override val time: Long = alert.time
+    }
+
+    data class Bot(val alert: BotAlert) : UnifiedBrktAlert {
+        override val key: String = "bot-${alert.id}"
+        override val time: Long = alert.time
+    }
+}
+
+/** Isolated Brkt alerts feed, newest first, unifying Brkt3 signals and Brkt3 Binance Bot events. */
 @Composable
 fun BrktAlertsScreen(
     alerts: List<BrktAlert>?,
@@ -51,19 +72,85 @@ fun BrktAlertsScreen(
     levelHints: BrktLevelHints = BrktLevelHints(),
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
+    botAlerts: List<BotAlert> = emptyList(),
 ) = Column(Modifier.fillMaxSize()) {
     StrategyTitleBar("Alerts", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
         Txt("Min: ${minConfidence.filterLabel}", size = 12, color = Colors.Muted)
     }
-    if (alerts == null) return@Column
-    if (alerts.isEmpty()) return@Column Message("No Brkt3 alerts yet")
-    val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }
+    if (alerts == null && botAlerts.isEmpty()) return@Column
+    val combined = remember(alerts, botAlerts) {
+        (alerts.orEmpty().map(UnifiedBrktAlert::Signal) + botAlerts.map(UnifiedBrktAlert::Bot))
+            .sortedByDescending { it.time }
+    }
+    if (combined.isEmpty()) return@Column Message("No Brkt3 alerts yet")
+    val days = remember(combined, dayOf(now, now)) { combined.groupBy { dayOf(it.time, now) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {
             item(day) {
                 Txt(day, Modifier.padding(vertical = 4.dp).semantics { heading() }, 12, Colors.Muted)
             }
-            items(list, { it.id }) { BrktAlertRow(it, levelHints) }
+            items(list, { it.key }) { item ->
+                when (item) {
+                    is UnifiedBrktAlert.Signal -> BrktAlertRow(item.alert, levelHints)
+                    is UnifiedBrktAlert.Bot -> BrktBotAlertRow(item.alert)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrktBotAlertRow(alert: BotAlert) {
+    val (icon, tint) = when (alert.type) {
+        BotAlertType.CRITICAL -> Icon.Warning to Colors.Red
+        BotAlertType.ERROR -> Icon.Warning to Colors.Yellow
+        BotAlertType.FILLED -> Icon.Plus to Colors.Blue
+        BotAlertType.TAKE_PROFIT -> Icon.ArrowUpRight to Colors.Green
+        BotAlertType.STOP_LOSS -> Icon.ArrowDownRight to Colors.Red
+        BotAlertType.SKIPPED, BotAlertType.WATCH -> Icon.Clock to Colors.Yellow
+        BotAlertType.TEST -> Icon.Check to Colors.Green
+    }
+    val (tagLabel, tagColor, tagBg) = when (alert.type) {
+        BotAlertType.CRITICAL -> Triple("Locked", Colors.Red, Colors.RedBack)
+        BotAlertType.ERROR -> Triple("Error", Colors.Red, Colors.RedBack)
+        BotAlertType.SKIPPED -> Triple("Skipped", Colors.Muted, Colors.Raised)
+        else -> if (alert.mode == BotMode.LIVE) {
+            Triple("Live Bot", Colors.Green, Colors.GreenBack)
+        } else {
+            Triple("Demo Bot", Colors.Yellow, Colors.YellowBack)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().height(56.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(24.dp), Alignment.Center) { IconView(icon, 19, tint, 2) }
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                if (alert.symbol != null) {
+                    Txt(symbolText(alert.symbol), weight = FontWeight.SemiBold)
+                    if (alert.side != null) SideTag(alert.side)
+                } else {
+                    Txt(alert.title, Modifier.weight(1f, fill = false), weight = FontWeight.SemiBold)
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(tagBg)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Txt(tagLabel, size = 10, color = tagColor, weight = FontWeight.Medium)
+                }
+            }
+            Txt(alert.body, size = 12, color = Colors.Muted)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            if (alert.r != null) {
+                val color = if (alert.r < 0) Colors.Red else Colors.Green
+                Txt("${signed(alert.r, 2)}R", color = color, weight = FontWeight.SemiBold)
+            }
+            Txt(timeOf(alert.time), size = 12, color = Colors.Muted)
         }
     }
 }

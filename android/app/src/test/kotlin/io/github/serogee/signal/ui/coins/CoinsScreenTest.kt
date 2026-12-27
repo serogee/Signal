@@ -62,6 +62,7 @@ class CoinsScreenTest : Screenshots() {
                 {},
                 { opened += it.symbol },
                 { opened += "add" },
+                onScan = { opened += "scan" },
                 openDirection = openDirection,
                 onSwitchStrategy = { opened += "switch" },
             )

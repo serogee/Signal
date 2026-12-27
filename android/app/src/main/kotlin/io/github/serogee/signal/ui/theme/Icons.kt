@@ -49,6 +49,7 @@ enum class Icon(val data: String) {
     ServerOff("M4 5h16v6H4zM4 13h10M4 13v6h8M8 8h.01M16 15l5 5M21 15l-5 5"),
     Trend("M3 19h5v-5h5V9h5V4h3"),
     Coins("M5 19V11M10 19V5M15 19v-9M20 19v-5"),
+    Bot("M12 4v3M7 8h10a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM9.5 13h.01M14.5 13h.01M9.5 16h5"),
     Scan("M5 11a6 6 0 1 0 12 0a6 6 0 1 0-12 0M16 16l4 4"),
     Results("M11 5a8 8 0 1 0 8 8h-8zM15 3.5A7 7 0 0 1 20.5 9H15z"),
     Settings(

@@ -9,14 +9,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktTradeOrigin
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.dayOf
@@ -140,6 +143,7 @@ internal fun BrktUnifiedTradeRow(
     durationText: String?,
     modifier: Modifier = Modifier,
     showDivider: Boolean = false,
+    originTag: BrktTradeOrigin? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val clickMod = if (onClick != null) Modifier.press(onClick = onClick) else Modifier
@@ -166,7 +170,24 @@ internal fun BrktUnifiedTradeRow(
                         BrktTierBadge(confidenceTier, confidenceScore, compact = true)
                     }
                 }
-                Txt("${formatPctShare(slPct)} SL, $timestampText", size = 11.5, color = Colors.Muted)
+                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                    if (originTag != null) {
+                        val (tagFg, tagBg) = when (originTag) {
+                            BrktTradeOrigin.LIVE -> Colors.Green to Colors.GreenBack
+                            BrktTradeOrigin.DEMO -> Colors.Yellow to Colors.YellowBack
+                            BrktTradeOrigin.PAPER -> Colors.Muted to Colors.Raised
+                        }
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(tagBg)
+                                .padding(horizontal = 4.dp, vertical = 0.5.dp),
+                        ) {
+                            Txt(originTag.badge, size = 9.5, color = tagFg, weight = FontWeight.Medium)
+                        }
+                    }
+                    Txt("${formatPctShare(slPct)} SL, $timestampText", size = 11.5, color = Colors.Muted)
+                }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 when {

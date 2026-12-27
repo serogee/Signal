@@ -200,13 +200,15 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     decimals: 4,
   };
 
+  const sampleSettings = { ...DEFAULT_BRKT_SETTINGS, risk: 0.6 };
+
   const coins = [
     brktCoinView({
       symbol: 'ARCUSDT',
       kind: 'volatile',
       chart: 1,
       rules: rules5,
-      settings: DEFAULT_BRKT_SETTINGS,
+      settings: sampleSettings,
       price: 0.04905,
       prevHigh: 0.0581,
       prevLow: 0.0501,
@@ -224,7 +226,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       kind: 'volatile',
       chart: 1,
       rules: rules5,
-      settings: DEFAULT_BRKT_SETTINGS,
+      settings: sampleSettings,
       price: 0.02364,
       prevHigh: 0.0278,
       prevLow: 0.0249,
@@ -242,7 +244,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       kind: 'volatile',
       chart: 1,
       rules: rules5,
-      settings: DEFAULT_BRKT_SETTINGS,
+      settings: sampleSettings,
       price: 0.01494,
       prevHigh: 0.02022,
       prevLow: 0.00925,
@@ -267,7 +269,7 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
       kind: 'watched',
       chart: 2,
       rules: rules4,
-      settings: DEFAULT_BRKT_SETTINGS,
+      settings: sampleSettings,
       price: 1.554,
       prevHigh: 1.54,
       prevLow: 1.31,

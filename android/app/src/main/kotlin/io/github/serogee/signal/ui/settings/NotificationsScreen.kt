@@ -12,23 +12,30 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.alerts.AlertChannel
 import io.github.serogee.signal.alerts.toneUri
 import io.github.serogee.signal.data.AlertType
+import io.github.serogee.signal.data.BotNotificationSettings
 import io.github.serogee.signal.data.BrktAlertType
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.ui.BackBar
@@ -66,12 +73,38 @@ private val AlertChannel.brktType
     }
 
 private fun AlertChannel.iconLook(): Pair<Icon, Color> = when (this) {
-    AlertChannel.BrktEntry -> Icon.Plus to Colors.Blue
-    AlertChannel.BrktTakeProfit, AlertChannel.V5TakeProfit -> Icon.ArrowUpRight to Colors.Green
-    AlertChannel.BrktStopLoss, AlertChannel.V5StopLoss -> Icon.ArrowDownRight to Colors.Red
+    AlertChannel.BotCritical -> Icon.Warning to Colors.Red
+    AlertChannel.BotErrors -> Icon.Warning to Colors.Yellow
+    AlertChannel.BotFilled, AlertChannel.BrktEntry -> Icon.Plus to Colors.Blue
+    AlertChannel.BotTakeProfit, AlertChannel.BrktTakeProfit, AlertChannel.V5TakeProfit -> Icon.ArrowUpRight to Colors.Green
+    AlertChannel.BotStopLoss, AlertChannel.BrktStopLoss, AlertChannel.V5StopLoss -> Icon.ArrowDownRight to Colors.Red
+    AlertChannel.BotSkipped -> Icon.Clock to Colors.Yellow
     AlertChannel.BrktForming, AlertChannel.Almost -> Icon.Clock to Colors.Muted
     AlertChannel.Offline -> Icon.ServerOff to Colors.Red
     else -> (v5Type?.icon ?: Icon.Bell) to (v5Type?.color ?: Colors.Text)
+}
+
+private fun BotNotificationSettings.isOn(channel: AlertChannel): Boolean = when (channel) {
+    AlertChannel.BotCritical -> true
+    AlertChannel.BotErrors -> enabled && errors
+    AlertChannel.BotFilled -> enabled && filled
+    AlertChannel.BotTakeProfit -> enabled && takeProfit
+    AlertChannel.BotStopLoss -> enabled && stopLoss
+    AlertChannel.BotSkipped -> enabled && skipped
+    else -> false
+}
+
+private fun BotNotificationSettings.withChannel(channel: AlertChannel, on: Boolean): BotNotificationSettings {
+    val nextEnabled = if (on) true else enabled
+    return when (channel) {
+        AlertChannel.BotCritical -> this
+        AlertChannel.BotErrors -> copy(enabled = nextEnabled, errors = on)
+        AlertChannel.BotFilled -> copy(enabled = nextEnabled, filled = on)
+        AlertChannel.BotTakeProfit -> copy(enabled = nextEnabled, takeProfit = on)
+        AlertChannel.BotStopLoss -> copy(enabled = nextEnabled, stopLoss = on)
+        AlertChannel.BotSkipped -> copy(enabled = nextEnabled, skipped = on)
+        else -> this
+    }
 }
 
 private fun AlertChannel.toggleLabel(): String = when (this) {
@@ -92,11 +125,14 @@ private fun AlertChannel.toggleLabel(): String = when (this) {
 fun NotificationsScreen(
     settings: Settings,
     brktSettings: BrktSettings = BrktSettings(),
+    botSettings: BrktBotSettings? = null,
+    botLocked: Boolean = false,
     offlineOn: Boolean,
     sounds: Map<AlertChannel, String>,
     playing: AlertChannel?,
     onChange: ((Settings) -> Settings) -> Unit,
     onBrktChange: ((BrktSettings) -> BrktSettings) -> Unit = {},
+    onBotChange: ((BrktBotSettings) -> BrktBotSettings) -> Unit = {},
     onOffline: (Boolean) -> Unit,
     onPlay: (AlertChannel) -> Unit,
     onSound: (AlertChannel) -> Unit,
@@ -105,6 +141,9 @@ fun NotificationsScreen(
     BackBar("Notifications", onBack)
     val defaultV5 = Settings()
     val defaultBrkt = BrktSettings()
+    val defaultBotNotif = BotNotificationSettings()
+    val botNotif = botSettings?.notifications
+    val paperMutedByBot = botSettings != null && botSettings.enabled && !botLocked && botSettings.notifications.mutePaperWhileOn
     Column(
         Modifier
             .fillMaxSize()
@@ -112,6 +151,66 @@ fun NotificationsScreen(
             .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 16.dp),
         Arrangement.spacedBy(14.dp),
     ) {
+        if (botNotif != null) {
+            val botDirty = botNotif != defaultBotNotif
+            Group(
+                "Brkt3 Binance Bot",
+                onReset = { onBotChange { it.copy(notifications = defaultBotNotif) } },
+                resetActive = botDirty,
+                headerEnd = {
+                    Toggle(botNotif.enabled, "Brkt3 Binance Bot notifications") { on ->
+                        onBotChange { it.copy(notifications = it.notifications.copy(enabled = on)) }
+                    }
+                },
+            ) {
+                for (channel in AlertChannel.BOT) {
+                    val isCritical = channel == AlertChannel.BotCritical
+                    ChannelRow(
+                        channel = channel,
+                        sound = sounds[channel] ?: channel.sound,
+                        isOn = botNotif.isOn(channel),
+                        dimmed = !isCritical && !botNotif.enabled,
+                        isPlaying = playing == channel,
+                        last = false,
+                        lockedOn = isCritical,
+                        onPlay = { onPlay(channel) },
+                        onSound = { onSound(channel) },
+                        onToggle = { on ->
+                            if (!isCritical) {
+                                onBotChange { it.copy(notifications = it.notifications.withChannel(channel, on)) }
+                            }
+                        },
+                    )
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(54.dp).lineBelow(),
+                    Arrangement.SpaceBetween,
+                    Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Txt("Mute paper alerts while Bot is On", size = 14)
+                        Txt("Resumes automatically if Off or Locked", size = 11.5, color = Colors.Muted)
+                    }
+                    Toggle(botNotif.mutePaperWhileOn, "Mute paper alerts while Bot is On") { on ->
+                        onBotChange { it.copy(notifications = it.notifications.copy(mutePaperWhileOn = on)) }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp),
+                    Arrangement.SpaceBetween,
+                    Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Txt("Silent Demo notifications", size = 14)
+                        Txt("Deliver Demo Bot alerts silently", size = 11.5, color = Colors.Muted)
+                    }
+                    Toggle(botNotif.silentDemo, "Silent Demo notifications") { on ->
+                        onBotChange { it.copy(notifications = it.notifications.copy(silentDemo = on)) }
+                    }
+                }
+            }
+        }
+
         val brktDirty = brktSettings.alertsEnabled != defaultBrkt.alertsEnabled ||
             brktSettings.alertsOff != defaultBrkt.alertsOff
         Group(
@@ -121,8 +220,12 @@ fun NotificationsScreen(
             },
             resetActive = brktDirty,
             headerEnd = {
-                Toggle(brktSettings.alertsEnabled, "Brkt3 notifications") { on ->
-                    onBrktChange { it.copy(alertsEnabled = on) }
+                if (paperMutedByBot) {
+                    Txt("Muted while Bot is On", size = 11, color = Colors.Yellow, weight = FontWeight.Medium)
+                } else {
+                    Toggle(brktSettings.alertsEnabled, "Brkt3 notifications") { on ->
+                        onBrktChange { it.copy(alertsEnabled = on) }
+                    }
                 }
             },
         ) {
@@ -132,7 +235,7 @@ fun NotificationsScreen(
                     channel = channel,
                     sound = sounds[channel] ?: channel.sound,
                     isOn = brktSettings.alertsEnabled && type !in brktSettings.alertsOff,
-                    dimmed = !brktSettings.alertsEnabled,
+                    dimmed = !brktSettings.alertsEnabled || paperMutedByBot,
                     isPlaying = playing == channel,
                     last = index == AlertChannel.BRKT.lastIndex,
                     onPlay = { onPlay(channel) },
@@ -255,6 +358,7 @@ private fun ChannelRow(
     dimmed: Boolean,
     isPlaying: Boolean,
     last: Boolean,
+    lockedOn: Boolean = false,
     onPlay: () -> Unit,
     onSound: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -295,7 +399,31 @@ private fun ChannelRow(
                 ) { IconView(Icon.Play, 16, if (isPlaying) Colors.OnGreen else Colors.Text, 2) }
             }
         }
-        Toggle(isOn, a11yName, onToggle)
+        if (lockedOn) {
+            LockedOnSwitch(a11yName)
+        } else {
+            Toggle(isOn, a11yName, onToggle)
+        }
+    }
+}
+
+/** Greyed-out ON switch for Bot locked / critical so safety alerts stay visually and functionally locked On. */
+@Composable
+private fun LockedOnSwitch(label: String) {
+    Box(
+        Modifier
+            .height(43.dp)
+            .alpha(0.55f)
+            .semantics { contentDescription = "$label, always on" },
+        Alignment.CenterStart,
+    ) {
+        Box(Modifier.size(38.dp, 22.dp).background(Colors.Selected, RoundedCornerShape(11.dp)))
+        Box(
+            Modifier
+                .offset { IntOffset(19.dp.roundToPx(), 0) }
+                .size(16.dp)
+                .background(Colors.Muted, CircleShape),
+        )
     }
 }
 

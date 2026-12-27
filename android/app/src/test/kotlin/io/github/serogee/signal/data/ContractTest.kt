@@ -356,10 +356,10 @@ class ContractTest {
             setOf(BrktAlertType.TAKE_PROFIT, BrktAlertType.STOP_LOSS, BrktAlertType.FORMING),
             legacyClosedOff.alertsOff,
         )
-        assertEquals(5.0, BrktSettings().smallestSize, 0.001)
-        assertEquals(2.5, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
-        assertEquals(3.75, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
-        assertEquals(6.25, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(0.65 / 0.12, BrktSettings().smallestSize, 0.001)
+        assertEquals(0.65 * 0.5 / 0.12, BrktSettings(minConfidence = BrktConfidenceTier.LOW, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(0.65 * 0.75 / 0.12, BrktSettings(minConfidence = BrktConfidenceTier.MED, confidenceSizing = true).smallestSize, 0.001)
+        assertEquals(0.65 * 1.25 / 0.12, BrktSettings(minConfidence = BrktConfidenceTier.HIGH, confidenceSizing = true).smallestSize, 0.001)
     }
 
     @Test
@@ -387,6 +387,106 @@ class ContractTest {
         val fields = Fields(mapOf("entry" to 2L, "open" to true))
         assertEquals(2.0, fields.double("entry"))
         assertFalse(runCatching { fields.double("open") }.isSuccess)
+    }
+
+    @Test
+    fun `reads all three Brkt bot contract documents and computes risk preview`() {
+        val status = Contract.fields("brkt-bot-status").toBotStatus()
+        assertEquals(BotMode.DEMO, status.mode)
+        assertTrue(status.enabled)
+        assertFalse(status.locked)
+        assertFalse(status.hasLiveKeys)
+        assertEquals(10.0, status.serverMaxRiskUsd, 0.001)
+        assertEquals(BotHealthStatus.NORMAL, status.healthStatus)
+        assertEquals(107.94, status.demo.walletUsdt, 0.001)
+        assertEquals(1, status.demo.demoEpoch)
+        assertEquals(1, status.openPositions.size)
+        val open = status.openPositions.first()
+        assertEquals("ARCUSDT", open.symbol)
+        assertEquals(Side.SHORT, open.side)
+        assertEquals(4, open.leverage)
+        assertTrue(open.slArmed && open.tpArmed)
+        assertEquals(BotTpOrderType.LIMIT, open.tpOrderType)
+
+        val results = Contract.fields("brkt-bot-results").toBotResults()
+        assertEquals(BotMode.DEMO, results.mode)
+        assertEquals(1, results.all.trades)
+        assertEquals(1.94, results.all.r, 0.001)
+        assertEquals(1.94, results.all.usdt, 0.001)
+        assertEquals(-0.04, assertNotNull(results.all.vsPaperR), 0.001)
+        val trade = results.all.recent.first()
+        assertEquals("TAOUSDT", trade.symbol)
+        assertEquals(BotExitReason.TAKE_PROFIT, trade.exitReason)
+        assertEquals(0.99, trade.plannedRiskUsdt, 0.001)
+        assertEquals(1.0, trade.actualRiskUsdt, 0.001)
+
+        val alerts = Contract.list("brkt-bot-alerts").map { it.toBotAlert() }
+        assertEquals(2, alerts.size)
+        assertEquals(BotAlertType.FILLED, alerts[0].type)
+        assertTrue(alerts[0].silent)
+        assertEquals(BotAlertType.TAKE_PROFIT, alerts[1].type)
+        for (a in alerts) {
+            assertFalse(a.title.contains('\u00b7') || a.body.contains('\u00b7'))
+            assertFalse(a.title.contains('\u2014') || a.body.contains('\u2014'))
+        }
+
+        // BrktBotSettings round-trip
+        assertEquals(BrktBotSettings(), brktBotSettingsOf(null))
+        assertEquals(BrktBotSettings(), brktBotSettingsOf(BrktBotSettings().toMap()))
+        val custom = BrktBotSettings(
+            enabled = true,
+            mode = BotMode.LIVE,
+            syncStrategy = false,
+            riskMode = BotRiskMode.FIXED,
+            riskPct = 1.5,
+            fixedRiskUsdt = 2.0,
+            leverage = 5,
+            tpOrderType = BotTpOrderType.MARKET,
+            lockOnFailingHealth = false,
+            demoStartingUsdt = 250.0,
+            notifications = BotNotificationSettings(
+                enabled = true,
+                errors = false,
+                filled = true,
+                takeProfit = false,
+                stopLoss = true,
+                skipped = false,
+                mutePaperWhileOn = false,
+                silentDemo = false,
+            ),
+            custom = BotStrategyOverride(
+                atrMult = 3.5,
+                rr = 1.5,
+                minConfidence = BrktConfidenceTier.HIGH,
+                confidenceSizing = true,
+                tierMult = BrktTierMult(low = 0.5, med = 0.75, high = 1.5),
+                maxOpen = 5,
+                maxPerSide = 0,
+                volCoins = 2,
+                spikeCoins = 1,
+            ),
+        )
+        assertEquals(custom, brktBotSettingsOf(custom.toMap()))
+
+        // Risk preview math (mirrors server/src/bot/sizing.ts)
+        val ok = computeBotRiskPreview(BrktBotSettings(), walletUsdt = 100.0, capMode = BrktCapMode.SIDE_3)
+        assertEquals(1.0, ok.effectiveRiskUsdt, 0.001)
+        assertFalse(ok.floored)
+        assertEquals(37.5, ok.peakMarginPct, 0.1)
+        assertEquals(BotLeverageSeverity.OK, ok.severity)
+
+        val small = computeBotRiskPreview(BrktBotSettings(riskPct = 1.0, leverage = 4), walletUsdt = 30.0, capMode = BrktCapMode.SIDE_3)
+        assertEquals(0.65, small.effectiveRiskUsdt, 0.001)
+        assertTrue(small.floored)
+        assertEquals(0.65 / 30.0, small.effectiveRiskShare, 0.0001)
+        assertEquals(BotLeverageSeverity.TIGHT, small.severity)
+
+        val lev5 = computeBotRiskPreview(BrktBotSettings(leverage = 5), walletUsdt = 100.0, capMode = BrktCapMode.SIDE_3)
+        assertEquals(BotLeverageSeverity.CAUTION_5X, lev5.severity)
+
+        val incompat = computeBotRiskPreview(BrktBotSettings(riskPct = 2.0, leverage = 2), walletUsdt = 100.0, capMode = BrktCapMode.SIDE_3)
+        assertEquals(BotLeverageSeverity.INCOMPATIBLE, incompat.severity)
+        assertTrue(incompat.peakMarginPct > 90.0)
     }
 
     @Test

@@ -58,7 +58,7 @@ export const DEFAULT_BRKT_SETTINGS: BrktSettings = {
   rr: 2,
   minSl: 0.02,
   maxSl: LOCKED_BRKT3_MAX_SL,
-  risk: 0.6,
+  risk: 0.65,
   maxOpen: 6,
   maxPerSide: 3,
   minConfidence: 'MED',

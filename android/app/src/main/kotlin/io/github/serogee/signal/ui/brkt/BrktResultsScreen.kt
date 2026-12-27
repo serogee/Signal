@@ -1,5 +1,9 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -7,16 +11,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,7 +37,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -39,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -49,17 +60,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
 import io.github.serogee.signal.data.BRKT_BACKTEST_START
+import io.github.serogee.signal.data.BlendedResultsView
+import io.github.serogee.signal.data.BlendedTrade
+import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BotResults
+import io.github.serogee.signal.data.BotResultsPeriod
 import io.github.serogee.signal.data.BrktBacktestData
 import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBacktestStats
 import io.github.serogee.signal.data.BrktBacktestTrade
-import io.github.serogee.signal.data.BrktClosedTrade
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.BrktMonthCalendarBlock
 import io.github.serogee.signal.data.BrktPeriod
 import io.github.serogee.signal.data.BrktPreset
 import io.github.serogee.signal.data.BrktResults
+import io.github.serogee.signal.data.BrktResultsSource
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTierBreakdown
 import io.github.serogee.signal.data.BrktYearQuarterBlock
@@ -68,11 +85,11 @@ import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.HealthWindow
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.blendBrktResults
 import io.github.serogee.signal.data.brktGreenMonths
 import io.github.serogee.signal.data.brktGroupByMonthBars
 import io.github.serogee.signal.data.brktGroupBySundayCalendar
 import io.github.serogee.signal.data.brktGroupByYearQuarters
-import io.github.serogee.signal.data.brktLiveDayBuckets
 import io.github.serogee.signal.data.computeStrategyHealth
 import io.github.serogee.signal.data.defaultHealthWindow
 import io.github.serogee.signal.data.mergeBrktBacktest
@@ -104,11 +121,11 @@ import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.abs
 
-enum class BrktSpan(val of: (BrktResults) -> BrktPeriod) {
-    Day({ it.day }),
-    Week({ it.week }),
-    Month({ it.month }),
-    All({ it.all }),
+enum class BrktSpan(val of: (BrktResults) -> BrktPeriod, val ofBot: (BotResults) -> BotResultsPeriod) {
+    Day({ it.day }, { it.day }),
+    Week({ it.week }, { it.week }),
+    Month({ it.month }, { it.month }),
+    All({ it.all }, { it.all }),
 }
 
 internal enum class BrktPerfMode(val label: String) {
@@ -130,7 +147,6 @@ private val TIER_MENU_BORDER = Color(0xFF2A3140)
 private val TIER_MENU_SELECTED = Color(0xFF1B2230)
 
 private val Count.rate get() = if (trades == 0) 0.0 else won.toDouble() / trades
-private val BrktPeriod.total get() = Count(won, trades)
 
 private fun inR(value: Double, digits: Int = 1) = signed(value, digits) + "R"
 private fun signColor(value: Double) = if (value < 0) Colors.Red else Colors.Green
@@ -148,24 +164,6 @@ internal data class BrktKpiTile(
     val value: String,
     val valueColor: Color = Colors.Text,
 )
-
-/** Uses server daily buckets when available, or derives them from recent closed trades for older summaries. */
-private fun liveBucketsOf(period: BrktPeriod): List<BrktDayBucket> {
-    if (period.daily.isNotEmpty()) return brktLiveDayBuckets(period.daily)
-    if (period.recent.isEmpty()) return emptyList()
-    return period.recent
-        .groupBy { utcDateOf(it.time) }
-        .entries
-        .sortedBy { it.key }
-        .map { (date, list) ->
-            BrktDayBucket(
-                date = date,
-                r = list.sumOf { it.r },
-                won = list.count { it.won },
-                lost = list.count { !it.won },
-            )
-        }
-}
 
 private fun barsOf(
     days: List<BrktDayBucket>,
@@ -243,22 +241,27 @@ fun BrktResultsScreen(
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
     initialBacktest: Boolean = false,
+    botSettings: BrktBotSettings? = null,
+    botDemoResults: BotResults? = null,
+    botLiveResults: BotResults? = null,
+    initialSource: BrktResultsSource = BrktResultsSource.ALL,
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     var showBacktest by rememberSaveable { mutableStateOf(initialBacktest) }
+    var source by rememberSaveable { mutableStateOf(initialSource) }
     val value = results?.value
     val preset = settings.preset
     val titleBar: @Composable () -> Unit = {
         StrategyTitleBar("Results", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
-            BrktSlidingSwitch(
-                firstLabel = "Live",
-                secondLabel = "Backtest",
-                selectedSecond = showBacktest,
+            BrktResultsSourceSwitch(
+                source = source,
+                selectedBacktest = showBacktest,
                 palette = brktPanelPalette(1f),
-                compact = true,
-                tapAnywhereFlips = true,
-                modifier = Modifier.width(132.dp),
-                onSelectSecond = { showBacktest = it },
+                onPickSource = { picked ->
+                    source = picked
+                    showBacktest = false
+                },
+                onSelectBacktest = { showBacktest = it },
             )
         }
     }
@@ -275,7 +278,8 @@ fun BrktResultsScreen(
         )
         return
     }
-    if (value == null) {
+    val hasAnySourceData = value != null || botDemoResults != null || botLiveResults != null
+    if (!hasAnySourceData) {
         Column(Modifier.fillMaxSize()) {
             titleBar()
             if (results != null) Message("No Brkt3 results yet", "Start the server")
@@ -285,21 +289,180 @@ fun BrktResultsScreen(
     BrktLiveResultsSection(
         titleBar = titleBar,
         value = value,
+        source = source,
+        botSettings = botSettings,
+        botDemoResults = botDemoResults,
+        botLiveResults = botLiveResults,
         settings = settings,
         now = now,
         start = start,
+        onPickSource = { source = it },
         onOpenBacktest = { showBacktest = true },
         loadSnapshotCandles = loadSnapshotCandles,
     )
 }
 
 @Composable
+private fun BrktResultsSourceSwitch(
+    source: BrktResultsSource,
+    selectedBacktest: Boolean,
+    palette: BrktPanelPalette,
+    onPickSource: (BrktResultsSource) -> Unit,
+    onSelectBacktest: (Boolean) -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    val thumbFraction by animateFloatAsState(
+        targetValue = if (selectedBacktest) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+        label = "resultsSourceThumb",
+    )
+    val leftColor by animateColorAsState(
+        targetValue = if (!selectedBacktest) Colors.Text else Colors.Muted,
+        animationSpec = tween(180),
+        label = "resultsSourceLeft",
+    )
+    val rightColor by animateColorAsState(
+        targetValue = if (selectedBacktest) Colors.Text else Colors.Muted,
+        animationSpec = tween(180),
+        label = "resultsSourceRight",
+    )
+    val chevronRot = animatedChevronRotation(menuOpen && !selectedBacktest)
+
+    Box {
+        Row(
+            Modifier
+                .width(148.dp)
+                .height(26.dp)
+                .background(palette.surface, RoundedCornerShape(7.dp))
+                .drawBehind {
+                    val pad = 2.dp.toPx()
+                    val halfW = (size.width - pad * 2f) / 2f
+                    val h = size.height - pad * 2f
+                    if (halfW > 0f && h > 0f) {
+                        drawRoundRect(
+                            color = palette.control,
+                            topLeft = Offset(pad + thumbFraction * halfW, pad),
+                            size = Size(halfW, h),
+                            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx()),
+                        )
+                    }
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clearAndSetSemantics {
+                        selected = !selectedBacktest
+                        contentDescription = "Results source, ${source.menuLabel}"
+                    }
+                    .press {
+                        if (selectedBacktest) {
+                            onSelectBacktest(false)
+                        } else {
+                            menuOpen = !menuOpen
+                        }
+                    }
+                    .padding(horizontal = 4.dp),
+                Alignment.Center,
+            ) {
+                Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
+                    Txt(source.pillLabel, size = 11.0, color = leftColor, weight = FontWeight.SemiBold)
+                    IconView(
+                        Icon.Down,
+                        10,
+                        leftColor,
+                        2.1,
+                        Modifier.graphicsLayer { rotationZ = chevronRot },
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .semantics { selected = selectedBacktest }
+                    .press("Backtest") {
+                        menuOpen = false
+                        onSelectBacktest(true)
+                    }
+                    .padding(horizontal = 4.dp),
+                Alignment.Center,
+            ) {
+                Txt("Backtest", size = 11.0, color = rightColor, weight = FontWeight.SemiBold)
+            }
+        }
+
+        AnimatedDropdownPopup(
+            expanded = menuOpen && !selectedBacktest,
+            onDismissRequest = { menuOpen = false },
+            alignment = Alignment.TopEnd,
+            yOffset = 32.dp,
+        ) {
+            Column(
+                Modifier
+                    .width(226.dp)
+                    .shadow(16.dp, RoundedCornerShape(11.dp))
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(TIER_MENU_BG)
+                    .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
+                    .padding(5.dp),
+                Arrangement.spacedBy(2.dp),
+            ) {
+                for (option in BrktResultsSource.entries) {
+                    val active = option == source
+                    val dotColor = when (option) {
+                        BrktResultsSource.ALL -> Colors.Blue
+                        BrktResultsSource.PAPER -> Colors.Muted
+                        BrktResultsSource.DEMO -> Colors.Yellow
+                        BrktResultsSource.LIVE -> Colors.Green
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (active) TIER_MENU_SELECTED else Color.Transparent)
+                            .press("Filter results ${option.menuLabel}") {
+                                menuOpen = false
+                                onPickSource(option)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), Arrangement.spacedBy(1.5.dp)) {
+                            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                                Box(Modifier.size(6.dp).background(dotColor, CircleShape))
+                                Txt(
+                                    option.menuLabel,
+                                    size = 12,
+                                    color = if (active) Colors.Text else Colors.Muted,
+                                    weight = FontWeight.SemiBold,
+                                )
+                            }
+                            Txt(option.description, size = 10.5, color = Colors.Muted)
+                        }
+                        if (active) IconView(Icon.Check, 13, Colors.Green, 2.5)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BrktLiveResultsSection(
     titleBar: @Composable () -> Unit,
-    value: BrktResults,
+    value: BrktResults?,
+    source: BrktResultsSource,
+    botSettings: BrktBotSettings?,
+    botDemoResults: BotResults?,
+    botLiveResults: BotResults?,
     settings: BrktSettings,
     now: Long,
     start: BrktSpan,
+    onPickSource: (BrktResultsSource) -> Unit,
     onOpenBacktest: () -> Unit,
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle>,
 ) {
@@ -308,11 +471,22 @@ private fun BrktLiveResultsSection(
     var gran by rememberSaveable { mutableStateOf(VisualGranularity.Day) }
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var selectedPeriod by remember(span, chartMode, gran) { mutableStateOf<BrktVisualSelection?>(null) }
+    var selectedPeriod by remember(span, source, chartMode, gran) { mutableStateOf<BrktVisualSelection?>(null) }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
-    val period = span.of(value)
-    val liveDays = remember(period) { liveBucketsOf(period) }
+    val paperPeriod = value?.let { span.of(it) }
+    val demoPeriod = botDemoResults?.let { span.ofBot(it) }
+    val livePeriod = botLiveResults?.let { span.ofBot(it) }
+    val blended = remember(source, paperPeriod, demoPeriod, livePeriod, settings, botSettings) {
+        blendBrktResults(source, paperPeriod, demoPeriod, livePeriod, settings, botSettings)
+    }
+    val atrMult = value?.atrMult ?: botLiveResults?.atrMult ?: botDemoResults?.atrMult ?: settings.atrMult
+    val rr = value?.rr ?: botLiveResults?.rr ?: botDemoResults?.rr ?: settings.rr
+    val breakEven = value?.breakEven ?: botLiveResults?.breakEven ?: botDemoResults?.breakEven ?: (settings.preset.breakEvenPct / 100.0)
+    val minConf = value?.minConfidence ?: settings.minConfidence
+    val backtestRef = value?.backtest
+
+    val liveDays = blended.daily
     val (greenMo, totalMo) = remember(liveDays) { brktGreenMonths(liveDays) }
     val liveBars = remember(liveDays, gran) { barsOf(liveDays, gran, fillMonthGaps = false) }
     val monthBlocks = remember(liveDays) { brktGroupByYearQuarters(liveDays, includeEmptyQuarters = false) }
@@ -321,35 +495,36 @@ private fun BrktLiveResultsSection(
         val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
         brktGroupBySundayCalendar(liveDays, maxDate = cap)
     }
-    val filteredRecent = remember(period.recent, selectedPeriod) {
-        val sel = selectedPeriod ?: return@remember period.recent
-        period.recent.filter { sel.matches(utcDateOf(it.time)) }
+    val filteredRecent = remember(blended.recent, selectedPeriod) {
+        val sel = selectedPeriod ?: return@remember blended.recent
+        blended.recent.filter { sel.matches(utcDateOf(it.time)) }
     }
     val groupedRecent = remember(filteredRecent) {
         groupByBrktMonth(
             items = filteredRecent,
             yearMonthOf = { brktYearMonthOf(it.time, useUtc = true) },
-            keyOf = { idx, tr -> "live-${tr.symbol}-${tr.time}-$idx" },
+            keyOf = { idx, tr -> "${tr.key}-$idx" },
         )
     }
-    val liveKpis = remember(period, span, now, liveDays, greenMo, totalMo) {
-        buildLiveKpiTiles(period, span, now, liveDays, greenMo, totalMo)
+    val liveKpis = remember(blended, span, now, liveDays, greenMo, totalMo) {
+        buildBlendedKpiTiles(blended, span, now, liveDays, greenMo, totalMo)
     }
-    val hasLiveTiers = value.allByTier.totalTrades > 0
+    val hasLiveTiers = (value?.allByTier?.totalTrades ?: 0) > 0 &&
+        (source == BrktResultsSource.PAPER || source == BrktResultsSource.ALL)
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
     }
 
-    val curveFromLabel = if (span == BrktSpan.Day) shortTime(period.from) else dayOf(period.from, now)
+    val curveFromLabel = if (span == BrktSpan.Day) shortTime(blended.from) else dayOf(blended.from, now)
     val curveToLabel = if (span == BrktSpan.Day) "Now" else "Today"
-    val isExpanded = expanded && period.trades > 0
+    val isExpanded = expanded && blended.trades > 0
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             titleBar()
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
                 item { BrktSpanPicker(span) { span = it; expanded = false } }
-                if (period.trades == 0) {
+                if (blended.trades == 0) {
                     item {
                         Column(Modifier.padding(top = 18.dp, bottom = 14.dp), Arrangement.spacedBy(18.dp)) {
                             Column(
@@ -357,12 +532,23 @@ private fun BrktLiveResultsSection(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                if (hasLiveTiers) {
-                                    Txt("No active trades yet", size = 15, weight = FontWeight.SemiBold)
-                                    Txt("Shadow logged trades appear in the 365d tier audit below", size = 12, color = Colors.Muted)
-                                } else {
-                                    Txt("No trades yet", size = 15, weight = FontWeight.SemiBold)
-                                    Txt("Waiting for 1h breakout closes", size = 12, color = Colors.Muted)
+                                when {
+                                    source == BrktResultsSource.DEMO -> {
+                                        Txt("No Demo Bot trades yet", size = 15, weight = FontWeight.SemiBold)
+                                        Txt("Enable Demo Bot on the Bot tab to track virtual executions", size = 12, color = Colors.Muted)
+                                    }
+                                    source == BrktResultsSource.LIVE -> {
+                                        Txt("No Live Bot trades yet", size = 15, weight = FontWeight.SemiBold)
+                                        Txt("Completed Binance Futures executions appear here", size = 12, color = Colors.Muted)
+                                    }
+                                    hasLiveTiers -> {
+                                        Txt("No active trades yet", size = 15, weight = FontWeight.SemiBold)
+                                        Txt("Shadow logged trades appear in the 365d tier audit below", size = 12, color = Colors.Muted)
+                                    }
+                                    else -> {
+                                        Txt("No trades yet", size = 15, weight = FontWeight.SemiBold)
+                                        Txt("Waiting for 1h breakout closes", size = 12, color = Colors.Muted)
+                                    }
                                 }
                                 Box(
                                     Modifier
@@ -374,8 +560,8 @@ private fun BrktLiveResultsSection(
                                     Alignment.Center,
                                 ) { Txt("View 5y Backtest", size = 12, color = Colors.Text, weight = FontWeight.SemiBold) }
                             }
-                            if (hasLiveTiers) {
-                                BrktConfidenceAudit(value.allByTier, value.minConfidence, value.breakEven)
+                            if (hasLiveTiers && value != null) {
+                                BrktConfidenceAudit(value.allByTier, value.minConfidence, breakEven)
                             }
                         }
                     }
@@ -383,30 +569,61 @@ private fun BrktLiveResultsSection(
                 }
                 item {
                     Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
+                        if (blended.mixedPresets) {
+                            val botTarget = if (botSettings?.mode == BotMode.LIVE) BrktResultsSource.LIVE else BrktResultsSource.DEMO
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Colors.YellowBack)
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                Arrangement.SpaceBetween,
+                                Alignment.CenterVertically,
+                            ) {
+                                Txt(
+                                    "Mixed presets: Bot (${blended.botPresetSummary}) + Paper (${blended.paperPresetSummary})",
+                                    Modifier.weight(1f).padding(end = 8.dp),
+                                    size = 11.5,
+                                    color = Colors.Yellow,
+                                    weight = FontWeight.Medium,
+                                )
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Colors.Surface)
+                                        .press("Switch to Bot only") { onPickSource(botTarget) }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                ) {
+                                    Txt("Bot only", size = 11, color = Colors.Yellow, weight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
                         Row(
                             Modifier.fillMaxWidth(),
                             Arrangement.spacedBy(8.dp),
                             Alignment.CenterVertically,
                         ) {
+                            val leftSubtitle = blended.sourceSubtitle
+                                ?: "1h, ${short(atrMult)}x ATR / ${short(rr)}R (${minConf.filterLabel})"
                             Txt(
-                                "1h, ${short(value.atrMult)}x ATR / ${short(value.rr)}R (${value.minConfidence.filterLabel})",
+                                leftSubtitle,
                                 Modifier.weight(1f),
                                 size = 11.5,
                                 color = Colors.Muted,
                             )
-                            if (value.backtest != null) {
+                            if (backtestRef != null || source != BrktResultsSource.PAPER) {
                                 Txt("3+0, ${settings.capMode.shortLabel}", size = 11.5, color = Colors.Muted)
                             }
                         }
-                        BrktLiveHeroTotals(period, value.breakEven)
-                        BrktWinRangeSection(period.won, period.trades, value.breakEven, value.backtest)
+                        BrktLiveHeroTotals(blended, breakEven)
+                        BrktWinRangeSection(blended.won, blended.trades, breakEven, backtestRef)
                         BrktKpiGrid(liveKpis)
                         BrktPerformanceCard(
                             mode = chartMode,
                             gran = gran,
                             zoom = zoom,
-                            curve = period.curve,
-                            totalR = period.r,
+                            curve = blended.curve,
+                            totalR = blended.r,
                             curveFromLabel = curveFromLabel,
                             curveToLabel = curveToLabel,
                             days = liveDays,
@@ -416,7 +633,7 @@ private fun BrktLiveResultsSection(
                             monthHeatScale = 8.0,
                             greenMo = greenMo,
                             totalMo = totalMo,
-                            totalTrades = period.trades,
+                            totalTrades = blended.trades,
                             selection = selectedPeriod,
                             barSource = "Live realized R",
                             onMode = { chartMode = it; zoom = 1.0f },
@@ -426,16 +643,18 @@ private fun BrktLiveResultsSection(
                             onClear = { selectedPeriod = null },
                             onExpand = { expanded = true },
                         )
-                        if (hasLiveTiers) {
-                            BrktConfidenceAudit(value.allByTier, value.minConfidence, value.breakEven)
+                        if (hasLiveTiers && value != null) {
+                            BrktConfidenceAudit(value.allByTier, value.minConfidence, breakEven)
                             Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
                         }
                         Column {
-                            BrktSplit("Shorts", period.shorts, value.breakEven)
-                            BrktSplit("Longs", period.longs, value.breakEven)
-                            BrktSplit("Top volatility", period.volatile, value.breakEven)
-                            BrktSplit("Top volume spike", period.spike, value.breakEven)
-                            BrktSplit("Watched coins", period.watched, value.breakEven)
+                            BrktSplit("Shorts", blended.shorts, breakEven)
+                            BrktSplit("Longs", blended.longs, breakEven)
+                            if (blended.hasKindSplits) {
+                                BrktSplit("Top volatility", blended.volatile, breakEven)
+                                BrktSplit("Top volume spike", blended.spike, breakEven)
+                                BrktSplit("Watched coins", blended.watched, breakEven)
+                            }
                         }
                     }
                     BrktClosedTradesHeader(
@@ -450,11 +669,12 @@ private fun BrktLiveResultsSection(
                         }
                     }
                 } else {
-                    brktGroupedLiveTradeItems(
+                    brktGroupedBlendedTradeItems(
                         grouped = groupedRecent,
+                        showOriginBadges = blended.showOriginBadges,
                         now = now,
                         onSelectTrade = { tr ->
-                            activeSnapshot = tr.toSnapshot(maxSl = settings.maxSl, rr = value.rr)
+                            activeSnapshot = tr.toSnapshot(maxSl = settings.maxSl, rr = rr)
                         },
                     )
                 }
@@ -468,8 +688,8 @@ private fun BrktLiveResultsSection(
             mode = chartMode,
             gran = gran,
             zoom = zoom,
-            curve = period.curve,
-            totalR = period.r,
+            curve = blended.curve,
+            totalR = blended.r,
             curveFromLabel = curveFromLabel,
             curveToLabel = curveToLabel,
             days = liveDays,
@@ -479,7 +699,7 @@ private fun BrktLiveResultsSection(
             monthHeatScale = 8.0,
             greenMo = greenMo,
             totalMo = totalMo,
-            totalTrades = period.trades,
+            totalTrades = blended.trades,
             selection = selectedPeriod,
             barSource = "Live realized R",
             onMode = { chartMode = it; zoom = 1.0f },
@@ -497,7 +717,7 @@ private fun BrktLiveResultsSection(
                             }
                         }
                     } else {
-                        itemsIndexed(filteredRecent, key = { idx, tr -> "tray-live-${tr.symbol}-${tr.time}-$idx" }) { idx, trade ->
+                        itemsIndexed(filteredRecent, key = { idx, tr -> "tray-${tr.key}-$idx" }) { idx, trade ->
                             BrktUnifiedTradeRow(
                                 won = trade.won,
                                 primaryLabel = symbolText(trade.symbol),
@@ -509,7 +729,8 @@ private fun BrktLiveResultsSection(
                                 r = trade.r,
                                 durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                                 showDivider = idx < filteredRecent.lastIndex,
-                                onClick = { activeSnapshot = trade.toSnapshot(maxSl = settings.maxSl, rr = value.rr) },
+                                originTag = if (blended.showOriginBadges) trade.origin else null,
+                                onClick = { activeSnapshot = trade.toSnapshot(maxSl = settings.maxSl, rr = rr) },
                             )
                         }
                     }
@@ -1388,45 +1609,66 @@ internal fun BrktUnifiedExpandedOverlay(
     }
 }
 
-private fun buildLiveKpiTiles(
-    period: BrktPeriod,
+private fun buildBlendedKpiTiles(
+    blended: BlendedResultsView,
     span: BrktSpan,
     now: Long,
     liveDays: List<BrktDayBucket>,
     greenMo: Int,
     totalMo: Int,
 ): List<BrktKpiTile> {
-    val avgStop = period.avgStopPct?.let(::formatPctShare) ?: "-"
-    val avgHoldMs = period.avgHoldMs ?: period.recent
+    val avgStop = blended.avgStopPct?.let(::formatPctShare) ?: "-"
+    val avgHoldMs = blended.avgHoldMs ?: blended.recent
         .mapNotNull { tr -> tr.openedAt?.let { (tr.time - it).coerceAtLeast(0L) } }
         .takeIf { it.isNotEmpty() }
         ?.average()
         ?.toLong()
     val avgHold = avgHoldMs?.let(::duration) ?: "-"
-    val avgRPerTrade = if (period.trades == 0) 0.0 else period.r / period.trades
+    val avgRPerTrade = if (blended.trades == 0) 0.0 else blended.r / blended.trades
     val activeDays = liveDays.filter { it.trades > 0 }
     val greenDays = activeDays.count { it.r > 1e-6 }
 
+    if (blended.source == BrktResultsSource.DEMO || blended.source == BrktResultsSource.LIVE) {
+        val feeFund = (blended.feesUsdt ?: 0.0) + (blended.fundingUsdt ?: 0.0)
+        val vsPaper = blended.vsPaperR
+        return listOf(
+            BrktKpiTile("Avg R / trade", inR(avgRPerTrade, 2), signColor(avgRPerTrade)),
+            BrktKpiTile("Deepest drop", inR(blended.deepestDrop, 1)),
+            BrktKpiTile(
+                "vs Paper",
+                vsPaper?.let { inR(it, 2) } ?: "-",
+                vsPaper?.let(::signColor) ?: Colors.Muted,
+            ),
+            BrktKpiTile(
+                "Fees + fund",
+                "${signed(feeFund, 2)} USDT",
+                if (feeFund < 0) Colors.Red else Colors.Text,
+            ),
+            BrktKpiTile("Avg hold", avgHold),
+            BrktKpiTile("Avg stop", avgStop),
+        )
+    }
+
     if (span == BrktSpan.Day || span == BrktSpan.Week) {
         val lastTile = if (span == BrktSpan.Day) {
-            BrktKpiTile("Closed today", "${period.trades}")
+            BrktKpiTile("Closed today", "${blended.trades}")
         } else {
             BrktKpiTile("Green days", "$greenDays / ${activeDays.size}", Colors.Green)
         }
         return listOf(
             BrktKpiTile("Avg R / trade", inR(avgRPerTrade, 2), signColor(avgRPerTrade)),
-            BrktKpiTile("Deepest drop", inR(period.deepestDrop, 1)),
-            BrktKpiTile("Losing streak", "${period.losingStreak}"),
+            BrktKpiTile("Deepest drop", inR(blended.deepestDrop, 1)),
+            BrktKpiTile("Losing streak", "${blended.losingStreak}"),
             BrktKpiTile("Avg hold", avgHold),
             BrktKpiTile("Avg stop", avgStop),
             lastTile,
         )
     }
 
-    val spanDays = ((now - period.from).coerceAtLeast(DAY_MS.toLong()) / DAY_MS).coerceAtLeast(1.0)
-    val rPerMonth = period.r / (spanDays / DAYS_PER_MONTH)
-    val calmar = if (abs(period.deepestDrop) <= 1e-6) "-" else String.format(Locale.US, "%.1f", period.r / abs(period.deepestDrop))
-    val tradesPerWeek = String.format(Locale.US, "%.1f", period.trades / (spanDays / 7.0))
+    val spanDays = ((now - blended.from).coerceAtLeast(DAY_MS.toLong()) / DAY_MS).coerceAtLeast(1.0)
+    val rPerMonth = blended.r / (spanDays / DAYS_PER_MONTH)
+    val calmar = if (abs(blended.deepestDrop) <= 1e-6) "-" else String.format(Locale.US, "%.1f", blended.r / abs(blended.deepestDrop))
+    val tradesPerWeek = String.format(Locale.US, "%.1f", blended.trades / (spanDays / 7.0))
     val greenTile = if (totalMo >= 2) {
         BrktKpiTile("Green months", "$greenMo / $totalMo", Colors.Green)
     } else {
@@ -1434,7 +1676,7 @@ private fun buildLiveKpiTiles(
     }
     return listOf(
         BrktKpiTile("Avg / month", inR(rPerMonth, 1), signColor(rPerMonth)),
-        BrktKpiTile("Deepest drop", inR(period.deepestDrop, 1)),
+        BrktKpiTile("Deepest drop", inR(blended.deepestDrop, 1)),
         BrktKpiTile("Calmar", calmar),
         BrktKpiTile("Trades / week", tradesPerWeek),
         greenTile,
@@ -1502,10 +1744,11 @@ internal fun BrktClosedTradesHeader(count: Int, selectedLabel: String?) {
     }
 }
 
-private fun LazyListScope.brktGroupedLiveTradeItems(
-    grouped: List<BrktGroupedItem<BrktClosedTrade>>,
+private fun LazyListScope.brktGroupedBlendedTradeItems(
+    grouped: List<BrktGroupedItem<BlendedTrade>>,
+    showOriginBadges: Boolean,
     now: Long,
-    onSelectTrade: (BrktClosedTrade) -> Unit,
+    onSelectTrade: (BlendedTrade) -> Unit,
 ) {
     items(grouped, key = { it.key }) { entry ->
         when (entry) {
@@ -1523,6 +1766,7 @@ private fun LazyListScope.brktGroupedLiveTradeItems(
                     r = trade.r,
                     durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                     showDivider = entry.showDivider,
+                    originTag = if (showOriginBadges) trade.origin else null,
                     onClick = { onSelectTrade(trade) },
                 )
             }
@@ -1578,13 +1822,14 @@ private fun BrktSpanPicker(current: BrktSpan, onPick: (BrktSpan) -> Unit) {
 }
 
 @Composable
-private fun BrktLiveHeroTotals(period: BrktPeriod, breakEven: Double) =
+private fun BrktLiveHeroTotals(blended: BlendedResultsView, breakEven: Double) =
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
-        val (_, verdict) = brktWinVerdictOf(period.won, period.trades, breakEven)
+        val total = Count(blended.won, blended.trades)
+        val (_, verdict) = brktWinVerdictOf(blended.won, blended.trades, breakEven)
         Column {
             Txt("Win rate", size = 12, color = Colors.Muted)
             Row(Modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                BigText(wholePct(period.total.rate), Colors.Text)
+                BigText(wholePct(total.rate), Colors.Text)
                 Box(
                     Modifier
                         .background(verdict.bg, RoundedCornerShape(5.dp))
@@ -1592,14 +1837,19 @@ private fun BrktLiveHeroTotals(period: BrktPeriod, breakEven: Double) =
                     Alignment.Center,
                 ) { Txt(verdict.badge, size = 11, color = verdict.fg, weight = FontWeight.SemiBold) }
             }
-            val hint = if (period.trades < RESULTS_FEW_TRADES) ", too few to judge" else ""
-            Txt("${period.won} of ${period.trades} won$hint", size = 12, color = Colors.Muted)
+            val hint = if (blended.trades < RESULTS_FEW_TRADES) ", too few to judge" else ""
+            Txt("${blended.won} of ${blended.trades} won$hint", size = 12, color = Colors.Muted)
         }
         Column(horizontalAlignment = Alignment.End) {
             Txt("After fees", size = 12, color = Colors.Muted)
-            BigText(inR(period.r), signColor(period.r))
-            val risk = period.risk?.let { " (1R = ${money(it, plus = false)})" }.orEmpty()
-            Txt(money(period.dollars) + risk, size = 12, color = Colors.Muted)
+            BigText(inR(blended.r), signColor(blended.r))
+            val moneyLine = if (blended.source == BrktResultsSource.DEMO || blended.source == BrktResultsSource.LIVE) {
+                "${signed(blended.dollars, 2)} USDT"
+            } else {
+                val risk = blended.riskHint?.let { " (1R = ${money(it, plus = false)})" }.orEmpty()
+                money(blended.dollars) + risk
+            }
+            Txt(moneyLine, size = 12, color = Colors.Muted)
         }
     }
 

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
@@ -69,6 +70,69 @@ class BrktSettingsState(private val scope: CoroutineScope, private val save: (Br
             delay(WAIT)
             saveNow()
         }
+    }
+
+    private fun saveNow() {
+        val changed = draft ?: return
+        save(changed)
+        read = Read(changed)
+        draft = null
+    }
+
+    private companion object {
+        const val WAIT = 600L
+    }
+}
+
+/** Isolated state holder for Brkt3 Binance Bot settings with instant emergency Off bypass. */
+@Stable
+class BrktBotSettingsState(
+    private val scope: CoroutineScope,
+    private val save: (BrktBotSettings) -> Unit,
+    private val emergencyDisable: (BrktBotSettings) -> Unit = {},
+) {
+    private var read by mutableStateOf<Read<BrktBotSettings>?>(null)
+    private var draft by mutableStateOf<BrktBotSettings?>(null)
+    private var saving: Job? = null
+
+    val value get() = draft ?: read?.let { it.value ?: BrktBotSettings() }
+
+    fun onRead(settings: Read<BrktBotSettings>?) {
+        read = settings
+    }
+
+    fun change(with: (BrktBotSettings) -> BrktBotSettings) {
+        draft = with(value ?: return)
+        saving?.cancel()
+        saving = scope.launch {
+            delay(WAIT)
+            saveNow()
+        }
+    }
+
+    /** Flushes any pending debounced edit immediately (e.g. starting balance before RESET_DEMO). */
+    fun flushNow() {
+        saving?.cancel()
+        saveNow()
+    }
+
+    /** Writes immediately without debounce (used on confirmation sheet acceptance). */
+    fun saveImmediately(with: (BrktBotSettings) -> BrktBotSettings) {
+        val next = with(value ?: return)
+        saving?.cancel()
+        draft = null
+        read = Read(next)
+        save(next)
+    }
+
+    /** Instant emergency disable using partial update(enabled=false) rules bypass without wiping settings. */
+    fun turnOffNow() {
+        val current = value ?: BrktBotSettings()
+        val next = current.copy(enabled = false)
+        saving?.cancel()
+        draft = null
+        read = Read(next)
+        emergencyDisable(next)
     }
 
     private fun saveNow() {
