@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BrktBot } from '../src/bot/bot.ts';
+import { BrktBot, type LiveBotExecutor } from '../src/bot/bot.ts';
 import type { BotSignalCandidate } from '../src/bot/demo-engine.ts';
 import { LotRulesCache } from '../src/bot/lot-rules.ts';
 import { DEFAULT_BRKT_BOT_SETTINGS, type BotEnvConfig, type BrktBotSettings } from '../src/bot/settings.ts';
 import type { BotPersistenceChanges, BotSavedState, BotStore } from '../src/bot/store.ts';
-import type { BotActionRequest, BotAlertDocument } from '../src/bot/types.ts';
+import type {
+  BotActionRequest,
+  BotAlertDocument,
+  BotClosedTrade,
+  BotOpenPosition,
+} from '../src/bot/types.ts';
 import { DEFAULT_BRKT_SETTINGS } from '../src/brkt/settings.ts';
 import { BrktWatcher } from '../src/brkt/watcher.ts';
 import type { SavedScan } from '../src/run/watcher.ts';
@@ -520,4 +525,269 @@ test('BrktWatcher botOverlay loads extra coins when Sync=Off, evaluates independ
   );
   assert.equal('BOTEXTRAUSDT' in changes.memory.coins, false);
   assert.equal(changes.trades.length, 0);
+});
+
+test('BrktBot reconciles open Live trades while viewing Demo, buffers failed Firestore saves, skips idle writes, syncs Live balance on switch, and avoids mid-hour STALE_BAR noise', async () => {
+  let now = BASE;
+  let saveCalls = 0;
+  let failNextSave = false;
+  const persistedLiveTrades: BotClosedTrade[] = [];
+  let settingsListener: ((s: BrktBotSettings) => void) | null = null;
+  let liveReconcileCalls = 0;
+  let fetchBalanceCalls = 0;
+  let liveClosePending = false;
+
+  const openLivePos: BotOpenPosition = {
+    tradeId: 'live_ARCUSDT_1',
+    mode: 'LIVE',
+    symbol: 'ARCUSDT',
+    side: 'SHORT',
+    openedAt: BASE - HOUR,
+    barOpenTime: BASE - 2 * HOUR,
+    qty: 100,
+    initialQty: 100,
+    stepDecimals: 0,
+    entrySignal: 1.0,
+    fillPrice: 1.0,
+    markPrice: 1.0,
+    stopLoss: 1.1,
+    takeProfit: 0.8,
+    slPct: 0.1,
+    tpPct: 0.2,
+    leverage: 4,
+    plannedRiskUsdt: 1.0,
+    actualRiskUsdt: 1.0,
+    marginUsdt: 25,
+    unrealizedPnlUsdt: 0,
+    unrealizedR: 0,
+    slArmed: true,
+    tpArmed: true,
+    tpOrderType: 'LIMIT',
+    decimals: 4,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+  };
+
+  const store: BotStore = {
+    load: async () => ({
+      settings: { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true },
+      memory: {
+        alertNumber: 0,
+        eventNumber: 0,
+        demo: { epoch: 1, startingUsdt: 100, realizedBalance: 100, open: {} },
+        live: {
+          walletUsdt: 150,
+          freeMarginUsdt: 125,
+          lockedMarginUsdt: 25,
+          unrealizedPnlUsdt: 0,
+          startingUsdt: 150,
+          open: { ARCUSDT: openLivePos },
+          lastBalanceSyncAt: BASE - 60_000,
+        },
+        locks: {
+          DEMO: {
+            locked: false,
+            reason: null,
+            at: null,
+            healthDismissedBotTrades: 0,
+            healthDismissedPaperTrades: 0,
+            blowupDismissedAt: 0,
+            consecutiveExecErrors: 0,
+            recentAttempts: [],
+          },
+          LIVE: {
+            locked: false,
+            reason: null,
+            at: null,
+            healthDismissedBotTrades: 0,
+            healthDismissedPaperTrades: 0,
+            blowupDismissedAt: 0,
+            consecutiveExecErrors: 0,
+            recentAttempts: [],
+          },
+        },
+        handledActionIds: [],
+        handledEntryKeys: [],
+        skips: [],
+        recentEvents: [],
+        unsentAlerts: [],
+        notifiedIncidents: [],
+      },
+      demoTrades: [],
+      liveTrades: [],
+    }),
+    watchSettings: (cb) => {
+      settingsListener = cb;
+    },
+    watchActions: () => {},
+    save: async (changes) => {
+      saveCalls++;
+      if (failNextSave) {
+        failNextSave = false;
+        throw new Error('Transient Firestore error');
+      }
+      persistedLiveTrades.push(...changes.liveTrades);
+    },
+    deleteOld: async () => {},
+  };
+
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => {
+      fetchBalanceCalls++;
+      return { walletUsdt: 222, freeMarginUsdt: 200 };
+    },
+    startupRecover: async (saved) => ({
+      walletUsdt: 150,
+      freeMarginUsdt: 125,
+      lockedMarginUsdt: 25,
+      unrealizedPnlUsdt: 0,
+      openPositions: [...saved],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'not used' }),
+    closePositionManual: async () => null,
+    reconcile: async (open) => {
+      liveReconcileCalls++;
+      if (liveClosePending) {
+        liveClosePending = false;
+        return {
+          walletUsdt: 152,
+          freeMarginUsdt: 152,
+          lockedMarginUsdt: 0,
+          unrealizedPnlUsdt: 0,
+          openPositions: [],
+          closedTrades: [
+            {
+              tradeId: 'live_ARCUSDT_1',
+              mode: 'LIVE',
+              symbol: 'ARCUSDT',
+              side: 'SHORT',
+              won: true,
+              exitWon: true,
+              r: 1.95,
+              priceR: 1.97,
+              fundingR: -0.02,
+              slPct: 0.1,
+              tpPct: 0.2,
+              openedAt: BASE - HOUR,
+              time: now - 5000,
+              barOpenTime: BASE - 2 * HOUR,
+              entry: 1.0,
+              fillPrice: 1.0,
+              exitPrice: 0.8,
+              slippagePct: 0,
+              stopLoss: 1.1,
+              takeProfit: 0.8,
+              qty: 100,
+              leverage: 4,
+              plannedRiskUsdt: 1.0,
+              actualRiskUsdt: 1.0,
+              feeUsdt: -0.02,
+              fundingUsdt: -0.02,
+              netUsdt: 1.95,
+              tpOrderType: 'LIMIT',
+              exitReason: 'TAKE_PROFIT',
+              orderId: 'ord-1',
+              decimals: 4,
+              confidenceScore: 4,
+              confidenceTier: 'HIGH',
+              checks: null,
+              oiChange12h: null,
+              takerBuyRatio: null,
+            },
+          ],
+          errors: [],
+          lockReason: null,
+          degradedOutage: false,
+        };
+      }
+      return {
+        walletUsdt: 150,
+        freeMarginUsdt: 125,
+        lockedMarginUsdt: 25,
+        unrealizedPnlUsdt: 0,
+        openPositions: [...open],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start();
+  assert.equal(bot.currentStatus()?.mode, 'LIVE');
+  assert.equal(bot.currentStatus()?.enabled, true);
+  assert.deepEqual(bot.allOpenSymbols(), ['ARCUSDT']);
+
+  // Switch UI mode to DEMO while Live ARCUSDT is still open -> Live reconcile still runs!
+  settingsListener!({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: false });
+  await bot.enqueue(async () => {});
+  assert.deepEqual(bot.allOpenSymbols(), ['ARCUSDT']);
+
+  // Transient Firestore failure buffers the closed Live trade and flushes it on next reconcile!
+  liveClosePending = true;
+  failNextSave = true;
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(liveReconcileCalls, 1);
+  assert.equal(persistedLiveTrades.length, 0);
+
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(persistedLiveTrades.length, 1);
+  assert.equal(persistedLiveTrades[0].tradeId, 'live_ARCUSDT_1');
+
+  // Idle write throttling skips redundant Firestore save when unchanged!
+  const savesAfterFlush = saveCalls;
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(saveCalls, savesAfterFlush);
+
+  // Turning Demo On mid-hour (:15) must NOT emit a fake STALE_BAR skip for the :00 bar!
+  const barCloseAt00 = now;
+  now += 15 * 60_000;
+  settingsListener!({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: true });
+  await bot.enqueue(async () => {});
+  const cand = makeCandidate({
+    symbol: 'WIFUSDT',
+    barOpenTime: barCloseAt00 - HOUR,
+    barCloseTime: barCloseAt00,
+    openedAt: barCloseAt00 + 1,
+  });
+  await bot.onBarSignals({
+    candidates: [cand],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(
+    bot.currentStatus()?.recentEvents.some((e) => e.type === 'SKIPPED'),
+    false,
+  );
+
+  // Switching DEMO -> LIVE triggers immediate Live balance refresh!
+  settingsListener!({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true });
+  await bot.enqueue(async () => {});
+  assert.ok(fetchBalanceCalls >= 1);
+  assert.equal(bot.currentStatus()?.live.walletUsdt, 222);
+
+  // LotRulesCache.get() fails closed (null) for unknown symbol!
+  const emptyLots = new LotRulesCache(async () => []);
+  assert.equal(await emptyLots.get('UNKNOWNUSDT', now), null);
+
+  await bot.stop();
 });

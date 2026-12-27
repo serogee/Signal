@@ -59,6 +59,7 @@ export interface BotMemoryState {
 }
 
 export interface BotSavedState {
+  settings?: BrktBotSettings | null;
   memory: BotMemoryState | null;
   demoTrades: BotClosedTrade[];
   liveTrades: BotClosedTrade[];
