@@ -1,5 +1,7 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import { getMessaging, type MulticastMessage } from 'firebase-admin/messaging';
+import type { SendBotAlerts } from '../bot/store.ts';
+import type { BotAlertDocument } from '../bot/types.ts';
 import type { BrktAlert } from '../brkt/alerts.ts';
 import { tagLog, type LogTag } from '../run/log.ts';
 import type { Log, Send, SendBrkt } from '../run/server.ts';
@@ -16,7 +18,7 @@ function makeSender<T extends { keepUntil: number }>(
   db: Firestore,
   log: Log,
   tag: LogTag,
-  field: 'alert' | 'brktAlert',
+  field: 'alert' | 'brktAlert' | 'brktBotAlert',
   multicast: Multicast = (message) => getMessaging().sendEachForMulticast(message),
 ): (alerts: T[]) => Promise<void> {
   const scopedLog = tagLog(log, tag);
@@ -64,3 +66,7 @@ export const phoneSender = (db: Firestore, log: Log, multicast?: Multicast): Sen
 /** Sends isolated Brkt alerts under the separate brktAlert FCM payload key. */
 export const brktPhoneSender = (db: Firestore, log: Log, multicast?: Multicast): SendBrkt =>
   makeSender<BrktAlert>(db, log, 'Brkt3', 'brktAlert', multicast);
+
+/** Sends isolated Brkt3 Bot pushes under the separate brktBotAlert FCM payload key (< 4 KB). */
+export const brktBotPhoneSender = (db: Firestore, log: Log, multicast?: Multicast): SendBotAlerts =>
+  makeSender<BotAlertDocument>(db, log, 'Brkt3', 'brktBotAlert', multicast);

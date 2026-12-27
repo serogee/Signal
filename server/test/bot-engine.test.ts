@@ -1,0 +1,523 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { BrktBot } from '../src/bot/bot.ts';
+import type { BotSignalCandidate } from '../src/bot/demo-engine.ts';
+import { LotRulesCache } from '../src/bot/lot-rules.ts';
+import { DEFAULT_BRKT_BOT_SETTINGS, type BotEnvConfig, type BrktBotSettings } from '../src/bot/settings.ts';
+import type { BotPersistenceChanges, BotSavedState, BotStore } from '../src/bot/store.ts';
+import type { BotActionRequest, BotAlertDocument } from '../src/bot/types.ts';
+import { DEFAULT_BRKT_SETTINGS } from '../src/brkt/settings.ts';
+import { BrktWatcher } from '../src/brkt/watcher.ts';
+import type { SavedScan } from '../src/run/watcher.ts';
+import type { Candle } from '../src/strategy/candles.ts';
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const BASE = Date.UTC(2026, 11, 20, 12, 0, 0);
+
+const DEMO_ENV: BotEnvConfig = {
+  mainnetApiKey: null,
+  mainnetApiSecret: null,
+  demoApiKey: null,
+  demoApiSecret: null,
+  maxRiskUsd: 10,
+};
+
+class FakeBotStore implements BotStore {
+  saved: BotSavedState = { memory: null, demoTrades: [], liveTrades: [] };
+  writes: BotPersistenceChanges[] = [];
+  onSettings: (settings: BrktBotSettings) => void = () => {};
+  onAction: (action: BotActionRequest) => void = () => {};
+  leaseOwner: string | null = null;
+  leaseUntil = 0;
+
+  async load(): Promise<BotSavedState> {
+    return structuredClone(this.saved);
+  }
+  watchSettings(changed: (settings: BrktBotSettings) => void): void {
+    this.onSettings = changed;
+  }
+  watchActions(onAction: (action: BotActionRequest) => void): void {
+    this.onAction = onAction;
+  }
+  async save(changes: BotPersistenceChanges): Promise<void> {
+    this.writes.push(structuredClone(changes));
+    this.saved.memory = structuredClone(changes.memory);
+    if (changes.clearDemoTrades) this.saved.demoTrades = [];
+    this.saved.demoTrades.push(...changes.demoTrades);
+    this.saved.liveTrades.push(...changes.liveTrades);
+  }
+  async deleteOld(): Promise<void> {}
+  async acquireOrRenewLease(ownerId: string, now: number, ttlMs: number) {
+    if (!this.leaseOwner || this.leaseOwner === ownerId || this.leaseUntil <= now) {
+      this.leaseOwner = ownerId;
+      this.leaseUntil = now + ttlMs;
+      return { acquired: true, leaseUntil: this.leaseUntil, holder: ownerId };
+    }
+    return { acquired: false, leaseUntil: this.leaseUntil, holder: this.leaseOwner };
+  }
+  async releaseLease(ownerId: string): Promise<void> {
+    if (this.leaseOwner === ownerId) {
+      this.leaseOwner = null;
+      this.leaseUntil = 0;
+    }
+  }
+}
+
+function makeCandidate(overrides: Partial<BotSignalCandidate> = {}): BotSignalCandidate {
+  return {
+    symbol: 'ARCUSDT',
+    side: 'LONG',
+    rank: 1,
+    pickKind: 'volatile',
+    barOpenTime: BASE - HOUR,
+    barCloseTime: BASE - 1,
+    openedAt: BASE,
+    entryPrice: 1.0,
+    stopLoss: 0.9,
+    takeProfit: 1.2,
+    slPct: 0.1,
+    tpPct: 0.2,
+    atrMult: 3,
+    rr: 2,
+    livePrice: 1.0,
+    decimals: 4,
+    tick: 0.0001,
+    confidence: {
+      score: 4,
+      tier: 'HIGH',
+      pct: 80,
+      checks: {
+        isShort: false,
+        slUncapped: true,
+        decisiveBreak: true,
+        highLiquidity: true,
+        retailTrapped: true,
+      },
+      inputs: {
+        isShort: false,
+        overshootAtr: 0.8,
+        rawSlPct: 0.1,
+        yestQuoteVolume: 150_000_000,
+        bodyRatio: 0.8,
+        rank: 1,
+        globAcc: 0.85,
+      },
+    },
+    brkt3: {
+      oiChange12h: 0.04,
+      oiPassed: true,
+      takerBuyRatio: 0.58,
+      takerPassed: true,
+      vol50Passed: true,
+      ruleCPassed: true,
+    },
+    tierMult: 1,
+    ...overrides,
+  };
+}
+
+function seededLots(): LotRulesCache {
+  const lots = new LotRulesCache(async () => []);
+  lots.seed({
+    ARCUSDT: {
+      marketLot: { stepSize: 0.1, minQty: 0.1, maxQty: 100_000 },
+      limitLot: { stepSize: 0.1, minQty: 0.1, maxQty: 100_000 },
+      minNotional: 5,
+    },
+    ENAUSDT: {
+      marketLot: { stepSize: 0.1, minQty: 0.1, maxQty: 100_000 },
+      limitLot: { stepSize: 0.1, minQty: 0.1, maxQty: 100_000 },
+      minNotional: 5,
+    },
+    WIFUSDT: {
+      marketLot: { stepSize: 0.1, minQty: 0.1, maxQty: 100_000 },
+      limitLot: { stepSize: 0.1, minQty: 0.1, maxQty: 100_000 },
+      minNotional: 5,
+    },
+  });
+  return lots;
+}
+
+test('BrktBot executes in rank order, skips stale/drifted bars, handles offline-safe actions, and resets demo', async () => {
+  const store = new FakeBotStore();
+  const pushed: BotAlertDocument[] = [];
+  let now = BASE + 3_000;
+  const bot = new BrktBot({
+    store,
+    env: DEMO_ENV,
+    sendAlerts: async (alerts) => void pushed.push(...alerts),
+    now: () => now,
+    lotRules: seededLots(),
+    fetchFunding: async () => [],
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    enabled: true,
+    mode: 'DEMO',
+    syncStrategy: false,
+    custom: { ...DEFAULT_BRKT_BOT_SETTINGS.custom, maxOpen: 3, maxPerSide: 0 },
+  });
+  await bot.enqueue(async () => {});
+  assert.equal(bot.shouldMutePaperAlerts(), true);
+
+  // Feed 3 candidates out of rank order + 1 drifted candidate; rank 1 & 2 fill, drifted skips cleanly.
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({ symbol: 'WIFUSDT', rank: 3, livePrice: 1.03 }), // 3% drift > 1% max -> skip
+      makeCandidate({ symbol: 'ENAUSDT', rank: 2 }),
+      makeCandidate({ symbol: 'ARCUSDT', rank: 1 }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+
+  const status = bot.currentStatus()!;
+  assert.deepEqual(
+    status.openPositions.map((p) => p.symbol),
+    ['ARCUSDT', 'ENAUSDT'],
+  );
+  // Demo non-critical pushes are silent when silentDemo = true.
+  assert.ok(pushed.some((a) => a.type === 'FILLED' && a.silent === true));
+  assert.ok(pushed.some((a) => a.type === 'SKIPPED' && a.symbol === 'WIFUSDT'));
+
+  // Stale CLOSE_POSITION (tapped offline 10 minutes before serverTimestamp) must be rejected.
+  const arcPos = status.openPositions.find((p) => p.symbol === 'ARCUSDT')!;
+  const staleClosed = await bot.handleAction(
+    {
+      requestId: 'req-stale',
+      action: 'CLOSE_POSITION',
+      mode: 'DEMO',
+      symbol: 'ARCUSDT',
+      tradeId: arcPos.tradeId,
+      statusObservedAt: status.updatedAt,
+      at: status.updatedAt + 10 * 60_000,
+    },
+    status.updatedAt + 10 * 60_000 + 500,
+  );
+  assert.equal(staleClosed, false);
+  assert.equal(bot.currentStatus()!.openPositions.length, 2);
+
+  // Fresh CLOSE_POSITION closes ARCUSDT and dedupes duplicate requestId.
+  const freshNow = status.updatedAt + 60_000;
+  const freshClosed = await bot.handleAction(
+    {
+      requestId: 'req-fresh',
+      action: 'CLOSE_POSITION',
+      mode: 'DEMO',
+      symbol: 'ARCUSDT',
+      tradeId: arcPos.tradeId,
+      statusObservedAt: status.updatedAt,
+      at: freshNow,
+    },
+    freshNow + 500,
+  );
+  assert.equal(freshClosed, true);
+  assert.equal(bot.currentStatus()!.openPositions.length, 1);
+  const replay = await bot.handleAction(
+    {
+      requestId: 'req-fresh',
+      action: 'CLOSE_POSITION',
+      mode: 'DEMO',
+      symbol: 'ARCUSDT',
+      tradeId: arcPos.tradeId,
+      statusObservedAt: status.updatedAt,
+      at: freshNow,
+    },
+    freshNow + 1000,
+  );
+  assert.equal(replay, false);
+
+  // RESET_DEMO clears Demo ledger and increments epoch.
+  const didReset = await bot.handleAction(
+    {
+      requestId: 'req-reset',
+      action: 'RESET_DEMO',
+      mode: 'DEMO',
+      expectedDemoEpoch: 1,
+      statusObservedAt: bot.currentStatus()!.updatedAt,
+      at: freshNow + 2000,
+    },
+    freshNow + 2500,
+  );
+  assert.equal(didReset, true);
+  assert.equal(bot.currentStatus()!.demo.demoEpoch, 2);
+  assert.equal(bot.currentStatus()!.openPositions.length, 0);
+  assert.equal(store.writes.at(-1)!.clearDemoTrades, true);
+
+  await bot.stop();
+});
+
+test('BrktBot blowup lock (-5R/24h) emits loud CRITICAL even when notifications disabled, and UNLOCK watermark prevents re-lock', async () => {
+  const store = new FakeBotStore();
+  const pushed: BotAlertDocument[] = [];
+  let now = BASE + 3_000;
+  const bot = new BrktBot({
+    store,
+    env: DEMO_ENV,
+    sendAlerts: async (alerts) => void pushed.push(...alerts),
+    now: () => now,
+    lotRules: seededLots(),
+    fetchFunding: async () => [],
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    enabled: true,
+    mode: 'DEMO',
+    notifications: {
+      ...DEFAULT_BRKT_BOT_SETTINGS.notifications,
+      enabled: false,
+      silentDemo: true,
+    },
+  });
+  await bot.enqueue(async () => {});
+
+  // Take 5 consecutive stop-losses inside 6 hours -> triggers -5R/24h blowup lock.
+  for (let i = 0; i < 5; i++) {
+    const barOpen = BASE + i * HOUR;
+    now = barOpen + HOUR + 3_000;
+    await bot.onBarSignals({
+      candidates: [
+        makeCandidate({
+          symbol: 'ARCUSDT',
+          barOpenTime: barOpen,
+          barCloseTime: barOpen + HOUR - 1,
+          openedAt: barOpen + HOUR,
+        }),
+      ],
+      barUpdates: [],
+      paperTrades: [],
+      now,
+    });
+    const stopBar: Candle = {
+      openTime: barOpen + HOUR,
+      open: 1.0,
+      high: 1.02,
+      low: 0.88,
+      close: 0.89,
+      closeTime: barOpen + 2 * HOUR - 1,
+      quoteVolume: 1_000_000,
+    };
+    now = barOpen + 2 * HOUR + 3_000;
+    await bot.onBarSignals({
+      candidates: [],
+      barUpdates: [
+        {
+          symbol: 'ARCUSDT',
+          closedBars: [stopBar],
+          liveBar: null,
+          markPrice: 0.89,
+          decimals: 4,
+          tick: 0.0001,
+        },
+      ],
+      paperTrades: [],
+      now,
+    });
+  }
+
+  const lockedStatus = bot.currentStatus()!;
+  assert.equal(lockedStatus.locked, true);
+  assert.match(lockedStatus.lockReason ?? '', /24h realized loss/);
+  assert.equal(bot.shouldMutePaperAlerts(), false, 'Paper alerts auto-resume while Bot is locked');
+  // CRITICAL alert bypasses notifications.enabled=false and silentDemo=true.
+  const crit = pushed.find((a) => a.type === 'CRITICAL');
+  assert.ok(crit);
+  assert.equal(crit.silent, false);
+
+  // Unlocking records blowupLockDismissedAt so the next reconcile does NOT immediately re-lock.
+  const unlocked = await bot.handleAction(
+    {
+      requestId: 'req-unlock',
+      action: 'UNLOCK',
+      mode: 'DEMO',
+      expectedLockAt: lockedStatus.lockAt!,
+      statusObservedAt: lockedStatus.updatedAt,
+      at: now + 5_000,
+    },
+    now + 6_000,
+  );
+  assert.equal(unlocked, true);
+  assert.equal(bot.currentStatus()!.locked, false);
+
+  await bot.reconcile(now + 35_000);
+  assert.equal(bot.currentStatus()!.locked, false);
+  await bot.stop();
+});
+
+test('BrktWatcher botOverlay loads extra coins when Sync=Off, evaluates independently of Paper, and excludes watched coins', async (t) => {
+  const day = Date.UTC(2026, 11, 20);
+  const now = day + 12 * HOUR + 3_000;
+
+  // Build 30 closed 1h bars ending on scan.day where bar 29 breaks out above prior 24h high cleanly.
+  const startBar = now - 3_000 - 30 * HOUR;
+  const makeH1 = (breakout: boolean): Candle[] =>
+    Array.from({ length: 30 }, (_, i) => {
+      const openTime = startBar + i * HOUR;
+      const close = breakout && i === 29 ? 1.15 : 1.0;
+      const high = breakout && i === 29 ? 1.16 : 1.02;
+      return {
+        openTime,
+        open: 1.0,
+        high,
+        low: 0.98,
+        close,
+        closeTime: openTime + HOUR - 1,
+        quoteVolume: 5_000_000,
+        takerBuyQuoteVolume: breakout && i === 29 ? 3_500_000 : 2_500_000, // 70% taker buy
+      };
+    });
+
+  const makeD1 = (): Candle[] =>
+    Array.from({ length: 35 }, (_, i) => {
+      const openTime = day - (35 - i) * DAY;
+      return {
+        openTime,
+        open: 1.0,
+        high: 1.05,
+        low: 0.95,
+        close: 1.0,
+        closeTime: openTime + DAY - 1,
+        quoteVolume: 120_000_000,
+      };
+    });
+
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const u = String(url);
+    if (u.includes('interval=1d')) {
+      return new Response(
+        JSON.stringify(
+          makeD1().map((c) => [
+            c.openTime,
+            String(c.open),
+            String(c.high),
+            String(c.low),
+            String(c.close),
+            '0',
+            c.closeTime,
+            String(c.quoteVolume),
+            0,
+            '0',
+            '0',
+          ]),
+        ),
+      );
+    }
+    if (u.includes('interval=1h')) {
+      const isBreakout = u.includes('BOTEXTRAUSDT') || u.includes('WATCHEDUSDT') || u.includes('COIN1USDT');
+      return new Response(
+        JSON.stringify(
+          makeH1(isBreakout).map((c) => [
+            c.openTime,
+            String(c.open),
+            String(c.high),
+            String(c.low),
+            String(c.close),
+            '0',
+            c.closeTime,
+            String(c.quoteVolume),
+            0,
+            '0',
+            String(c.takerBuyQuoteVolume ?? 0),
+          ]),
+        ),
+      );
+    }
+    if (u.includes('premiumIndex') || u.includes('fundingInfo')) {
+      return new Response('[]');
+    }
+    return new Response('[]');
+  });
+
+  const savedScan: SavedScan = {
+    scan: {
+      time: day + 30_000,
+      day,
+      market: { alt14: 0.02, btc7: 0.02, btc30: 0.05 },
+      symbols: ['COIN1USDT', 'BOTEXTRAUSDT', 'WATCHEDUSDT'],
+      coins: [
+        {
+          symbol: 'COIN1USDT',
+          volume: 150_000_000,
+          volumeRatio: 1.2,
+          change: 0.01,
+          swing: 0.15,
+          prevHigh: 1.05,
+          prevLow: 0.95,
+        },
+        {
+          symbol: 'BOTEXTRAUSDT',
+          volume: 150_000_000,
+          volumeRatio: 1.1,
+          change: 0.01,
+          swing: 0.12,
+          prevHigh: 1.05,
+          prevLow: 0.95,
+        },
+        {
+          symbol: 'WATCHEDUSDT',
+          volume: 150_000_000,
+          volumeRatio: 1.0,
+          change: 0.01,
+          swing: 0.05,
+          prevHigh: 1.05,
+          prevLow: 0.95,
+        },
+      ],
+    },
+    rules: {
+      COIN1USDT: { tick: 0.0001, decimals: 4 },
+      BOTEXTRAUSDT: { tick: 0.0001, decimals: 4 },
+      WATCHEDUSDT: { tick: 0.0001, decimals: 4 },
+    },
+  };
+
+  const watcher = new BrktWatcher(
+    { memory: null, trades: [] },
+    null,
+    () => {},
+    null,
+    async (_sym, _s, end) => [{ timestamp: end!, longShortRatio: 0.7 }],
+    async (_sym, _s, end) => [
+      { timestamp: end! - 12 * HOUR, sumOpenInterest: 1000 },
+      { timestamp: end!, sumOpenInterest: 1100 },
+    ],
+  );
+
+  let receivedSymbols: string[] = [];
+  const changes = await watcher.check(
+    savedScan,
+    {
+      // Paper disabled + only picks 1 vol coin (COIN1USDT), while WATCHEDUSDT is on manual watchlist.
+      settings: { ...DEFAULT_BRKT_SETTINGS, enabled: false, volCoins: 1, spikeCoins: 0 },
+      watchlist: ['WATCHEDUSDT'],
+    },
+    now,
+    {
+      // Bot Sync = Off with volCoins = 2 (COIN1USDT + BOTEXTRAUSDT), active even while Paper is disabled!
+      strategy: { ...DEFAULT_BRKT_SETTINGS, enabled: true, volCoins: 2, spikeCoins: 0 },
+      evaluateEntries: true,
+      onSignals: (payload) => {
+        receivedSymbols = payload.candidates.map((c) => c.symbol).sort();
+      },
+    },
+  );
+
+  // Bot sees BOTH COIN1USDT and BOTEXTRAUSDT even though Paper is disabled and only has 1 vol coin,
+  // and strictly EXCLUDES manual watchlist coin WATCHEDUSDT!
+  assert.deepEqual(receivedSymbols, ['BOTEXTRAUSDT', 'COIN1USDT']);
+  // BOTEXTRAUSDT must NOT leak into Paper's live/brkt or memory/brkt.
+  assert.equal(
+    changes.live.coins.some((c) => c.symbol === 'BOTEXTRAUSDT'),
+    false,
+  );
+  assert.equal('BOTEXTRAUSDT' in changes.memory.coins, false);
+  assert.equal(changes.trades.length, 0);
+});

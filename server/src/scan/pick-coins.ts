@@ -36,6 +36,16 @@ export interface PickedCoin {
   rank: number;
 }
 
+export interface SymbolFilter {
+  filterType: string;
+  tickSize?: string;
+  stepSize?: string;
+  minQty?: string;
+  maxQty?: string;
+  notional?: string;
+  minNotional?: string;
+}
+
 export interface SymbolInfo {
   symbol: string;
   contractType: string;
@@ -43,7 +53,7 @@ export interface SymbolInfo {
   status: string;
   underlyingType?: string;
   deliveryDate?: number;
-  filters: { filterType: string; tickSize?: string }[];
+  filters: SymbolFilter[];
 }
 
 /** True for USDT-M coin perpetuals regardless of current TRADING status (used to include recently delisted coins). */

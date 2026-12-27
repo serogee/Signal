@@ -1,4 +1,19 @@
-import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
+import { Timestamp, type DocumentSnapshot, type Firestore } from 'firebase-admin/firestore';
+import {
+  DEFAULT_BRKT_BOT_SETTINGS,
+  readBrktBotSettings,
+  type BotMode,
+  type BrktBotSettings,
+} from '../bot/settings.ts';
+import {
+  BOT_KEEP_TRADES_MS,
+  type BotLeaseResult,
+  type BotMemoryState,
+  type BotPersistenceChanges,
+  type BotSavedState,
+  type BotStore,
+} from '../bot/store.ts';
+import type { BotActionKind, BotActionRequest, BotClosedTrade } from '../bot/types.ts';
 import type {
   BrktBacktestAllDeltas,
   BrktBacktestAllMemories,
@@ -272,6 +287,137 @@ export class FirestoreStore implements Store {
     },
   };
 
+  /** Isolated Firestore persistence for Brkt3 Binance Bot (never touches V5 or Paper Brkt docs). */
+  readonly bot: BotStore = {
+    load: async (now: number): Promise<BotSavedState> => {
+      const cutoff = now - BOT_KEEP_TRADES_MS;
+      const [memoryDoc, demoSnap, liveSnap] = await Promise.all([
+        inTime(this.db.doc('memory/brktBot').get()),
+        inTime(this.db.collection('brktBotDemoTrades').where('time', '>', cutoff).get()),
+        inTime(this.db.collection('brktBotLiveTrades').where('time', '>', cutoff).get()),
+      ]);
+      return {
+        memory: (read(memoryDoc) as BotMemoryState | null) ?? null,
+        demoTrades: demoSnap.docs.map((d) => d.data() as BotClosedTrade),
+        liveTrades: liveSnap.docs.map((d) => d.data() as BotClosedTrade),
+      };
+    },
+
+    watchSettings: (changed: (settings: BrktBotSettings) => void): void => {
+      let current: BrktBotSettings | null = null;
+      this.listen('config/brktBotSettings', 'Brkt3', (document) => {
+        try {
+          current = readBrktBotSettings(document.data());
+        } catch (error) {
+          this.brktLog(
+            `${error instanceof Error ? error.message : error}. The last good Bot settings stay in use`,
+          );
+          current ??= DEFAULT_BRKT_BOT_SETTINGS;
+        }
+        changed(current);
+      });
+    },
+
+    watchActions: (onAction: (action: BotActionRequest) => void): void => {
+      const subscribe = () => {
+        const query = this.db.collection('brktBotActions').orderBy('at', 'desc').limit(50);
+        this.stops.push(
+          query.onSnapshot(
+            (snapshot) => {
+              const parsed: BotActionRequest[] = [];
+              for (const doc of snapshot.docs) {
+                const action = parseBotAction(doc);
+                if (action) parsed.push(action);
+              }
+              parsed.sort((a, b) => a.at - b.at);
+              for (const action of parsed) onAction(action);
+            },
+            (error) => {
+              this.brktLog(`Changes of brktBotActions could not be read: ${error.message}`);
+              setTimeout(() => !this.stopped && subscribe(), LISTEN_AGAIN).unref();
+            },
+          ),
+        );
+      };
+      subscribe();
+    },
+
+    save: async (changes: BotPersistenceChanges): Promise<void> => {
+      if (changes.clearDemoTrades) {
+        const oldDemo = await inTime(this.db.collection('brktBotDemoTrades').get());
+        for (let i = 0; i < oldDemo.docs.length; i += 400) {
+          const delBatch = this.db.batch();
+          for (const doc of oldDemo.docs.slice(i, i + 400)) delBatch.delete(doc.ref);
+          await inTime(delBatch.commit());
+        }
+      }
+      const batch = this.db.batch();
+      const set = (path: string, data: object) => batch.set(this.db.doc(path), data);
+      set('brktBot/status', changes.status);
+      if (changes.demoResults) set('brktBot/demoResults', changes.demoResults);
+      if (changes.liveResults) set('brktBot/liveResults', changes.liveResults);
+      for (const trade of changes.demoTrades) set(`brktBotDemoTrades/${trade.tradeId}`, trade);
+      for (const trade of changes.liveTrades) set(`brktBotLiveTrades/${trade.tradeId}`, trade);
+      for (const alert of changes.alerts) set(`brktBotAlerts/${alert.id}`, alert);
+      set('memory/brktBot', { json: JSON.stringify(changes.memory) });
+      await inTime(batch.commit());
+    },
+
+    deleteOld: async (now: number): Promise<void> => {
+      const [oldAlerts, oldActions] = await Promise.all([
+        inTime(
+          this.db
+            .collection('brktBotAlerts')
+            .where('time', '<', now - 30 * DAY)
+            .limit(200)
+            .get(),
+        ),
+        inTime(
+          this.db
+            .collection('brktBotActions')
+            .where('at', '<', Timestamp.fromMillis(now - DAY))
+            .limit(200)
+            .get(),
+        ),
+      ]);
+      const docs = [...oldAlerts.docs, ...oldActions.docs];
+      if (docs.length === 0) return;
+      const batch = this.db.batch();
+      for (const { ref } of docs) batch.delete(ref);
+      await inTime(batch.commit());
+    },
+
+    acquireOrRenewLease: async (ownerId: string, now: number, ttlMs: number): Promise<BotLeaseResult> => {
+      const ref = this.db.doc('memory/brktBotLease');
+      return inTime(
+        this.db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          const data = snap.data();
+          const currentOwner = typeof data?.ownerId === 'string' ? data.ownerId : null;
+          const currentUntil = typeof data?.leaseUntil === 'number' ? data.leaseUntil : 0;
+          if (!snap.exists || currentOwner === ownerId || currentUntil <= now) {
+            const leaseUntil = now + ttlMs;
+            tx.set(ref, { ownerId, leaseUntil, updatedAt: now });
+            return { acquired: true, leaseUntil, holder: ownerId };
+          }
+          return { acquired: false, leaseUntil: currentUntil, holder: currentOwner };
+        }),
+      );
+    },
+
+    releaseLease: async (ownerId: string): Promise<void> => {
+      const ref = this.db.doc('memory/brktBotLease');
+      await inTime(
+        this.db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref);
+          if (snap.exists && snap.data()?.ownerId === ownerId) {
+            tx.delete(ref);
+          }
+        }),
+      );
+    },
+  };
+
   stop(): void {
     this.stopped = true;
     for (const stop of this.stops) stop();
@@ -319,6 +465,47 @@ const testRequestTime = (document: DocumentSnapshot): number => {
   if (typeof at === 'number' && Number.isFinite(at)) return at;
   return document.updateTime?.toMillis() ?? 0;
 };
+
+const VALID_BOT_ACTIONS = new Set<BotActionKind>(['CLOSE_POSITION', 'RESET_DEMO', 'UNLOCK']);
+
+function parseBotAction(document: DocumentSnapshot): BotActionRequest | null {
+  const d = document.data();
+  if (!d) return null;
+  const rawAt = d.at;
+  let at = 0;
+  if (
+    typeof rawAt === 'object' &&
+    rawAt !== null &&
+    'toMillis' in rawAt &&
+    typeof rawAt.toMillis === 'function'
+  ) {
+    at = (rawAt as { toMillis: () => number }).toMillis();
+  } else if (typeof rawAt === 'number' && Number.isFinite(rawAt)) {
+    at = rawAt;
+  } else {
+    return null;
+  }
+  if (
+    typeof d.requestId !== 'string' ||
+    !VALID_BOT_ACTIONS.has(d.action as BotActionKind) ||
+    (d.mode !== 'DEMO' && d.mode !== 'LIVE') ||
+    typeof d.statusObservedAt !== 'number' ||
+    !Number.isFinite(d.statusObservedAt)
+  ) {
+    return null;
+  }
+  return {
+    requestId: d.requestId,
+    action: d.action as BotActionKind,
+    mode: d.mode as BotMode,
+    ...(typeof d.symbol === 'string' ? { symbol: d.symbol } : {}),
+    ...(typeof d.tradeId === 'string' ? { tradeId: d.tradeId } : {}),
+    ...(typeof d.expectedLockAt === 'number' ? { expectedLockAt: d.expectedLockAt } : {}),
+    ...(typeof d.expectedDemoEpoch === 'number' ? { expectedDemoEpoch: d.expectedDemoEpoch } : {}),
+    statusObservedAt: d.statusObservedAt,
+    at,
+  };
+}
 
 async function inTime<T>(work: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout;
