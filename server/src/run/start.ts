@@ -9,7 +9,7 @@ import type { SendBotAlerts } from '../bot/store.ts';
 import { sampleBrktAlert } from '../brkt/alerts.ts';
 import { binanceBrktReplay, BrktCoinHistory } from '../brkt/history.ts';
 import { adaptiveSlPct, smaAtr } from '../brkt/strategy.ts';
-import { connect, isEmulator, ROOT } from '../firebase/connect.ts';
+import { connect, isEmulator, reconnectFirestore, ROOT } from '../firebase/connect.ts';
 import { brktBotPhoneSender, brktPhoneSender, phoneSender } from '../firebase/send.ts';
 import { FirestoreStore } from '../firebase/store.ts';
 import { priceRules, roundOrder } from '../price.ts';
@@ -29,16 +29,17 @@ export async function runServer(): Promise<void> {
   const v5Log = tagLog(log, 'V5');
   const brktLog = tagLog(log, 'Brkt3');
   const db = connect();
-  const store = new FirestoreStore(db, log);
+  const store = new FirestoreStore(db, log, { reconnect: reconnectFirestore });
+  const activeDb = () => store.currentDb();
   const send: Send = isEmulator()
     ? async (alerts) => v5Log(`${alerts.length} alerts not sent, because the emulator has no phones`)
-    : phoneSender(db, log);
+    : phoneSender(activeDb, log);
   const sendBrkt: SendBrkt = isEmulator()
     ? async (alerts) => brktLog(`${alerts.length} alerts not sent, because the emulator has no phones`)
-    : brktPhoneSender(db, log);
+    : brktPhoneSender(activeDb, log);
   const sendBot: SendBotAlerts = isEmulator()
     ? async (alerts) => brktLog(`${alerts.length} bot alerts not sent, because the emulator has no phones`)
-    : brktBotPhoneSender(db, log);
+    : brktBotPhoneSender(activeDb, log);
   const history = new CoinHistory(archiveReplay(join(ROOT, '.local', 'history')), v5Log);
   const brktHistory = new BrktCoinHistory(binanceBrktReplay(), brktLog);
   let syncedNowRef = () => Date.now();

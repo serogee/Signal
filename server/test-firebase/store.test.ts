@@ -5,6 +5,7 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { sampleBrktAlert } from '../src/brkt/alerts.ts';
 import { initialBrktBacktestMemories, initialBrktBacktestMemory } from '../src/brkt/backtest-sync.ts';
 import type { BrktChanges, BrktInputs } from '../src/brkt/watcher.ts';
+import { closeFirestore, connect, reconnectFirestore } from '../src/firebase/connect.ts';
 import { brktBotPhoneSender, brktPhoneSender, phoneSender } from '../src/firebase/send.ts';
 import { FirestoreStore } from '../src/firebase/store.ts';
 import { sampleAlert } from '../src/run/samples.ts';
@@ -442,4 +443,113 @@ test('Brkt Bot persistence, queued actions, leases, cleanup, and FCM payloads st
   assert.ok('brktBotAlert' in payloads[0]);
   assert.ok(!('brktAlert' in payloads[0]));
   assert.ok(Buffer.byteLength(payloads[0].brktBotAlert, 'utf8') < 4096);
+});
+
+test('FirestoreStore auto-reconnects after consecutive timeouts and restores writes and listeners', async () => {
+  await db.doc('requests/test').set({ at: FieldValue.serverTimestamp() });
+  const initialRealDb = connect();
+  const stalledDb = new Proxy(initialRealDb, {
+    get(target, prop, receiver) {
+      if (prop === 'doc') {
+        return (path: string) => {
+          const ref = target.doc(path);
+          if (path !== 'scan/progress') return ref;
+          return new Proxy(ref, {
+            get(refTarget, refProp, refReceiver) {
+              if (refProp === 'set') return () => new Promise<never>(() => {});
+              const value = Reflect.get(refTarget, refProp, refReceiver);
+              return typeof value === 'function' ? value.bind(refTarget) : value;
+            },
+          });
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
+  let reconnectCalls = 0;
+  const store = new FirestoreStore(stalledDb, (text) => log.push(text), {
+    reconnect: async () => {
+      reconnectCalls++;
+      return reconnectFirestore();
+    },
+    timeoutMs: 80,
+    stallThreshold: 2,
+    reconnectCooldownMs: 0,
+  });
+
+  try {
+    let latestInputs: LiveInputs | null = null;
+    let inputsHeard = () => {};
+    const nextInputs = () => new Promise<void>((done) => (inputsHeard = done));
+    let inputsReady = nextInputs();
+    store.watch((inputs) => {
+      latestInputs = inputs;
+      inputsHeard();
+    });
+    await inputsReady;
+
+    let testAsked = 0;
+    let testHeard = () => {};
+    store.watchTests(() => {
+      testAsked++;
+      testHeard();
+    });
+
+    const seenActions: string[] = [];
+    let actionHeard = () => {};
+    store.bot.watchActions((action) => {
+      seenActions.push(action.requestId);
+      actionHeard();
+    });
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(testAsked, 0);
+
+    const progress = { request: SAMPLE_TIME, state: 'SCANNING', done: 1, total: 5 } as const;
+    await assert.rejects(() => store.saveProgress(progress), /no answer in 0 seconds/);
+    assert.equal(reconnectCalls, 0);
+    await assert.rejects(() => store.saveProgress(progress), /no answer in 0 seconds/);
+
+    const deadline = Date.now() + 5_000;
+    while (!log.some((entry) => entry.includes('Firestore client reconnected'))) {
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for reconnect. Logs: ${log.join(' | ')}`);
+      await new Promise((done) => setTimeout(done, 25));
+    }
+    assert.equal(reconnectCalls, 1);
+    assert.notEqual(store.currentDb(), stalledDb);
+
+    // Writes now succeed on the fresh client.
+    await store.saveProgress({ ...progress, state: 'DONE' });
+    assert.deepEqual((await db.doc('scan/progress').get()).data(), { ...progress, state: 'DONE' });
+
+    // Re-attached watchTests must not replay the pre-existing requests/test document.
+    await new Promise((done) => setTimeout(done, 300));
+    assert.equal(testAsked, 0);
+
+    // Live updates on re-attached watch, watchTests, and watchActions all arrive cleanly.
+    const testArrived = new Promise<void>((done) => (testHeard = done));
+    await db.doc('requests/test').set({ at: FieldValue.serverTimestamp() });
+    await testArrived;
+    assert.equal(testAsked, 1);
+
+    inputsReady = nextInputs();
+    await db.doc('config/settings').set({ bigger: '1h' });
+    await inputsReady;
+    assert.equal(latestInputs!.settings.bigger, '1h');
+
+    const actionArrived = new Promise<void>((done) => (actionHeard = done));
+    await db.doc('brktBotActions/after-reconnect').set({
+      requestId: 'after-reconnect',
+      action: 'RESET_DEMO',
+      mode: 'DEMO',
+      statusObservedAt: SAMPLE_TIME,
+      at: FieldValue.serverTimestamp(),
+    });
+    await actionArrived;
+    assert.deepEqual(seenActions, ['after-reconnect']);
+  } finally {
+    store.stop();
+    await closeFirestore();
+  }
 });
