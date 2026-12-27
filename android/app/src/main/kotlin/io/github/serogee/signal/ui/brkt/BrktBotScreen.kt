@@ -60,6 +60,7 @@ import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.brkt3GatesForTrade
 import io.github.serogee.signal.data.computeBotRiskPreview
+import io.github.serogee.signal.data.toExecutionInfo
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.SideTag
@@ -133,6 +134,7 @@ fun BotClosedTrade.toSnapshot(maxSl: Double = 12.0): BrktTradeSnapshot = BrktTra
     maxSl = maxSl,
     useUtcTime = true,
     sourceLabel = if (mode == BotMode.LIVE) "Live Bot" else "Demo Bot",
+    botExecution = toExecutionInfo(),
 )
 
 /**

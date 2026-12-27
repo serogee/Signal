@@ -28,6 +28,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.BlendedTrade
+import io.github.serogee.signal.data.BotExecutionInfo
+import io.github.serogee.signal.data.BotExitReason
+import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.Brkt3Gates
 import io.github.serogee.signal.data.BrktBacktestTrade
 import io.github.serogee.signal.data.BrktClosedTrade
@@ -50,6 +54,7 @@ import io.github.serogee.signal.ui.coins.ChartWindow
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.price
+import io.github.serogee.signal.ui.settings.short
 import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
 import io.github.serogee.signal.ui.theme.Colors
@@ -124,6 +129,7 @@ data class BrktTradeSnapshot(
     val interval: String = "1h",
     val hideConfidence: Boolean = false,
     val pickKind: Kind? = null,
+    val botExecution: BotExecutionInfo? = null,
 ) {
     val holdMs: Long?
         get() = openedAt?.let { (closedAt - it).coerceAtLeast(0L) }
@@ -171,6 +177,43 @@ fun BrktClosedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTrad
         maxSl = maxSl,
         useUtcTime = true,
         sourceLabel = "Live",
+    )
+}
+
+fun BlendedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTradeSnapshot {
+    val resolvedTpPct = tpPct ?: (slPct * rr)
+    val dir = if (side == Side.LONG) 1.0 else -1.0
+    val resolvedStop = stopLoss ?: entry?.let { it * (1.0 - dir * slPct) }
+    val resolvedTarget = takeProfit ?: entry?.let { it * (1.0 + dir * resolvedTpPct) }
+    val label = when (origin) {
+        io.github.serogee.signal.data.BrktTradeOrigin.LIVE -> "Live Bot"
+        io.github.serogee.signal.data.BrktTradeOrigin.DEMO -> "Demo Bot"
+        io.github.serogee.signal.data.BrktTradeOrigin.PAPER -> "Paper"
+    }
+    return BrktTradeSnapshot(
+        symbol = symbol,
+        side = side,
+        won = won,
+        exitWon = exitWon,
+        openedAt = openedAt,
+        closedAt = time,
+        entry = entry,
+        stopLoss = resolvedStop,
+        takeProfit = resolvedTarget,
+        slPct = slPct,
+        tpPct = resolvedTpPct,
+        netR = r,
+        priceR = priceR,
+        fundingR = fundingR,
+        decimals = decimals ?: entry?.let(::brktPriceDecimals) ?: 4,
+        confidenceScore = confidenceScore,
+        confidenceTier = confidenceTier,
+        checks = checks,
+        brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
+        maxSl = maxSl,
+        useUtcTime = true,
+        sourceLabel = label,
+        botExecution = botExecution,
     )
 }
 
@@ -606,6 +649,11 @@ private fun BrktTradeSnapshotCard(
             )
         }
 
+        // Bot execution breakdown card (shown on Demo Bot and Live Bot snapshots).
+        snapshot.botExecution?.let { exec ->
+            BotExecutionSnapshotCard(exec = exec, decimals = snapshot.decimals)
+        }
+
         // Bottom R breakdown bar (Price R | Funding R | Net R, or Exit | Hold | Net R when unsplit).
         Row(
             Modifier
@@ -666,6 +714,85 @@ private fun BrktTradeSnapshotCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BotExecutionSnapshotCard(exec: BotExecutionInfo, decimals: Int) {
+    val modeLabel = if (exec.mode == BotMode.LIVE) "Live Bot" else "Demo Bot"
+    val modeColor = if (exec.mode == BotMode.LIVE) Colors.Green else Colors.Yellow
+    val modeBg = if (exec.mode == BotMode.LIVE) Colors.GreenBack else Colors.YellowBack
+    val exitText = when (exec.exitReason) {
+        BotExitReason.TAKE_PROFIT -> "Take profit (${exec.tpOrderType.label})"
+        BotExitReason.STOP_LOSS -> "Stop loss (Mark)"
+        BotExitReason.MANUAL_CLOSE -> "Manual close"
+        BotExitReason.PARTIAL_TP_SL -> "Partial TP + SL"
+        BotExitReason.EMERGENCY_CLOSE -> "Emergency close"
+        BotExitReason.LIQUIDATION -> "Liquidation"
+        BotExitReason.ADL -> "ADL"
+        BotExitReason.SETTLEMENT -> "Settlement"
+    }
+    val feeFund = exec.feeUsdt + exec.fundingUsdt
+    val netColor = if (exec.netUsdt < 0) Colors.Red else Colors.Green
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(QuietSheetSurface)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(modeBg)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Txt(modeLabel, size = 10, color = modeColor, weight = FontWeight.SemiBold)
+                }
+                Txt(exitText, size = 11, color = Colors.Muted)
+            }
+            Txt("Iso ${exec.leverage}x, ${short(exec.qty)} qty", size = 11, color = Colors.Muted)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(QuietSheetDivider))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BotExecCell(
+                label = "Fill (${signed(exec.slippagePct, 2)}%)",
+                value = price(exec.fillPrice, decimals),
+                valueColor = Colors.Text,
+                modifier = Modifier.weight(1f),
+            )
+            BotExecCell(
+                label = "Fees + fund",
+                value = "${signed(feeFund, 2)} USDT",
+                valueColor = if (feeFund < 0) Colors.Red else Colors.Muted,
+                modifier = Modifier.weight(1f),
+            )
+            BotExecCell(
+                label = "Net PnL",
+                value = "${signed(exec.netUsdt, 2)} USDT",
+                valueColor = netColor,
+                modifier = Modifier.weight(1f),
+                alignEnd = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BotExecCell(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier,
+    alignEnd: Boolean = false,
+) {
+    Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+        Txt(label, size = 10, color = Colors.Muted)
+        Txt(value, size = 12, color = valueColor, weight = FontWeight.SemiBold)
     }
 }
 
