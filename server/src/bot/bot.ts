@@ -63,6 +63,7 @@ const MAX_CONSECUTIVE_EXEC_ERRORS = 3;
 const RECONCILE_INTERVAL_MS = 30_000;
 const ALERT_KEEP_MS = 24 * 3_600_000;
 const LIVE_BALANCE_STALE_MS = 30_000;
+const LIVE_LEASE_RENEW_THRESHOLD_MS = 45_000;
 const ACTIVE_IDLE_HEARTBEAT_MS = 3 * 60_000;
 const OFF_IDLE_HEARTBEAT_MS = 10 * 60_000;
 
@@ -390,7 +391,9 @@ export class BrktBot {
       // 2. If active mode is LIVE, ensure startup recovery + lease renewal + fresh wallet balance before :00 entry.
       if (this.botSettings.mode === 'LIVE' && this.botSettings.enabled) {
         await this.recoverLiveIfNeeded(now);
-        await this.renewLiveLease(now);
+        if (this.leaseUntil - now < LIVE_LEASE_RENEW_THRESHOLD_MS) {
+          await this.renewLiveLease(now);
+        }
         if (input.candidates.length > 0) {
           await this.syncLiveBalanceIfNeeded(now, false);
         }

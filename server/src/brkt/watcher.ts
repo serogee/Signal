@@ -65,6 +65,8 @@ import {
 
 const MAX_WATCHED = 20;
 const CHART_COINS = 4;
+const PREWARM_CONCURRENCY = 4;
+const WATCHED_PREWARM_PROXIMITY_PCT = 0.03;
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
 const DAILY_SETTLE_DELAY = 30_000;
@@ -132,6 +134,12 @@ export interface BrktBotWatchOverlay {
   onSignals: (payload: BrktBotStep2Payload) => Promise<void> | void;
 }
 
+export interface BrktPrewarmSummary {
+  barOpenTime: number;
+  warmed: number;
+  alreadyCached: number;
+}
+
 export interface BrktChanges {
   live: BrktLiveDocument;
   charts: Map<number, BrktChartDocument>;
@@ -178,6 +186,14 @@ interface BrktCoin extends BrktCoinRecord {
     h1: Candle[];
     d1: Candle[];
   } | null;
+}
+
+function isNearBreakout(last: BrktCoin['last'], proximityPct = WATCHED_PREWARM_PROXIMITY_PCT): boolean {
+  if (!last || last.price <= 0 || last.r24High <= 0 || last.r24Low <= 0) return true;
+  if (last.price >= last.r24High || last.price <= last.r24Low) return true;
+  const distHigh = (last.r24High - last.price) / last.r24High;
+  const distLow = (last.price - last.r24Low) / last.r24Low;
+  return distHigh <= proximityPct || distLow <= proximityPct;
 }
 
 /**
@@ -270,6 +286,92 @@ export class BrktWatcher {
   stop(): void {
     for (const coin of this.coins.values()) coin.h1.close();
     for (const coin of this.botExtraCoins.values()) coin.h1.close();
+  }
+
+  /**
+   * Silently pre-warms finalized lagged 1h L/S and Contract OI metrics for the currently forming hour
+   * (barOpenTime = floor(now / 1h) * 1h) so :00 breakout checks hit RAM without REST waits.
+   */
+  async prewarmMetrics(
+    savedScan: SavedScan,
+    inputs: BrktInputs,
+    now: number,
+    botOverlay?: BrktBotWatchOverlay | null,
+  ): Promise<BrktPrewarmSummary> {
+    const barOpenTime = Math.floor(now / HOUR) * HOUR;
+    const paperActive = inputs.settings.enabled;
+    const botActive = botOverlay?.evaluateEntries === true;
+    if (!paperActive && !botActive) {
+      return { barOpenTime, warmed: 0, alreadyCached: 0 };
+    }
+
+    const candidates = new Map<string, BrktCoin>();
+    if (paperActive) {
+      const paperPicked = pickCoins(
+        savedScan.scan.coins,
+        inputs.settings.spikeCoins,
+        inputs.settings.volCoins,
+      );
+      for (const p of paperPicked) {
+        const coin = this.coins.get(p.symbol);
+        if (coin) candidates.set(p.symbol, coin);
+      }
+      for (const symbol of inputs.watchlist.slice(0, MAX_WATCHED)) {
+        if (candidates.has(symbol)) continue;
+        const coin = this.coins.get(symbol);
+        if (coin && coin.pick.kind === 'watched' && isNearBreakout(coin.last)) {
+          candidates.set(symbol, coin);
+        }
+      }
+    }
+
+    if (botActive && botOverlay) {
+      const botPicked = pickCoins(
+        savedScan.scan.coins,
+        botOverlay.strategy.spikeCoins,
+        botOverlay.strategy.volCoins,
+      );
+      const barDay = startOfDay(barOpenTime);
+      for (const p of botPicked) {
+        if (candidates.has(p.symbol)) continue;
+        const coin = this.coins.get(p.symbol) ?? this.botExtraCoins.get(p.symbol);
+        if (!coin) continue;
+        const yestVolume =
+          this.dailyLevelsFor(coin, barDay, savedScan.scan.day)?.yestVolume ?? coin.yestVolume;
+        if (yestVolume > 0 && yestVolume < BRKT3_MIN_VOLUME_USD) continue;
+        candidates.set(p.symbol, coin);
+      }
+    }
+
+    const prevOiTime = barOpenTime - BRKT3_OI_LOOKBACK_HOURS * HOUR;
+    let alreadyCached = 0;
+    const toWarm: { coin: BrktCoin; needsLs: boolean; needsOi: boolean }[] = [];
+    for (const coin of candidates.values()) {
+      const needsLs = !coin.lsByBarTime.has(barOpenTime);
+      const needsOi = !coin.oiByBarTime.has(barOpenTime) || !coin.oiByBarTime.has(prevOiTime);
+      if (!needsLs && !needsOi) {
+        alreadyCached++;
+        continue;
+      }
+      toWarm.push({ coin, needsLs, needsOi });
+    }
+
+    if (toWarm.length === 0) {
+      return { barOpenTime, warmed: 0, alreadyCached };
+    }
+
+    await pool(toWarm, PREWARM_CONCURRENCY, async ({ coin, needsLs, needsOi }) => {
+      try {
+        const tasks: Promise<unknown>[] = [];
+        if (needsLs) tasks.push(this.globAccForBar(coin, barOpenTime));
+        if (needsOi) tasks.push(this.oiForBar(coin, barOpenTime));
+        await Promise.all(tasks);
+      } catch {
+        // Defensive guard: helpers already catch and log internally.
+      }
+    });
+
+    return { barOpenTime, warmed: toWarm.length, alreadyCached };
   }
 
   async check(

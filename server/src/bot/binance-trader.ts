@@ -332,7 +332,13 @@ export class BinanceFuturesClient {
       const isTimeout =
         (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) ||
         /timeout|timed out|ETIMEDOUT/i.test(msg);
-      throw new BinanceApiError(`Network error: ${msg}`, 0, null, isTimeout);
+      let path = url;
+      try {
+        path = new URL(url).pathname;
+      } catch {
+        // Keep raw URL fallback if malformed in a test.
+      }
+      throw new BinanceApiError(`Network error (${method} ${path}): ${msg}`, 0, null, isTimeout);
     }
 
     if (response.status === 418) {
@@ -477,11 +483,15 @@ export class BinanceTrader implements LiveBotExecutor {
   async getSymbolMaxLeverage(symbol: string, now = this.nowFn()): Promise<number> {
     if (this.bracketsLoadedAt === 0 || Math.abs(now - this.bracketsLoadedAt) >= LEVERAGE_BRACKET_TTL_MS) {
       try {
-        const rows = await this.client.signedRequest<RawLeverageBracket[]>('GET', '/fapi/v1/leverageBracket');
+        const rows = await this.retryPreEntry(() =>
+          this.client.signedRequest<RawLeverageBracket[]>('GET', '/fapi/v1/leverageBracket'),
+        );
         const next = new Map<string, number>();
-        for (const row of rows) {
-          const maxLev = Number(row.brackets?.[0]?.initialLeverage);
-          if (row.symbol && Number.isFinite(maxLev) && maxLev >= 1) next.set(row.symbol, maxLev);
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            const maxLev = Number(row.brackets?.[0]?.initialLeverage);
+            if (row.symbol && Number.isFinite(maxLev) && maxLev >= 1) next.set(row.symbol, maxLev);
+          }
         }
         if (next.size > 0) {
           this.leverageBrackets = next;
@@ -529,32 +539,43 @@ export class BinanceTrader implements LiveBotExecutor {
       const clean = await this.checkCleanSymbol(symbol, entryClientId);
       if (!clean.ok) return clean.failure;
 
-      // Step 2: Set ISOLATED margin (ignore -4046) and clamped leverage.
+      // Step 2: Set ISOLATED margin (ignore -4046) and clamped leverage when not already confirmed by Step 1.
       const maxLev = await this.getSymbolMaxLeverage(symbol, now);
       const effectiveLev = Math.min(leverage, maxLev) as BotLeverage;
-      try {
-        await this.client.signedRequest(
-          'POST',
-          '/fapi/v1/marginType',
-          { symbol, marginType: 'ISOLATED' },
-          SAFETY_TIMEOUT_MS,
-        );
-      } catch (error) {
-        if (error instanceof BinanceApiError && error.code === -4046) {
-          // Already ISOLATED.
-        } else {
-          return this.classifyPreEntryError(error);
+      const alreadyIsolated = clean.risk?.marginType?.toUpperCase() === 'ISOLATED';
+      if (!alreadyIsolated) {
+        try {
+          await this.retryPreEntry(() =>
+            this.client.signedRequest(
+              'POST',
+              '/fapi/v1/marginType',
+              { symbol, marginType: 'ISOLATED' },
+              SAFETY_TIMEOUT_MS,
+            ),
+          );
+        } catch (error) {
+          if (error instanceof BinanceApiError && error.code === -4046) {
+            // Already ISOLATED.
+          } else {
+            return this.classifyPreEntryError(error);
+          }
         }
       }
-      try {
-        await this.client.signedRequest(
-          'POST',
-          '/fapi/v1/leverage',
-          { symbol, leverage: effectiveLev },
-          SAFETY_TIMEOUT_MS,
-        );
-      } catch (error) {
-        return this.classifyPreEntryError(error);
+      const currentLev = Number(clean.risk?.leverage);
+      const alreadyTargetLev = Number.isFinite(currentLev) && currentLev === effectiveLev;
+      if (!alreadyTargetLev) {
+        try {
+          await this.retryPreEntry(() =>
+            this.client.signedRequest(
+              'POST',
+              '/fapi/v1/leverage',
+              { symbol, leverage: effectiveLev },
+              SAFETY_TIMEOUT_MS,
+            ),
+          );
+        } catch (error) {
+          return this.classifyPreEntryError(error);
+        }
       }
 
       // Step 3: Synchronous write-ahead intent BEFORE placing entry order.
@@ -819,6 +840,7 @@ export class BinanceTrader implements LiveBotExecutor {
     const [bal, allPositions] = await Promise.all([
       this.fetchBalanceSummary(),
       this.client.signedRequest<RawPositionRisk[]>('GET', '/fapi/v2/positionRisk'),
+      this.getSymbolMaxLeverage('', now),
     ]);
     this.lastBalance = bal;
 
@@ -1019,6 +1041,9 @@ export class BinanceTrader implements LiveBotExecutor {
         const bal = await this.fetchBalanceSummary();
         this.lastBalance = bal;
         this.lastIdleBalanceAt = now;
+        if (this.bracketsLoadedAt === 0 || Math.abs(now - this.bracketsLoadedAt) >= LEVERAGE_BRACKET_TTL_MS) {
+          await this.getSymbolMaxLeverage('', now);
+        }
         return {
           walletUsdt: bal.walletUsdt,
           freeMarginUsdt: bal.freeMarginUsdt,
@@ -1130,25 +1155,64 @@ export class BinanceTrader implements LiveBotExecutor {
     };
   }
 
+  /** Retries an idempotent pre-entry call once on transient timeout/network/5xx or Binance -1007/-1001. */
+  private async retryPreEntry<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      const transient =
+        error instanceof BinanceApiError &&
+        (error.isTimeout ||
+          error.status >= 500 ||
+          error.status === 0 ||
+          error.code === -1007 ||
+          error.code === -1001);
+      if (!transient) throw error;
+      const delay = this.retryDelaysMs[0] ?? 250;
+      if (delay > 0) await wait(delay);
+      return work();
+    }
+  }
+
   private async checkCleanSymbol(
     symbol: string,
     entryClientId: string,
-  ): Promise<{ ok: true } | { ok: false; failure: LiveEntryFailure }> {
+  ): Promise<{ ok: true; risk: RawPositionRisk | null } | { ok: false; failure: LiveEntryFailure }> {
     try {
-      const [risk, openOrders, openAlgoOrders] = await Promise.all([
-        this.fetchSymbolPosition(symbol),
-        this.client.signedRequest<RawOrderResp[]>(
+      const existingEntryPromise = this.retryPreEntry(() =>
+        this.client.signedRequest<RawOrderResp>(
           'GET',
-          '/fapi/v1/openOrders',
-          { symbol },
+          '/fapi/v1/order',
+          { symbol, origClientOrderId: entryClientId },
           SAFETY_TIMEOUT_MS,
         ),
-        this.client.signedRequest<RawAlgoOrderResp[]>(
-          'GET',
-          '/fapi/v1/openAlgoOrders',
-          { symbol },
-          SAFETY_TIMEOUT_MS,
+      ).then(
+        (order) => ({ order, error: null as unknown }),
+        (error) =>
+          error instanceof BinanceApiError && error.code === -2013
+            ? { order: null, error: null as unknown }
+            : { order: null, error },
+      );
+
+      const [risk, openOrders, openAlgoOrders, existingEntry] = await Promise.all([
+        this.retryPreEntry(() => this.fetchSymbolPosition(symbol)),
+        this.retryPreEntry(() =>
+          this.client.signedRequest<RawOrderResp[]>(
+            'GET',
+            '/fapi/v1/openOrders',
+            { symbol },
+            SAFETY_TIMEOUT_MS,
+          ),
         ),
+        this.retryPreEntry(() =>
+          this.client.signedRequest<RawAlgoOrderResp[]>(
+            'GET',
+            '/fapi/v1/openAlgoOrders',
+            { symbol },
+            SAFETY_TIMEOUT_MS,
+          ),
+        ),
+        existingEntryPromise,
       ]);
       if (Math.abs(Number(risk?.positionAmt ?? 0)) > 0) {
         return { ok: false, failure: { ok: false, kind: 'SKIP', reason: `Existing position on ${symbol}` } };
@@ -1159,24 +1223,14 @@ export class BinanceTrader implements LiveBotExecutor {
           failure: { ok: false, kind: 'SKIP', reason: `Existing open order on ${symbol}` },
         };
       }
-      // Verify deterministic entry ID was not already filled (ignore -2013 Order does not exist).
-      try {
-        const existing = await this.client.signedRequest<RawOrderResp>(
-          'GET',
-          '/fapi/v1/order',
-          { symbol, origClientOrderId: entryClientId },
-          SAFETY_TIMEOUT_MS,
-        );
-        if (existing && Number(existing.executedQty ?? 0) > 0) {
-          return {
-            ok: false,
-            failure: { ok: false, kind: 'SKIP', reason: `Entry ${entryClientId} already filled` },
-          };
-        }
-      } catch (error) {
-        if (!(error instanceof BinanceApiError && error.code === -2013)) throw error;
+      if (existingEntry.error) throw existingEntry.error;
+      if (existingEntry.order && Number(existingEntry.order.executedQty ?? 0) > 0) {
+        return {
+          ok: false,
+          failure: { ok: false, kind: 'SKIP', reason: `Entry ${entryClientId} already filled` },
+        };
       }
-      return { ok: true };
+      return { ok: true, risk };
     } catch (error) {
       return { ok: false, failure: this.classifyPreEntryError(error) };
     }
