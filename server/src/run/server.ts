@@ -34,6 +34,7 @@ import { joinChanges, Watcher } from './watcher.ts';
 import type { Changes, Inputs, Saved } from './watcher.ts';
 
 const MINUTE = 60_000;
+const HOUR = 3_600_000;
 const CLOCK_SYNC_INTERVAL = 15 * MINUTE;
 const SLEEP_JUMP_THRESHOLD = 2 * MINUTE;
 /** Binance needs a moment to finish a candle. */
@@ -119,6 +120,12 @@ export class Server {
   private unanswered: number | null = null;
   private readonly progress: ProgressWriter;
   private timer: NodeJS.Timeout | null = null;
+  private fastBrktTimer: NodeJS.Timeout | null = null;
+  private unsubCandleClose: (() => void) | null = null;
+  private readonly closed1hByHour = new Map<number, Set<string>>();
+  private brktFastHourAttempted = 0;
+  private brktFastHourSkipPending = 0;
+  private pendingFastBrktHour: number | null = null;
   private running: Promise<void> | null = null;
   private again = false;
   private stopped = false;
@@ -203,6 +210,7 @@ export class Server {
         }
         this.store.brkt.watch((inputs) => {
           this.brktInputs = inputs;
+          this.brktFastHourSkipPending = 0;
           this.bot?.updateAppBrktSettings(inputs.settings);
           this.checkNow();
         });
@@ -220,6 +228,12 @@ export class Server {
       }
     }
 
+    if (this.stream && this.brktWatcher) {
+      this.unsubCandleClose = this.stream.onCandleClose((symbol, interval, openTime) => {
+        this.onCandleClose(symbol, interval, openTime);
+      });
+    }
+
     this.store.watch((inputs) => {
       const asked = inputs.rescanAt > Math.max(this.scannedFor, this.inputs?.rescanAt ?? 0);
       this.inputs = inputs;
@@ -232,11 +246,34 @@ export class Server {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.pendingFastBrktHour = null;
     if (this.timer) clearTimeout(this.timer);
+    if (this.fastBrktTimer) {
+      clearTimeout(this.fastBrktTimer);
+      this.fastBrktTimer = null;
+    }
+    this.unsubCandleClose?.();
+    this.unsubCandleClose = null;
     await this.running;
     await this.bot?.stop();
     this.brktWatcher?.stop();
     this.stream?.close();
+  }
+
+  private drainQueue(): void {
+    this.running = null;
+    if (this.stopped) return;
+    if (this.pendingFastBrktHour !== null) {
+      const hourStart = this.pendingFastBrktHour;
+      this.pendingFastBrktHour = null;
+      if (this.now() < hourStart + AFTER_CLOSE) {
+        this.startFastBrkt(hourStart);
+        return;
+      }
+    }
+    if (!this.again) return;
+    this.again = false;
+    this.checkNow();
   }
 
   /** Checks at once, or right after the check that is running now. */
@@ -245,23 +282,77 @@ export class Server {
       this.again = true;
       return;
     }
-    this.running = this.run().finally(() => {
-      this.running = null;
-      if (!this.again || this.stopped) return;
-      this.again = false;
-      this.checkNow();
-    });
+    this.running = this.run().finally(() => this.drainQueue());
   }
 
-  private plan(): void {
+  private onCandleClose(symbol: string, interval: string, openTime: number): void {
+    if (this.stopped || interval !== '1h' || !this.brktWatcher || this.bot?.isEnabled() !== true) return;
+    const hourStart = openTime + HOUR;
+    if (hourStart <= this.brktFastHourAttempted) return;
+    const now = this.now();
+    if (Math.abs(now - hourStart) > AFTER_CLOSE) return;
+
+    let closed = this.closed1hByHour.get(hourStart);
+    if (!closed) {
+      closed = new Set<string>();
+      this.closed1hByHour.set(hourStart, closed);
+      for (const key of this.closed1hByHour.keys()) {
+        if (key < hourStart - HOUR) this.closed1hByHour.delete(key);
+      }
+    }
+    closed.add(symbol);
+
+    const targets = this.brktWatcher.activeHourlySymbols();
+    if (targets.length === 0 || !targets.every((s) => closed!.has(s))) return;
+
+    this.brktFastHourAttempted = hourStart;
+    if (now >= hourStart) {
+      this.triggerFastBrkt(hourStart);
+    } else {
+      if (this.fastBrktTimer) clearTimeout(this.fastBrktTimer);
+      this.fastBrktTimer = setTimeout(
+        () => {
+          this.fastBrktTimer = null;
+          if (!this.stopped) this.triggerFastBrkt(hourStart);
+        },
+        hourStart - now + 5,
+      );
+    }
+  }
+
+  private triggerFastBrkt(hourStart: number): void {
+    if (this.stopped) return;
+    if (this.running) {
+      this.pendingFastBrktHour = hourStart;
+      return;
+    }
+    this.startFastBrkt(hourStart);
+  }
+
+  private startFastBrkt(hourStart: number): void {
+    this.running = this.runBrktOnly(hourStart).finally(() => this.drainQueue());
+  }
+
+  private async runBrktOnly(hourStart: number): Promise<void> {
+    if (!this.inputs || !this.watcher?.currentScan || !this.brktWatcher || !this.brktInputs) return;
+    await this.readClock(false, true);
+    const { ok, hadProblems } = await this.runBrkt(false);
+    if (ok && !hadProblems) {
+      this.brktFastHourSkipPending = hourStart;
+    }
+    if (ok) this.markConnected();
+  }
+
+  private plan(minBase = 0): void {
     if (this.stopped) return;
     const now = this.now();
+    const target = nextCheck(Math.max(now, minBase));
     this.timer = setTimeout(
       () => {
         this.checkNow();
-        this.plan();
+        this.plan(target);
       },
-      nextCheck(now) - now,
+      Math.max(0, target - this.now()),
     );
   }
 
@@ -302,7 +393,13 @@ export class Server {
 
     // On :00 UTC ticks (once a scan exists), run BrktWatcher + BrktBot FIRST so V5 never delays :00:03 entries.
     if (isTopOfHourPriority) {
-      if (!(await this.runBrkt(false))) failed = true;
+      const hourStart = Math.floor(tickNow / HOUR) * HOUR;
+      const skipDuplicateBrkt =
+        this.brktFastHourSkipPending === hourStart && tickNow < hourStart + AFTER_CLOSE + 5_000;
+      if (this.brktFastHourSkipPending === hourStart) this.brktFastHourSkipPending = 0;
+      if (!skipDuplicateBrkt) {
+        if (!(await this.runBrkt(false)).ok) failed = true;
+      }
     }
 
     try {
@@ -329,7 +426,7 @@ export class Server {
     const allowBacktestSync = new Date(this.now()).getUTCMinutes() !== 0;
     if (scan && allowBacktestSync) await this.runV5BacktestSync(scan.scan.symbols);
     if (!isTopOfHourPriority) {
-      if (!(await this.runBrkt(allowBacktestSync))) failed = true;
+      if (!(await this.runBrkt(allowBacktestSync)).ok) failed = true;
     } else if (scan && allowBacktestSync) {
       await this.runBrktBacktestSync(scan.scan.symbols);
     }
@@ -354,12 +451,15 @@ export class Server {
   }
 
   /** Runs Brkt in complete isolation so any Brkt error can never interrupt V5 checks, saves, or alerts. */
-  private async runBrkt(runBacktestSync = true): Promise<boolean> {
+  private async runBrkt(runBacktestSync = true): Promise<{ ok: boolean; hadProblems: boolean }> {
     const brktStore = this.store.brkt;
     const scan = this.watcher?.currentScan;
-    if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return true;
+    if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) {
+      return { ok: true, hadProblems: false };
+    }
     let ok = true;
     let checkOk = false;
+    let hadProblems = false;
     const bot = this.bot;
     const botOpenSymbols = bot?.allOpenSymbols() ?? [];
     const botNeedsOverlay = bot !== null && (bot.isEnabled() || botOpenSymbols.length > 0);
@@ -376,6 +476,7 @@ export class Server {
     try {
       const changes = await this.brktWatcher.check(scan, this.brktInputs, this.now(), botOverlay);
       checkOk = true;
+      hadProblems = changes.problems.length > 0;
       for (const problem of changes.problems) this.brktLog(`Problem: ${problem}`);
       for (const alert of changes.alerts) this.brktLog(describeBrkt(alert));
       this.brktUnsaved = joinBrktChanges(this.brktUnsaved, changes);
@@ -424,7 +525,7 @@ export class Server {
       }
     }
     if (runBacktestSync) await this.runBrktBacktestSync(scan.scan.symbols);
-    return ok;
+    return { ok, hadProblems };
   }
 
   /** Steps the 9 shadow backtest books once per completed UTC day, isolated from V5 and live Brkt. */
