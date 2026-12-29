@@ -477,8 +477,19 @@ private fun BrktLiveResultsSection(
     val paperPeriod = value?.let { span.of(it) }
     val demoPeriod = botDemoResults?.let { span.ofBot(it) }
     val livePeriod = botLiveResults?.let { span.ofBot(it) }
-    val blended = remember(source, paperPeriod, demoPeriod, livePeriod, settings, botSettings) {
-        blendBrktResults(source, paperPeriod, demoPeriod, livePeriod, settings, botSettings)
+    val demoAll = botDemoResults?.all
+    val liveAll = botLiveResults?.all
+    val blended = remember(source, paperPeriod, demoPeriod, livePeriod, demoAll, liveAll, settings, botSettings) {
+        blendBrktResults(
+            source = source,
+            paper = paperPeriod,
+            demo = demoPeriod,
+            live = livePeriod,
+            appBrkt = settings,
+            botSettings = botSettings,
+            liveAll = liveAll,
+            demoAll = demoAll,
+        )
     }
     val atrMult = value?.atrMult ?: botLiveResults?.atrMult ?: botDemoResults?.atrMult ?: settings.atrMult
     val rr = value?.rr ?: botLiveResults?.rr ?: botDemoResults?.rr ?: settings.rr
@@ -725,11 +736,17 @@ private fun BrktLiveResultsSection(
                                 confidenceTier = trade.confidenceTier,
                                 confidenceScore = trade.confidenceScore,
                                 slPct = trade.slPct,
-                                timestampText = brktRowTimestamp(trade.time, now, useUtc = true),
+                                timestampText = brktRowTimestamp(
+                                    trade.time,
+                                    now,
+                                    useUtc = true,
+                                    compact = blended.showOriginBadges || trade.modifier != null,
+                                ),
                                 r = trade.r,
                                 durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                                 showDivider = idx < filteredRecent.lastIndex,
                                 originTag = if (blended.showOriginBadges) trade.origin else null,
+                                modifierTag = trade.modifier,
                                 onClick = { activeSnapshot = trade.toSnapshot(maxSl = settings.maxSl, rr = rr) },
                             )
                         }
@@ -1762,11 +1779,17 @@ private fun LazyListScope.brktGroupedBlendedTradeItems(
                     confidenceTier = trade.confidenceTier,
                     confidenceScore = trade.confidenceScore,
                     slPct = trade.slPct,
-                    timestampText = brktRowTimestamp(trade.time, now, useUtc = true),
+                    timestampText = brktRowTimestamp(
+                        trade.time,
+                        now,
+                        useUtc = true,
+                        compact = showOriginBadges || trade.modifier != null,
+                    ),
                     r = trade.r,
                     durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                     showDivider = entry.showDivider,
                     originTag = if (showOriginBadges) trade.origin else null,
+                    modifierTag = trade.modifier,
                     onClick = { onSelectTrade(trade) },
                 )
             }

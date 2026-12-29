@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -16,6 +17,7 @@ import io.github.serogee.signal.data.BotExitReason
 import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.BotResults
 import io.github.serogee.signal.data.BotResultsPeriod
+import io.github.serogee.signal.data.BotSkippedEntry
 import io.github.serogee.signal.data.BotStrategyOverride
 import io.github.serogee.signal.data.BotTpOrderType
 import io.github.serogee.signal.data.BrktBotSettings
@@ -259,5 +261,212 @@ class BrktResultsBotUiTest : Screenshots() {
         compose.onNodeWithText("Demo Bot").assertIsDisplayed()
         compose.onNodeWithText("Fill 0.04935, SL/TP armed").assertIsDisplayed()
         compose.onNodeWithText("+0.41 USDT").assertIsDisplayed()
+    }
+
+    @Test
+    fun `results ALL shows Manual and Skipped pills, Option 2 active blue Manual, and override snapshot cards`() {
+        val barA = now - 30 * hour // ARC: Live manual close, Paper closed -> [Paper] [Manual]
+        val barB = now - 20 * hour // WIF: Live skipped, Paper closed (12.0% SL) -> [Paper] [Skipped]
+        val barC = now - 8 * hour // ENA: Live manual close, Paper still open -> [Live] [Manual] (Option 2)
+
+        val arcManual = BotClosedTrade(
+            tradeId = "ARCUSDT-manual",
+            mode = BotMode.LIVE,
+            symbol = "ARCUSDT",
+            side = Side.SHORT,
+            won = true,
+            exitWon = true,
+            r = 0.62,
+            priceR = 0.64,
+            fundingR = -0.02,
+            slPct = 0.084,
+            tpPct = 0.168,
+            openedAt = barA + hour,
+            time = barA + 4 * hour,
+            barOpenTime = barA,
+            entry = 0.052,
+            fillPrice = 0.05195,
+            exitPrice = 0.0492,
+            slippagePct = -0.0009,
+            stopLoss = 0.05637,
+            takeProfit = 0.04326,
+            qty = 248.0,
+            leverage = 4,
+            plannedRiskUsdt = 1.0,
+            actualRiskUsdt = 1.0,
+            feeUsdt = -0.02,
+            fundingUsdt = -0.01,
+            netUsdt = 0.62,
+            tpOrderType = BotTpOrderType.LIMIT,
+            exitReason = BotExitReason.MANUAL_CLOSE,
+            orderId = "live-man-1",
+            decimals = 5,
+            confidenceScore = 4,
+            confidenceTier = BrktConfidenceTier.HIGH,
+        )
+        val enaManual = arcManual.copy(
+            tradeId = "ENAUSDT-manual",
+            symbol = "ENAUSDT",
+            side = Side.LONG,
+            won = false,
+            exitWon = false,
+            r = -0.40,
+            priceR = -0.38,
+            slPct = 0.095,
+            tpPct = 0.19,
+            openedAt = barC + hour,
+            time = barC + 3 * hour,
+            barOpenTime = barC,
+            entry = 0.85,
+            fillPrice = 0.851,
+            exitPrice = 0.818,
+            stopLoss = 0.77,
+            takeProfit = 1.01,
+            netUsdt = -0.40,
+            decimals = 4,
+            confidenceScore = 3,
+            confidenceTier = BrktConfidenceTier.MED,
+        )
+        val livePeriod = BotResultsPeriod(
+            from = now - 30L * 24 * hour,
+            won = 1,
+            trades = 2,
+            r = 0.22,
+            usdt = 0.22,
+            feesUsdt = -0.04,
+            fundingUsdt = -0.02,
+            skippedCount = 1,
+            avgStopPct = 0.09,
+            avgHoldMs = 3 * hour,
+            curve = listOf(0.62f, 0.22f),
+            recent = listOf(enaManual, arcManual),
+            skips = listOf(
+                BotSkippedEntry(
+                    symbol = "WIFUSDT",
+                    side = Side.LONG,
+                    barOpenTime = barB,
+                    time = barB + hour + 3_000L,
+                    reason = "Price drifted 1.45% (max 1.00%)",
+                ),
+            ),
+        )
+        val liveBotRes = contractBotResults.copy(mode = BotMode.LIVE, month = livePeriod, all = livePeriod)
+        val emptyP = BrktPeriod(
+            from = now - 24 * hour,
+            won = 0,
+            trades = 0,
+            r = 0.0,
+            dollars = 0.0,
+            risk = 0.65,
+            avgStopPct = null,
+            losingStreak = 0,
+            deepestDrop = 0.0,
+            curve = emptyList(),
+            shorts = Count(0, 0),
+            longs = Count(0, 0),
+            volatile = Count(0, 0),
+            spike = Count(0, 0),
+            watched = Count(0, 0),
+            recent = emptyList(),
+        )
+        val paperRes = BrktResults(
+            atrMult = 3.0,
+            rr = 2.0,
+            minConfidence = BrktConfidenceTier.MED,
+            breakEven = 0.34,
+            backtest = 0.45,
+            day = emptyP,
+            week = emptyP.copy(from = now - 7 * 24 * hour),
+            month = emptyP.copy(
+                from = now - 30L * 24 * hour,
+                won = 1,
+                trades = 2,
+                r = 0.97,
+                dollars = 0.63,
+                avgStopPct = 0.102,
+                losingStreak = 1,
+                deepestDrop = -1.01,
+                curve = listOf(1.98f, 0.97f),
+                recent = listOf(
+                    BrktClosedTrade(
+                        symbol = "WIFUSDT",
+                        side = Side.LONG,
+                        won = false,
+                        r = -1.01,
+                        slPct = 0.12,
+                        time = barB + 7 * hour,
+                        openedAt = barB + hour,
+                        entry = 1.55,
+                        stopLoss = 1.364,
+                        takeProfit = 1.922,
+                        tpPct = 0.24,
+                        decimals = 4,
+                        confidenceScore = 3,
+                        confidenceTier = BrktConfidenceTier.MED,
+                    ),
+                    BrktClosedTrade(
+                        symbol = "ARCUSDT",
+                        side = Side.SHORT,
+                        won = true,
+                        r = 1.98,
+                        slPct = 0.084,
+                        time = barA + 12 * hour,
+                        openedAt = barA + hour,
+                        entry = 0.052,
+                        stopLoss = 0.05637,
+                        takeProfit = 0.04326,
+                        tpPct = 0.168,
+                        decimals = 5,
+                        confidenceScore = 4,
+                        confidenceTier = BrktConfidenceTier.HIGH,
+                    ),
+                ),
+            ),
+        )
+
+        show {
+            BrktResultsScreen(
+                results = Read(paperRes),
+                now = now,
+                settings = BrktSettings(),
+                onSwitchStrategy = {},
+                botSettings = BrktBotSettings(enabled = true, mode = BotMode.LIVE),
+                botDemoResults = null,
+                botLiveResults = liveBotRes,
+                loadSnapshotCandles = { sym, _, _ -> sampleCandles(if (sym == "ARCUSDT") 0.052 else 1.55) },
+            )
+        }
+        compose.onNodeWithText("1 Live (1 skip), 2 Paper").assertIsDisplayed()
+        compose.onAllNodesWithText("Manual")[0].assertIsDisplayed()
+        compose.onNodeWithText("Skipped").assertIsDisplayed()
+        compare("brkt-results-manual-skipped")
+
+        // Tap Paper-prioritized manual row (ARC) -> shows BotOverrideSnapshotCard (Manual close, Paper result shown)
+        compose.onNodeWithText("ARCUSDT.P").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Manual close, Paper result shown").assertIsDisplayed()
+        compose.onNodeWithText("Closed manually at +0.62R (+0.62 USDT) after 3h").assertIsDisplayed()
+        compare("brkt-snapshot-manual-override")
+
+        // Dismiss and tap Skipped row (WIF) -> shows BotOverrideSnapshotCard (Entry skipped, Paper result shown)
+        compose.onAllNodesWithContentDescription("Close snapshot")[1].performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("WIFUSDT.P").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Entry skipped, Paper result shown").assertIsDisplayed()
+        compose.onNodeWithText("Price drifted 1.45% (max 1.00%)").assertIsDisplayed()
+        compare("brkt-snapshot-skipped-override")
+
+        // Dismiss and switch to Live Bot filter -> shows Live + active blue Manual pills
+        compose.onAllNodesWithContentDescription("Close snapshot")[1].performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Results source, All (Recommended)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Filter results Live Bot").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("2 Live Bot (1 skip)").assertIsDisplayed()
+        compose.onAllNodesWithText("Live")[0].assertIsDisplayed()
+        compose.onAllNodesWithText("Manual")[0].assertIsDisplayed()
+        compare("brkt-results-live-manual")
     }
 }

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BotAccountSummary
 import io.github.serogee.signal.data.BotClosedTrade
+import io.github.serogee.signal.data.BotExitReason
 import io.github.serogee.signal.data.BotHealthStatus
 import io.github.serogee.signal.data.BotLeverageSeverity
 import io.github.serogee.signal.data.BotMode
@@ -55,6 +56,7 @@ import io.github.serogee.signal.data.BotRiskMode
 import io.github.serogee.signal.data.BotStatus
 import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
+import io.github.serogee.signal.data.BrktTradeModifier
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
@@ -624,6 +626,7 @@ fun BrktBotScreen(
                                 is BrktGroupedItem.Header -> BrktMonthSeparator(entry.label)
                                 is BrktGroupedItem.Entry -> {
                                     val tr = entry.item
+                                    val isManual = tr.exitReason == BotExitReason.MANUAL_CLOSE
                                     BrktUnifiedTradeRow(
                                         won = tr.won,
                                         primaryLabel = symbolText(tr.symbol),
@@ -631,10 +634,11 @@ fun BrktBotScreen(
                                         confidenceTier = tr.confidenceTier,
                                         confidenceScore = tr.confidenceScore,
                                         slPct = tr.slPct,
-                                        timestampText = brktRowTimestamp(tr.time, now, useUtc = true),
+                                        timestampText = brktRowTimestamp(tr.time, now, useUtc = true, compact = isManual),
                                         r = tr.r,
                                         durationText = duration((tr.time - tr.openedAt).coerceAtLeast(0L)),
                                         showDivider = entry.showDivider,
+                                        modifierTag = if (isManual) BrktTradeModifier.MANUAL_ACTIVE else null,
                                         onClick = { activeSnapshot = tr.toSnapshot(maxSl = appBrkt.maxSl) },
                                     )
                                 }

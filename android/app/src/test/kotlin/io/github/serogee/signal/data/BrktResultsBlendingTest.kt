@@ -3,6 +3,7 @@ package io.github.serogee.signal.data
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -38,6 +39,7 @@ class BrktResultsBlendingTest {
         netUsdt: Double,
         feeUsdt: Double = -0.02,
         fundingUsdt: Double = -0.01,
+        exitReason: BotExitReason = if (r > 0) BotExitReason.TAKE_PROFIT else BotExitReason.STOP_LOSS,
     ) = BotClosedTrade(
         tradeId = id,
         mode = mode,
@@ -67,7 +69,7 @@ class BrktResultsBlendingTest {
         fundingUsdt = fundingUsdt,
         netUsdt = netUsdt,
         tpOrderType = BotTpOrderType.LIMIT,
-        exitReason = if (r > 0) BotExitReason.TAKE_PROFIT else BotExitReason.STOP_LOSS,
+        exitReason = exitReason,
         orderId = "ord-$id",
         decimals = 4,
     )
@@ -259,5 +261,179 @@ class BrktResultsBlendingTest {
         assertEquals(1, blended.liveCount)
         assertEquals(1, blended.paperCount)
         assertEquals(0.90, blended.r, 0.001)
+    }
+
+    @Test
+    fun `manual close prioritizes closed Paper in ALL, keeps active blue Manual on LIVE and Option 2 fallback while Paper open`() {
+        // ARC: Live manually closed AND Paper already closed -> Paper wins in ALL with MANUAL_PAPER & null botExecution
+        // ENA: Live & Demo both manually closed while Paper is still open -> Option 2: Live beats Demo with MANUAL_ACTIVE
+        val live = BotResultsPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 1.10,
+            usdt = 1.10,
+            recent = listOf(
+                botTrade("live-ena", BotMode.LIVE, "ENAUSDT", Side.LONG, t0 + 2 * hour, t0 + 4 * hour, 0.50, 0.50, exitReason = BotExitReason.MANUAL_CLOSE),
+                botTrade("live-arc", BotMode.LIVE, "ARCUSDT", Side.SHORT, t0, t0 + 3 * hour, 0.60, 0.60, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val demo = BotResultsPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 0.45,
+            usdt = 0.45,
+            recent = listOf(
+                botTrade("demo-ena", BotMode.DEMO, "ENAUSDT", Side.LONG, t0 + 2 * hour, t0 + 4 * hour, 0.45, 0.45, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val paper = paperPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 1.98,
+            dollars = 1.29,
+            risk = 0.65,
+            recent = listOf(
+                paperTrade("ARCUSDT", Side.SHORT, t0 + hour, t0 + 6 * hour, 1.98),
+            ),
+        )
+
+        val all = blendBrktResults(BrktResultsSource.ALL, paper, demo, live, BrktSettings(), BrktBotSettings())
+        assertEquals(2, all.trades)
+        assertEquals(1, all.paperCount)
+        assertEquals(1, all.liveCount)
+        assertEquals(0, all.demoCount)
+        assertEquals(1.98 + 0.50, all.r, 0.001)
+
+        val arcRow = all.recent.first { it.symbol == "ARCUSDT" }
+        assertEquals(BrktTradeOrigin.PAPER, arcRow.origin)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, arcRow.modifier)
+        assertNull(arcRow.botExecution, "Overridden manual Paper row must clear botExecution to prevent double cards")
+        val arcNote = assertNotNull(arcRow.overrideNote)
+        assertEquals(BotMode.LIVE, arcNote.botMode)
+        assertEquals(BotOverrideKind.MANUAL_CLOSE, arcNote.kind)
+        assertTrue(arcNote.detail.contains("+0.60R"))
+
+        val enaRow = all.recent.first { it.symbol == "ENAUSDT" }
+        assertEquals(BrktTradeOrigin.LIVE, enaRow.origin)
+        assertEquals(BrktTradeModifier.MANUAL_ACTIVE, enaRow.modifier)
+        assertNotNull(enaRow.botExecution)
+        assertNull(enaRow.overrideNote)
+
+        // LIVE filter turns origin pills on and tags manual closes with active blue Manual
+        val liveOnly = blendBrktResults(BrktResultsSource.LIVE, paper, demo, live, BrktSettings(), BrktBotSettings())
+        assertTrue(liveOnly.showOriginBadges)
+        assertTrue(liveOnly.recent.all { it.modifier == BrktTradeModifier.MANUAL_ACTIVE })
+        assertEquals(1.10, liveOnly.r, 0.001)
+
+        // PAPER filter shows closed Paper only (never open ENA), without origin or modifier pills
+        val paperOnly = blendBrktResults(BrktResultsSource.PAPER, paper, demo, live, BrktSettings(), BrktBotSettings())
+        assertEquals(1, paperOnly.trades)
+        assertFalse(paperOnly.showOriginBadges)
+        assertNull(paperOnly.recent.first().modifier)
+        assertNull(paperOnly.recent.first().overrideNote)
+        assertNull(paperOnly.sourceSubtitle)
+    }
+
+    @Test
+    fun `skip-only ALL preserves over-200 server Paper aggregates while annotating skipped rows`() {
+        val paper = paperPeriod(
+            from = t0,
+            won = 110,
+            trades = 250,
+            r = 88.5,
+            dollars = 57.53,
+            risk = 0.65,
+            volatile = Count(110, 250),
+            recent = listOf(
+                paperTrade("WIFUSDT", Side.SHORT, t0 + hour, t0 + 4 * hour, 1.98),
+                paperTrade("ARCUSDT", Side.LONG, t0 + 2 * hour, t0 + 5 * hour, -1.00),
+            ),
+        )
+        val live = BotResultsPeriod(
+            from = t0,
+            skippedCount = 1,
+            skips = listOf(
+                BotSkippedEntry("WIFUSDT", Side.SHORT, t0, t0 + hour + 3_000L, "Price drifted 1.45% (max 1.00%)"),
+            ),
+        )
+        val all = blendBrktResults(BrktResultsSource.ALL, paper, null, live, BrktSettings(), BrktBotSettings())
+        // Server aggregates preserved without truncating to paper.recent.size (2)
+        assertEquals(250, all.trades)
+        assertEquals(110, all.won)
+        assertEquals(88.5, all.r, 0.001)
+        assertEquals(0.65, all.riskHint)
+        assertTrue(all.hasKindSplits)
+        assertTrue(all.showOriginBadges)
+        assertEquals("1 Live skip, 250 Paper", all.sourceSubtitle)
+
+        val wif = all.recent.first { it.symbol == "WIFUSDT" }
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, wif.modifier)
+        assertEquals(BotOverrideKind.SKIPPED, wif.overrideNote?.kind)
+        assertEquals("Price drifted 1.45% (max 1.00%)", wif.overrideNote?.detail)
+        assertNull(all.recent.first { it.symbol == "ARCUSDT" }.modifier)
+
+        // PAPER filter stays clean with no pills or skip subtitle
+        val paperOnly = blendBrktResults(BrktResultsSource.PAPER, paper, null, live, BrktSettings(), BrktBotSettings())
+        assertFalse(paperOnly.showOriginBadges)
+        assertNull(paperOnly.sourceSubtitle)
+        assertNull(paperOnly.recent.first { it.symbol == "WIFUSDT" }.modifier)
+    }
+
+    @Test
+    fun `cross-span liveAll annotates Day Paper rows across midnight without hiding non-manual trades`() {
+        val dayStart = t0 + 24 * hour
+        val paperDay = paperPeriod(
+            from = dayStart,
+            won = 2,
+            trades = 3,
+            r = 2.95,
+            dollars = 1.92,
+            recent = listOf(
+                // 1) Entry 23:00 yesterday (barOpen = dayStart - 2h), Live skipped yesterday, Paper closed 02:00 today
+                paperTrade("WIFUSDT", Side.SHORT, dayStart - hour, dayStart + 2 * hour, 1.98),
+                // 2) Entry 22:00 yesterday (barOpen = dayStart - 3h), Live closed manually 23:30 yesterday, Paper closed 03:00 today
+                paperTrade("TAOUSDT", Side.LONG, dayStart - 2 * hour, dayStart + 3 * hour, -1.01),
+                // 3) Entry 21:00 yesterday (barOpen = dayStart - 4h), Live hit TP 23:55 yesterday (non-manual), Paper hit TP 00:05 today
+                paperTrade("ARCUSDT", Side.SHORT, dayStart - 3 * hour, dayStart + 300_000L, 1.98),
+            ),
+        )
+        val liveDay = BotResultsPeriod(from = dayStart) // empty today
+        val liveAll = BotResultsPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 2.50,
+            usdt = 2.50,
+            skippedCount = 1,
+            recent = listOf(
+                botTrade("live-tao-man", BotMode.LIVE, "TAOUSDT", Side.LONG, dayStart - 3 * hour, dayStart - 1_800_000L, 0.55, 0.55, exitReason = BotExitReason.MANUAL_CLOSE),
+                botTrade("live-arc-tp", BotMode.LIVE, "ARCUSDT", Side.SHORT, dayStart - 4 * hour, dayStart - 300_000L, 1.95, 1.95, exitReason = BotExitReason.TAKE_PROFIT),
+            ),
+            skips = listOf(
+                BotSkippedEntry("WIFUSDT", Side.SHORT, dayStart - 2 * hour, dayStart - hour + 3_000L, "Binance -2019: Margin is insufficient."),
+            ),
+        )
+
+        val dayView = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = paperDay,
+            demo = null,
+            live = liveDay,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+            liveAll = liveAll,
+            demoAll = null,
+        )
+        assertEquals(3, dayView.trades)
+        assertTrue(dayView.showOriginBadges)
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, dayView.recent.first { it.symbol == "WIFUSDT" }.modifier)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, dayView.recent.first { it.symbol == "TAOUSDT" }.modifier)
+        // Non-manual yesterday Live trade in liveAll must NOT hide today's ARC Paper row!
+        val arc = dayView.recent.first { it.symbol == "ARCUSDT" }
+        assertEquals(BrktTradeOrigin.PAPER, arc.origin)
+        assertNull(arc.modifier)
     }
 }
