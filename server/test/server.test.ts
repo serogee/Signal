@@ -521,8 +521,8 @@ test('Server WS 1h close barrier waits for all Brkt symbols, isolates V5 at :00:
   await Promise.resolve();
   assert.equal(brktCheckCalls, brktBefore8, 'clock-floor guard defers execution until now >= hourStart');
 
-  // Advance 30ms past 08:00:00.000 so the clock-floor timer fires with now >= hour8.
-  advanceTo(hour8 + 10);
+  // Advance 45ms past 08:00:00.000 (20ms remaining + 20ms guard) so the clock-floor timer fires with now >= hour8.
+  advanceTo(hour8 + 25);
   while (server['running']) await server['running'];
   assert.equal(brktCheckCalls, brktBefore8 + 1);
   assert.ok(brktCheckTimes.at(-1)! >= hour8, 'fast Brkt runs with now >= hourStart');
@@ -575,4 +575,14 @@ test('Server WS 1h close barrier waits for all Brkt symbols, isolates V5 at :00:
   }) as typeof setTimeout);
   server['plan'](hour9 + 3000);
   assert.ok(scheduledNext >= 59_000, `plan(target) advances to next minute (got ${scheduledNext}ms)`);
+
+  // runBrktOnly safety guard: if clock offset nudges now < hourStart right before runBrkt(false),
+  // it bails without calling brktWatcher.check() and without setting brktFastHourSkipPending.
+  const hour10 = hour9 + HOUR;
+  advanceTo(hour10 - 5);
+  server['brktFastHourSkipPending'] = 0;
+  const brktBeforeBail = brktCheckCalls;
+  await origRunBrktOnly(hour10);
+  assert.equal(brktCheckCalls, brktBeforeBail, 'runBrktOnly bails when now < hourStart');
+  assert.equal(server['brktFastHourSkipPending'], 0, 'early bail preserves :00:03 fallback');
 });

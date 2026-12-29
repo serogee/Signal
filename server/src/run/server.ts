@@ -309,15 +309,27 @@ export class Server {
     if (now >= hourStart) {
       this.triggerFastBrkt(hourStart);
     } else {
-      if (this.fastBrktTimer) clearTimeout(this.fastBrktTimer);
-      this.fastBrktTimer = setTimeout(
-        () => {
-          this.fastBrktTimer = null;
-          if (!this.stopped) this.triggerFastBrkt(hourStart);
-        },
-        hourStart - now + 5,
-      );
+      this.scheduleFastBrkt(hourStart);
     }
+  }
+
+  private scheduleFastBrkt(hourStart: number, retries = 0): void {
+    const remaining = hourStart - this.now();
+    if (remaining <= 0) {
+      this.triggerFastBrkt(hourStart);
+      return;
+    }
+    if (retries >= 5) return;
+    if (this.fastBrktTimer) clearTimeout(this.fastBrktTimer);
+    this.fastBrktTimer = setTimeout(() => {
+      this.fastBrktTimer = null;
+      if (this.stopped) return;
+      if (this.now() < hourStart) {
+        this.scheduleFastBrkt(hourStart, retries + 1);
+        return;
+      }
+      this.triggerFastBrkt(hourStart);
+    }, remaining + 20);
   }
 
   private triggerFastBrkt(hourStart: number): void {
@@ -336,6 +348,7 @@ export class Server {
   private async runBrktOnly(hourStart: number): Promise<void> {
     if (!this.inputs || !this.watcher?.currentScan || !this.brktWatcher || !this.brktInputs) return;
     await this.readClock(false, true);
+    if (this.now() < hourStart) return;
     const { ok, hadProblems } = await this.runBrkt(false);
     if (ok && !hadProblems) {
       this.brktFastHourSkipPending = hourStart;

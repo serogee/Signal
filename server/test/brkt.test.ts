@@ -2614,3 +2614,130 @@ test('BrktWatcher.prewarmMetrics applies 3% proximity filter to watched coins, h
   assert.ok(lsCalls.includes(`FARUSDT@${bar23}`), 'skipped watched coin falls back lazily at :00');
   assert.ok(closeRes.trades.some((tr) => tr.symbol === 'FARUSDT' && tr.candle === bar23));
 });
+
+test('BrktWatcher.activeHourlySymbols scopes WS barrier to strategy picks, real open strategy trades, and botExtraCoins', async (t) => {
+  const barOpen = DAY0 + 2 * HOUR;
+  const bars: Candle[] = [];
+  for (let i = -24; i <= 2; i++) bars.push(candle(DAY0 + i * HOUR, 1, 1.01, 0.99, 1));
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+  const now = barOpen + 3000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      return Response.json(
+        (searchParams.get('interval') === '1d' ? d1 : bars).filter((c) => c.openTime <= now).map(rawCandle),
+      );
+    }
+    if (pathname === '/fapi/v1/premiumIndex' || pathname === '/fapi/v1/fundingInfo') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const makeTrade = (sym: string, shadow: boolean): BrktTradeRecord => ({
+    id: `${sym}-1`,
+    strategyVersion: BRKT_STRATEGY_VERSION,
+    symbol: sym,
+    side: 'SHORT',
+    pick: { kind: 'volatile', rank: 1 },
+    candle: DAY0,
+    openedAt: DAY0 + HOUR,
+    closedAt: null,
+    won: null,
+    entry: 1,
+    stopLoss: 1.1,
+    takeProfit: 0.8,
+    slPct: 0.1,
+    tpPct: 0.2,
+    atrMult: 3,
+    rr: 2,
+    risk: 0.65,
+    shadow,
+    r: null,
+    fundingR: 0,
+    decimals: 4,
+  });
+
+  const saved: BrktSaved = {
+    memory: {
+      alertNumber: 0,
+      lastScanDay: DAY0,
+      unsent: [],
+      coins: {
+        OPENSTRATUSDT: {
+          pick: { kind: 'volatile', rank: 2 },
+          rules: RULES,
+          memory: {
+            candle: barOpen,
+            formingCandle: 0,
+            trade: makeTrade('OPENSTRATUSDT', false),
+            shadowTrade: null,
+          },
+        },
+        SHADOWONLYUSDT: {
+          pick: { kind: 'volatile', rank: 3 },
+          rules: RULES,
+          memory: {
+            candle: barOpen,
+            formingCandle: 0,
+            trade: null,
+            shadowTrade: makeTrade('SHADOWONLYUSDT', true),
+          },
+        },
+      },
+    },
+    trades: [],
+  };
+
+  const watcher = new BrktWatcher(
+    saved,
+    null,
+    () => {},
+    null,
+    async () => [],
+    async () => [],
+  );
+
+  // Even before first check(), shadow-only rotated coin is excluded while open strategy trade is kept.
+  assert.deepEqual(watcher.activeHourlySymbols(), ['OPENSTRATUSDT']);
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['PICK1USDT', 'BOTEXTRAUSDT', 'WATCHEDUSDT', 'OPENSTRATUSDT', 'SHADOWONLYUSDT'],
+      coins: [
+        { symbol: 'PICK1USDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.4 },
+        { symbol: 'BOTEXTRAUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.3 },
+        { symbol: 'WATCHEDUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.1 },
+      ],
+    },
+    rules: {
+      PICK1USDT: RULES,
+      BOTEXTRAUSDT: RULES,
+      WATCHEDUSDT: RULES,
+      OPENSTRATUSDT: RULES,
+      SHADOWONLYUSDT: RULES,
+    },
+  };
+
+  await watcher.check(
+    scan,
+    { settings: { ...DEFAULT_BRKT_SETTINGS, volCoins: 1, spikeCoins: 0 }, watchlist: ['WATCHEDUSDT'] },
+    now,
+    {
+      strategy: { ...DEFAULT_BRKT_SETTINGS, volCoins: 2, spikeCoins: 0 },
+      evaluateEntries: true,
+      openSymbols: [],
+      onSignals: () => {},
+    },
+  );
+
+  assert.deepEqual(
+    new Set(watcher.activeHourlySymbols()),
+    new Set(['PICK1USDT', 'OPENSTRATUSDT', 'BOTEXTRAUSDT']),
+    'excludes watched and rotated-off shadowTrade-only coins from WS barrier',
+  );
+});
