@@ -288,6 +288,13 @@ export class BrktWatcher {
     for (const coin of this.botExtraCoins.values()) coin.h1.close();
   }
 
+  /** Deduplicated union of active Paper and Bot symbols subscribed to 1h candles. */
+  activeHourlySymbols(): string[] {
+    const out = new Set<string>(this.coins.keys());
+    for (const symbol of this.botExtraCoins.keys()) out.add(symbol);
+    return [...out];
+  }
+
   /**
    * Silently pre-warms finalized lagged 1h L/S and Contract OI metrics for the currently forming hour
    * (barOpenTime = floor(now / 1h) * 1h) so :00 breakout checks hit RAM without REST waits.

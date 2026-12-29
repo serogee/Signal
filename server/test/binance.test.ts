@@ -271,3 +271,36 @@ test('REST parseCandle (raw[10]) and CandleStream (k.Q) parse takerBuyQuoteVolum
   assert.ok(streamed);
   assert.equal(streamed[0].takerBuyQuoteVolume, 1_140_000);
 });
+
+test('CandleStream.onCandleClose fires strictly on k.x === true, unsubscribes, and isolates throwing listeners', (t) => {
+  const openTime = Date.UTC(2026, 11, 16, 7, 0, 0);
+  const closeTime = openTime + 3_600_000 - 1;
+  const bar: RawCandle = [openTime, '1', '1.1', '0.9', '1.05', '100', closeTime, '500'];
+  const socket = new FakeSocket();
+  const stream = new CandleStream(() => socket as unknown as WebSocket);
+  t.after(() => stream.close());
+  stream.add('BTCUSDT', '1h');
+  socket.connect();
+
+  const seen: string[] = [];
+  const offThrow = stream.onCandleClose(() => {
+    throw new Error('listener boom');
+  });
+  const offGood = stream.onCandleClose((symbol, interval, time) => {
+    seen.push(`${symbol}:${interval}:${time}`);
+  });
+
+  // Forming update (k.x === false) must not notify close listeners.
+  socket.push('BTCUSDT', '1h', bar, false);
+  assert.deepEqual(seen, []);
+
+  // Finalized update (k.x === true) notifies good listener despite throwing listener.
+  socket.push('BTCUSDT', '1h', bar, true);
+  assert.deepEqual(seen, [`BTCUSDT:1h:${openTime}`]);
+  assert.ok(stream.since('BTCUSDT', '1h', openTime, closeTime + 500));
+
+  offThrow();
+  offGood();
+  socket.push('BTCUSDT', '1h', bar, true);
+  assert.equal(seen.length, 1, 'unsubscribed listeners stop receiving events');
+});
