@@ -920,3 +920,68 @@ test('startup recovery evaluates -5R blowup lock immediately and emits specific 
   );
   await bot.stop();
 });
+
+test('onBarSignals skips redundant Firestore lease renewals while >= 45s remains and renews below 45s', async () => {
+  let now = BASE;
+  let leaseCalls = 0;
+  const store = new FakeBotStore();
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  const origAcquire = store.acquireOrRenewLease.bind(store);
+  store.acquireOrRenewLease = async (ownerId, ts, ttlMs) => {
+    leaseCalls++;
+    return origAcquire(ownerId, ts, ttlMs);
+  };
+
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'not expected' }),
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start();
+  assert.equal(leaseCalls, 1, 'boot startup recovery acquires the 90s lease');
+
+  // 30s later (60s remaining >= 45s threshold): onBarSignals must NOT perform a redundant lease tx.
+  now += 30_000;
+  await bot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now });
+  assert.equal(leaseCalls, 1, 'onBarSignals skips renewLiveLease while >= 45s remains');
+
+  // 20s later (40s remaining < 45s threshold): onBarSignals renews cleanly.
+  now += 20_000;
+  await bot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now });
+  assert.equal(leaseCalls, 2, 'onBarSignals renews live lease once < 45s remains');
+
+  await bot.stop();
+});
