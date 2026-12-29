@@ -363,10 +363,12 @@ export class BinanceFuturesClient {
     const obj = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
     const code = typeof obj?.code === 'number' ? obj.code : null;
     const msg = typeof obj?.msg === 'string' ? obj.msg : rawText || `HTTP ${response.status}`;
+    const isTimeout = response.status === 408 || response.status === 504 || code === -1007 || code === -1001;
     throw new BinanceApiError(
       code !== null ? `Binance ${code}: ${msg}` : `Binance HTTP ${response.status}: ${msg}`,
       response.status,
       code,
+      isTimeout,
     );
   }
 }
@@ -907,15 +909,16 @@ export class BinanceTrader implements LiveBotExecutor {
     const managed = new Map<string, BotOpenPosition>();
     for (const pos of savedOpen) managed.set(pos.symbol, { ...pos });
 
-    // 1. Replay .local/bot-pending.json write-ahead intents.
+    // 1. Replay .local/bot-pending.json write-ahead intents (defer disk removal until Steps 1-3 succeed).
+    const pendingToRemove: string[] = [];
     for (const pending of Object.values(pendingMap)) {
       if (managed.has(pending.symbol)) {
-        this.removePendingEntry(pending.symbol);
+        pendingToRemove.push(pending.symbol);
         continue;
       }
       const risk = nonZeroBySymbol.get(pending.symbol);
       if (!risk) {
-        this.removePendingEntry(pending.symbol);
+        pendingToRemove.push(pending.symbol);
         continue;
       }
       const filledQty = Math.abs(Number(risk.positionAmt));
@@ -967,7 +970,7 @@ export class BinanceTrader implements LiveBotExecutor {
         tpAlgoId: null,
         stepDecimals: pending.stepDecimals,
       });
-      this.removePendingEntry(pending.symbol);
+      pendingToRemove.push(pending.symbol);
     }
 
     // 2. Detect crash-orphaned bot positions (even >7d old!) on Binance not present in managed map.
@@ -1054,6 +1057,10 @@ export class BinanceTrader implements LiveBotExecutor {
       if (checked.lockReason && !lockReason) lockReason = checked.lockReason;
     }
 
+    for (const symbol of pendingToRemove) {
+      this.removePendingEntry(symbol);
+    }
+
     return {
       walletUsdt: bal.walletUsdt,
       freeMarginUsdt: bal.freeMarginUsdt,
@@ -1131,6 +1138,9 @@ export class BinanceTrader implements LiveBotExecutor {
         this.client.signedRequest<RawPositionRisk[]>('GET', '/fapi/v2/positionRisk'),
       ]);
       this.lastBalance = bal;
+      if (this.bracketsLoadedAt === 0 || Math.abs(now - this.bracketsLoadedAt) >= LEVERAGE_BRACKET_TTL_MS) {
+        await this.getSymbolMaxLeverage('', now);
+      }
       const riskBySymbol = new Map<string, RawPositionRisk>();
       for (const r of allPositions) riskBySymbol.set(r.symbol, r);
 

@@ -204,6 +204,7 @@ export class BrktWatcher {
   private readonly coins = new Map<string, BrktCoin>();
   /** Extra coins needed only by BrktBot (Sync = Off or rotated open bot trades); never written to Paper docs. */
   private readonly botExtraCoins = new Map<string, BrktCoin>();
+  private listedSymbols = new Set<string>();
   private trades: BrktTradeRecord[];
   private alertNumber: number;
   private lastScanDay: number;
@@ -288,9 +289,17 @@ export class BrktWatcher {
     for (const coin of this.botExtraCoins.values()) coin.h1.close();
   }
 
-  /** Deduplicated union of active Paper and Bot symbols subscribed to 1h candles. */
+  /** Deduplicated union of active daily strategy picks, real open strategy trades, and Bot symbols. */
   activeHourlySymbols(): string[] {
-    const out = new Set<string>(this.coins.keys());
+    const out = new Set<string>();
+    for (const [symbol, coin] of this.coins) {
+      if (coin.pick.kind === 'watched') continue;
+      const isStrategyActive =
+        this.listedSymbols.size > 0
+          ? this.listedSymbols.has(symbol) || coin.memory.trade !== null
+          : coin.memory.trade !== null || !coin.memory.shadowTrade;
+      if (isStrategyActive) out.add(symbol);
+    }
     for (const symbol of this.botExtraCoins.keys()) out.add(symbol);
     return [...out];
   }
@@ -391,6 +400,7 @@ export class BrktWatcher {
     const { scan } = savedScan;
     const picked = pickCoins(scan.coins, settings.spikeCoins, settings.volCoins);
     const listed = this.updateList(savedScan, picked, inputs.watchlist);
+    this.listedSymbols = listed;
     const botPicked = botOverlay
       ? pickCoins(scan.coins, botOverlay.strategy.spikeCoins, botOverlay.strategy.volCoins)
       : [];

@@ -1632,3 +1632,194 @@ test('openPosition LIMIT FOK handles EXPIRED/EXPIRED_IN_MATCH, -4016/-4024, sing
     rmSync(tmp.dir, { recursive: true, force: true });
   }
 });
+
+test('startupRecover defers pending deletion until Step 3 succeeds, HTTP 400/-1007 & 408 verify fills, and active reconcile refreshes stale leverageBracket', async () => {
+  // 1. HTTP 400 with Binance -1007 and HTTP 408 on POST /fapi/v1/order must NOT delete pending and MUST verify fill.
+  for (const errResp of [
+    { status: 400, body: { code: -1007, msg: 'Timeout waiting for response from backend server.' } },
+    { status: 408, body: { code: -1001, msg: 'Disconnected.' } },
+  ]) {
+    let posted = false;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v1/leverageBracket')
+        return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+      if (call.path === '/fapi/v2/positionRisk')
+        return jsonResp([
+          { symbol: '1000000MOGUSDT', positionAmt: '0', marginType: 'isolated', leverage: '4' },
+        ]);
+      if (call.path === '/fapi/v1/openOrders' || call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+      if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+        return posted
+          ? jsonResp({ orderId: 7101, status: 'FILLED', executedQty: '10', avgPrice: '1.002' })
+          : jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === '/fapi/v1/order' &&
+        call.params.get('timeInForce') === 'FOK'
+      ) {
+        posted = true;
+        return jsonResp(errResp.body, errResp.status);
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+        return jsonResp({ algoId: 7102, clientAlgoId: call.params.get('clientAlgoId') });
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === '/fapi/v1/order' &&
+        call.params.get('type') === 'LIMIT' &&
+        call.params.get('reduceOnly') === 'true'
+      ) {
+        return jsonResp({ orderId: 7103, status: 'NEW' });
+      }
+      return jsonResp({});
+    });
+    const tmp = tempPendingPath();
+    try {
+      const trader = new BinanceTrader({
+        apiKey: 'k',
+        apiSecret: 's',
+        pendingFilePath: tmp.path,
+        now: () => BASE + 3_000,
+        fetchImpl,
+        retryDelaysMs: [0, 0, 0],
+      });
+      const res = await trader.openPosition({
+        candidate: makeCandidate(),
+        qty: 10,
+        stepDecimals: 1,
+        leverage: 4,
+        tpOrderType: 'LIMIT',
+        plannedRiskUsdt: 1.0,
+        lotRules: LOT_RULES,
+        limitPrice: 1.01,
+        now: BASE + 3_000,
+      });
+      assert.equal(
+        res.ok,
+        true,
+        `HTTP ${errResp.status}/${errResp.body.code} verifies fill instead of discarding pending`,
+      );
+      if (res.ok) {
+        assert.equal(res.position.slArmed, true);
+        assert.equal(res.position.tpArmed, true);
+      }
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  }
+
+  // 2. If startupRecover throws mid-Step 3 (during reconcile pending drain), bot-pending.json MUST remain on disk
+  //    so the next 30s reconcile retries, arms SL/TP, and only then removes bot-pending.json;
+  //    and active reconcile refreshes stale leverageBracket after 24h.
+  let failStep3OpenOrders = true;
+  const { fetchImpl, calls } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '97.5' }]);
+    if (call.path === '/fapi/v1/leverageBracket')
+      return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+    if (call.path === '/fapi/v2/positionRisk') {
+      return jsonResp([
+        {
+          symbol: '1000000MOGUSDT',
+          positionAmt: '10',
+          entryPrice: '1.002',
+          markPrice: '1.004',
+          unRealizedProfit: '0.02',
+          leverage: '4',
+          marginType: 'isolated',
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders') {
+      if (failStep3OpenOrders) {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      return jsonResp([]);
+    }
+    if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      return jsonResp({ algoId: 8101, clientAlgoId: call.params.get('clientAlgoId') });
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
+      return jsonResp({ orderId: 8102, status: 'NEW' });
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const barSec = Math.floor((BASE - HOUR) / 1000);
+    writeFileSync(
+      tmp.path,
+      JSON.stringify({
+        '1000000MOGUSDT': {
+          tradeId: `live_1000000MOGUSDT_${barSec}`,
+          symbol: '1000000MOGUSDT',
+          side: 'LONG',
+          barOpenTime: BASE - HOUR,
+          entryClientId: buildCompactClientId('e', '1000000MOGUSDT', barSec),
+          slClientId: buildCompactClientId('s', '1000000MOGUSDT', barSec),
+          tpClientId: buildCompactClientId('t', '1000000MOGUSDT', barSec),
+          qty: 10,
+          stepDecimals: 1,
+          entrySignal: 1.0,
+          stopLoss: 0.9,
+          takeProfit: 1.2,
+          slPct: 0.1,
+          tpPct: 0.2,
+          leverage: 4,
+          tpOrderType: 'LIMIT',
+          plannedRiskUsdt: 1.0,
+          decimals: 4,
+          confidenceScore: 4,
+          confidenceTier: 'HIGH',
+          createdAt: BASE + 3_000,
+        },
+      }),
+    );
+
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE + 33_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+
+    // First reconcile throws in Step 3 -> degradedOutage=true AND bot-pending.json MUST still exist!
+    const failedRec = await trader.reconcile([], false, BASE + 33_000);
+    assert.equal(failedRec.degradedOutage, true);
+    assert.equal(trader.hasPendingEntries(), true, 'bot-pending.json survives Step 3 failure');
+
+    // Second reconcile succeeds -> adopts position, arms SL/TP, and deletes bot-pending.json!
+    failStep3OpenOrders = false;
+    const healedRec = await trader.reconcile([], false, BASE + 63_000);
+    assert.equal(healedRec.degradedOutage, false);
+    assert.equal(healedRec.openPositions.length, 1);
+    assert.equal(healedRec.openPositions[0].slArmed, true);
+    assert.equal(healedRec.openPositions[0].tpArmed, true);
+    assert.equal(trader.hasPendingEntries(), false, 'bot-pending.json removed after Steps 1-3 succeed');
+
+    // Active reconcile refreshes leverageBracket once >24h stale while holding an open position.
+    const bracketsBefore = calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length;
+    await trader.reconcile(healedRec.openPositions, false, BASE + 120_000);
+    assert.equal(calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length, bracketsBefore);
+    await trader.reconcile(healedRec.openPositions, false, BASE + 24 * HOUR + 120_000);
+    assert.equal(
+      calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length,
+      bracketsBefore + 1,
+      'active reconcile refreshes stale leverageBracket after 24h',
+    );
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});

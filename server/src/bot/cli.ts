@@ -196,6 +196,17 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
       newOrderRespType: 'RESULT',
     });
     const expQty = Number(expiredResp.executedQty ?? 0);
+    if (expQty > 0) {
+      await client
+        .signedRequest('POST', '/fapi/v1/order', {
+          symbol,
+          side: 'SELL',
+          type: 'MARKET',
+          quantity: expQty.toFixed(stepDecimals),
+          reduceOnly: 'true',
+        })
+        .catch(() => {});
+    }
     if (expQty > 0 || !expiredResp.status?.startsWith('EXPIRED')) {
       throw new Error(
         `Unexpected tight FOK probe response: status=${expiredResp.status} executedQty=${expiredResp.executedQty}`,
