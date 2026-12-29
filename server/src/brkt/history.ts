@@ -5,7 +5,13 @@ import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.t
 import { startOfDay } from '../scan/pick-coins.ts';
 import { splitLive, type Candle } from '../strategy/candles.ts';
 import type { Side } from '../strategy/setup.ts';
-import { scoreBrktConfidence, type BrktConfidenceChecks, type BrktConfidenceTier } from './confidence.ts';
+import {
+  meetsBrkt3Confidence,
+  scoreBrktConfidence,
+  type BrktConfidenceChecks,
+  type BrktConfidenceTier,
+  type BrktMinConfidence,
+} from './confidence.ts';
 import type { BrktSettings } from './settings.ts';
 import {
   BRKT3_MIN_BARS,
@@ -53,24 +59,113 @@ export interface BrktHistoryDocument {
   trades: BrktPastTrade[];
 }
 
+export interface BrktOpenHistoryTrade {
+  side: Side;
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  slPct: number;
+  tpPct: number;
+  openedAt: number;
+  confidenceScore: number | null;
+  confidenceTier: BrktConfidenceTier | null;
+  checks: BrktConfidenceChecks | null;
+  oiChange12h: number | null;
+  takerBuyRatio: number | null;
+}
+
+export interface BrktFloorBook {
+  open: BrktOpenHistoryTrade | null;
+  shadowOpen: BrktOpenHistoryTrade | null;
+  closed: BrktPastTrade[];
+}
+
 export interface BrktReplayResult {
   since: number;
   lastCandle: number;
-  open: {
-    side: Side;
-    entry: number;
-    stopLoss: number;
-    takeProfit: number;
-    slPct: number;
-    tpPct: number;
-    openedAt: number;
-    confidenceScore: number | null;
-    confidenceTier: BrktConfidenceTier | null;
-    checks: BrktConfidenceChecks | null;
-    oiChange12h: number | null;
-    takerBuyRatio: number | null;
-  } | null;
+  open: BrktOpenHistoryTrade | null;
+  shadowOpen?: BrktOpenHistoryTrade | null;
   closed: BrktPastTrade[];
+  byMinConf?: Record<BrktMinConfidence, BrktFloorBook>;
+}
+
+const FLOORS: readonly BrktMinConfidence[] = ['LOW', 'MED', 'HIGH'];
+
+function emptyFloorBooks(): Record<BrktMinConfidence, BrktFloorBook> {
+  return {
+    LOW: { open: null, shadowOpen: null, closed: [] },
+    MED: { open: null, shadowOpen: null, closed: [] },
+    HIGH: { open: null, shadowOpen: null, closed: [] },
+  };
+}
+
+function cloneOpenTrade(slot: BrktOpenHistoryTrade | null | undefined): BrktOpenHistoryTrade | null {
+  if (!slot) return null;
+  return { ...slot, checks: slot.checks ? { ...slot.checks } : null };
+}
+
+function ensureFloorBooks(replay: BrktReplayResult): Record<BrktMinConfidence, BrktFloorBook> {
+  if (replay.byMinConf) return replay.byMinConf;
+  const books: Record<BrktMinConfidence, BrktFloorBook> = {
+    LOW: {
+      open: cloneOpenTrade(replay.open),
+      shadowOpen: cloneOpenTrade(replay.shadowOpen),
+      closed: [...replay.closed],
+    },
+    MED: {
+      open: cloneOpenTrade(replay.open),
+      shadowOpen: cloneOpenTrade(replay.shadowOpen),
+      closed: [...replay.closed],
+    },
+    HIGH: {
+      open: cloneOpenTrade(replay.open),
+      shadowOpen: cloneOpenTrade(replay.shadowOpen),
+      closed: [...replay.closed],
+    },
+  };
+  replay.byMinConf = books;
+  return books;
+}
+
+function closeSlot(slot: BrktOpenHistoryTrade, won: boolean, closedAt: number): BrktPastTrade {
+  const r = Math.round(brktResultOf(won, slot.slPct, slot.tpPct) * 100) / 100;
+  return {
+    side: slot.side,
+    entry: slot.entry,
+    stopLoss: slot.stopLoss,
+    takeProfit: slot.takeProfit,
+    slPct: slot.slPct,
+    tpPct: slot.tpPct,
+    time: slot.openedAt,
+    closedAt,
+    won,
+    r,
+    confidenceScore: slot.confidenceScore,
+    confidenceTier: slot.confidenceTier,
+    checks: slot.checks ? { ...slot.checks } : null,
+    oiChange12h: slot.oiChange12h,
+    takerBuyRatio: slot.takerBuyRatio,
+  };
+}
+
+function openSlotAsPastTrade(slot: BrktOpenHistoryTrade): BrktPastTrade {
+  return {
+    side: slot.side,
+    entry: slot.entry,
+    stopLoss: slot.stopLoss,
+    takeProfit: slot.takeProfit,
+    slPct: slot.slPct,
+    tpPct: slot.tpPct,
+    time: slot.openedAt,
+    closedAt: null,
+    won: null,
+    r: null,
+    confidenceScore: slot.confidenceScore,
+    confidenceTier: slot.confidenceTier,
+    checks: slot.checks ? { ...slot.checks } : null,
+    oiChange12h: slot.oiChange12h,
+    takerBuyRatio: slot.takerBuyRatio,
+  };
 }
 
 export type ReplayBrktCoin = (
@@ -151,8 +246,7 @@ export function replayBrktCandles(
   const neutralMarket: Market = { alt14: 0, btc7: 0, btc30: 0 };
   const atr = smaAtr(candles1h, settings.atrLen);
 
-  let open: BrktReplayResult['open'] = null;
-  const closed: BrktPastTrade[] = [];
+  const byMinConf = emptyFloorBooks();
   let since = from;
 
   for (let i = BRKT3_MIN_BARS - 1; i < candles1h.length; i++) {
@@ -160,32 +254,25 @@ export function replayBrktCandles(
     if (bar.openTime < from) continue;
     if (since === from && i === BRKT3_MIN_BARS - 1) since = Math.max(from, bar.openTime);
 
-    if (open) {
-      const exit = checkOpenTradeExit(open, bar);
-      if (exit) {
-        const r = Math.round(brktResultOf(exit.won, open.slPct, open.tpPct) * 100) / 100;
-        closed.push({
-          side: open.side,
-          entry: open.entry,
-          stopLoss: open.stopLoss,
-          takeProfit: open.takeProfit,
-          slPct: open.slPct,
-          tpPct: open.tpPct,
-          time: open.openedAt,
-          closedAt: exit.closedAt + 1,
-          won: exit.won,
-          r,
-          confidenceScore: open.confidenceScore,
-          confidenceTier: open.confidenceTier,
-          checks: open.checks ? { ...open.checks } : null,
-          oiChange12h: open.oiChange12h,
-          takerBuyRatio: open.takerBuyRatio,
-        });
-        open = null;
+    for (const floor of FLOORS) {
+      const book = byMinConf[floor];
+      if (book.open) {
+        const exit = checkOpenTradeExit(book.open, bar);
+        if (exit) {
+          book.closed.push(closeSlot(book.open, exit.won, exit.closedAt + 1));
+          book.open = null;
+        }
+      }
+      if (book.shadowOpen) {
+        const exit = checkOpenTradeExit(book.shadowOpen, bar);
+        if (exit) {
+          book.closed.push(closeSlot(book.shadowOpen, exit.won, exit.closedAt + 1));
+          book.shadowOpen = null;
+        }
       }
     }
 
-    if (!open) {
+    if (FLOORS.some((floor) => !byMinConf[floor].open)) {
       const day = startOfDay(bar.openTime);
       const yest = dayByStart.get(day - DAY);
       if (!yest || yest.quoteVolume < MIN_HISTORY_VOLUME) continue;
@@ -219,31 +306,46 @@ export function replayBrktCandles(
           rank: 0,
           globAcc: lsByBarTime?.get(bar.openTime) ?? null,
         });
-        open = {
-          side: signal.side,
-          entry: signal.prices.entry,
-          stopLoss: signal.prices.stopLoss,
-          takeProfit: signal.prices.takeProfit,
-          slPct: signal.slPct,
-          tpPct: signal.tpPct,
-          openedAt: signal.openedAt,
-          confidenceScore: conf.score,
-          confidenceTier: conf.tier,
-          checks: { ...conf.checks },
-          oiChange12h: oiGate.oiChange12h !== null ? Math.round(oiGate.oiChange12h * 10_000) / 10_000 : null,
-          takerBuyRatio:
-            takerGate.takerBuyRatio !== null ? Math.round(takerGate.takerBuyRatio * 10_000) / 10_000 : null,
-        };
+        const oiChange12h =
+          oiGate.oiChange12h !== null ? Math.round(oiGate.oiChange12h * 10_000) / 10_000 : null;
+        const takerBuyRatio =
+          takerGate.takerBuyRatio !== null ? Math.round(takerGate.takerBuyRatio * 10_000) / 10_000 : null;
+        for (const floor of FLOORS) {
+          const book = byMinConf[floor];
+          if (book.open) continue;
+          const entry: BrktOpenHistoryTrade = {
+            side: signal.side,
+            entry: signal.prices.entry,
+            stopLoss: signal.prices.stopLoss,
+            takeProfit: signal.prices.takeProfit,
+            slPct: signal.slPct,
+            tpPct: signal.tpPct,
+            openedAt: signal.openedAt,
+            confidenceScore: conf.score,
+            confidenceTier: conf.tier,
+            checks: { ...conf.checks },
+            oiChange12h,
+            takerBuyRatio,
+          };
+          if (meetsBrkt3Confidence(conf, floor)) {
+            book.open = entry;
+          } else if (!book.shadowOpen) {
+            book.shadowOpen = entry;
+          }
+        }
       }
     }
   }
 
   const firstChecked = candles1h.find((c) => c.openTime >= from)?.openTime ?? from;
+  const active = byMinConf[settings.minConfidence];
   return {
     since: Math.max(from, firstChecked),
     lastCandle: candles1h.at(-1)!.openTime,
-    open,
-    closed,
+    open: active.open,
+    shadowOpen: active.shadowOpen,
+    closed: active.closed,
+    byMinConf,
   };
 }
 
@@ -284,6 +386,8 @@ interface State {
 export interface BrktHistoryCheck {
   symbol: string;
   closed1h: Candle[];
+  /** Optional forming 1h candle for minute-by-minute live exit detection matching BrktWatcher. */
+  live1h?: Candle | null;
   prevHigh: number;
   prevLow: number;
   yestVolume: number;
@@ -305,7 +409,7 @@ export interface BrktHistoryCheck {
 export class BrktCoinHistory {
   private readonly states = new Map<string, State>();
   private readonly waiting = new Map<string, { settings: BrktSettings; rules: PriceRules }>();
-  private readonly shown = new WeakSet<State>();
+  private readonly shownFloor = new WeakMap<State, BrktMinConfidence>();
   private readonly failedAt = new Map<string, number>();
   private readonly replayCoin: ReplayBrktCoin;
   private readonly log: (text: string) => void;
@@ -381,6 +485,7 @@ export class BrktCoinHistory {
   update({
     symbol,
     closed1h,
+    live1h,
     yestVolume,
     daily,
     scanDay,
@@ -405,40 +510,35 @@ export class BrktCoinHistory {
       return null;
     }
 
-    const isNew = !this.shown.has(state);
-    let changed = false;
+    const activeFloor = settings.minConfidence;
+    const floorSwitchedOrNew = this.shownFloor.get(state) !== activeFloor;
+    const byMinConf = ensureFloorBooks(state.replay);
+    let activeFloorChanged = false;
     const atr = smaAtr(closed1h, settings.atrLen);
     const dayByStart = daily ? new Map(daily.map((c) => [startOfDay(c.openTime), c])) : null;
     for (let i = BRKT3_MIN_BARS - 1; i < closed1h.length; i++) {
       const bar = closed1h[i];
       if (bar.openTime <= state.replay.lastCandle) continue;
-      if (state.replay.open) {
-        const exit = checkOpenTradeExit(state.replay.open, bar);
-        if (exit) {
-          const r =
-            Math.round(brktResultOf(exit.won, state.replay.open.slPct, state.replay.open.tpPct) * 100) / 100;
-          state.replay.closed.push({
-            side: state.replay.open.side,
-            entry: state.replay.open.entry,
-            stopLoss: state.replay.open.stopLoss,
-            takeProfit: state.replay.open.takeProfit,
-            slPct: state.replay.open.slPct,
-            tpPct: state.replay.open.tpPct,
-            time: state.replay.open.openedAt,
-            closedAt: exit.closedAt + 1,
-            won: exit.won,
-            r,
-            confidenceScore: state.replay.open.confidenceScore,
-            confidenceTier: state.replay.open.confidenceTier,
-            checks: state.replay.open.checks ? { ...state.replay.open.checks } : null,
-            oiChange12h: state.replay.open.oiChange12h,
-            takerBuyRatio: state.replay.open.takerBuyRatio,
-          });
-          state.replay.open = null;
-          changed = true;
+      for (const floor of FLOORS) {
+        const book = byMinConf[floor];
+        if (book.open) {
+          const exit = checkOpenTradeExit(book.open, bar);
+          if (exit) {
+            book.closed.push(closeSlot(book.open, exit.won, exit.closedAt + 1));
+            book.open = null;
+            if (floor === activeFloor) activeFloorChanged = true;
+          }
+        }
+        if (book.shadowOpen) {
+          const exit = checkOpenTradeExit(book.shadowOpen, bar);
+          if (exit) {
+            book.closed.push(closeSlot(book.shadowOpen, exit.won, exit.closedAt + 1));
+            book.shadowOpen = null;
+            if (floor === activeFloor) activeFloorChanged = true;
+          }
         }
       }
-      if (!state.replay.open) {
+      if (FLOORS.some((floor) => !byMinConf[floor].open)) {
         const barDay = startOfDay(bar.openTime);
         let barYestVolume = yestVolume;
         if (scanDay !== undefined && barDay !== scanDay && dayByStart) {
@@ -475,25 +575,37 @@ export class BrktCoinHistory {
                 rank: 0,
                 globAcc: lsByBarTime?.get(bar.openTime) ?? null,
               });
-              state.replay.open = {
-                side: signal.side,
-                entry: signal.prices.entry,
-                stopLoss: signal.prices.stopLoss,
-                takeProfit: signal.prices.takeProfit,
-                slPct: signal.slPct,
-                tpPct: signal.tpPct,
-                openedAt: signal.openedAt,
-                confidenceScore: conf.score,
-                confidenceTier: conf.tier,
-                checks: { ...conf.checks },
-                oiChange12h:
-                  oiGate.oiChange12h !== null ? Math.round(oiGate.oiChange12h * 10_000) / 10_000 : null,
-                takerBuyRatio:
-                  takerGate.takerBuyRatio !== null
-                    ? Math.round(takerGate.takerBuyRatio * 10_000) / 10_000
-                    : null,
-              };
-              changed = true;
+              const oiChange12h =
+                oiGate.oiChange12h !== null ? Math.round(oiGate.oiChange12h * 10_000) / 10_000 : null;
+              const takerBuyRatio =
+                takerGate.takerBuyRatio !== null
+                  ? Math.round(takerGate.takerBuyRatio * 10_000) / 10_000
+                  : null;
+              for (const floor of FLOORS) {
+                const book = byMinConf[floor];
+                if (book.open) continue;
+                const entry: BrktOpenHistoryTrade = {
+                  side: signal.side,
+                  entry: signal.prices.entry,
+                  stopLoss: signal.prices.stopLoss,
+                  takeProfit: signal.prices.takeProfit,
+                  slPct: signal.slPct,
+                  tpPct: signal.tpPct,
+                  openedAt: signal.openedAt,
+                  confidenceScore: conf.score,
+                  confidenceTier: conf.tier,
+                  checks: { ...conf.checks },
+                  oiChange12h,
+                  takerBuyRatio,
+                };
+                if (meetsBrkt3Confidence(conf, floor)) {
+                  book.open = entry;
+                  if (floor === activeFloor) activeFloorChanged = true;
+                } else if (!book.shadowOpen) {
+                  book.shadowOpen = entry;
+                  if (floor === activeFloor) activeFloorChanged = true;
+                }
+              }
             }
           }
         }
@@ -501,8 +613,29 @@ export class BrktCoinHistory {
       state.replay.lastCandle = bar.openTime;
     }
 
-    if (!isNew && !changed) return null;
-    this.shown.add(state);
+    if (live1h) {
+      for (const floor of FLOORS) {
+        const book = byMinConf[floor];
+        for (const slot of ['open', 'shadowOpen'] as const) {
+          const trade = book[slot];
+          if (!trade || live1h.openTime < trade.openedAt) continue;
+          if (live1h.openTime === trade.openedAt && now - trade.openedAt < 60_000) continue;
+          const exit = checkOpenTradeExit(trade, live1h, now);
+          if (!exit) continue;
+          book.closed.push(closeSlot(trade, exit.won, exit.closedAt));
+          book[slot] = null;
+          if (floor === activeFloor) activeFloorChanged = true;
+        }
+      }
+    }
+
+    const activeBook = byMinConf[activeFloor];
+    state.replay.open = activeBook.open;
+    state.replay.shadowOpen = activeBook.shadowOpen;
+    state.replay.closed = activeBook.closed;
+
+    if (!floorSwitchedOrNew && !activeFloorChanged) return null;
+    this.shownFloor.set(state, activeFloor);
     return documentOf(symbol, state.replay, settings, now);
   }
 
@@ -552,34 +685,20 @@ function documentOf(
   settings: BrktSettings,
   now: number,
 ): BrktHistoryDocument {
-  const all: BrktPastTrade[] = replay.open
-    ? [
-        ...replay.closed,
-        {
-          side: replay.open.side,
-          entry: replay.open.entry,
-          stopLoss: replay.open.stopLoss,
-          takeProfit: replay.open.takeProfit,
-          slPct: replay.open.slPct,
-          tpPct: replay.open.tpPct,
-          time: replay.open.openedAt,
-          closedAt: null,
-          won: null,
-          r: null,
-          confidenceScore: replay.open.confidenceScore,
-          confidenceTier: replay.open.confidenceTier,
-          checks: replay.open.checks ? { ...replay.open.checks } : null,
-          oiChange12h: replay.open.oiChange12h,
-          takerBuyRatio: replay.open.takerBuyRatio,
-        },
-      ]
-    : replay.closed;
+  const book = replay.byMinConf?.[settings.minConfidence] ?? {
+    open: replay.open,
+    shadowOpen: replay.shadowOpen ?? null,
+    closed: replay.closed,
+  };
+  const all: BrktPastTrade[] = [...book.closed];
+  if (book.open) all.push(openSlotAsPastTrade(book.open));
+  if (book.shadowOpen) all.push(openSlotAsPastTrade(book.shadowOpen));
   return {
     symbol,
     updatedAt: now,
     since: Math.max(replay.since, now - YEAR),
     breakEven: brktBreakEven(settings),
-    trades: all.filter((t) => t.time >= now - YEAR).reverse(),
+    trades: all.filter((t) => t.time >= now - YEAR).sort((a, b) => b.time - a.time),
   };
 }
 
@@ -617,7 +736,9 @@ export function binanceBrktReplay(): ReplayBrktCoin {
         since: Math.max(from, firstChecked),
         lastCandle: h1.at(-1)!.openTime,
         open: null,
+        shadowOpen: null,
         closed: [],
+        byMinConf: emptyFloorBooks(),
       };
     }
     const { ls, oi } = await fetchBrktMetricsForSignalBars(symbol, candidateBarTimes, now);
