@@ -97,7 +97,8 @@
         "oiChange12h": 0.031,
         "takerBuyRatio": 0.42
       }
-    ]
+    ],
+    "skips": []
   },
   "week": {
     "from": 1796797803000,
@@ -192,7 +193,8 @@
         "oiChange12h": 0.031,
         "takerBuyRatio": 0.42
       }
-    ]
+    ],
+    "skips": []
   },
   "month": {
     "from": 1794810603000,
@@ -287,7 +289,8 @@
         "oiChange12h": 0.031,
         "takerBuyRatio": 0.42
       }
-    ]
+    ],
+    "skips": []
   },
   "all": {
     "from": 1797352203000,
@@ -382,6 +385,7 @@
         "oiChange12h": 0.031,
         "takerBuyRatio": 0.42
       }
-    ]
+    ],
+    "skips": []
   }
 }

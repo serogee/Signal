@@ -5,6 +5,7 @@ import type { BotSignalCandidate } from '../src/bot/demo-engine.ts';
 import { LotRulesCache } from '../src/bot/lot-rules.ts';
 import { DEFAULT_BRKT_BOT_SETTINGS, type BotEnvConfig, type BrktBotSettings } from '../src/bot/settings.ts';
 import type { BotPersistenceChanges, BotSavedState, BotStore } from '../src/bot/store.ts';
+import { summarizeBotResults } from '../src/bot/summary.ts';
 import type {
   BotActionRequest,
   BotAlertDocument,
@@ -1099,6 +1100,248 @@ test('LIVE FOK skips never trip 3-error lock, null limitPrice skips before runaw
     beforeRec + 1,
     'reconcile drains pending entries even after LIVE->DEMO switch',
   );
+
+  await bot.stop();
+});
+
+test('skips keep 200 per mode, log margin rejects without lock, truncate reasons, preserve legacy counts, and roll over at UTC midnight', async () => {
+  const longReason = 'R'.repeat(180);
+  const summary = summarizeBotResults({
+    mode: 'LIVE',
+    trades: [],
+    skips: [
+      // Legacy skip without side / barOpenTime counts in skippedCount but is excluded from typed skips.
+      { time: BASE - 2 * HOUR, mode: 'LIVE', symbol: 'OLDUSDT', reason: 'Legacy skip' },
+      {
+        time: BASE - HOUR,
+        mode: 'LIVE',
+        symbol: 'ARCUSDT',
+        side: 'LONG',
+        barOpenTime: BASE - 2 * HOUR,
+        reason: longReason,
+      },
+    ],
+    paperTrades: [],
+    strategy: DEFAULT_BRKT_SETTINGS,
+    now: BASE,
+  });
+  assert.equal(summary.day.skippedCount, 2);
+  assert.equal(summary.day.skips.length, 1);
+  assert.equal(summary.day.skips[0].symbol, 'ARCUSDT');
+  assert.equal(summary.day.skips[0].side, 'LONG');
+  assert.equal(summary.day.skips[0].barOpenTime, BASE - 2 * HOUR);
+  assert.equal(summary.day.skips[0].reason.length, 140);
+  assert.ok(summary.day.skips[0].reason.endsWith('...'));
+
+  // BrktBot: per-mode 200-skip ring buffer + margin rejects (local & Binance -2019) + UTC midnight rollover.
+  let now = BASE + 3_000;
+  const store = new FakeBotStore();
+  // Seed 2 LIVE skips from BASE - HOUR so we verify 205 DEMO skips cannot evict them.
+  store.saved.memory = {
+    alertNumber: 0,
+    eventNumber: 0,
+    demo: { epoch: 1, startingUsdt: 100, realizedBalance: 100, open: {} },
+    live: {
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      startingUsdt: 100,
+      open: {},
+      lastBalanceSyncAt: BASE,
+    },
+    locks: {
+      DEMO: {
+        locked: false,
+        reason: null,
+        at: null,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+      LIVE: {
+        locked: false,
+        reason: null,
+        at: null,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+    },
+    handledActionIds: [],
+    handledEntryKeys: [],
+    skips: [
+      {
+        time: BASE - HOUR,
+        mode: 'LIVE',
+        symbol: 'LIVEKEEP1USDT',
+        side: 'SHORT',
+        barOpenTime: BASE - 2 * HOUR,
+        reason: 'Live skip 1',
+      },
+      {
+        time: BASE - 30 * 60_000,
+        mode: 'LIVE',
+        symbol: 'LIVEKEEP2USDT',
+        side: 'LONG',
+        barOpenTime: BASE - HOUR,
+        reason: 'Live skip 2',
+      },
+    ],
+    recentEvents: [],
+    unsentAlerts: [],
+    notifiedIncidents: [],
+  };
+
+  let liveMarginRejects = 0;
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => {
+      liveMarginRejects++;
+      return { ok: false, kind: 'MARGIN', reason: 'Binance -2019: Margin is insufficient.' };
+    },
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  // First reconcile on the same UTC day must NOT trigger a redundant save.
+  const writesAfterStart = store.writes.length;
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(store.writes.length, writesAfterStart, 'same-day reconcile skips redundant results save');
+
+  // Record 205 DEMO skips (204 drifted + 1 local INSUFFICIENT_MARGIN); LIVE skips must remain intact!
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'DEMO',
+    enabled: true,
+    demoStartingUsdt: 100,
+  });
+  await bot.enqueue(async () => {});
+  for (let i = 0; i < 204; i++) {
+    const barOpen = BASE - HOUR + i * 1_000;
+    await bot.onBarSignals({
+      candidates: [
+        makeCandidate({
+          symbol: 'ARCUSDT',
+          barOpenTime: barOpen,
+          barCloseTime: now - 3_000,
+          livePrice: 1.05, // 5% drift -> skip
+        }),
+      ],
+      barUpdates: [],
+      paperTrades: [],
+      now,
+    });
+  }
+
+  // Trigger a local INSUFFICIENT_MARGIN skip on DEMO (low balance = 0.5 USDT, min margin > 0.5).
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'DEMO',
+    enabled: true,
+    demoStartingUsdt: 0.5,
+  });
+  await bot.enqueue(async () => {});
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ENAUSDT',
+        barOpenTime: BASE + 500_000,
+        barCloseTime: now - 3_000,
+        livePrice: 1.0,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+
+  const memAfterDemo = store.writes.at(-1)!.memory;
+  assert.equal(memAfterDemo.skips.filter((s) => s.mode === 'DEMO').length, 200);
+  assert.equal(memAfterDemo.skips.filter((s) => s.mode === 'LIVE').length, 2);
+  assert.ok(
+    store.writes.at(-1)!.demoResults?.day.skips.some((s) => s.symbol === 'ENAUSDT'),
+    'local INSUFFICIENT_MARGIN is recorded in demoResults.day.skips',
+  );
+
+  // Trigger 4 consecutive LIVE Binance -2019 MARGIN rejects -> recorded in liveResults.day.skips without tripping 3-error lock.
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'LIVE',
+    enabled: true,
+  });
+  await bot.enqueue(async () => {});
+  for (let i = 0; i < 4; i++) {
+    const barOpen = BASE + 600_000 + i * 1_000;
+    await bot.onBarSignals({
+      candidates: [
+        makeCandidate({
+          symbol: 'WIFUSDT',
+          barOpenTime: barOpen,
+          barCloseTime: now - 3_000,
+          livePrice: 1.0,
+        }),
+      ],
+      barUpdates: [],
+      paperTrades: [],
+      now,
+    });
+  }
+  assert.equal(liveMarginRejects, 4);
+  assert.equal(bot.currentStatus()!.locked, false, '-2019 margin skips never trip 3-error lock');
+  const lastLiveRes = store.writes.at(-1)!.liveResults!;
+  assert.equal(lastLiveRes.day.skippedCount, 6);
+  assert.ok(lastLiveRes.day.skips.some((s) => s.symbol === 'WIFUSDT' && s.reason.includes('-2019')));
+
+  // Advance past UTC midnight while idle: reconcile refreshes both demoResults and liveResults so day.skips clears to 0!
+  now = Date.UTC(2026, 11, 21, 0, 0, 30);
+  await bot.reconcile(now);
+  const midnightWrite = store.writes.at(-1)!;
+  assert.ok(midnightWrite.demoResults, 'UTC midnight rollover refreshes demoResults');
+  assert.ok(midnightWrite.liveResults, 'UTC midnight rollover refreshes liveResults');
+  assert.equal(midnightWrite.demoResults.day.skippedCount, 0);
+  assert.equal(midnightWrite.demoResults.day.skips.length, 0);
+  assert.equal(midnightWrite.liveResults.day.skippedCount, 0);
+  assert.equal(midnightWrite.liveResults.day.skips.length, 0);
+  // Week still retains yesterday's skips.
+  assert.equal(midnightWrite.liveResults.week.skippedCount, 6);
 
   await bot.stop();
 });
