@@ -180,7 +180,13 @@ test('openPosition executes full 6-step bracket with RESULT, uppercase priceProt
       assert.equal(call.params.get('leverage'), '3', 'Must clamp 4x configured leverage to bracket max 3x');
       return jsonResp({ leverage: 3 });
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
+      assert.equal(call.params.get('type'), 'LIMIT');
+      assert.equal(call.params.get('price'), '1.0100');
       assert.equal(call.params.get('newOrderRespType'), 'RESULT');
       assert.ok((call.params.get('newClientOrderId') ?? '').length <= 28);
       return jsonResp({ orderId: 1001, status: 'FILLED', executedQty: '10.0', avgPrice: '1.0010' });
@@ -193,7 +199,12 @@ test('openPosition executes full 6-step bracket with RESULT, uppercase priceProt
       assert.ok((call.params.get('clientAlgoId') ?? '').length <= 28);
       return jsonResp({ algoId: 7777, clientAlgoId: call.params.get('clientAlgoId') });
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'LIMIT') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
       assert.equal(call.params.get('reduceOnly'), 'true');
       return jsonResp({ orderId: 2002, status: 'NEW' });
     }
@@ -222,6 +233,7 @@ test('openPosition executes full 6-step bracket with RESULT, uppercase priceProt
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
 
@@ -266,7 +278,11 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
     if (call.path === '/fapi/v1/marginType') return jsonResp({});
     if (call.path === '/fapi/v1/leverage') return jsonResp({});
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
       slPosted = true;
       const err = new Error('request timed out');
       err.name = 'TimeoutError';
@@ -275,7 +291,12 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
     if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
       return jsonResp({ code: -4116, msg: 'ClientOrderId is duplicated.' }, 400);
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'LIMIT') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
       return jsonResp({ orderId: 902, status: 'NEW' });
     }
     return jsonResp({});
@@ -299,6 +320,7 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(res.ok, true);
@@ -336,6 +358,7 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(lockRes.ok, false);
@@ -350,6 +373,7 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(marginRes.ok, false);
@@ -427,6 +451,7 @@ test('SL -2021 differentiates real markPrice breach (IMMEDIATE_SL, no lock) from
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(breachedRes.ok, false);
@@ -445,6 +470,7 @@ test('SL -2021 differentiates real markPrice breach (IMMEDIATE_SL, no lock) from
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(bugRes.ok, false);
@@ -464,6 +490,7 @@ test('SL -2021 differentiates real markPrice breach (IMMEDIATE_SL, no lock) from
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(nakedRes.ok, false);
@@ -1194,13 +1221,22 @@ test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant ma
       }
       return jsonResp({ leverage: 4 });
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
       return jsonResp({ orderId: 4001, status: 'FILLED', executedQty: '10', avgPrice: '1.001' });
     }
     if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
       return jsonResp({ algoId: 4002, clientAlgoId: call.params.get('clientAlgoId') });
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'LIMIT') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
       return jsonResp({ orderId: 4003, status: 'NEW' });
     }
     return jsonResp({});
@@ -1230,6 +1266,7 @@ test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant ma
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(res.ok, true, 'transient Step 1 timeout and Step 2 -1007 both recover cleanly');
@@ -1290,13 +1327,22 @@ test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant ma
       }
       return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
       return jsonResp({ orderId: 5001, status: 'FILLED', executedQty: '10', avgPrice: '1.001' });
     }
     if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
       return jsonResp({ algoId: 5002, clientAlgoId: call.params.get('clientAlgoId') });
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'LIMIT') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
       return jsonResp({ orderId: 5003, status: 'NEW' });
     }
     return jsonResp({});
@@ -1321,6 +1367,7 @@ test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant ma
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(okRes.ok, true);
@@ -1336,6 +1383,7 @@ test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant ma
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(skipRes.ok, false);
@@ -1350,6 +1398,7 @@ test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant ma
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(timeoutRes.ok, false);
@@ -1359,5 +1408,227 @@ test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant ma
     }
   } finally {
     rmSync(tmp2.dir, { recursive: true, force: true });
+  }
+});
+
+test('openPosition LIMIT FOK handles EXPIRED/EXPIRED_IN_MATCH, -4016/-4024, single-pass timeout verify, non-clobbering avgPrice=0, and reconcile pending self-healing', async () => {
+  type Scenario =
+    | 'EXPIRED'
+    | 'EXPIRED_IN_MATCH'
+    | 'ERR_5021'
+    | 'ERR_4016'
+    | 'ERR_4024'
+    | 'TIMEOUT_EXPIRED'
+    | 'FILLED_ZERO_AVG_NULL_VERIFY'
+    | 'PRIOR_EXPIRED_CLEAN_CHECK'
+    | 'AMBIGUOUS_OUTAGE_HEAL';
+
+  let scenario: Scenario = 'EXPIRED';
+  let postAttempted = false;
+  let verifyOrderCalls = 0;
+  let postPosRiskCalls = 0;
+  let healOpenPos = false;
+
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance') {
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '97.5' }]);
+    }
+    if (call.path === '/fapi/v1/leverageBracket') {
+      return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+    }
+    if (call.path === '/fapi/v2/positionRisk') {
+      if (healOpenPos) {
+        return jsonResp([
+          {
+            symbol: '1000000MOGUSDT',
+            positionAmt: '10',
+            entryPrice: '1.005',
+            markPrice: '1.006',
+            unRealizedProfit: '0.01',
+            leverage: '4',
+            marginType: 'isolated',
+          },
+        ]);
+      }
+      if (postAttempted) {
+        postPosRiskCalls++;
+        if (scenario === 'AMBIGUOUS_OUTAGE_HEAL') {
+          const err = new Error('The operation was aborted due to timeout');
+          err.name = 'TimeoutError';
+          throw err;
+        }
+      }
+      return jsonResp([
+        { symbol: '1000000MOGUSDT', positionAmt: '0', marginType: 'isolated', leverage: '4' },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders' || call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+    if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+      if (!postAttempted) {
+        if (scenario === 'PRIOR_EXPIRED_CLEAN_CHECK') {
+          return jsonResp({ orderId: 777, status: 'EXPIRED', executedQty: '0', avgPrice: '0' });
+        }
+        return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      verifyOrderCalls++;
+      if (scenario === 'TIMEOUT_EXPIRED') {
+        return jsonResp({ orderId: 888, status: 'EXPIRED', executedQty: '0', avgPrice: '0' });
+      }
+      if (scenario === 'FILLED_ZERO_AVG_NULL_VERIFY' || scenario === 'AMBIGUOUS_OUTAGE_HEAL') {
+        return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
+      postAttempted = true;
+      if (scenario === 'EXPIRED') {
+        return jsonResp({ orderId: 6001, status: 'EXPIRED', executedQty: '0', avgPrice: '0' });
+      }
+      if (scenario === 'EXPIRED_IN_MATCH') {
+        return jsonResp({ orderId: 6002, status: 'EXPIRED_IN_MATCH', executedQty: '0', avgPrice: '0' });
+      }
+      if (scenario === 'ERR_5021') {
+        return jsonResp(
+          {
+            code: -5021,
+            msg: 'Due to the order could not be filled immediately, the FOK order has been rejected.',
+          },
+          400,
+        );
+      }
+      if (scenario === 'ERR_4016') {
+        return jsonResp({ code: -4016, msg: "Limit price can't be higher than maxPrice." }, 400);
+      }
+      if (scenario === 'ERR_4024') {
+        return jsonResp({ code: -4024, msg: "Limit price can't be lower than minPrice." }, 400);
+      }
+      if (scenario === 'TIMEOUT_EXPIRED' || scenario === 'AMBIGUOUS_OUTAGE_HEAL') {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      if (scenario === 'FILLED_ZERO_AVG_NULL_VERIFY') {
+        return jsonResp({ orderId: 6003, status: 'FILLED', executedQty: '10', avgPrice: '0' });
+      }
+    }
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      return jsonResp({ algoId: 6100, clientAlgoId: call.params.get('clientAlgoId') });
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
+      return jsonResp({ orderId: 6101, status: 'NEW' });
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE + 3_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const run = () => {
+      postAttempted = false;
+      verifyOrderCalls = 0;
+      postPosRiskCalls = 0;
+      return trader.openPosition({
+        candidate: makeCandidate(),
+        qty: 10,
+        stepDecimals: 1,
+        leverage: 4,
+        tpOrderType: 'LIMIT',
+        plannedRiskUsdt: 1.0,
+        lotRules: LOT_RULES,
+        limitPrice: 1.01,
+        now: BASE + 3_000,
+      });
+    };
+
+    // 1. Immediate HTTP 200 EXPIRED and EXPIRED_IN_MATCH skip verifyEntryOrder & positionRisk and clear pending.
+    for (const s of ['EXPIRED', 'EXPIRED_IN_MATCH'] as const) {
+      scenario = s;
+      const r = await run();
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.equal(r.kind, 'SKIP');
+      assert.equal(verifyOrderCalls, 0, `${s} must not call verifyEntryOrder`);
+      assert.equal(postPosRiskCalls, 0, `${s} must not call post-entry positionRisk`);
+      assert.equal(trader.hasPendingEntries(), false);
+    }
+
+    // 2. -5021 (Binance FOK reject) and -4016 / -4024 (PERCENT_PRICE) return SKIP and clear pending.
+    for (const s of ['ERR_5021', 'ERR_4016', 'ERR_4024'] as const) {
+      scenario = s;
+      const r = await run();
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.equal(r.kind, 'SKIP');
+      assert.equal(verifyOrderCalls, 0, `${s} must not call verifyEntryOrder`);
+      assert.equal(postPosRiskCalls, 0, `${s} must not call post-entry positionRisk`);
+      assert.equal(trader.hasPendingEntries(), false);
+    }
+
+    // 3. Timeout -> single-pass verifyEntryOrder confirms EXPIRED -> SKIP with 1 verify call and 0 positionRisk.
+    scenario = 'TIMEOUT_EXPIRED';
+    const timeoutExp = await run();
+    assert.equal(timeoutExp.ok, false);
+    if (!timeoutExp.ok) assert.equal(timeoutExp.kind, 'SKIP');
+    assert.equal(verifyOrderCalls, 1, 'verifyEntryOrder runs once and exits on EXPIRED');
+    assert.equal(postPosRiskCalls, 0, 'terminal EXPIRED short-circuits without redundant positionRisk');
+    assert.equal(trader.hasPendingEntries(), false);
+
+    // 4. HTTP 200 FILLED with avgPrice="0" does NOT clobber filledQty=10 if verifyEntryOrder returns null.
+    scenario = 'FILLED_ZERO_AVG_NULL_VERIFY';
+    const zeroAvgRes = await run();
+    assert.equal(zeroAvgRes.ok, true, 'known filledQty survives null verifyEntryOrder');
+    if (zeroAvgRes.ok) {
+      assert.equal(zeroAvgRes.position.qty, 10);
+      assert.equal(
+        zeroAvgRes.position.fillPrice,
+        makeCandidate().livePrice,
+        'falls back to candidate.livePrice',
+      );
+      assert.equal(zeroAvgRes.position.slArmed, true);
+      assert.equal(zeroAvgRes.position.tpArmed, true);
+    }
+
+    // 5. checkCleanSymbol skips previously EXPIRED entryClientId to prevent -4116 after crash.
+    scenario = 'PRIOR_EXPIRED_CLEAN_CHECK';
+    const priorExp = await run();
+    assert.equal(priorExp.ok, false);
+    if (!priorExp.ok) {
+      assert.equal(priorExp.kind, 'SKIP');
+      assert.match(priorExp.reason, /EXPIRED/);
+    }
+
+    // 6. Ambiguous timeout where both verifiers fail retains bot-pending.json; next idle reconcile self-heals!
+    scenario = 'AMBIGUOUS_OUTAGE_HEAL';
+    const ambig = await run();
+    assert.equal(ambig.ok, false);
+    if (!ambig.ok) assert.equal(ambig.kind, 'ERROR');
+    assert.equal(trader.hasPendingEntries(), true, 'retains bot-pending.json when positionRisk fails');
+
+    healOpenPos = true;
+    const healed = await trader.reconcile([], false, BASE + 33_000);
+    assert.equal(
+      healed.openPositions.length,
+      1,
+      'reconcile drains bot-pending.json and adopts filled position',
+    );
+    assert.equal(healed.openPositions[0].slArmed, true, 'self-healed position immediately arms SL');
+    assert.equal(healed.openPositions[0].tpArmed, true, 'self-healed position immediately arms TP');
+    assert.equal(trader.hasPendingEntries(), false, 'bot-pending.json cleared after self-heal');
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
   }
 });

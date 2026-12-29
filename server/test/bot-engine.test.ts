@@ -985,3 +985,120 @@ test('onBarSignals skips redundant Firestore lease renewals while >= 45s remains
 
   await bot.stop();
 });
+
+test('LIVE FOK skips never trip 3-error lock, null limitPrice skips before runaway guard, and pending drains after LIVE->DEMO switch', async () => {
+  let now = BASE + 3_000;
+  let seenLimitPrice: number | null = null;
+  let reconcileCalls = 0;
+  let pendingFlag = false;
+  const store = new FakeBotStore();
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    hasPendingEntries: () => pendingFlag,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async (input) => {
+      seenLimitPrice = input.limitPrice;
+      return { ok: false, kind: 'SKIP', reason: `FOK unfilled beyond maxDrift (cap ${input.limitPrice})` };
+    },
+    closePositionManual: async () => null,
+    reconcile: async () => {
+      reconcileCalls++;
+      pendingFlag = false;
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start();
+
+  // 4 consecutive FOK SKIPs must NEVER engage the 3-error hard lock.
+  for (let i = 0; i < 4; i++) {
+    const barOpen = BASE - HOUR + i * HOUR;
+    now = barOpen + HOUR + 3_000;
+    await bot.onBarSignals({
+      candidates: [
+        makeCandidate({
+          symbol: 'ARCUSDT',
+          barOpenTime: barOpen,
+          barCloseTime: barOpen + HOUR - 1,
+          openedAt: barOpen + HOUR,
+        }),
+      ],
+      barUpdates: [],
+      paperTrades: [],
+      now,
+    });
+  }
+  assert.equal(seenLimitPrice, 1.01, 'openPosition receives inward-rounded FOK limitPrice');
+  assert.equal(bot.currentStatus()?.locked, false, '4 FOK SKIP results never trip hard lock');
+
+  // Invalid FOK limitPrice (tick: 0) records SKIP before incrementing runaway guard attempts.
+  const attemptsBeforeBad = [...(store.writes.at(-1)?.memory.locks.LIVE.recentAttempts ?? [])];
+  const barBad = BASE + 5 * HOUR;
+  now = barBad + HOUR + 3_000;
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ARCUSDT',
+        tick: 0,
+        barOpenTime: barBad,
+        barCloseTime: barBad + HOUR - 1,
+        openedAt: barBad + HOUR,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  const savedMem = store.writes.at(-1)?.memory;
+  assert.deepEqual(
+    savedMem?.locks.LIVE.recentAttempts,
+    attemptsBeforeBad,
+    'invalid FOK limit skips before runaway guard',
+  );
+
+  // Switching LIVE -> DEMO while bot-pending.json exists still triggers liveExecutor.reconcile()!
+  pendingFlag = true;
+  store.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: true });
+  await bot.enqueue(async () => {});
+  const beforeRec = reconcileCalls;
+  await bot.reconcile(now + 30_000);
+  assert.equal(
+    reconcileCalls,
+    beforeRec + 1,
+    'reconcile drains pending entries even after LIVE->DEMO switch',
+  );
+
+  await bot.stop();
+});
