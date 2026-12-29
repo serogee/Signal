@@ -337,6 +337,14 @@ data class BotClosedTrade(
     val takerBuyRatio: Double? = null,
 )
 
+data class BotSkippedEntry(
+    val symbol: String,
+    val side: Side,
+    val barOpenTime: Long,
+    val time: Long,
+    val reason: String,
+)
+
 data class BotResultsPeriod(
     val from: Long = 0L,
     val won: Int = 0,
@@ -355,6 +363,7 @@ data class BotResultsPeriod(
     val daily: List<BrktDailyStat> = emptyList(),
     val byTier: BrktTierBreakdown = BrktTierBreakdown(),
     val recent: List<BotClosedTrade> = emptyList(),
+    val skips: List<BotSkippedEntry> = emptyList(),
 )
 
 data class BotResults(

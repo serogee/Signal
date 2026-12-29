@@ -1995,11 +1995,22 @@ export class BinanceTrader implements LiveBotExecutor {
     const fundingR = fundingUsdt / actualRisk;
     const tradeR = netUsdt / actualRisk;
 
-    // Classify exit reason accurately (including PARTIAL_TP_SL, LIQUIDATION, ADL, SETTLEMENT).
+    // Classify exit reason accurately (including PARTIAL_TP_SL, LIQUIDATION, ADL, SETTLEMENT, external MANUAL_CLOSE).
     const hasSlFill =
       slChildOrderId !== null && closingFills.some((f) => String(f.orderId) === slChildOrderId);
     const hasTpFill =
       tpChildOrderId !== null && closingFills.some((f) => String(f.orderId) === tpChildOrderId);
+    const slDist = Math.abs(pos.fillPrice - pos.stopLoss);
+    const innerBuf = slDist > 0 ? slDist * 0.05 : Math.min(pos.stopLoss, pos.takeProfit) * (pos.slPct * 0.05);
+    const bracketLo = Math.min(pos.stopLoss, pos.takeProfit) + innerBuf;
+    const bracketHi = Math.max(pos.stopLoss, pos.takeProfit) - innerBuf;
+    const closedInsideBracket =
+      closingFills.length > 0 &&
+      pos.stopLoss > 0 &&
+      pos.takeProfit > 0 &&
+      bracketLo < bracketHi &&
+      vwapExit > bracketLo &&
+      vwapExit < bracketHi;
     let exitReason: BotExitReason;
     if (forcedReason) {
       exitReason = forcedReason;
@@ -2015,6 +2026,8 @@ export class BinanceTrader implements LiveBotExecutor {
       exitReason = 'TAKE_PROFIT';
     } else if (hasSlFill) {
       exitReason = 'STOP_LOSS';
+    } else if (closedInsideBracket) {
+      exitReason = 'MANUAL_CLOSE';
     } else {
       exitReason = grossUsdt > 0 ? 'TAKE_PROFIT' : 'STOP_LOSS';
     }

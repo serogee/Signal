@@ -904,6 +904,8 @@ test('reconcile recognizes Binance Algo orderType field and ignores empty actual
     // closedAt must come from actual closing fill timestamp (BASE + 1000), not wall-clock now (BASE + 5000)!
     assert.equal(closedOut.closedTrades[0].time, BASE + 1000);
     assert.equal(closedOut.closedTrades[0].feeUsdt, -0.05);
+    assert.equal(closedOut.closedTrades[0].exitReason, 'MANUAL_CLOSE');
+    assert.equal(closedOut.closedTrades[0].exitWon, true);
   } finally {
     rmSync(tmp.dir, { recursive: true, force: true });
   }
@@ -1822,4 +1824,119 @@ test('startupRecover defers pending deletion until Step 3 succeeds, HTTP 400/-10
   } finally {
     rmSync(tmp.dir, { recursive: true, force: true });
   }
+});
+
+test('reconcile classifies external mid-bracket closes as MANUAL_CLOSE with price-unit inner buffer', async () => {
+  async function runCase(pos: BotOpenPosition, fillPrice: number, realizedPnl: number) {
+    const exitSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '200', availableBalance: '200' }]);
+      if (call.path === '/fapi/v2/positionRisk') return jsonResp([]);
+      if (call.path === '/fapi/v1/openOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/income') return jsonResp([]);
+      if (call.method === 'GET' && call.path === '/fapi/v1/algoOrder') {
+        return jsonResp({ algoId: 1001, actualOrderId: '' });
+      }
+      if (call.path === '/fapi/v1/userTrades') {
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 9999,
+            symbol: pos.symbol,
+            side: exitSide,
+            price: String(fillPrice),
+            qty: String(pos.qty),
+            realizedPnl: String(realizedPnl),
+            commission: '0.02',
+            commissionAsset: 'USDT',
+            time: BASE + 1000,
+          },
+        ]);
+      }
+      return jsonResp({});
+    });
+    const tmp = tempPendingPath();
+    try {
+      const trader = new BinanceTrader({
+        apiKey: 'k',
+        apiSecret: 's',
+        pendingFilePath: tmp.path,
+        now: () => BASE + 5000,
+        fetchImpl,
+        retryDelaysMs: [0, 0, 0],
+      });
+      const rec = await trader.reconcile([pos], false, BASE + 5000);
+      assert.equal(rec.closedTrades.length, 1);
+      return rec.closedTrades[0];
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  }
+
+  const btcLong: BotOpenPosition = {
+    tradeId: 'live_BTCUSDT_buf',
+    mode: 'LIVE',
+    symbol: 'BTCUSDT',
+    side: 'LONG',
+    openedAt: BASE - HOUR,
+    barOpenTime: BASE - 2 * HOUR,
+    qty: 0.01,
+    entrySignal: 50000,
+    fillPrice: 50000,
+    markPrice: 49500,
+    stopLoss: 47000,
+    takeProfit: 56000,
+    slPct: 0.06,
+    tpPct: 0.12,
+    leverage: 4,
+    plannedRiskUsdt: 30,
+    actualRiskUsdt: 30,
+    marginUsdt: 125,
+    unrealizedPnlUsdt: -5,
+    unrealizedR: -0.1667,
+    slArmed: true,
+    tpArmed: true,
+    tpOrderType: 'LIMIT',
+    decimals: 1,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+  };
+  // SL wick fill bounced to 47100 (within 0.05 * 3000 = 150 inner buffer of SL=47000) -> STOP_LOSS!
+  const slWick = await runCase(btcLong, 47100, -29);
+  assert.equal(slWick.exitReason, 'STOP_LOSS');
+  assert.equal(slWick.exitWon, false);
+
+  // Manual close in loss strictly inside bracket (48500 > 47150) -> MANUAL_CLOSE!
+  const manualLoss = await runCase(btcLong, 48500, -15);
+  assert.equal(manualLoss.exitReason, 'MANUAL_CLOSE');
+  assert.equal(manualLoss.exitWon, false);
+
+  // Sub-cent SHORT: fill=0.005, SL=0.0055, TP=0.004 -> innerBuf = 0.0005 * 0.05 = 0.000025.
+  const subCentShort: BotOpenPosition = {
+    ...btcLong,
+    tradeId: 'live_MEMEUSDT_buf',
+    symbol: 'MEMEUSDT',
+    side: 'SHORT',
+    qty: 2000,
+    entrySignal: 0.005,
+    fillPrice: 0.005,
+    markPrice: 0.0048,
+    stopLoss: 0.0055,
+    takeProfit: 0.004,
+    slPct: 0.1,
+    tpPct: 0.2,
+    plannedRiskUsdt: 1,
+    actualRiskUsdt: 1,
+    marginUsdt: 2.5,
+    decimals: 5,
+  };
+  const subManual = await runCase(subCentShort, 0.0048, 0.4);
+  assert.equal(subManual.exitReason, 'MANUAL_CLOSE');
+  assert.equal(subManual.exitWon, true);
+
+  const subSlWick = await runCase(subCentShort, 0.00549, -0.98);
+  assert.equal(subSlWick.exitReason, 'STOP_LOSS');
 });

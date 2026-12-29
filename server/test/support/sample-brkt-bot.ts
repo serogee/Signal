@@ -172,6 +172,7 @@ export function sampleBrktBotDocuments(): SampleBrktBotDocuments {
       low: { won: 0, trades: 0, r: 0, rPerTrade: 0 },
     },
     recent: [closedTrade],
+    skips: [],
   };
 
   const results: BotResultsDocument = {

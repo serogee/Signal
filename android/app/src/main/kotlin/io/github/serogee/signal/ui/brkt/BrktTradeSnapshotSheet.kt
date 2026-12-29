@@ -32,6 +32,8 @@ import io.github.serogee.signal.data.BlendedTrade
 import io.github.serogee.signal.data.BotExecutionInfo
 import io.github.serogee.signal.data.BotExitReason
 import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BotOverrideKind
+import io.github.serogee.signal.data.BotOverrideNote
 import io.github.serogee.signal.data.Brkt3Gates
 import io.github.serogee.signal.data.BrktBacktestTrade
 import io.github.serogee.signal.data.BrktClosedTrade
@@ -130,6 +132,7 @@ data class BrktTradeSnapshot(
     val hideConfidence: Boolean = false,
     val pickKind: Kind? = null,
     val botExecution: BotExecutionInfo? = null,
+    val overrideNote: BotOverrideNote? = null,
 ) {
     val holdMs: Long?
         get() = openedAt?.let { (closedAt - it).coerceAtLeast(0L) }
@@ -214,6 +217,7 @@ fun BlendedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTradeSn
         useUtcTime = true,
         sourceLabel = label,
         botExecution = botExecution,
+        overrideNote = overrideNote,
     )
 }
 
@@ -649,9 +653,11 @@ private fun BrktTradeSnapshotCard(
             )
         }
 
-        // Bot execution breakdown card (shown on Demo Bot and Live Bot snapshots).
-        snapshot.botExecution?.let { exec ->
-            BotExecutionSnapshotCard(exec = exec, decimals = snapshot.decimals)
+        // Bot execution breakdown card (Demo/Live snapshots) or override/skip context card (Paper in All).
+        if (snapshot.botExecution != null) {
+            BotExecutionSnapshotCard(exec = snapshot.botExecution, decimals = snapshot.decimals)
+        } else if (snapshot.overrideNote != null) {
+            BotOverrideSnapshotCard(note = snapshot.overrideNote)
         }
 
         // Bottom R breakdown bar (Price R | Funding R | Net R, or Exit | Hold | Net R when unsplit).
@@ -779,6 +785,54 @@ private fun BotExecutionSnapshotCard(exec: BotExecutionInfo, decimals: Int) {
                 alignEnd = true,
             )
         }
+    }
+}
+
+@Composable
+private fun BotOverrideSnapshotCard(note: BotOverrideNote) {
+    val modeLabel = if (note.botMode == BotMode.LIVE) "Live Bot" else "Demo Bot"
+    val modeColor = if (note.botMode == BotMode.LIVE) Colors.Green else Colors.Yellow
+    val modeBg = if (note.botMode == BotMode.LIVE) Colors.GreenBack else Colors.YellowBack
+    val heading = when (note.kind) {
+        BotOverrideKind.MANUAL_CLOSE -> "Manual close, Paper result shown"
+        BotOverrideKind.SKIPPED -> "Entry skipped, Paper result shown"
+    }
+    val pillText = when (note.kind) {
+        BotOverrideKind.MANUAL_CLOSE -> "Manual"
+        BotOverrideKind.SKIPPED -> "Skipped"
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(QuietSheetSurface)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).padding(end = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(modeBg)
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                ) {
+                    Txt(modeLabel, size = 10, color = modeColor, weight = FontWeight.SemiBold)
+                }
+                Txt(heading, Modifier.weight(1f, fill = false), size = 11, color = Colors.Muted)
+            }
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Colors.Raised)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Txt(pillText, size = 10, color = Colors.Muted, weight = FontWeight.Medium)
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(QuietSheetDivider))
+        Txt(note.detail, size = 11.5, color = Colors.Text, maxLines = 3)
     }
 }
 

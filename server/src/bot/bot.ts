@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { BrktSettings } from '../brkt/settings.ts';
 import { brktCapModeOf, DEFAULT_BRKT_SETTINGS } from '../brkt/settings.ts';
 import { brktNetR, brktTradeMatchesPreset, type BrktTradeRecord } from '../brkt/trades.ts';
+import { startOfDay } from '../scan/pick-coins.ts';
 import {
   VirtualDemoEngine,
   type BotMarketBarUpdate,
@@ -42,7 +43,7 @@ import {
   type LiveLedgerState,
   type SendBotAlerts,
 } from './store.ts';
-import { summarizeBotResults } from './summary.ts';
+import { summarizeBotResults, type BotSkipRecord } from './summary.ts';
 import type {
   BotAccountSummary,
   BotActionRequest,
@@ -166,6 +167,16 @@ function pushBounded<T>(list: T[], item: T, max: number): T[] {
   return next.length > max ? next.slice(next.length - max) : next;
 }
 
+function pushBoundedSkips(list: BotSkipRecord[], item: BotSkipRecord, maxPerMode: number): BotSkipRecord[] {
+  const other = list.filter((s) => s.mode !== item.mode);
+  const same = pushBounded(
+    list.filter((s) => s.mode === item.mode),
+    item,
+    maxPerMode,
+  );
+  return [...other, ...same].sort((a, b) => a.time - b.time);
+}
+
 /**
  * Isolated Brkt3 automated execution controller with its own async mutex (botQueue),
  * VirtualDemoEngine, pluggable LiveBotExecutor, 3-layer lock system, and queued TTL actions.
@@ -215,6 +226,7 @@ export class BrktBot {
   private lastHealthStatus: BotHealthStatus = 'TOO_EARLY';
   private demoResultsDirty = true;
   private liveResultsDirty = true;
+  private lastResultsDay = 0;
   private enabledAt: Record<BotMode, number> = { DEMO: 0, LIVE: 0 };
   /** Durable retry buffers so a transient Firestore error never drops closed trades or alerts. */
   private pendingDemoTrades: BotClosedTrade[] = [];
@@ -298,6 +310,7 @@ export class BrktBot {
     if (this.started) return;
     this.appBrktSettings = initialAppBrktSettings;
     const now = this.nowFn();
+    this.lastResultsDay = startOfDay(now);
     const saved = await this.store.load(now);
     this.hydrate(saved);
     this.started = true;
@@ -421,6 +434,7 @@ export class BrktBot {
 
       // 4. Re-evaluate Layer 1 & Layer 2 health status even if no trades closed (e.g. Paper forward stream changed).
       this.evaluatePostCloseLocks(this.botSettings.mode, alerts, now);
+      this.checkResultsMidnightRollover(now);
 
       await this.persistAndNotify(alerts, now, newDemoTrades, newLiveTrades);
     });
@@ -455,6 +469,7 @@ export class BrktBot {
         this.evaluatePostCloseLocks('LIVE', alerts, now);
       }
       this.evaluatePostCloseLocks(this.botSettings.mode, alerts, now);
+      this.checkResultsMidnightRollover(now);
       await this.persistAndNotify(alerts, now, [], newLiveTrades);
 
       const day = Math.floor(now / 86_400_000);
@@ -599,7 +614,10 @@ export class BrktBot {
     this.eventNumber = mem?.eventNumber ?? 0;
     this.handledActionIds = [...(mem?.handledActionIds ?? [])].slice(-MAX_TRACKED_IDS);
     this.handledEntryKeys = [...(mem?.handledEntryKeys ?? [])].slice(-MAX_TRACKED_IDS);
-    this.skips = [...(mem?.skips ?? [])].slice(-MAX_TRACKED_IDS);
+    const savedSkips = mem?.skips ?? [];
+    const demoSkips = savedSkips.filter((s) => s.mode === 'DEMO').slice(-MAX_TRACKED_IDS);
+    const liveSkips = savedSkips.filter((s) => s.mode === 'LIVE').slice(-MAX_TRACKED_IDS);
+    this.skips = [...demoSkips, ...liveSkips].sort((a, b) => a.time - b.time);
     this.recentEvents = [...(mem?.recentEvents ?? [])].slice(-MAX_RECENT_EVENTS);
     this.unsentAlerts = [...(mem?.unsentAlerts ?? [])];
     this.notifiedIncidents = [...(mem?.notifiedIncidents ?? [])].slice(-MAX_NOTIFIED_INCIDENTS);
@@ -738,7 +756,7 @@ export class BrktBot {
         freshness.reason === 'STALE_BAR'
           ? `Bar age ${Math.round(freshness.ageMs / 1000)}s exceeded 120s gate`
           : `Price drifted ${(freshness.driftPct * 100).toFixed(2)}% (max ${(freshness.maxDriftPct * 100).toFixed(2)}%)`;
-      this.recordSkip(mode, candidate.symbol, candidate.side, reasonText, alerts, now);
+      this.recordSkip(mode, candidate.symbol, candidate.side, candidate.barOpenTime, reasonText, alerts, now);
       return;
     }
 
@@ -815,6 +833,7 @@ export class BrktBot {
           mode,
           candidate.symbol,
           candidate.side,
+          candidate.barOpenTime,
           'Invalid FOK limit price bounds',
           alerts,
           now,
@@ -837,6 +856,14 @@ export class BrktBot {
 
     if (!sized.ok) {
       if (sized.reason === 'INSUFFICIENT_MARGIN') {
+        this.appendSkipRecord(
+          mode,
+          candidate.symbol,
+          candidate.side,
+          candidate.barOpenTime,
+          sized.detail,
+          now,
+        );
         this.recordErrorIncident(
           mode,
           `margin:${candidate.symbol}:${candidate.barOpenTime}`,
@@ -848,7 +875,15 @@ export class BrktBot {
           now,
         );
       } else {
-        this.recordSkip(mode, candidate.symbol, candidate.side, sized.detail, alerts, now);
+        this.recordSkip(
+          mode,
+          candidate.symbol,
+          candidate.side,
+          candidate.barOpenTime,
+          sized.detail,
+          alerts,
+          now,
+        );
       }
       return;
     }
@@ -933,6 +968,14 @@ export class BrktBot {
         this.engageLock('LIVE', result.reason, alerts, now);
       } else if (result.kind === 'MARGIN') {
         // -2019 insufficient margin never counts toward the 3 consecutive API failures hard lock.
+        this.appendSkipRecord(
+          'LIVE',
+          candidate.symbol,
+          candidate.side,
+          candidate.barOpenTime,
+          result.reason,
+          now,
+        );
         this.recordErrorIncident(
           'LIVE',
           `margin:${candidate.symbol}:${candidate.barOpenTime}`,
@@ -944,7 +987,15 @@ export class BrktBot {
           now,
         );
       } else if (result.kind === 'SKIP') {
-        this.recordSkip('LIVE', candidate.symbol, candidate.side, result.reason, alerts, now);
+        this.recordSkip(
+          'LIVE',
+          candidate.symbol,
+          candidate.side,
+          candidate.barOpenTime,
+          result.reason,
+          alerts,
+          now,
+        );
       } else {
         lock.consecutiveExecErrors++;
         this.recordErrorIncident(
@@ -1181,17 +1232,46 @@ export class BrktBot {
     }
   }
 
+  private checkResultsMidnightRollover(now: number): void {
+    const today = startOfDay(now);
+    if (this.lastResultsDay !== 0 && today !== this.lastResultsDay) {
+      if (this.demoTrades.length > 0 || this.skips.some((s) => s.mode === 'DEMO')) {
+        this.demoResultsDirty = true;
+      }
+      if (this.liveTrades.length > 0 || this.skips.some((s) => s.mode === 'LIVE')) {
+        this.liveResultsDirty = true;
+      }
+    }
+    this.lastResultsDay = today;
+  }
+
+  private appendSkipRecord(
+    mode: BotMode,
+    symbol: string,
+    side: BotSignalCandidate['side'],
+    barOpenTime: number,
+    detail: string,
+    now: number,
+  ): void {
+    this.skips = pushBoundedSkips(
+      this.skips,
+      { time: now, mode, symbol, side, barOpenTime, reason: detail },
+      MAX_TRACKED_IDS,
+    );
+    if (mode === 'DEMO') this.demoResultsDirty = true;
+    else this.liveResultsDirty = true;
+  }
+
   private recordSkip(
     mode: BotMode,
     symbol: string,
     side: BotSignalCandidate['side'],
+    barOpenTime: number,
     detail: string,
     alerts: BotAlertDocument[],
     now: number,
   ): void {
-    this.skips = pushBounded(this.skips, { time: now, mode, symbol, reason: detail }, MAX_TRACKED_IDS);
-    if (mode === 'DEMO') this.demoResultsDirty = true;
-    else this.liveResultsDirty = true;
+    this.appendSkipRecord(mode, symbol, side, barOpenTime, detail, now);
     const title = `${mode === 'LIVE' ? 'Live' : 'Demo'} Bot skipped ${symbol}`;
     this.addEvent(mode, 'SKIPPED', symbol, side, title, detail, now);
     if (this.channelAllowed(mode, 'SKIPPED')) {

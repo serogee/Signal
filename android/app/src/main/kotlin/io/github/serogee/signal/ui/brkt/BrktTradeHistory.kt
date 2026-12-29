@@ -14,11 +14,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BrktConfidenceTier
+import io.github.serogee.signal.data.BrktTradeModifier
 import io.github.serogee.signal.data.BrktTradeOrigin
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.ui.SideTag
@@ -94,12 +96,16 @@ internal fun <T> groupByBrktMonth(
     return out
 }
 
-internal fun brktRowTimestamp(timeMillis: Long, now: Long, useUtc: Boolean = false): String =
-    if (useUtc) {
-        UTC_ROW_FMT.format(Instant.ofEpochMilli(timeMillis).atZone(ZoneOffset.UTC))
-    } else {
-        "${dayOf(timeMillis, now)}, ${timeOf(timeMillis)}"
-    }
+internal fun brktRowTimestamp(
+    timeMillis: Long,
+    now: Long,
+    useUtc: Boolean = false,
+    compact: Boolean = false,
+): String = when {
+    useUtc -> UTC_ROW_FMT.format(Instant.ofEpochMilli(timeMillis).atZone(ZoneOffset.UTC))
+    compact -> UTC_ROW_FMT.format(Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()))
+    else -> "${dayOf(timeMillis, now)}, ${timeOf(timeMillis)}"
+}
 
 /** Opt 6A centered muted Month Year separator flanked by faint horizontal hairlines. */
 @Composable
@@ -144,6 +150,7 @@ internal fun BrktUnifiedTradeRow(
     modifier: Modifier = Modifier,
     showDivider: Boolean = false,
     originTag: BrktTradeOrigin? = null,
+    modifierTag: BrktTradeModifier? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val clickMod = if (onClick != null) Modifier.press(onClick = onClick) else Modifier
@@ -171,19 +178,24 @@ internal fun BrktUnifiedTradeRow(
                     }
                 }
                 Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                    if (originTag != null) {
-                        val (tagFg, tagBg) = when (originTag) {
-                            BrktTradeOrigin.LIVE -> Colors.Green to Colors.GreenBack
-                            BrktTradeOrigin.DEMO -> Colors.Yellow to Colors.YellowBack
-                            BrktTradeOrigin.PAPER -> Colors.Muted to Colors.Raised
-                        }
-                        Box(
-                            Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(tagBg)
-                                .padding(horizontal = 4.dp, vertical = 0.5.dp),
-                        ) {
-                            Txt(originTag.badge, size = 9.5, color = tagFg, weight = FontWeight.Medium)
+                    if (originTag != null || modifierTag != null) {
+                        Row(Modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                            if (originTag != null) {
+                                val (tagFg, tagBg) = when (originTag) {
+                                    BrktTradeOrigin.LIVE -> Colors.Green to Colors.GreenBack
+                                    BrktTradeOrigin.DEMO -> Colors.Yellow to Colors.YellowBack
+                                    BrktTradeOrigin.PAPER -> Colors.Muted to Colors.Raised
+                                }
+                                BrktRowBadge(originTag.badge, tagFg, tagBg)
+                            }
+                            if (modifierTag != null) {
+                                val (modFg, modBg) = if (modifierTag.activated) {
+                                    Colors.Blue to Colors.BlueBack
+                                } else {
+                                    Colors.Muted to Colors.Raised
+                                }
+                                BrktRowBadge(modifierTag.badge, modFg, modBg)
+                            }
                         }
                     }
                     Txt("${formatPctShare(slPct)} SL, $timestampText", size = 11.5, color = Colors.Muted)
@@ -207,5 +219,17 @@ internal fun BrktUnifiedTradeRow(
         if (showDivider) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
         }
+    }
+}
+
+@Composable
+private fun BrktRowBadge(text: String, fg: Color, bg: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(bg)
+            .padding(horizontal = 4.dp, vertical = 0.5.dp),
+    ) {
+        Txt(text, size = 9.5, color = fg, weight = FontWeight.Medium)
     }
 }

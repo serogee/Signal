@@ -414,11 +414,34 @@ class ContractTest {
         assertEquals(1.94, results.all.r, 0.001)
         assertEquals(1.94, results.all.usdt, 0.001)
         assertEquals(-0.04, assertNotNull(results.all.vsPaperR), 0.001)
+        assertTrue(results.all.skips.isEmpty())
         val trade = results.all.recent.first()
         assertEquals("TAOUSDT", trade.symbol)
         assertEquals(BotExitReason.TAKE_PROFIT, trade.exitReason)
         assertEquals(0.99, trade.plannedRiskUsdt, 0.001)
         assertEquals(1.0, trade.actualRiskUsdt, 0.001)
+
+        // Verify BotSkippedEntry parsing & backward compatibility when "skips" is omitted.
+        val rawBot = org.json.JSONTokener(
+            java.io.File(System.getProperty("contract")!!).resolve("brkt-bot-results.json").readText(),
+        ).nextValue()
+        val rawBotMap = toPlain(rawBot) as Map<*, *>
+        val sampleSkip = mapOf(
+            "symbol" to "WIFUSDT",
+            "side" to "SHORT",
+            "barOpenTime" to 1_797_350_400_000L,
+            "time" to 1_797_354_003_000L,
+            "reason" to "Price drifted 1.45% (max 1.00%)",
+        )
+        val withSkipsAll = (rawBotMap["all"] as Map<*, *>) + ("skips" to listOf(sampleSkip))
+        val parsedWithSkips = Fields(rawBotMap + ("all" to withSkipsAll)).toBotResults()
+        assertEquals(1, parsedWithSkips.all.skips.size)
+        assertEquals(
+            BotSkippedEntry("WIFUSDT", Side.SHORT, 1_797_350_400_000L, 1_797_354_003_000L, "Price drifted 1.45% (max 1.00%)"),
+            parsedWithSkips.all.skips.first(),
+        )
+        val legacyAll = (rawBotMap["all"] as Map<*, *>).filterKeys { it != "skips" }
+        assertTrue(Fields(rawBotMap + ("all" to legacyAll)).toBotResults().all.skips.isEmpty())
 
         val alerts = Contract.list("brkt-bot-alerts").map { it.toBotAlert() }
         assertEquals(2, alerts.size)
