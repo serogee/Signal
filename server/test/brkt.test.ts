@@ -2741,3 +2741,199 @@ test('BrktWatcher.activeHourlySymbols scopes WS barrier to strategy picks, real 
     'excludes watched and rotated-off shadowTrade-only coins from WS barrier',
   );
 });
+
+test('BrktCoinHistory parallel shadow slots prevent Low breakouts from masking Med+ entries without extra replays', async () => {
+  // Build 24 warmup bars in [98, 100], then:
+  // - Bar 24 (t0): LONG breakout at 100.3 (Low 2/5: LONG=0, overshoot<0.5 ATR=0, SL uncapped=1, Vol>=100M=1, LS=1.5->trapped=0) -> shadowOpen under MED
+  // - Bar 25 (t0 + 1h): LONG breakout at 103.0 (Med 3/5: decisiveBreak=1, slUncapped=1, highLiquidity=1, LS=0.4->trapped=1 -> High 4/5 or Med 3/5 w/ Rule C) -> enters open without being masked by Bar 24!
+  // - Bar 26 (t0 + 2h): another Low breakout while open is active -> ignored by shadowOpen (strict watcher.ts parity)
+  // - Bar 27 (t0 + 3h): rallies to hit TP for both shadowOpen (Bar 24) and open (Bar 25)
+  const bars: Candle[] = [];
+  for (let i = 0; i < 25; i++) {
+    bars.push(candle(DAY0 + i * HOUR, 99, 100, 98, 99.2, HOUR, 0.5));
+  }
+  const tLow = DAY0 + 25 * HOUR;
+  const tMed = DAY0 + 26 * HOUR;
+  const tAfter = DAY0 + 27 * HOUR;
+  const tExit = DAY0 + 28 * HOUR;
+
+  // Bar 25: subtle LONG breakout above 100 (overshoot = 0.2 / 2 = 0.1 ATR < 0.5 -> decisiveBreak=false, LS=1.4 -> trapped=false -> Low 1/5)
+  bars.push(candle(tLow, 99.5, 100.4, 99.3, 100.2, HOUR, 0.6));
+  // Bar 26: strong LONG breakout above 100.4 (close=102.5, overshoot > 0.5 ATR -> decisiveBreak=true, LS=0.5 -> trapped=true, vol=80M < 100M -> Med 3/5 w/ Rule C)
+  bars.push(candle(tMed, 100.2, 102.8, 100.0, 102.5, HOUR, 0.62));
+  // Bar 27: holds inside SL/TP of both trades
+  bars.push(candle(tAfter, 102.5, 104.0, 102.0, 103.5, HOUR, 0.6));
+  // Bar 28: pumps sharply to hit TP of both trades
+  bars.push(candle(tExit, 103.5, 125.0, 103.0, 124.0, HOUR, 0.6));
+
+  const daily = [
+    { ...candle(DAY0 - DAY, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+    { ...candle(DAY0, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+  ];
+  const lsMap = new Map<number, number>([
+    [tLow, 1.4], // LONG with LS > 1 -> retailTrapped = false -> score 1/5 (slUncapped only, vol 80M < 100M) -> LOW
+    [tMed, 0.5], // LONG with LS < 1 -> retailTrapped = true + decisiveBreak + slUncapped -> score 3/5 MED Rule C
+    [tAfter, 1.5],
+  ]);
+  const oiMap = new Map<number, number>([
+    [tLow - 12 * HOUR, 1000],
+    [tLow, 1050],
+    [tMed - 12 * HOUR, 1000],
+    [tMed, 1060],
+    [tAfter - 12 * HOUR, 1000],
+    [tAfter, 1070],
+  ]);
+
+  // 1. Full replay under MED must emit BOTH the Low shadow trade and the unmasked Med active trade.
+  const full = replayBrktCandles(bars, daily, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0, lsMap, oiMap);
+  assert.ok(full);
+  assert.equal(full.closed.length, 2, 'both Low shadow trade and unmasked Med active trade closed');
+  const fullEntries = full.closed.map((tr) => tr.entry).sort((a, b) => a - b);
+  assert.deepEqual(fullEntries, [100.2, 102.5]);
+  assert.equal(
+    full.byMinConf?.LOW.closed.length,
+    1,
+    'under LOW floor, Bar 24 occupies open and blocks Bar 25',
+  );
+  assert.equal(
+    full.byMinConf?.HIGH.closed.length,
+    1,
+    'under HIGH floor, Bar 24 occupies shadowOpen and blocks Bar 25 shadow',
+  );
+
+  // 2. Incremental BrktCoinHistory.update shows simultaneous Open rows, sorts newest first, and switches floors with zero REST replays.
+  let replayCalls = 0;
+  const history = new BrktCoinHistory(async (_sym, s, r) => {
+    replayCalls++;
+    return replayBrktCandles(bars.slice(0, 25), daily, [], [], s, r, DAY0, lsMap, oiMap);
+  });
+
+  const baseCheck = (closed1h: Candle[], settings = DEFAULT_BRKT_SETTINGS, now = DAY0 + 26 * HOUR) => ({
+    symbol: 'MAGMAUSDT',
+    closed1h,
+    prevHigh: 100,
+    prevLow: 98,
+    yestVolume: 80_000_000,
+    daily,
+    scanDay: DAY0 + DAY,
+    market: NEUTRAL,
+    lsByBarTime: lsMap,
+    oiByBarTime: oiMap,
+    rules: RULES,
+    settings,
+    now,
+  });
+
+  assert.equal(history.update(baseCheck(bars.slice(0, 25))), null);
+  await history.idle();
+  assert.equal(replayCalls, 1);
+
+  // Initial document after warmup (0 trades)
+  const initialDoc = history.update(baseCheck(bars.slice(0, 25)));
+  assert.ok(initialDoc);
+  assert.equal(initialDoc.trades.length, 0);
+
+  // Advance through Bar 25 (Low) and Bar 26 (Med) -> BOTH are simultaneously open under MED, sorted newest first!
+  const overlapDoc = history.update(baseCheck(bars.slice(0, 27), DEFAULT_BRKT_SETTINGS, tMed + HOUR + 5_000));
+  assert.ok(overlapDoc);
+  assert.equal(overlapDoc.trades.length, 2, 'simultaneous Low shadowOpen and Med open are both visible');
+  assert.equal(overlapDoc.trades[0].entry, 102.5, 'newest entry (Med) appears first');
+  assert.equal(overlapDoc.trades[0].won, null);
+  assert.equal(overlapDoc.trades[1].entry, 100.2, 'older shadow entry (Low) appears second');
+  assert.equal(overlapDoc.trades[1].won, null);
+
+  // Switching minConfidence to LOW and back to MED reuses RAM floor books with ZERO extra REST replays.
+  const lowFloorDoc = history.update(
+    baseCheck(bars.slice(0, 27), { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'LOW' }, tMed + HOUR + 10_000),
+  );
+  assert.ok(lowFloorDoc);
+  assert.equal(lowFloorDoc.trades.length, 1);
+  assert.equal(lowFloorDoc.trades[0].entry, 100.2);
+  assert.equal(replayCalls, 1, 'toggling minConfidence never triggers a REST replay');
+
+  const medAgainDoc = history.update(
+    baseCheck(bars.slice(0, 27), DEFAULT_BRKT_SETTINGS, tMed + HOUR + 15_000),
+  );
+  assert.ok(medAgainDoc);
+  assert.equal(medAgainDoc.trades.length, 2);
+  assert.equal(replayCalls, 1);
+
+  // No-op check on same bar returns null (no redundant Firestore writes).
+  assert.equal(
+    history.update(baseCheck(bars.slice(0, 27), DEFAULT_BRKT_SETTINGS, tMed + HOUR + 20_000)),
+    null,
+  );
+});
+
+test('BrktCoinHistory closes live forming-candle exits immediately after 60s guard and avoids false stop-first flip', async () => {
+  const bars: Candle[] = [];
+  for (let i = 0; i < 25; i++) {
+    bars.push(candle(DAY0 + i * HOUR, 99, 100, 98, 99.2, HOUR, 0.5));
+  }
+  const tSig = DAY0 + 25 * HOUR;
+  // Strong Med 3/5 LONG breakout at 102.5 (ATR ~= 2.0, SL ~= 6.0 -> ~96.5, TP ~= 114.5)
+  bars.push(candle(tSig, 99.5, 102.8, 99.4, 102.5, HOUR, 0.65));
+
+  const daily = [
+    { ...candle(DAY0 - DAY, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+    { ...candle(DAY0, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+  ];
+  const lsMap = new Map<number, number>([[tSig, 0.45]]);
+  const oiMap = new Map<number, number>([
+    [tSig - 12 * HOUR, 1000],
+    [tSig, 1080],
+  ]);
+
+  const history = new BrktCoinHistory(async (_sym, s, r) =>
+    replayBrktCandles(bars.slice(0, 25), daily, [], [], s, r, DAY0, lsMap, oiMap),
+  );
+  const openedAt = tSig + HOUR;
+
+  const makeCheck = (closed1h: Candle[], live1h: Candle | null, now: number) => ({
+    symbol: 'MAGMAUSDT',
+    closed1h,
+    live1h,
+    prevHigh: 100,
+    prevLow: 98,
+    yestVolume: 80_000_000,
+    daily,
+    scanDay: DAY0 + DAY,
+    market: NEUTRAL,
+    lsByBarTime: lsMap,
+    oiByBarTime: oiMap,
+    rules: RULES,
+    settings: DEFAULT_BRKT_SETTINGS,
+    now,
+  });
+
+  history.update(makeCheck(bars.slice(0, 25), null, openedAt));
+  await history.idle();
+  assert.ok(history.update(makeCheck(bars.slice(0, 25), null, openedAt)));
+
+  // At :00:03 (within 60s fresh-open guard): forming bar spiking past TP must NOT close the trade yet.
+  const spikeLive = candle(openedAt, 102.5, 125.0, 102.0, 124.0, HOUR, 0.7);
+  const openDoc = history.update(makeCheck(bars, spikeLive, openedAt + 3_000));
+  assert.ok(openDoc);
+  assert.equal(openDoc.trades.length, 1);
+  assert.equal(openDoc.trades[0].won, null, '60s fresh-open guard prevents immediate :00:03 close');
+
+  // At :04:00 (past 60s guard): forming bar hitting TP closes immediately with closedAt === now!
+  const hitAt = openedAt + 4 * 60_000;
+  const tpDoc = history.update(makeCheck(bars, spikeLive, hitAt));
+  assert.ok(tpDoc);
+  assert.equal(tpDoc.trades.length, 1);
+  assert.equal(tpDoc.trades[0].won, true);
+  assert.equal(tpDoc.trades[0].closedAt, hitAt, 'live exit uses exact wall-clock now without +1');
+
+  // At :05:00: no redundant doc emitted while bar is still forming.
+  assert.equal(history.update(makeCheck(bars, spikeLive, hitAt + 60_000)), null);
+
+  // At next :00 close: even if the finalized 1h bar later crashed through SL, the trade stays a Win (not flipped to SL)!
+  const wickedClosed = candle(openedAt, 102.5, 125.0, 80.0, 85.0, HOUR, 0.4);
+  const afterClose = history.update(makeCheck([...bars, wickedClosed], null, openedAt + HOUR + 3_000));
+  assert.equal(
+    afterClose,
+    null,
+    'already-closed live trade is not double-closed or flipped to SL on bar close',
+  );
+});

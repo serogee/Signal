@@ -633,6 +633,7 @@ export class BrktWatcher {
         const historyInput = {
           symbol,
           closed1h: data.closed,
+          live1h: data.live,
           prevHigh: liveR24?.high ?? coin.prevHigh,
           prevLow: liveR24?.low ?? coin.prevLow,
           yestVolume: coin.yestVolume,
