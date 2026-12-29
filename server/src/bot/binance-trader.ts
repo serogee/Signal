@@ -214,6 +214,8 @@ interface SymbolPrecision {
 }
 
 const HARD_LOCK_CODES = new Set([-2014, -2015, -4061, -4168]);
+const isTerminalZeroFill = (status?: string): boolean =>
+  Boolean(status && (status.startsWith('EXPIRED') || status === 'CANCELED'));
 
 /**
  * Signed Binance USDT-M Futures API client isolated from public client.ts scan throttling.
@@ -427,6 +429,10 @@ export class BinanceTrader implements LiveBotExecutor {
     return this.inFlight;
   }
 
+  hasPendingEntries(): boolean {
+    return Object.keys(this.readPendingFile()).length > 0;
+  }
+
   /** Fetches live Futures USDT wallet and free margin on demand (used on mode switch and pre-:00 sync). */
   async fetchBalance(): Promise<{ walletUsdt: number; freeMarginUsdt: number }> {
     const bal = await this.fetchBalanceSummary();
@@ -506,10 +512,10 @@ export class BinanceTrader implements LiveBotExecutor {
 
   /**
    * Executes the exact 6-step Binance USDT-M Futures entry sequence:
-   * 1. Clean-symbol check (0 pos, 0 openOrders, 0 openAlgoOrders, entry ID not already filled)
+   * 1. Clean-symbol check (0 pos, 0 openOrders, 0 openAlgoOrders, entry ID not already filled/expired)
    * 2. ISOLATED margin + clamped leverage
    * 3. Synchronous write-ahead .local/bot-pending.json
-   * 4. MARKET entry with newOrderRespType=RESULT (+ symbol-scoped order verification on timeout)
+   * 4. LIMIT FOK entry with newOrderRespType=RESULT (+ single-pass order verification on timeout)
    * 5. STOP_MARKET SL FIRST (MARK_PRICE, closePosition=true, priceProtect=FALSE)
    * 6. LIMIT (reduceOnly=true) or TAKE_PROFIT_MARKET TP
    */
@@ -521,9 +527,10 @@ export class BinanceTrader implements LiveBotExecutor {
     tpOrderType: BotTpOrderType;
     plannedRiskUsdt: number;
     lotRules: DualLotRules;
+    limitPrice: number;
     now: number;
   }): Promise<LiveEntryResult | LiveEntryFailure> {
-    const { candidate, qty, stepDecimals, leverage, tpOrderType, plannedRiskUsdt, now } = input;
+    const { candidate, qty, stepDecimals, leverage, tpOrderType, plannedRiskUsdt, limitPrice, now } = input;
     const { symbol, side, decimals } = candidate;
     const barOpenSec = Math.floor(candidate.barOpenTime / 1000);
     const entryClientId = buildCompactClientId('e', symbol, barOpenSec);
@@ -613,8 +620,9 @@ export class BinanceTrader implements LiveBotExecutor {
       };
       this.savePendingEntry(pending);
 
-      // Step 4: MARKET entry with newOrderRespType=RESULT (+ symbol-scoped verification on timeout/0 qty).
+      // Step 4: LIMIT FOK entry with newOrderRespType=RESULT (+ single-pass verification on timeout/missing avgPrice).
       let entryOrder: RawOrderResp | null = null;
+      let needsVerify = false;
       try {
         entryOrder = await this.client.signedRequest<RawOrderResp>(
           'POST',
@@ -622,8 +630,10 @@ export class BinanceTrader implements LiveBotExecutor {
           {
             symbol,
             side: entrySide,
-            type: 'MARKET',
+            type: 'LIMIT',
+            timeInForce: 'FOK',
             quantity: formatQty(qty, stepDecimals),
+            price: formatPrice(limitPrice, decimals),
             newClientOrderId: entryClientId,
             newOrderRespType: 'RESULT',
           },
@@ -631,6 +641,22 @@ export class BinanceTrader implements LiveBotExecutor {
         );
       } catch (error) {
         if (error instanceof BinanceApiError) {
+          if (error.code === -5021) {
+            this.removePendingEntry(symbol);
+            return {
+              ok: false,
+              kind: 'SKIP',
+              reason: `FOK unfilled beyond maxDrift (cap ${formatPrice(limitPrice, decimals)}, -5021)`,
+            };
+          }
+          if (error.code === -4016 || error.code === -4024) {
+            this.removePendingEntry(symbol);
+            return {
+              ok: false,
+              kind: 'SKIP',
+              reason: `FOK limit ${formatPrice(limitPrice, decimals)} outside Binance PERCENT_PRICE band (${error.code})`,
+            };
+          }
           if (error.code === -2019) {
             this.removePendingEntry(symbol);
             return { ok: false, kind: 'MARGIN', reason: error.message };
@@ -644,35 +670,64 @@ export class BinanceTrader implements LiveBotExecutor {
             return { ok: false, kind: 'ERROR', reason: error.message };
           }
         }
-        // Timeout or 5xx: verify order + positionRisk before ever assuming unfilled!
-        entryOrder = await this.verifyEntryOrder(symbol, entryClientId);
+        // Timeout or 5xx: verify order once before ever assuming unfilled!
+        needsVerify = true;
       }
 
       let filledQty = Number(entryOrder?.executedQty ?? 0);
       let fillPrice = Number(entryOrder?.avgPrice ?? 0);
-      if (filledQty <= 0 || fillPrice <= 0) {
-        const verified = await this.verifyEntryOrder(symbol, entryClientId);
-        if (verified) {
-          entryOrder = verified;
-          filledQty = Number(verified.executedQty ?? 0);
-          fillPrice = Number(verified.avgPrice ?? 0);
-        }
-      }
-      if (filledQty <= 0) {
-        const riskRow = await this.fetchSymbolPosition(symbol).catch(() => null);
-        const posAmt = Math.abs(Number(riskRow?.positionAmt ?? 0));
-        if (posAmt > 0) {
-          filledQty = posAmt;
-          fillPrice = Number(riskRow?.entryPrice ?? candidate.livePrice) || candidate.livePrice;
-        }
-      }
-      if (filledQty <= 0) {
+
+      if (!needsVerify && filledQty <= 0 && isTerminalZeroFill(entryOrder?.status)) {
         this.removePendingEntry(symbol);
         return {
           ok: false,
-          kind: 'ERROR',
-          reason: `Entry order ${entryClientId} did not fill (status=${entryOrder?.status ?? 'UNKNOWN'})`,
+          kind: 'SKIP',
+          reason: `FOK unfilled beyond maxDrift (cap ${formatPrice(limitPrice, decimals)})`,
         };
+      }
+
+      if (needsVerify || filledQty <= 0 || fillPrice <= 0) {
+        const verified = await this.verifyEntryOrder(symbol, entryClientId);
+        if (verified) {
+          const verifiedQty = Number(verified.executedQty ?? 0);
+          const verifiedPrice = Number(verified.avgPrice ?? 0);
+          entryOrder = verified;
+          if (verifiedQty > 0) filledQty = verifiedQty;
+          if (verifiedPrice > 0) fillPrice = verifiedPrice;
+        }
+      }
+
+      if (filledQty <= 0 && isTerminalZeroFill(entryOrder?.status)) {
+        this.removePendingEntry(symbol);
+        return {
+          ok: false,
+          kind: 'SKIP',
+          reason: `FOK unfilled beyond maxDrift (cap ${formatPrice(limitPrice, decimals)})`,
+        };
+      }
+
+      if (filledQty <= 0) {
+        let posCheckOk = false;
+        let riskRow: RawPositionRisk | null = null;
+        try {
+          riskRow = await this.fetchSymbolPosition(symbol);
+          posCheckOk = true;
+        } catch {
+          posCheckOk = false;
+        }
+        const posAmt = Math.abs(Number(riskRow?.positionAmt ?? 0));
+        if (posCheckOk && posAmt > 0) {
+          filledQty = posAmt;
+          fillPrice = Number(riskRow?.entryPrice ?? candidate.livePrice) || candidate.livePrice;
+        } else {
+          // Keep bot-pending.json intact when both verifiers failed so reconcile() self-heals within 30s.
+          if (posCheckOk) this.removePendingEntry(symbol);
+          return {
+            ok: false,
+            kind: 'ERROR',
+            reason: `Entry order ${entryClientId} did not fill (status=${entryOrder?.status ?? 'UNKNOWN'})`,
+          };
+        }
       }
       if (fillPrice <= 0) fillPrice = candidate.livePrice;
 
@@ -1023,6 +1078,16 @@ export class BinanceTrader implements LiveBotExecutor {
     _locked: boolean,
     now: number,
   ): Promise<LiveReconcileOutput> {
+    if (!this.inFlight && this.hasPendingEntries()) {
+      try {
+        const rec = await this.startupRecover(openPositions, now);
+        this.lastIdleBalanceAt = now;
+        return rec;
+      } catch (error) {
+        return this.handleReconcileError(error, openPositions);
+      }
+    }
+
     if (openPositions.length === 0) {
       if (this.lastIdleBalanceAt > 0 && now - this.lastIdleBalanceAt < IDLE_BALANCE_INTERVAL_MS) {
         return {
@@ -1224,10 +1289,17 @@ export class BinanceTrader implements LiveBotExecutor {
         };
       }
       if (existingEntry.error) throw existingEntry.error;
-      if (existingEntry.order && Number(existingEntry.order.executedQty ?? 0) > 0) {
+      if (
+        existingEntry.order &&
+        (Number(existingEntry.order.executedQty ?? 0) > 0 || isTerminalZeroFill(existingEntry.order.status))
+      ) {
+        const statusLabel =
+          Number(existingEntry.order.executedQty ?? 0) > 0
+            ? 'already filled'
+            : `already ${existingEntry.order.status}`;
         return {
           ok: false,
-          failure: { ok: false, kind: 'SKIP', reason: `Entry ${entryClientId} already filled` },
+          failure: { ok: false, kind: 'SKIP', reason: `Entry ${entryClientId} ${statusLabel}` },
         };
       }
       return { ok: true, risk };
@@ -1258,8 +1330,7 @@ export class BinanceTrader implements LiveBotExecutor {
         if (
           resp &&
           ((Number(resp.executedQty ?? 0) > 0 && Number(resp.avgPrice ?? 0) > 0) ||
-            resp.status === 'EXPIRED' ||
-            resp.status === 'CANCELED')
+            isTerminalZeroFill(resp.status))
         ) {
           return resp;
         }

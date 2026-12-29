@@ -26,6 +26,7 @@ import {
   assessLeverageCompatibility,
   checkFreshnessAndDrift,
   computeEffectiveRisk,
+  computeFokLimitPrice,
   sizeBotOrder,
   type DualLotRules,
 } from './sizing.ts';
@@ -100,6 +101,7 @@ export interface LiveReconcileOutput {
 /** Exchange execution plugin implemented by PR 3's BinanceTrader (absent in Demo-only setups). */
 export interface LiveBotExecutor {
   hasInFlightOrder(): boolean;
+  hasPendingEntries?(): boolean;
   fetchBalance?(): Promise<{ walletUsdt: number; freeMarginUsdt: number }>;
   startupRecover(savedOpen: readonly BotOpenPosition[], now: number): Promise<LiveReconcileOutput>;
   openPosition(input: {
@@ -110,6 +112,7 @@ export interface LiveBotExecutor {
     tpOrderType: BrktBotSettings['tpOrderType'];
     plannedRiskUsdt: number;
     lotRules: DualLotRules;
+    limitPrice: number;
     now: number;
   }): Promise<LiveEntryResult | LiveEntryFailure>;
   closePositionManual(position: BotOpenPosition, now: number): Promise<BotClosedTrade | null>;
@@ -431,9 +434,14 @@ export class BrktBot {
       const alerts: BotAlertDocument[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
       const hasOpenLive = Object.keys(this.liveLedger.open).length > 0;
+      const hasPendingLive = Boolean(this.liveExecutor?.hasPendingEntries?.());
 
-      // Always reconcile Live whenever UI is on LIVE OR any Live position is still open on Binance!
-      if ((this.botSettings.mode === 'LIVE' || hasOpenLive) && this.liveExecutor && this.hasLiveKeys) {
+      // Always reconcile Live whenever UI is on LIVE, any Live position is open, or bot-pending.json needs draining!
+      if (
+        (this.botSettings.mode === 'LIVE' || hasOpenLive || hasPendingLive) &&
+        this.liveExecutor &&
+        this.hasLiveKeys
+      ) {
         await this.recoverLiveIfNeeded(now);
         const leased = await this.renewLiveLease(now);
         if (leased) {
@@ -792,6 +800,30 @@ export class BrktBot {
       return;
     }
 
+    let limitPrice: number | undefined;
+    if (mode === 'LIVE') {
+      const computed = computeFokLimitPrice({
+        side: candidate.side,
+        signalPrice: candidate.entryPrice,
+        stopLoss: candidate.stopLoss,
+        slPct: candidate.slPct,
+        tick: candidate.tick,
+        decimals: candidate.decimals,
+      });
+      if (computed === null) {
+        this.recordSkip(
+          mode,
+          candidate.symbol,
+          candidate.side,
+          'Invalid FOK limit price bounds',
+          alerts,
+          now,
+        );
+        return;
+      }
+      limitPrice = computed;
+    }
+
     const sized = sizeBotOrder({
       entryPrice: candidate.livePrice,
       stopLoss: candidate.stopLoss,
@@ -800,6 +832,7 @@ export class BrktBot {
       availableBalance,
       leverage: this.botSettings.leverage,
       lotRules,
+      ...(limitPrice !== undefined ? { limitPrice } : {}),
     });
 
     if (!sized.ok) {
@@ -857,6 +890,7 @@ export class BrktBot {
         tpOrderType: this.botSettings.tpOrderType,
         plannedRiskUsdt: sized.plannedRiskUsdt,
         lotRules,
+        limitPrice: limitPrice!,
         now,
       });
       if (result.ok) {
