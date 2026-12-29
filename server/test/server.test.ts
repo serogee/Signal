@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test, type TestContext } from 'node:test';
 import { resetLimits } from '../src/binance/client.ts';
+import { DEFAULT_BRKT_SETTINGS } from '../src/brkt/settings.ts';
 import type { Alert } from '../src/run/alerts.ts';
 import { formatOutage, nextCheck, Server, type LiveInputs, type Store } from '../src/run/server.ts';
 import { ProgressWriter, type ScanProgress } from '../src/run/scan-progress.ts';
@@ -275,4 +276,96 @@ test('logs connection failed once per outage and connection restored once on rec
     log.filter((line) => line.includes('Connection restored')),
     ['[Server] Connection restored (offline for 2m)', '[Server] Connection restored (offline for 2m)'],
   );
+});
+
+test('readClock defers periodic 15m sync when requested but still syncs on sleep jump or force', async (t) => {
+  const { binance, server } = await start(t);
+  const timeCalls = () => binance.requests.filter((r) => r.startsWith('/fapi/v1/time')).length;
+  const initialCalls = timeCalls();
+  assert.equal(initialCalls, 1);
+
+  // Advance 15 minutes in 1-minute steps so no sleep jump triggers; deferPeriodic=true skips the sync.
+  for (let i = 0; i < 15; i++) {
+    binance.now += 60_000;
+    t.mock.timers.tick(60_000);
+    await server.readClock(false, true);
+  }
+  assert.equal(timeCalls(), initialCalls, 'periodic refresh deferred on :00');
+
+  // Normal non-deferred call refreshes immediately.
+  await server.readClock(false, false);
+  assert.equal(timeCalls(), initialCalls + 1);
+
+  // Sleep jump (> 2m) still forces a sync even when deferPeriodic=true.
+  binance.now += 3 * 60_000;
+  t.mock.timers.tick(3 * 60_000);
+  await server.readClock(false, true);
+  assert.equal(timeCalls(), initialCalls + 2, 'sleep jump overrides deferPeriodic');
+
+  // force=true always syncs immediately.
+  await server.readClock(true, true);
+  assert.equal(timeCalls(), initialCalls + 3);
+});
+
+test('Server triggers Brkt pre-warm at :57 and :58 (<40s) and skips at :58:45 and :59', async (t) => {
+  const base = Date.UTC(2026, 11, 16, 6, 56, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: base });
+  const binance = new FakeBinance(base, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  let prewarmCalls = 0;
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  let brktChanged:
+    ((inputs: { settings: typeof DEFAULT_BRKT_SETTINGS; watchlist: string[] }) => void) | null = null;
+  const store: Store = new FakeStore();
+  store.brkt = {
+    load: async () => ({ memory: null, trades: [] }),
+    watch: (cb) => {
+      brktChanged = cb;
+    },
+    save: async () => {},
+    deleteOld: async () => {},
+  };
+
+  const server = new Server(
+    store,
+    async () => {},
+    () => {},
+  );
+  await server.start();
+  t.after(() => server.stop());
+
+  const origPrewarm = server['brktWatcher']!.prewarmMetrics.bind(server['brktWatcher']);
+  server['brktWatcher']!.prewarmMetrics = async (...args) => {
+    prewarmCalls++;
+    return origPrewarm(...args);
+  };
+
+  brktChanged!({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+  (store as FakeStore).changed(INPUTS);
+  while (server['running']) await server['running'];
+  assert.equal(prewarmCalls, 0, ':56:03 does not pre-warm');
+
+  const tickTo = async (minute: number, second: number) => {
+    const target = Date.UTC(2026, 11, 16, 6, minute, second);
+    const delta = target - binance.now;
+    binance.now = target;
+    t.mock.timers.tick(delta);
+    server.checkNow();
+    while (server['running']) await server['running'];
+  };
+
+  await tickTo(57, 3);
+  assert.equal(prewarmCalls, 1, ':57:03 triggers pre-warm');
+
+  await tickTo(58, 3);
+  assert.equal(prewarmCalls, 2, ':58:03 (<40s) triggers pre-warm');
+
+  await tickTo(58, 45);
+  assert.equal(prewarmCalls, 2, ':58:45 (>=40s) skips pre-warm');
+
+  await tickTo(59, 3);
+  assert.equal(prewarmCalls, 2, ':59:03 skips pre-warm');
 });

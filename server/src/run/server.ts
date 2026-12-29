@@ -286,7 +286,11 @@ export class Server {
     if (!this.inputs || !this.watcher) return;
     let failed = false;
     const { rescanAt } = this.inputs;
-    await this.readClock();
+    const deferClock =
+      new Date(this.now()).getUTCMinutes() === 0 &&
+      this.brktWatcher !== null &&
+      this.watcher.currentScan !== null;
+    await this.readClock(false, deferClock);
     const tickNow = this.now();
     const tickMinute = new Date(tickNow).getUTCMinutes();
     const hasScan = this.watcher.currentScan !== null;
@@ -355,6 +359,7 @@ export class Server {
     const scan = this.watcher?.currentScan;
     if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) return true;
     let ok = true;
+    let checkOk = false;
     const bot = this.bot;
     const botOpenSymbols = bot?.allOpenSymbols() ?? [];
     const botNeedsOverlay = bot !== null && (bot.isEnabled() || botOpenSymbols.length > 0);
@@ -370,6 +375,7 @@ export class Server {
       : null;
     try {
       const changes = await this.brktWatcher.check(scan, this.brktInputs, this.now(), botOverlay);
+      checkOk = true;
       for (const problem of changes.problems) this.brktLog(`Problem: ${problem}`);
       for (const alert of changes.alerts) this.brktLog(describeBrkt(alert));
       this.brktUnsaved = joinBrktChanges(this.brktUnsaved, changes);
@@ -402,6 +408,20 @@ export class Server {
       ok = false;
       this.brktLog(`Firebase did not answer: ${messageOf(error)}. Trying again with the next check`);
       this.markDisconnected();
+    }
+    if (checkOk) {
+      const prewarmNow = this.now();
+      const prewarmDate = new Date(prewarmNow);
+      const prewarmMinute = prewarmDate.getUTCMinutes();
+      const inPrewarmWindow =
+        prewarmMinute === 57 || (prewarmMinute === 58 && prewarmDate.getUTCSeconds() < 40);
+      if (inPrewarmWindow) {
+        try {
+          await this.brktWatcher.prewarmMetrics(scan, this.brktInputs, prewarmNow, botOverlay);
+        } catch (error) {
+          this.brktLog(`Metric pre-warm failed: ${messageOf(error)}`);
+        }
+      }
     }
     if (runBacktestSync) await this.runBrktBacktestSync(scan.scan.symbols);
     return ok;
@@ -450,11 +470,18 @@ export class Server {
   }
 
   /** Syncs shared Binance clock offset on startup, every 15m, on -1021, and after host sleep/wake jumps (> 2m). */
-  async readClock(force = false): Promise<void> {
+  async readClock(force = false, deferPeriodic = false): Promise<void> {
     const wall = Date.now();
     const slept = this.lastTickWallMs > 0 && Math.abs(wall - this.lastTickWallMs) > SLEEP_JUMP_THRESHOLD;
     this.lastTickWallMs = wall;
-    if (!force && !slept && this.clockReadAt > 0 && wall - this.clockReadAt < CLOCK_SYNC_INTERVAL) return;
+    if (
+      !force &&
+      !slept &&
+      this.clockReadAt > 0 &&
+      (deferPeriodic || wall - this.clockReadAt < CLOCK_SYNC_INTERVAL)
+    ) {
+      return;
+    }
     this.clockReadAt = wall;
     try {
       const before = Date.now();

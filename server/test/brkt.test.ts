@@ -2305,3 +2305,312 @@ test('BrktWatcher fetches missing OI and L/S for brktHistory even when checkBarE
   assert.equal(histDoc.trades[0].takerBuyRatio, 0.4);
   assert.equal(histDoc.trades[0].checks?.retailTrapped, true);
 });
+
+test('BrktWatcher.prewarmMetrics warms L/S and OI for Paper picks, botExtraCoins, and open Paper trades with zero :00 REST waits', async (t) => {
+  // Base 24 closed bars [DAY0 - 22h .. DAY0 + 1h], then bar at DAY0 + 2h breaks SHORT on PICKUSDT and EXTRAUSDT.
+  const barOpen = DAY0 + 2 * HOUR;
+  const makeBars = (breaks: boolean): Candle[] => {
+    const out: Candle[] = [];
+    for (let i = -22; i <= 3; i++) {
+      const openTime = DAY0 + i * HOUR;
+      if (i === 2 && breaks) out.push(candle(openTime, 1, 1.0, 0.9, 0.91, HOUR, 0.4));
+      else if (i === 3) out.push(candle(openTime, 0.91, 0.92, 0.9, 0.91, HOUR, 0.5));
+      else out.push(candle(openTime, 1, 1.01, 0.99, 1));
+    }
+    return out;
+  };
+  const h1BySymbol: Record<string, Candle[]> = {
+    PICKUSDT: makeBars(true),
+    OPENUSDT: makeBars(false),
+    EXTRAUSDT: makeBars(true),
+    ROTUSDT: makeBars(false),
+  };
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+
+  let now = barOpen + 57 * 60_000 + 3000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const sym = searchParams.get('symbol')!;
+      const src = searchParams.get('interval') === '1d' ? d1 : h1BySymbol[sym];
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/premiumIndex' || pathname === '/fapi/v1/fundingInfo') {
+      return Response.json([]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  const lsCalls: string[] = [];
+  const oiCalls: string[] = [];
+  const logs: string[] = [];
+  const saved: BrktSaved = {
+    memory: {
+      alertNumber: 0,
+      lastScanDay: DAY0,
+      unsent: [],
+      coins: {
+        OPENUSDT: {
+          pick: { kind: 'volatile', rank: 2 },
+          rules: RULES,
+          memory: {
+            candle: barOpen - HOUR,
+            formingCandle: 0,
+            trade: {
+              id: 'OPENUSDT-open',
+              strategyVersion: BRKT_STRATEGY_VERSION,
+              symbol: 'OPENUSDT',
+              side: 'SHORT',
+              pick: { kind: 'volatile', rank: 2 },
+              candle: barOpen - 2 * HOUR,
+              openedAt: barOpen - HOUR,
+              closedAt: null,
+              won: null,
+              entry: 1,
+              stopLoss: 1.1,
+              takeProfit: 0.8,
+              slPct: 0.1,
+              tpPct: 0.2,
+              atrMult: 3,
+              rr: 2,
+              risk: 0.65,
+              r: null,
+              fundingR: 0,
+              decimals: 4,
+            },
+            shadowTrade: null,
+          },
+        },
+      },
+    },
+    trades: [],
+  };
+
+  const watcher = new BrktWatcher(
+    saved,
+    null,
+    (msg) => logs.push(msg),
+    null,
+    async (symbol, _start, end) => {
+      lsCalls.push(`${symbol}@${end}`);
+      return [{ timestamp: barOpen, longShortRatio: 1.85 }];
+    },
+    async (symbol, _start, end) => {
+      oiCalls.push(`${symbol}@${end}`);
+      return [
+        { timestamp: barOpen - 12 * HOUR, sumOpenInterest: 1000 },
+        { timestamp: barOpen, sumOpenInterest: 1050 },
+      ];
+    },
+  );
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['PICKUSDT', 'OPENUSDT', 'EXTRAUSDT', 'ROTUSDT'],
+      coins: [
+        { symbol: 'PICKUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.4 },
+        { symbol: 'OPENUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.3 },
+        { symbol: 'EXTRAUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.2 },
+        { symbol: 'ROTUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.1 },
+      ],
+    },
+    rules: { PICKUSDT: RULES, OPENUSDT: RULES, EXTRAUSDT: RULES, ROTUSDT: RULES },
+  };
+  const paperInputs: BrktInputs = {
+    settings: { ...DEFAULT_BRKT_SETTINGS, volCoins: 2, spikeCoins: 0 },
+    watchlist: [],
+  };
+  const botCandidates: string[] = [];
+  const botOverlay = {
+    strategy: { ...DEFAULT_BRKT_SETTINGS, volCoins: 3 as const, spikeCoins: 0 as const },
+    evaluateEntries: true,
+    openSymbols: ['ROTUSDT'],
+    onSignals: ({ candidates }: { candidates: { symbol: string }[] }) => {
+      botCandidates.push(...candidates.map((c) => c.symbol));
+    },
+  };
+
+  // :57:03 regular check registers this.coins (PICKUSDT, OPENUSDT) and botExtraCoins (EXTRAUSDT, ROTUSDT).
+  // Step 3 warms OI for PICKUSDT only (skips OPENUSDT because coin.memory.trade !== null, and skips botExtraCoins).
+  await watcher.check(scan, paperInputs, now, botOverlay);
+  assert.deepEqual(oiCalls, [`PICKUSDT@${barOpen}`]);
+  assert.deepEqual(lsCalls, []);
+
+  // Pre-warm at :57:03 warms L/S for PICKUSDT + both L/S and OI for OPENUSDT and EXTRAUSDT; skips ROTUSDT.
+  const prewarm1 = await watcher.prewarmMetrics(scan, paperInputs, now, botOverlay);
+  assert.equal(prewarm1.barOpenTime, barOpen);
+  assert.equal(prewarm1.warmed, 3);
+  assert.equal(prewarm1.alreadyCached, 0);
+  assert.deepEqual(
+    new Set(lsCalls),
+    new Set([`PICKUSDT@${barOpen}`, `OPENUSDT@${barOpen}`, `EXTRAUSDT@${barOpen}`]),
+  );
+  assert.deepEqual(
+    new Set(oiCalls),
+    new Set([`PICKUSDT@${barOpen}`, `OPENUSDT@${barOpen}`, `EXTRAUSDT@${barOpen}`]),
+  );
+  assert.deepEqual(logs, [], 'prewarmMetrics stays silent on success');
+
+  // Calling prewarmMetrics again at :58:03 is a complete RAM no-op.
+  const prewarm2 = await watcher.prewarmMetrics(scan, paperInputs, barOpen + 58 * 60_000 + 3000, botOverlay);
+  assert.equal(prewarm2.warmed, 0);
+  assert.equal(prewarm2.alreadyCached, 3);
+  assert.equal(lsCalls.length, 3);
+  assert.equal(oiCalls.length, 3);
+
+  // Subsequent :00:03 breakout check hits RAM with ZERO additional L/S calls and zero OI calls for barOpen!
+  const lsBeforeClose = lsCalls.length;
+  const oiForBarOpenBefore = oiCalls.filter((c) => c.endsWith(`@${barOpen}`)).length;
+  now = barOpen + HOUR + 3000;
+  const closeRes = await watcher.check(scan, paperInputs, now, botOverlay);
+  assert.equal(lsCalls.length, lsBeforeClose, ':00 breakout makes 0 extra fetchLongShort calls');
+  assert.equal(
+    oiCalls.filter((c) => c.endsWith(`@${barOpen}`)).length,
+    oiForBarOpenBefore,
+    ':00 breakout makes 0 extra fetchOpenInterest calls for the closing bar',
+  );
+  assert.ok(closeRes.trades.some((tr) => tr.symbol === 'PICKUSDT' && tr.candle === barOpen));
+  assert.deepEqual(new Set(botCandidates), new Set(['PICKUSDT', 'EXTRAUSDT']));
+});
+
+test('BrktWatcher.prewarmMetrics applies 3% proximity filter to watched coins, handles errors, gating, and 23:57 UTC rollover', async (t) => {
+  const bar23 = DAY0 + 23 * HOUR;
+  const makeWatchedBars = (liveClose: number, spikeAtClose = false): Candle[] => {
+    const out: Candle[] = [];
+    for (let i = -1; i <= 24; i++) {
+      const openTime = DAY0 + i * HOUR;
+      if (i === 23) {
+        const close = spikeAtClose ? 0.85 : liveClose;
+        out.push(candle(openTime, 1.0, 1.0, Math.min(close, 1.0), close, HOUR, 0.4));
+      } else if (i === 24) {
+        out.push(candle(openTime, 0.85, 0.86, 0.84, 0.85, HOUR, 0.5));
+      } else {
+        // Rolling 24h band: [0.90, 1.10]
+        out.push(candle(openTime, 1.0, 1.1, 0.9, 1.0));
+      }
+    }
+    return out;
+  };
+
+  let spikeFar = false;
+  let now = bar23 + 57 * 60_000 + 3000;
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+  const d1LowVol: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 30_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 30_000_000 },
+  ];
+
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const sym = searchParams.get('symbol')!;
+      if (searchParams.get('interval') === '1d') {
+        return Response.json(
+          (sym === 'LOWVOLUSDT' ? d1LowVol : d1).filter((c) => c.openTime <= now).map(rawCandle),
+        );
+      }
+      const src =
+        sym === 'NEARUSDT'
+          ? makeWatchedBars(0.92) // 2.2% above 0.90 -> within 3%
+          : sym === 'FARUSDT'
+            ? makeWatchedBars(1.0, spikeFar) // 11% from both 0.90 and 1.10 -> skipped until spike
+            : makeWatchedBars(1.0);
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/premiumIndex' || pathname === '/fapi/v1/fundingInfo') {
+      return Response.json([]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  let failLsOnce = true;
+  const lsCalls: string[] = [];
+  const watcher = new BrktWatcher(
+    { memory: null, trades: [] },
+    null,
+    () => {},
+    null,
+    async (symbol, _s, end) => {
+      lsCalls.push(`${symbol}@${end}`);
+      if (failLsOnce && symbol === 'NEARUSDT') {
+        failLsOnce = false;
+        throw new Error('transient timeout');
+      }
+      return [{ timestamp: bar23, longShortRatio: 1.9 }];
+    },
+    async () => [
+      { timestamp: bar23 - 12 * HOUR, sumOpenInterest: 1000 },
+      { timestamp: bar23, sumOpenInterest: 1050 },
+    ],
+  );
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['LOWVOLUSDT', 'NEARUSDT', 'FARUSDT'],
+      coins: [
+        { symbol: 'LOWVOLUSDT', volume: 30_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.4 },
+        { symbol: 'NEARUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.2 },
+        { symbol: 'FARUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.1 },
+      ],
+    },
+    rules: { LOWVOLUSDT: RULES, NEARUSDT: RULES, FARUSDT: RULES },
+  };
+  const inputs: BrktInputs = {
+    settings: { ...DEFAULT_BRKT_SETTINGS, volCoins: 1, spikeCoins: 0 },
+    watchlist: ['NEARUSDT', 'FARUSDT'],
+  };
+
+  // Register coins at 23:57:03 UTC.
+  await watcher.check(scan, inputs, now);
+
+  // Disabled Paper + absent/locked Bot skips pre-warm completely.
+  const disabledRes = await watcher.prewarmMetrics(
+    scan,
+    { ...inputs, settings: { ...inputs.settings, enabled: false } },
+    now,
+    { strategy: inputs.settings, evaluateEntries: false, onSignals: () => {} },
+  );
+  assert.equal(disabledRes.warmed, 0);
+  assert.equal(lsCalls.length, 0);
+
+  // Disabled Paper + active Bot skips <$50M Bot picks.
+  const lowVolBotRes = await watcher.prewarmMetrics(
+    scan,
+    { ...inputs, settings: { ...inputs.settings, enabled: false } },
+    now,
+    { strategy: inputs.settings, evaluateEntries: true, onSignals: () => {} },
+  );
+  assert.equal(lowVolBotRes.warmed, 0);
+  assert.equal(lsCalls.length, 0);
+
+  // Enabled Paper at 23:57:03 warms LOWVOLUSDT (<$50M Paper pick) + NEARUSDT (<=3%) for 23:00:00 (not 00:00:00),
+  // skips FARUSDT, and swallows transient NEARUSDT failure without caching null.
+  const warm2357 = await watcher.prewarmMetrics(scan, inputs, now);
+  assert.equal(warm2357.barOpenTime, bar23);
+  assert.deepEqual(new Set(lsCalls), new Set([`LOWVOLUSDT@${bar23}`, `NEARUSDT@${bar23}`]));
+
+  // Retry at 23:58:03 skips already-warm LOWVOLUSDT and cleanly retries NEARUSDT!
+  const warm2358 = await watcher.prewarmMetrics(scan, inputs, bar23 + 58 * 60_000 + 3000);
+  assert.equal(warm2358.warmed, 1);
+  assert.equal(warm2358.alreadyCached, 1);
+  assert.equal(lsCalls.filter((c) => c === `NEARUSDT@${bar23}`).length, 2);
+
+  // If FARUSDT unexpectedly spikes past 0.90 at 00:00:03, lazy fetch still fires cleanly.
+  spikeFar = true;
+  now = DAY0 + DAY + 3000;
+  const closeRes = await watcher.check(scan, inputs, now);
+  assert.ok(lsCalls.includes(`FARUSDT@${bar23}`), 'skipped watched coin falls back lazily at :00');
+  assert.ok(closeRes.trades.some((tr) => tr.symbol === 'FARUSDT' && tr.candle === bar23));
+});
