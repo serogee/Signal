@@ -158,6 +158,37 @@ test('evaluateBotHealthLock checks Bot OR synced Paper and respects unlock water
     baseline,
   });
   assert.equal(unsynced.shouldLock, false);
+
+  // Timestamp watermarks survive 365-day expiration where array length stays unchanged or shrinks.
+  const lastPaperClose = badPaper[badPaper.length - 1].closedAt;
+  const dismissedByTime = evaluateBotHealthLock({
+    lockEnabled: true,
+    syncStrategy: true,
+    botTrades: [],
+    paperForwardTrades: badPaper,
+    baseline,
+    dismissedPaperTrades: badPaper.length,
+    dismissedPaperClosedAt: lastPaperClose,
+  });
+  assert.equal(dismissedByTime.shouldLock, false, 'same latest closedAt does not re-lock');
+
+  // Drop 1 old expired trade and append 1 brand-new loss -> length is still 22, but latest closedAt advanced!
+  const agedPlusNew: HealthTradeSample[] = [
+    ...badPaper.slice(1),
+    { closedAt: lastPaperClose + HOUR, won: false, netR: -1, fundingR: 0 },
+  ];
+  assert.equal(agedPlusNew.length, badPaper.length);
+  const relockedByTime = evaluateBotHealthLock({
+    lockEnabled: true,
+    syncStrategy: true,
+    botTrades: [],
+    paperForwardTrades: agedPlusNew,
+    baseline,
+    dismissedPaperTrades: badPaper.length,
+    dismissedPaperClosedAt: lastPaperClose,
+  });
+  assert.equal(relockedByTime.shouldLock, true, 'newer closedAt re-locks even when aged length is equal');
+  assert.equal(relockedByTime.triggerSource, 'PAPER');
 });
 
 test('evaluateBlowupLock enforces -5R/24h and -12R/7d, catches 10x sizing bugs, and honors dismiss watermark', () => {

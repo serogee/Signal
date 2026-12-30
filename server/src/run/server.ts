@@ -11,6 +11,7 @@ import {
 } from '../brkt/backtest-sync.ts';
 import type { BrktCoinHistory } from '../brkt/history.ts';
 import type { BrktSettings } from '../brkt/settings.ts';
+import type { BrktTradeRecord } from '../brkt/trades.ts';
 import {
   BrktWatcher,
   joinBrktChanges,
@@ -177,6 +178,14 @@ export class Server {
     return Boolean(this.bot?.hasInFlightOrder());
   }
 
+  isCheckingBrkt(): boolean {
+    return this.running !== null;
+  }
+
+  beginStopping(): void {
+    this.bot?.beginStopping?.();
+  }
+
   async start(): Promise<void> {
     const saved = await this.store.load(this.now());
     this.watcher = new Watcher(saved, this.stream, this.serverLog, this.history);
@@ -192,10 +201,12 @@ export class Server {
     }
 
     let loadedBrktSettings: BrktSettings | undefined;
+    let loadedBrktTrades: readonly BrktTradeRecord[] = [];
     if (this.store.brkt) {
       try {
         const brktSaved = await this.store.brkt.load(this.now());
         loadedBrktSettings = brktSaved.settings ?? undefined;
+        loadedBrktTrades = brktSaved.trades;
         if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
           brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
         }
@@ -222,7 +233,7 @@ export class Server {
     if (this.bot) {
       try {
         await this.readClock(true);
-        await this.bot.start(this.brktInputs?.settings ?? loadedBrktSettings);
+        await this.bot.start(this.brktInputs?.settings ?? loadedBrktSettings, loadedBrktTrades);
       } catch (error) {
         this.brktLog(`Bot could not start: ${messageOf(error)}. Brkt3 and V5 keep running`);
       }
@@ -246,6 +257,7 @@ export class Server {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.bot?.beginStopping?.();
     this.pendingFastBrktHour = null;
     if (this.timer) clearTimeout(this.timer);
     if (this.fastBrktTimer) {
@@ -524,6 +536,9 @@ export class Server {
       this.markDisconnected();
     }
     if (checkOk) {
+      if (bot !== null && botOverlay === null) {
+        await bot.updatePaperTrades?.(this.brktWatcher.allTrades(), this.now());
+      }
       const prewarmNow = this.now();
       const prewarmDate = new Date(prewarmNow);
       const prewarmMinute = prewarmDate.getUTCMinutes();
@@ -535,6 +550,7 @@ export class Server {
         } catch (error) {
           this.brktLog(`Metric pre-warm failed: ${messageOf(error)}`);
         }
+        await this.bot?.prewarmLotRules?.(prewarmNow);
       }
     }
     if (runBacktestSync) await this.runBrktBacktestSync(scan.scan.symbols);

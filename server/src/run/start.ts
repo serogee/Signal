@@ -111,9 +111,10 @@ export async function runServer(): Promise<void> {
     if (stopping) return;
     stopping = true;
     serverLog('Stopping');
+    server.beginStopping();
     store.stop();
-    // Extend shutdown drain to 20s when a bot order is in-flight so entry + SL + persistence finish cleanly.
-    const drainMs = server.hasInFlightBotOrder() ? 20_000 : 5_000;
+    // Extend shutdown drain to 20s when a bot order is in-flight or a check is running so entry + SL finish cleanly.
+    const drainMs = server.hasInFlightBotOrder() || server.isCheckingBrkt() ? 20_000 : 5_000;
     await Promise.race([server.stop(), wait(drainMs)]);
     process.exit(0);
   };

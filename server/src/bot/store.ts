@@ -22,6 +22,9 @@ export interface BotModeLockState {
   at: number | null;
   healthDismissedBotTrades: number;
   healthDismissedPaperTrades: number;
+  /** Timestamp watermarks survive 365-day trade expiration (fallback to counts on legacy memory). */
+  healthDismissedBotClosedAt?: number;
+  healthDismissedPaperClosedAt?: number;
   blowupDismissedAt: number;
   consecutiveExecErrors: number;
   recentAttempts: number[];

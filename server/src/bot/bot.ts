@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { BrktSettings } from '../brkt/settings.ts';
 import { brktCapModeOf, DEFAULT_BRKT_SETTINGS } from '../brkt/settings.ts';
-import { brktNetR, brktTradeMatchesPreset, type BrktTradeRecord } from '../brkt/trades.ts';
+import {
+  BRKT_STRATEGY_VERSION,
+  brktNetR,
+  brktTradeMatchesPreset,
+  type BrktTradeRecord,
+} from '../brkt/trades.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
 import {
   VirtualDemoEngine,
@@ -20,6 +25,7 @@ import {
   DEFAULT_BRKT_BOT_SETTINGS,
   resolveEffectiveBotStrategy,
   type BotEnvConfig,
+  type BotLeverage,
   type BotMode,
   type BrktBotSettings,
 } from './settings.ts';
@@ -104,6 +110,7 @@ export interface LiveBotExecutor {
   hasInFlightOrder(): boolean;
   hasPendingEntries?(): boolean;
   fetchBalance?(): Promise<{ walletUsdt: number; freeMarginUsdt: number }>;
+  getSymbolMaxLeverage?(symbol: string, now?: number): Promise<number>;
   startupRecover(
     savedOpen: readonly BotOpenPosition[],
     now: number,
@@ -182,6 +189,23 @@ function pushBoundedSkips(list: BotSkipRecord[], item: BotSkipRecord, maxPerMode
   return [...other, ...same].sort((a, b) => a.time - b.time);
 }
 
+function paperTradeKey(symbol: string, side: string, barOpenTime: number): string {
+  return `${symbol}|${side}|${barOpenTime}`;
+}
+
+function botTradeMatchesPreset(
+  trade: BotClosedTrade,
+  strategy: Pick<BrktSettings, 'atrMult' | 'rr'>,
+): boolean {
+  if (trade.atrMult !== undefined && Math.abs(trade.atrMult - strategy.atrMult) >= 1e-6) {
+    return false;
+  }
+  if (trade.rr !== undefined) {
+    return Math.abs(trade.rr - strategy.rr) < 1e-6;
+  }
+  return trade.slPct > 0 && Math.abs(trade.tpPct / trade.slPct - strategy.rr) < 0.05;
+}
+
 /**
  * Isolated Brkt3 automated execution controller with its own async mutex (botQueue),
  * VirtualDemoEngine, pluggable LiveBotExecutor, 3-layer lock system, and queued TTL actions.
@@ -202,12 +226,14 @@ export class BrktBot {
   private inFlight = false;
   private started = false;
   private stopped = false;
+  private acceptingEntries = true;
   private reconcileTimer: NodeJS.Timeout | null = null;
   private cleanedDay = 0;
 
   private botSettings: BrktBotSettings = structuredClone(DEFAULT_BRKT_BOT_SETTINGS);
   private appBrktSettings: BrktSettings = structuredClone(DEFAULT_BRKT_SETTINGS);
   private paperTrades: BrktTradeRecord[] = [];
+  private seenClosedPaperTradeIds = new Set<string>();
   private demo!: VirtualDemoEngine;
   private liveLedger: LiveLedgerState = emptyLiveLedger();
   private demoTrades: BotClosedTrade[] = [];
@@ -311,9 +337,13 @@ export class BrktBot {
     return [...out];
   }
 
-  async start(initialAppBrktSettings: BrktSettings = DEFAULT_BRKT_SETTINGS): Promise<void> {
+  async start(
+    initialAppBrktSettings: BrktSettings = DEFAULT_BRKT_SETTINGS,
+    initialPaperTrades: readonly BrktTradeRecord[] = [],
+  ): Promise<void> {
     if (this.started) return;
     this.appBrktSettings = initialAppBrktSettings;
+    this.syncPaperTrades(initialPaperTrades, true);
     const now = this.nowFn();
     this.lastResultsDay = startOfDay(now);
     const saved = await this.store.load(now);
@@ -356,7 +386,24 @@ export class BrktBot {
     }
   }
 
+  /** Prevents new entries from starting during shutdown while allowing already-started entries to finish cleanly. */
+  beginStopping(): void {
+    this.acceptingEntries = false;
+  }
+
+  /** Pre-warms Binance exchangeInfo lot rules during the :57/:58 window when Bot is active and the cache is stale. */
+  async prewarmLotRules(now = this.nowFn()): Promise<void> {
+    if (!this.started || this.stopped || !this.isActive()) return;
+    if (!this.lotRules.isStale(now)) return;
+    try {
+      await this.lotRules.refresh(now);
+    } catch (error) {
+      this.log(`Lot rules pre-warm failed: ${messageOf(error)}`);
+    }
+  }
+
   async stop(): Promise<void> {
+    this.acceptingEntries = false;
     this.stopped = true;
     if (this.reconcileTimer) {
       clearInterval(this.reconcileTimer);
@@ -375,7 +422,35 @@ export class BrktBot {
 
   /** Updates synced app Brkt3 strategy inputs when BrktWatcher settings change. */
   updateAppBrktSettings(settings: BrktSettings): void {
+    const prev = this.appBrktSettings;
     this.appBrktSettings = settings;
+    if (
+      this.botSettings.syncStrategy &&
+      (prev.atrMult !== settings.atrMult ||
+        prev.rr !== settings.rr ||
+        prev.minSl !== settings.minSl ||
+        prev.maxSl !== settings.maxSl)
+    ) {
+      this.demoResultsDirty = true;
+      this.liveResultsDirty = true;
+    }
+  }
+
+  /** Keeps Paper forward trades synchronized even while Bot is OFF with zero open positions. */
+  async updatePaperTrades(trades: readonly BrktTradeRecord[], now = this.nowFn()): Promise<void> {
+    if (!this.started || this.stopped) {
+      this.syncPaperTrades(trades, true);
+      return;
+    }
+    await this.enqueue(async () => {
+      if (this.stopped) return;
+      const hadNewClosed = this.syncPaperTrades(trades, false);
+      if (!hadNewClosed) return;
+      const ts = Math.max(now, this.nowFn());
+      const alerts: BotAlertDocument[] = [];
+      this.evaluatePostCloseLocks(this.botSettings.mode, alerts, ts);
+      await this.persistAndNotify(alerts, ts);
+    });
   }
 
   /**
@@ -391,32 +466,47 @@ export class BrktBot {
     if (!this.started || this.stopped) return;
     await this.enqueue(async () => {
       if (this.stopped) return;
-      const now = input.now;
-      this.paperTrades = [...input.paperTrades];
+      const liveNow = Math.max(input.now, this.nowFn());
+      this.syncPaperTrades(input.paperTrades, false);
       const alerts: BotAlertDocument[] = [];
       const newDemoTrades: BotClosedTrade[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
 
       // 1. Always process Demo exits & mark updates (even when paused/locked/in Live mode so Demo marks stay fresh).
-      const demoClosed = await this.demo.processMarketUpdates(input.barUpdates, now);
+      const demoClosed = await this.demo.processMarketUpdates(input.barUpdates, liveNow);
       if (demoClosed.length > 0) {
         for (const tr of demoClosed) {
           this.demoTrades.push(tr);
           newDemoTrades.push(tr);
           this.demoResultsDirty = true;
-          this.emitTradeClosed('DEMO', tr, alerts, now);
+          this.emitTradeClosed('DEMO', tr, alerts, liveNow);
         }
-        this.evaluatePostCloseLocks('DEMO', alerts, now);
+        this.evaluatePostCloseLocks('DEMO', alerts, liveNow);
       }
 
       // 2. If active mode is LIVE, ensure startup recovery + lease renewal + fresh wallet balance before :00 entry.
+      let liveRecoveryReady = true;
       if (this.botSettings.mode === 'LIVE' && this.botSettings.enabled) {
-        await this.recoverLiveIfNeeded(now);
-        if (this.leaseUntil - now < LIVE_LEASE_RENEW_THRESHOLD_MS) {
-          await this.renewLiveLease(now);
-        }
-        if (input.candidates.length > 0) {
-          await this.syncLiveBalanceIfNeeded(now, false);
+        await this.recoverLiveIfNeeded(liveNow);
+        if (!this.startupRecovered && this.liveExecutor && this.hasLiveKeys) {
+          liveRecoveryReady = false;
+          this.recordErrorIncident(
+            'LIVE',
+            `startup-recover:${startOfDay(liveNow)}:${Math.floor(liveNow / 3_600_000)}`,
+            null,
+            null,
+            'Live startup recovery incomplete',
+            'Skipping new Live entries until Binance position recovery succeeds',
+            alerts,
+            liveNow,
+          );
+        } else {
+          if (this.leaseUntil - liveNow < LIVE_LEASE_RENEW_THRESHOLD_MS) {
+            await this.renewLiveLease(liveNow);
+          }
+          if (input.candidates.length > 0) {
+            await this.syncLiveBalanceIfNeeded(liveNow, false);
+          }
         }
       }
 
@@ -424,6 +514,7 @@ export class BrktBot {
       if (
         this.botSettings.enabled &&
         !this.locks[this.botSettings.mode].locked &&
+        liveRecoveryReady &&
         input.candidates.length > 0
       ) {
         const sorted = [...input.candidates].sort((a, b) => {
@@ -432,16 +523,17 @@ export class BrktBot {
           return a.symbol.localeCompare(b.symbol);
         });
         for (const candidate of sorted) {
-          if (this.locks[this.botSettings.mode].locked) break;
-          await this.tryOpenCandidate(candidate, alerts, newLiveTrades, now);
+          if (this.locks[this.botSettings.mode].locked || !this.acceptingEntries) break;
+          await this.tryOpenCandidate(candidate, alerts, newLiveTrades, liveNow);
         }
       }
 
       // 4. Re-evaluate Layer 1 & Layer 2 health status even if no trades closed (e.g. Paper forward stream changed).
-      this.evaluatePostCloseLocks(this.botSettings.mode, alerts, now);
-      this.checkResultsMidnightRollover(now);
+      const finishNow = Math.max(liveNow, this.nowFn());
+      this.evaluatePostCloseLocks(this.botSettings.mode, alerts, finishNow);
+      this.checkResultsMidnightRollover(finishNow);
 
-      await this.persistAndNotify(alerts, now, newDemoTrades, newLiveTrades);
+      await this.persistAndNotify(alerts, finishNow, newDemoTrades, newLiveTrades);
     });
   }
 
@@ -462,16 +554,18 @@ export class BrktBot {
         this.hasLiveKeys
       ) {
         await this.recoverLiveIfNeeded(now);
-        const leased = await this.renewLiveLease(now);
-        if (leased) {
-          const openList = Object.values(this.liveLedger.open);
-          const rec = await this.liveExecutor.reconcile(
-            openList,
-            this.locks.LIVE.locked,
-            now,
-            this.knownClosedLiveIds(),
-          );
-          this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
+        if (this.startupRecovered) {
+          const leased = await this.renewLiveLease(now);
+          if (leased) {
+            const openList = Object.values(this.liveLedger.open);
+            const rec = await this.liveExecutor.reconcile(
+              openList,
+              this.locks.LIVE.locked,
+              now,
+              this.knownClosedLiveIds(),
+            );
+            this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
+          }
         }
       }
 
@@ -528,20 +622,64 @@ export class BrktBot {
         } else if (action.mode === 'LIVE' && action.symbol && action.tradeId && this.liveExecutor) {
           const openPos = this.liveLedger.open[action.symbol];
           if (openPos && openPos.tradeId === action.tradeId) {
-            this.inFlight = true;
-            try {
-              const closed = await this.liveExecutor.closePositionManual(openPos, now);
-              if (closed) {
-                delete this.liveLedger.open[action.symbol];
-                this.liveTrades.push(closed);
-                newLiveTrades.push(closed);
-                this.liveResultsDirty = true;
-                this.emitTradeClosed('LIVE', closed, alerts, now);
-                this.evaluatePostCloseLocks('LIVE', alerts, now);
-                executed = true;
+            const leased = await this.renewLiveLease(now);
+            if (!leased) {
+              this.recordErrorIncident(
+                'LIVE',
+                `close-lease:${action.requestId}`,
+                action.symbol,
+                openPos.side,
+                'Live lease unavailable',
+                'Another host holds memory/brktBotLease; manual close was not sent',
+                alerts,
+                now,
+              );
+            } else {
+              this.inFlight = true;
+              try {
+                const closed = await this.liveExecutor.closePositionManual(openPos, now);
+                if (closed) {
+                  delete this.liveLedger.open[action.symbol];
+                  this.recomputeLiveMarginTotals();
+                  this.liveTrades.push(closed);
+                  newLiveTrades.push(closed);
+                  this.liveResultsDirty = true;
+                  this.emitTradeClosed('LIVE', closed, alerts, now);
+                  this.evaluatePostCloseLocks('LIVE', alerts, now);
+                  this.liveLedger.lastBalanceSyncAt = 0;
+                  await this.syncLiveBalanceIfNeeded(now, true);
+                  executed = true;
+                }
+              } catch (error) {
+                const detail = messageOf(error);
+                this.log(`Live manual close failed for ${action.symbol}: ${detail}`);
+                this.recordErrorIncident(
+                  'LIVE',
+                  `close-fail:${action.requestId}`,
+                  action.symbol,
+                  openPos.side,
+                  'Manual close failed',
+                  `Failed to close ${action.symbol}: ${detail}`,
+                  alerts,
+                  now,
+                );
+                try {
+                  const rec = await this.liveExecutor.reconcile(
+                    Object.values(this.liveLedger.open),
+                    this.locks.LIVE.locked,
+                    now,
+                    this.knownClosedLiveIds(),
+                  );
+                  this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
+                  if (newLiveTrades.length > 0) {
+                    this.evaluatePostCloseLocks('LIVE', alerts, now);
+                  }
+                } catch (recError) {
+                  this.log(`Post-close-error reconcile failed for ${action.symbol}: ${messageOf(recError)}`);
+                }
+              } finally {
+                this.inFlight = false;
               }
-            } finally {
-              this.inFlight = false;
             }
           }
         }
@@ -552,6 +690,7 @@ export class BrktBot {
         ) {
           const nextEpoch = this.demo.reset(this.botSettings.demoStartingUsdt);
           this.demoTrades = [];
+          this.pendingDemoTrades = [];
           this.skips = this.skips.filter((s) => s.mode !== 'DEMO');
           this.locks.DEMO = emptyLockState();
           this.demoResultsDirty = true;
@@ -570,13 +709,18 @@ export class BrktBot {
       } else if (action.action === 'UNLOCK') {
         const lock = this.locks[action.mode];
         if (lock.locked && (action.expectedLockAt === undefined || action.expectedLockAt === lock.at)) {
-          const modeTrades = action.mode === 'DEMO' ? this.demoTrades : this.liveTrades;
+          const strategy = this.effectiveStrategy();
+          const modeTrades = (action.mode === 'DEMO' ? this.demoTrades : this.liveTrades).filter((t) =>
+            botTradeMatchesPreset(t, strategy),
+          );
           const paperForward = this.paperForwardSamples();
           lock.locked = false;
           lock.reason = null;
           lock.at = null;
           lock.healthDismissedBotTrades = modeTrades.length;
           lock.healthDismissedPaperTrades = paperForward.length;
+          lock.healthDismissedBotClosedAt = modeTrades.reduce((max, t) => Math.max(max, t.time), 0);
+          lock.healthDismissedPaperClosedAt = paperForward.reduce((max, t) => Math.max(max, t.closedAt), 0);
           lock.blowupDismissedAt = now;
           lock.consecutiveExecErrors = 0;
           lock.recentAttempts = [];
@@ -635,20 +779,56 @@ export class BrktBot {
 
   /** Returns true when a transition into LIVE requires an immediate Binance wallet balance refresh. */
   private applySettings(next: BrktBotSettings, now: number): boolean {
-    const prevMode = this.botSettings.mode;
-    const prevEnabled = this.botSettings.enabled;
+    const prev = this.botSettings;
+    const prevMode = prev.mode;
+    const prevEnabled = prev.enabled;
     this.botSettings = structuredClone(next);
     this.demo.syncStartingBalance(next.demoStartingUsdt, this.demoTrades.length > 0);
     if (next.enabled && (!prevEnabled || prevMode !== next.mode)) {
       this.enabledAt[next.mode] = now;
     }
-    if (prevMode !== next.mode) {
+    const strategyChanged =
+      prev.syncStrategy !== next.syncStrategy ||
+      prev.custom.atrMult !== next.custom.atrMult ||
+      prev.custom.rr !== next.custom.rr;
+    if (prevMode !== next.mode || strategyChanged) {
       this.demoResultsDirty = true;
       this.liveResultsDirty = true;
     }
     const switchedToLive = next.mode === 'LIVE' && prevMode !== 'LIVE';
     const enabledLive = next.mode === 'LIVE' && next.enabled && !prevEnabled;
     return switchedToLive || enabledLive;
+  }
+
+  private recomputeLiveMarginTotals(): void {
+    const open = Object.values(this.liveLedger.open);
+    this.liveLedger.lockedMarginUsdt = open.reduce((sum, p) => sum + p.marginUsdt, 0);
+    this.liveLedger.unrealizedPnlUsdt = open.reduce((sum, p) => sum + p.unrealizedPnlUsdt, 0);
+  }
+
+  private syncPaperTrades(trades: readonly BrktTradeRecord[], seedOnly: boolean): boolean {
+    this.paperTrades = [...trades];
+    let hadNewClosed = false;
+    const newlyClosedKeys = new Set<string>();
+    for (const tr of trades) {
+      if (tr.closedAt === null || tr.shadow || tr.pick.kind === 'watched') continue;
+      if (!this.seenClosedPaperTradeIds.has(tr.id)) {
+        this.seenClosedPaperTradeIds.add(tr.id);
+        if (!seedOnly) {
+          hadNewClosed = true;
+          newlyClosedKeys.add(paperTradeKey(tr.symbol, tr.side, tr.candle));
+        }
+      }
+    }
+    if (newlyClosedKeys.size > 0) {
+      if (this.demoTrades.some((t) => newlyClosedKeys.has(paperTradeKey(t.symbol, t.side, t.barOpenTime)))) {
+        this.demoResultsDirty = true;
+      }
+      if (this.liveTrades.some((t) => newlyClosedKeys.has(paperTradeKey(t.symbol, t.side, t.barOpenTime)))) {
+        this.liveResultsDirty = true;
+      }
+    }
+    return hadNewClosed;
   }
 
   private knownClosedLiveIds(): ReadonlySet<string> {
@@ -742,6 +922,8 @@ export class BrktBot {
     newLiveTrades: BotClosedTrade[],
     now: number,
   ): Promise<void> {
+    if (!this.acceptingEntries || this.stopped) return;
+    const candidateNow = Math.max(now, this.nowFn());
     const mode = this.botSettings.mode;
     const entryKey = `${mode}:${candidate.symbol}:${candidate.barOpenTime}`;
     if (this.handledEntryKeys.includes(entryKey)) return;
@@ -760,7 +942,7 @@ export class BrktBot {
     }
 
     const freshness = checkFreshnessAndDrift({
-      now,
+      now: candidateNow,
       barCloseTime: candidate.barCloseTime,
       signalPrice: candidate.entryPrice,
       livePrice: candidate.livePrice,
@@ -779,7 +961,15 @@ export class BrktBot {
         freshness.reason === 'STALE_BAR'
           ? `Bar age ${Math.round(freshness.ageMs / 1000)}s exceeded 120s gate`
           : `Price drifted ${(freshness.driftPct * 100).toFixed(2)}% (max ${(freshness.maxDriftPct * 100).toFixed(2)}%)`;
-      this.recordSkip(mode, candidate.symbol, candidate.side, candidate.barOpenTime, reasonText, alerts, now);
+      this.recordSkip(
+        mode,
+        candidate.symbol,
+        candidate.side,
+        candidate.barOpenTime,
+        reasonText,
+        alerts,
+        candidateNow,
+      );
       return;
     }
 
@@ -793,13 +983,13 @@ export class BrktBot {
           'Live keys missing',
           'Add BINANCE_API_KEY and BINANCE_API_SECRET to .env to enable Live Bot',
           alerts,
-          now,
+          candidateNow,
         );
         return;
       }
-      if (this.leaseUntil - now < BOT_LEASE_MIN_REMAINING_MS) {
-        const renewed = await this.renewLiveLease(now);
-        if (!renewed || this.leaseUntil - now < BOT_LEASE_MIN_REMAINING_MS) {
+      if (this.leaseUntil - candidateNow < BOT_LEASE_MIN_REMAINING_MS) {
+        const renewed = await this.renewLiveLease(candidateNow);
+        if (!renewed || this.leaseUntil - candidateNow < BOT_LEASE_MIN_REMAINING_MS) {
           this.recordErrorIncident(
             mode,
             `lease:${candidate.barOpenTime}`,
@@ -808,7 +998,7 @@ export class BrktBot {
             'Live lease unavailable',
             'Another host holds memory/brktBotLease',
             alerts,
-            now,
+            candidateNow,
           );
           return;
         }
@@ -826,7 +1016,7 @@ export class BrktBot {
       serverMaxRiskUsd: this.env.maxRiskUsd,
     });
 
-    const lotRules = await this.lotRules.get(candidate.symbol, now).catch(() => null);
+    const lotRules = await this.lotRules.get(candidate.symbol, candidateNow).catch(() => null);
     if (!lotRules) {
       this.recordErrorIncident(
         mode,
@@ -836,12 +1026,13 @@ export class BrktBot {
         'Exchange filters unavailable',
         `Could not load Binance lot rules for ${candidate.symbol}`,
         alerts,
-        now,
+        candidateNow,
       );
       return;
     }
 
     let limitPrice: number | undefined;
+    let effectiveLeverage: BotLeverage = this.botSettings.leverage;
     if (mode === 'LIVE') {
       const computed = computeFokLimitPrice({
         side: candidate.side,
@@ -859,11 +1050,22 @@ export class BrktBot {
           candidate.barOpenTime,
           'Invalid FOK limit price bounds',
           alerts,
-          now,
+          candidateNow,
         );
         return;
       }
       limitPrice = computed;
+      if (this.liveExecutor?.getSymbolMaxLeverage) {
+        const maxLev = await this.liveExecutor
+          .getSymbolMaxLeverage(candidate.symbol, candidateNow)
+          .catch(() => null);
+        if (maxLev !== null && Number.isFinite(maxLev) && maxLev >= 1) {
+          effectiveLeverage = Math.max(
+            1,
+            Math.min(this.botSettings.leverage, Math.floor(maxLev)),
+          ) as BotLeverage;
+        }
+      }
     }
 
     const sized = sizeBotOrder({
@@ -872,7 +1074,7 @@ export class BrktBot {
       effectiveRisk: riskCalc.effectiveRisk,
       serverMaxRiskUsd: this.env.maxRiskUsd,
       availableBalance,
-      leverage: this.botSettings.leverage,
+      leverage: effectiveLeverage,
       lotRules,
       ...(limitPrice !== undefined ? { limitPrice } : {}),
     });
@@ -885,7 +1087,7 @@ export class BrktBot {
           candidate.side,
           candidate.barOpenTime,
           sized.detail,
-          now,
+          candidateNow,
         );
         this.recordErrorIncident(
           mode,
@@ -895,7 +1097,7 @@ export class BrktBot {
           'Insufficient free margin',
           sized.detail,
           alerts,
-          now,
+          candidateNow,
         );
       } else {
         this.recordSkip(
@@ -905,7 +1107,7 @@ export class BrktBot {
           candidate.barOpenTime,
           sized.detail,
           alerts,
-          now,
+          candidateNow,
         );
       }
       return;
@@ -913,13 +1115,16 @@ export class BrktBot {
 
     // Runaway guard (> 6 entry attempts in 10m).
     const lock = this.locks[mode];
-    lock.recentAttempts = [...lock.recentAttempts.filter((t) => now - t <= RUNAWAY_WINDOW_MS), now];
+    lock.recentAttempts = [
+      ...lock.recentAttempts.filter((t) => candidateNow - t <= RUNAWAY_WINDOW_MS),
+      candidateNow,
+    ];
     if (lock.recentAttempts.length > RUNAWAY_MAX_ATTEMPTS) {
       this.engageLock(
         mode,
         `Runaway guard: ${lock.recentAttempts.length} entry attempts within 10m`,
         alerts,
-        now,
+        candidateNow,
       );
       return;
     }
@@ -931,26 +1136,28 @@ export class BrktBot {
         leverage: this.botSettings.leverage,
         tpOrderType: this.botSettings.tpOrderType,
         plannedRiskUsdt: sized.plannedRiskUsdt,
-        now,
+        now: candidateNow,
       });
-      this.emitFilled('DEMO', pos, alerts, now);
+      this.emitFilled('DEMO', pos, alerts, candidateNow);
       return;
     }
 
     // LIVE mode execution via plugged LiveBotExecutor (PR 3).
     this.inFlight = true;
     try {
+      const execNow = Math.max(candidateNow, this.nowFn());
       const result = await this.liveExecutor!.openPosition({
         candidate,
         qty: sized.qty,
         stepDecimals: sized.stepDecimals,
-        leverage: this.botSettings.leverage,
+        leverage: effectiveLeverage,
         tpOrderType: this.botSettings.tpOrderType,
         plannedRiskUsdt: sized.plannedRiskUsdt,
         lotRules,
         limitPrice: limitPrice!,
-        now,
+        now: execNow,
       });
+      const postNow = Math.max(execNow, this.nowFn());
       if (result.ok) {
         lock.consecutiveExecErrors = 0;
         this.liveLedger.open[candidate.symbol] = result.position;
@@ -959,7 +1166,7 @@ export class BrktBot {
           this.liveLedger.freeMarginUsdt - result.position.marginUsdt,
         );
         this.liveLedger.lockedMarginUsdt += result.position.marginUsdt;
-        this.emitFilled('LIVE', result.position, alerts, now);
+        this.emitFilled('LIVE', result.position, alerts, postNow);
         if (result.tpWarning) {
           this.recordErrorIncident(
             'LIVE',
@@ -969,7 +1176,7 @@ export class BrktBot {
             'TP order pending retry',
             result.tpWarning,
             alerts,
-            now,
+            postNow,
           );
         }
       } else if (result.kind === 'IMMEDIATE_SL' && result.closedTrade) {
@@ -977,8 +1184,11 @@ export class BrktBot {
         this.liveTrades.push(result.closedTrade);
         newLiveTrades.push(result.closedTrade);
         this.liveResultsDirty = true;
-        this.emitTradeClosed('LIVE', result.closedTrade, alerts, now);
-        this.evaluatePostCloseLocks('LIVE', alerts, now);
+        this.recomputeLiveMarginTotals();
+        this.emitTradeClosed('LIVE', result.closedTrade, alerts, postNow);
+        this.evaluatePostCloseLocks('LIVE', alerts, postNow);
+        this.liveLedger.lastBalanceSyncAt = 0;
+        await this.syncLiveBalanceIfNeeded(postNow, true);
       } else if (result.kind === 'LOCK') {
         if (result.unprotectedPosition) {
           this.liveLedger.open[candidate.symbol] = result.unprotectedPosition;
@@ -987,8 +1197,11 @@ export class BrktBot {
           this.liveTrades.push(result.closedTrade);
           newLiveTrades.push(result.closedTrade);
           this.liveResultsDirty = true;
+          this.recomputeLiveMarginTotals();
+          this.liveLedger.lastBalanceSyncAt = 0;
+          await this.syncLiveBalanceIfNeeded(postNow, true);
         }
-        this.engageLock('LIVE', result.reason, alerts, now);
+        this.engageLock('LIVE', result.reason, alerts, postNow);
       } else if (result.kind === 'MARGIN') {
         // -2019 insufficient margin never counts toward the 3 consecutive API failures hard lock.
         this.appendSkipRecord(
@@ -997,7 +1210,7 @@ export class BrktBot {
           candidate.side,
           candidate.barOpenTime,
           result.reason,
-          now,
+          postNow,
         );
         this.recordErrorIncident(
           'LIVE',
@@ -1007,7 +1220,7 @@ export class BrktBot {
           'Binance margin insufficient',
           result.reason,
           alerts,
-          now,
+          postNow,
         );
       } else if (result.kind === 'SKIP') {
         this.recordSkip(
@@ -1017,7 +1230,7 @@ export class BrktBot {
           candidate.barOpenTime,
           result.reason,
           alerts,
-          now,
+          postNow,
         );
       } else {
         lock.consecutiveExecErrors++;
@@ -1029,14 +1242,14 @@ export class BrktBot {
           'Order execution error',
           result.reason,
           alerts,
-          now,
+          postNow,
         );
         if (lock.consecutiveExecErrors >= MAX_CONSECUTIVE_EXEC_ERRORS) {
           this.engageLock(
             'LIVE',
             `${lock.consecutiveExecErrors} consecutive order execution errors: ${result.reason}`,
             alerts,
-            now,
+            postNow,
           );
         }
       }
@@ -1083,6 +1296,7 @@ export class BrktBot {
     return this.paperTrades
       .filter(
         (t) =>
+          (t.strategyVersion ?? 1) === BRKT_STRATEGY_VERSION &&
           t.closedAt !== null &&
           !t.shadow &&
           t.pick.kind !== 'watched' &&
@@ -1109,7 +1323,8 @@ export class BrktBot {
       spikeCoins: strategy.spikeCoins,
     });
 
-    const botSamples: HealthTradeSample[] = modeTrades.map((t) => ({
+    const presetTrades = modeTrades.filter((t) => botTradeMatchesPreset(t, strategy));
+    const botSamples: HealthTradeSample[] = presetTrades.map((t) => ({
       closedAt: t.time,
       won: t.won,
       netR: t.r,
@@ -1123,6 +1338,8 @@ export class BrktBot {
       baseline,
       dismissedBotTrades: lock.healthDismissedBotTrades,
       dismissedPaperTrades: lock.healthDismissedPaperTrades,
+      dismissedBotClosedAt: lock.healthDismissedBotClosedAt,
+      dismissedPaperClosedAt: lock.healthDismissedPaperClosedAt,
     });
 
     if (mode === this.botSettings.mode) {
@@ -1511,6 +1728,18 @@ export class BrktBot {
     };
   }
 
+  private buildFingerprint(status: BotStatusDocument): string {
+    const { updatedAt: _ignoredUpdatedAt, ...stableStatus } = status;
+    return JSON.stringify({
+      status: stableStatus,
+      alertNumber: this.alertNumber,
+      eventNumber: this.eventNumber,
+      handledActionCount: this.handledActionIds.length,
+      handledEntryCount: this.handledEntryKeys.length,
+      unsentAlertCount: this.unsentAlerts.length,
+    });
+  }
+
   private async persistAndNotify(
     newAlerts: BotAlertDocument[],
     now: number,
@@ -1539,14 +1768,7 @@ export class BrktBot {
     const status = this.buildStatus(now);
     this.lastStatus = status;
 
-    const { updatedAt: _ignoredUpdatedAt, ...stableStatus } = status;
-    const fingerprint = JSON.stringify({
-      status: stableStatus,
-      alertNumber: this.alertNumber,
-      eventNumber: this.eventNumber,
-      handledActionCount: this.handledActionIds.length,
-      handledEntryCount: this.handledEntryKeys.length,
-    });
+    const fingerprint = this.buildFingerprint(status);
     const hasPendingWrites =
       this.pendingDemoTrades.length > 0 ||
       this.pendingLiveTrades.length > 0 ||
@@ -1626,6 +1848,26 @@ export class BrktBot {
       this.unsentAlerts = [];
     } catch (error) {
       this.log(`Bot push alert failed: ${messageOf(error)}`);
+      return;
+    }
+    // Persist cleared unsentAlerts immediately so a restart before the next reconcile never re-sends them.
+    if (!this.lastStatus) return;
+    try {
+      const status = this.buildStatus(now);
+      this.lastStatus = status;
+      await this.store.save({
+        status,
+        demoResults: null,
+        liveResults: null,
+        demoTrades: [],
+        liveTrades: [],
+        alerts: [],
+        memory: this.buildMemory(),
+      });
+      this.lastSavedFingerprint = this.buildFingerprint(status);
+      this.lastSavedAt = now;
+    } catch (error) {
+      this.log(`Bot post-alert memory save failed (will retry): ${messageOf(error)}`);
     }
   }
 }

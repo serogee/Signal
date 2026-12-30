@@ -284,6 +284,11 @@ export class BrktWatcher {
     return alerts;
   }
 
+  /** All tracked Paper Brkt3 trades (kept in sync with BrktBot even when Bot is OFF). */
+  allTrades(): readonly BrktTradeRecord[] {
+    return this.trades;
+  }
+
   stop(): void {
     for (const coin of this.coins.values()) coin.h1.close();
     for (const coin of this.botExtraCoins.values()) coin.h1.close();
