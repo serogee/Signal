@@ -97,6 +97,72 @@ const BASELINES: Record<BrktPresetKey, Record<BrktCapMode, Record<BrktMinConfide
       HIGH: { wins: 246, trades: 470, totalR: 132.47, maxDd: 12.52 },
     },
   },
+  '3_225': {
+    cap5: {
+      LOW: { wins: 488, trades: 1256, totalR: 289.63, maxDd: 21.2 },
+      MED: { wins: 400, trades: 943, totalR: 337.17, maxDd: 15.47 },
+      HIGH: { wins: 227, trades: 536, totalR: 186.76, maxDd: 14.36 },
+    },
+    cap0: {
+      LOW: { wins: 507, trades: 1307, totalR: 300.38, maxDd: 19.91 },
+      MED: { wins: 404, trades: 955, totalR: 337.87, maxDd: 15.47 },
+      HIGH: { wins: 227, trades: 539, totalR: 183.67, maxDd: 14.36 },
+    },
+    cap3: {
+      LOW: { wins: 402, trades: 1031, totalR: 243.92, maxDd: 21.01 },
+      MED: { wins: 351, trades: 818, totalR: 303.52, maxDd: 14.46 },
+      HIGH: { wins: 209, trades: 491, totalR: 173.96, maxDd: 15.67 },
+    },
+    cap3s: {
+      LOW: { wins: 450, trades: 1162, totalR: 268.72, maxDd: 23.72 },
+      MED: { wins: 377, trades: 879, totalR: 328.41, maxDd: 16.37 },
+      HIGH: { wins: 214, trades: 505, totalR: 176.02, maxDd: 14.66 },
+    },
+  },
+  '3_25': {
+    cap5: {
+      LOW: { wins: 441, trades: 1207, totalR: 298.71, maxDd: 33.48 },
+      MED: { wins: 364, trades: 912, totalR: 342.47, maxDd: 16.76 },
+      HIGH: { wins: 210, trades: 524, totalR: 196.45, maxDd: 16.76 },
+    },
+    cap0: {
+      LOW: { wins: 463, trades: 1284, totalR: 299.37, maxDd: 26.75 },
+      MED: { wins: 370, trades: 937, totalR: 338.5, maxDd: 19.01 },
+      HIGH: { wins: 210, trades: 529, totalR: 191.36, maxDd: 17.77 },
+    },
+    cap3: {
+      LOW: { wins: 341, trades: 967, totalR: 196.45, maxDd: 24.63 },
+      MED: { wins: 302, trades: 768, totalR: 271.43, maxDd: 15.53 },
+      HIGH: { wins: 193, trades: 472, totalR: 189.66, maxDd: 13.87 },
+    },
+    cap3s: {
+      LOW: { wins: 404, trades: 1118, totalR: 266.14, maxDd: 25.29 },
+      MED: { wins: 338, trades: 844, totalR: 322.82, maxDd: 16.35 },
+      HIGH: { wins: 199, trades: 491, totalR: 191.3, maxDd: 13.85 },
+    },
+  },
+  '3_3': {
+    cap5: {
+      LOW: { wins: 355, trades: 1100, totalR: 282.66, maxDd: 32.83 },
+      MED: { wins: 315, trades: 862, totalR: 380.55, maxDd: 19.82 },
+      HIGH: { wins: 181, trades: 507, totalR: 203.12, maxDd: 15.35 },
+    },
+    cap0: {
+      LOW: { wins: 402, trades: 1242, totalR: 327.26, maxDd: 27.99 },
+      MED: { wins: 328, trades: 911, totalR: 382.74, maxDd: 19.82 },
+      HIGH: { wins: 182, trades: 518, totalR: 195.84, maxDd: 15.35 },
+    },
+    cap3: {
+      LOW: { wins: 247, trades: 799, totalR: 160.75, maxDd: 22.27 },
+      MED: { wins: 234, trades: 688, totalR: 231.99, maxDd: 19.54 },
+      HIGH: { wins: 152, trades: 437, totalR: 157.28, maxDd: 12.34 },
+    },
+    cap3s: {
+      LOW: { wins: 323, trades: 1001, totalR: 264.88, maxDd: 25.63 },
+      MED: { wins: 280, trades: 779, totalR: 326.13, maxDd: 16.42 },
+      HIGH: { wins: 163, trades: 461, totalR: 177.11, maxDd: 13.34 },
+    },
+  },
 };
 
 export const CUSTOM_PRESET_FALLBACK_MAX_DD = 14.46;

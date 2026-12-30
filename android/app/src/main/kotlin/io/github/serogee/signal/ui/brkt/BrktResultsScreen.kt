@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,8 +24,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BRKT_BACKTEST_END
 import io.github.serogee.signal.data.BRKT_BACKTEST_START
@@ -70,6 +74,7 @@ import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBacktestStats
 import io.github.serogee.signal.data.BrktBacktestTrade
 import io.github.serogee.signal.data.BrktBotSettings
+import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.BrktMonthCalendarBlock
@@ -106,6 +111,7 @@ import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
+import io.github.serogee.signal.ui.rememberSyncedWrMap
 import io.github.serogee.signal.ui.settings.short
 import io.github.serogee.signal.ui.shortTime
 import io.github.serogee.signal.ui.signed
@@ -254,6 +260,7 @@ fun BrktResultsScreen(
     var source by rememberSaveable { mutableStateOf(initialSource) }
     val value = results?.value
     val preset = settings.preset
+    var viewPreset by rememberSaveable(preset) { mutableStateOf(preset) }
     val titleBar: @Composable () -> Unit = {
         StrategyTitleBar("Results", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
             BrktResultsSourceSwitch(
@@ -271,7 +278,9 @@ fun BrktResultsScreen(
     if (showBacktest) {
         BrktBacktestResultsSection(
             titleBar = titleBar,
-            preset = preset,
+            activePreset = preset,
+            viewPreset = viewPreset,
+            onSelectViewPreset = { viewPreset = it },
             settings = settings,
             backtestDelta = backtestDelta,
             defaultTier = value?.minConfidence ?: settings.minConfidence,
@@ -501,7 +510,7 @@ private fun BrktLiveResultsSection(
     }
     val atrMult = value?.atrMult ?: botLiveResults?.atrMult ?: botDemoResults?.atrMult ?: settings.atrMult
     val rr = value?.rr ?: botLiveResults?.rr ?: botDemoResults?.rr ?: settings.rr
-    val breakEven = value?.breakEven ?: botLiveResults?.breakEven ?: botDemoResults?.breakEven ?: (settings.preset.breakEvenPct / 100.0)
+    val breakEven = value?.breakEven ?: botLiveResults?.breakEven ?: botDemoResults?.breakEven ?: settings.preset.breakEven
     val minConf = value?.minConfidence ?: settings.minConfidence
     val backtestRef = value?.backtest
 
@@ -777,7 +786,9 @@ private fun BrktLiveResultsSection(
 @Composable
 private fun BrktBacktestResultsSection(
     titleBar: @Composable () -> Unit,
-    preset: BrktPreset,
+    activePreset: BrktPreset,
+    viewPreset: BrktPreset,
+    onSelectViewPreset: (BrktPreset) -> Unit,
     settings: BrktSettings,
     backtestDelta: BrktBacktestDelta?,
     defaultTier: BrktConfidenceTier,
@@ -787,11 +798,12 @@ private fun BrktBacktestResultsSection(
 ) {
     val context = LocalContext.current
     val capMode = settings.capMode
-    val staticBundle = remember(context, preset, capMode) { BrktBacktestData.load(context, preset, capMode) }
-    val bundle = remember(staticBundle, backtestDelta, preset, capMode) {
-        mergeBrktBacktest(staticBundle, backtestDelta, preset)
+    val staticBundle = remember(context, viewPreset, capMode) { BrktBacktestData.load(context, viewPreset, capMode) }
+    val bundle = remember(staticBundle, backtestDelta, viewPreset, capMode) {
+        mergeBrktBacktest(staticBundle, backtestDelta, viewPreset)
     }
     val latestDate = bundle.endDate
+    val isTrackingOther = viewPreset != activePreset
 
     var tier by rememberSaveable(defaultTier) { mutableStateOf(defaultTier) }
     var chartMode by rememberSaveable { mutableStateOf(BrktPerfMode.Heatmap) }
@@ -829,7 +841,8 @@ private fun BrktBacktestResultsSection(
         sliceBrktBacktest(fullStats, effFrom, effTo)
     }
 
-    val breakEven = preset.breakEvenPct / 100.0
+    val wrByPreset = rememberSyncedWrMap(capMode, tier, backtestDelta)
+    val breakEven = viewPreset.breakEven
     val healthTrades = remember(fullStats) { fullStats.closedTrades.map { it.toHealthTrade() } }
     val healthBaseline = remember(staticTierStats, breakEven) {
         staticTierStats.toHealthBaseline(breakEven = breakEven, cutoffDate = BRKT_BACKTEST_END)
@@ -837,13 +850,13 @@ private fun BrktBacktestResultsSection(
     val forwardTradesCount = remember(healthTrades) {
         healthTrades.count { it.closedDate.isAfter(BRKT_BACKTEST_END) }
     }
-    var healthWindowOverride by remember(preset, tier, capMode) { mutableStateOf<HealthWindow?>(null) }
+    var healthWindowOverride by remember(viewPreset, tier, capMode) { mutableStateOf<HealthWindow?>(null) }
     val activeHealthWindow = healthWindowOverride ?: defaultHealthWindow(forwardTradesCount)
     val healthReport = remember(healthTrades, healthBaseline, activeHealthWindow) {
         computeStrategyHealth(healthTrades, healthBaseline, activeHealthWindow)
     }
 
-    var selectedPeriod by remember(preset, capMode, latestDate, tier, chartMode, gran, effFrom, effTo) {
+    var selectedPeriod by remember(viewPreset, capMode, latestDate, tier, chartMode, gran, effFrom, effTo) {
         mutableStateOf<BrktVisualSelection?>(null)
     }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
@@ -910,6 +923,10 @@ private fun BrktBacktestResultsSection(
                     BrktBacktestHeaderBar(
                         range = range,
                         latestDate = latestDate,
+                        selectedPreset = viewPreset,
+                        activePreset = activePreset,
+                        capMode = capMode,
+                        wrByPreset = wrByPreset,
                         selectedTier = tier,
                         configuredTier = defaultTier,
                         onPickAll = {
@@ -933,39 +950,82 @@ private fun BrktBacktestResultsSection(
                             )
                         },
                         onOpenRangePicker = { rangeSheetOpen = true },
+                        onSelectPreset = onSelectViewPreset,
                         onSelectTier = { tier = it },
                     )
                 }
                 item {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 8.dp),
-                        Arrangement.SpaceBetween,
-                        Alignment.CenterVertically,
-                    ) {
-                        Txt(
-                            "Binance ${range.metaDescription(latestDate)}, 3+0, ${capMode.shortLabel}, ${preset.shortLabel}",
-                            Modifier.weight(1f).padding(end = 8.dp),
-                            size = 11,
-                            color = Colors.Muted,
-                        )
-                        Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                            if (bundle.syncedThrough != null) {
-                                Box(
-                                    Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Colors.GreenBack)
-                                        .padding(horizontal = 5.dp, vertical = 1.5.dp),
-                                    Alignment.Center,
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 8.dp),
+                            Arrangement.SpaceBetween,
+                            Alignment.CenterVertically,
+                        ) {
+                            Txt(
+                                "Binance ${range.metaDescription(latestDate)}, 3+0, ${capMode.shortLabel}, ${viewPreset.shortLabel}",
+                                Modifier.weight(1f).padding(end = 8.dp),
+                                size = 11,
+                                color = Colors.Muted,
+                            )
+                            Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                                if (bundle.syncedThrough != null) {
+                                    Box(
+                                        Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Colors.GreenBack)
+                                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                        Alignment.Center,
+                                    ) {
+                                        Txt("Synced", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                    }
+                                }
+                                Txt(
+                                    if (customRef && !isTrackingOther) "Default ref" else "Flat 1x",
+                                    size = 11,
+                                    color = Colors.Text,
+                                    weight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                        if (isTrackingOther) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Colors.Blue.copy(alpha = 0.12f))
+                                    .border(1.dp, Colors.Blue.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                Arrangement.SpaceBetween,
+                                Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    Modifier.weight(1f).padding(end = 8.dp),
+                                    Arrangement.spacedBy(6.dp),
+                                    Alignment.CenterVertically,
                                 ) {
-                                    Txt("Synced", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                    Box(Modifier.size(6.dp).background(Colors.Blue, CircleShape))
+                                    Txt(
+                                        "Tracking ${viewPreset.shortLabel} (not active)",
+                                        size = 11.5,
+                                        color = Colors.Blue,
+                                        weight = FontWeight.Medium,
+                                    )
+                                }
+                                Row(
+                                    Modifier
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(Colors.Surface)
+                                        .border(1.dp, Colors.Line, RoundedCornerShape(5.dp))
+                                        .press("Cancel preset tracking") { onSelectViewPreset(activePreset) }
+                                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                                    Arrangement.spacedBy(4.dp),
+                                    Alignment.CenterVertically,
+                                ) {
+                                    IconView(Icon.Cross, 10, Colors.Text, 2.2)
+                                    Txt("Cancel", size = 11, color = Colors.Text, weight = FontWeight.SemiBold)
                                 }
                             }
-                            Txt(
-                                if (customRef) "Default ref" else "Flat 1x",
-                                size = 11,
-                                color = Colors.Text,
-                                weight = FontWeight.SemiBold,
-                            )
                         }
                     }
                 }
@@ -995,7 +1055,7 @@ private fun BrktBacktestResultsSection(
                 }
                 item {
                     Column(Modifier.padding(top = 9.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
-                        BrktBacktestHeroTotals(stats = stats, preset = preset, breakEven = breakEven)
+                        BrktBacktestHeroTotals(stats = stats, preset = viewPreset, breakEven = breakEven)
                         val sampleLabel = if (range.preset == BrktRangePreset.All) {
                             "${stats.totalYears}y sample"
                         } else {
@@ -1069,7 +1129,9 @@ private fun BrktBacktestResultsSection(
         BrktUnifiedExpandedOverlay(
             visible = isExpanded,
             isBacktest = true,
-            badgeText = tier.filterLabel,
+            badgeText = null,
+            subtitleText = "${viewPreset.chipLabel} | ${tier.filterLabel}",
+            subtitleColor = if (isTrackingOther) Colors.Blue else Colors.Muted,
             mode = chartMode,
             gran = gran,
             zoom = zoom,
@@ -1142,22 +1204,29 @@ private fun BrktBacktestResultsSection(
     }
 }
 
-/** R1-C Backtest header: [ All ] [ YTD ] [ Range v ] quick chips on left + floating Tier dropdown on right. */
+/** Backtest header: [ All ] [ YTD ] [ Range v ] on left + read-only [ Preset v ] and [ Tier v ] on right. */
 @Composable
 private fun BrktBacktestHeaderBar(
     range: BrktBacktestRange,
     latestDate: LocalDate,
+    selectedPreset: BrktPreset,
+    activePreset: BrktPreset,
+    capMode: BrktCapMode,
+    wrByPreset: Map<BrktPreset, Int>,
     selectedTier: BrktConfidenceTier,
     configuredTier: BrktConfidenceTier,
     onPickAll: () -> Unit,
     onPickYtd: () -> Unit,
     onOpenRangePicker: () -> Unit,
+    onSelectPreset: (BrktPreset) -> Unit,
     onSelectTier: (BrktConfidenceTier) -> Unit,
 ) {
+    var presetMenuOpen by remember { mutableStateOf(false) }
     var tierMenuOpen by remember { mutableStateOf(false) }
     val allOn = range.preset == BrktRangePreset.All
     val ytdOn = range.preset == BrktRangePreset.YTD
     val rangeOn = range.isRangeChipActive()
+    val trackingOther = selectedPreset != activePreset
 
     Row(
         Modifier.fillMaxWidth(),
@@ -1165,8 +1234,8 @@ private fun BrktBacktestHeaderBar(
         Alignment.CenterVertically,
     ) {
         Row(
-            Modifier.weight(1f).padding(end = 6.dp),
-            Arrangement.spacedBy(5.dp),
+            Modifier.weight(1f).padding(end = 4.dp),
+            Arrangement.spacedBy(4.dp),
             Alignment.CenterVertically,
         ) {
             HeaderChip(
@@ -1175,6 +1244,7 @@ private fun BrktBacktestHeaderBar(
                 greenTint = false,
                 trailingDown = false,
                 contentDesc = "Range All",
+                horizontalPadding = 7.dp,
                 onClick = onPickAll,
             )
             HeaderChip(
@@ -1183,6 +1253,7 @@ private fun BrktBacktestHeaderBar(
                 greenTint = false,
                 trailingDown = false,
                 contentDesc = "Range YTD",
+                horizontalPadding = 7.dp,
                 onClick = onPickYtd,
             )
             HeaderChip(
@@ -1192,92 +1263,220 @@ private fun BrktBacktestHeaderBar(
                 trailingDown = true,
                 contentDesc = "Custom date range",
                 modifier = Modifier.weight(1f, fill = false),
+                horizontalPadding = 7.dp,
                 onClick = onOpenRangePicker,
             )
         }
 
-        Box {
-            val chevronRot = animatedChevronRotation(tierMenuOpen)
-            Row(
-                Modifier
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(Colors.Surface)
-                    .border(1.dp, if (tierMenuOpen) Colors.Green else Color(0xFF262C38), RoundedCornerShape(7.dp))
-                    .press("Tier filter, ${selectedTier.filterLabel}") { tierMenuOpen = !tierMenuOpen }
-                    .padding(horizontal = 9.dp),
-                Arrangement.spacedBy(4.dp),
-                Alignment.CenterVertically,
-            ) {
-                Txt(selectedTier.filterLabel, size = 11.5, color = Colors.Text, weight = FontWeight.SemiBold)
-                IconView(
-                    Icon.Down,
-                    11,
-                    Colors.Muted,
-                    2.0,
-                    Modifier.graphicsLayer { rotationZ = chevronRot },
-                )
-            }
-            AnimatedDropdownPopup(
-                expanded = tierMenuOpen,
-                onDismissRequest = { tierMenuOpen = false },
-                alignment = Alignment.TopEnd,
-                yOffset = 35.dp,
-            ) {
-                Column(
+        Row(Modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+            Box {
+                val presetChevronRot = animatedChevronRotation(presetMenuOpen)
+                val presetBg = if (trackingOther) Colors.Blue.copy(alpha = 0.14f) else Colors.Surface
+                val presetBorder = when {
+                    presetMenuOpen -> if (trackingOther) Colors.Blue else Colors.Green
+                    trackingOther -> Colors.Blue.copy(alpha = 0.55f)
+                    else -> Color(0xFF262C38)
+                }
+                val presetFg = if (trackingOther) Colors.Blue else Colors.Text
+                Row(
                     Modifier
-                        .width(194.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(TIER_MENU_BG)
-                        .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
-                        .padding(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    for (choice in BrktConfidenceTier.entries) {
-                        val isSelected = choice == selectedTier
-                        val isConfigured = choice == configuredTier
-                        val rangeDesc = when (choice) {
-                            BrktConfidenceTier.LOW -> "0-5/5"
-                            BrktConfidenceTier.MED -> "3-5/5"
-                            BrktConfidenceTier.HIGH -> "4-5/5"
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(presetBg)
+                        .border(1.dp, presetBorder, RoundedCornerShape(7.dp))
+                        .press("Preset filter, ${selectedPreset.label}") {
+                            tierMenuOpen = false
+                            presetMenuOpen = !presetMenuOpen
                         }
+                        .padding(horizontal = 7.dp),
+                    Arrangement.spacedBy(3.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    if (trackingOther) {
+                        Box(Modifier.size(5.dp).background(Colors.Blue, CircleShape))
+                    }
+                    Txt(selectedPreset.chipLabel, size = 11.5, color = presetFg, weight = FontWeight.SemiBold)
+                    IconView(
+                        Icon.Down,
+                        11,
+                        if (trackingOther) Colors.Blue else Colors.Muted,
+                        2.0,
+                        Modifier.graphicsLayer { rotationZ = presetChevronRot },
+                    )
+                }
+                AnimatedDropdownPopup(
+                    expanded = presetMenuOpen,
+                    onDismissRequest = { presetMenuOpen = false },
+                    alignment = Alignment.TopEnd,
+                    yOffset = 35.dp,
+                ) {
+                    Column(
+                        Modifier
+                            .width(256.dp)
+                            .heightIn(max = 360.dp)
+                            .shadow(16.dp, RoundedCornerShape(11.dp))
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(TIER_MENU_BG)
+                            .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
+                            .verticalScroll(rememberScrollState())
+                            .padding(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(if (isSelected) TIER_MENU_SELECTED else Color.Transparent)
-                                .semantics { selected = isSelected }
-                                .press(choice.filterLabel) {
-                                    tierMenuOpen = false
-                                    onSelectTier(choice)
-                                }
-                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                             Arrangement.SpaceBetween,
                             Alignment.CenterVertically,
                         ) {
-                            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                                Txt(
-                                    choice.filterLabel,
-                                    size = 12,
-                                    color = Colors.Text,
-                                    weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                )
-                                Txt(rangeDesc, size = 10.5, color = Colors.Muted)
-                            }
-                            Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                                if (isConfigured) {
-                                    Box(
-                                        Modifier
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(Colors.GreenBack)
-                                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                        Alignment.Center,
-                                    ) {
-                                        Txt("Current", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                            Txt("Track preset (read-only)", size = 10, color = Colors.Muted, weight = FontWeight.Medium)
+                            Txt(
+                                "${capMode.shortLabel}, ${selectedTier.filterLabel}",
+                                size = 10,
+                                color = Colors.Muted,
+                                weight = FontWeight.SemiBold,
+                            )
+                        }
+                        Box(Modifier.fillMaxWidth().padding(bottom = 2.dp).height(1.dp).background(Colors.Line))
+                        for (option in BrktPreset.entries) {
+                            val isSelected = option == selectedPreset
+                            val isActive = option == activePreset
+                            val wrPct = wrByPreset[option] ?: option.staticWrPct(selectedTier)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSelected) TIER_MENU_SELECTED else Color.Transparent)
+                                    .semantics { selected = isSelected }
+                                    .press("Track ${option.label}") {
+                                        presetMenuOpen = false
+                                        onSelectPreset(option)
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                                Arrangement.SpaceBetween,
+                                Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f).padding(end = 6.dp), Arrangement.spacedBy(1.5.dp)) {
+                                    Txt(
+                                        option.label,
+                                        size = 12,
+                                        color = Colors.Text,
+                                        weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                    Txt(
+                                        "${option.tag}, WR ${wrPct}% | BE ${option.breakEvenPct}%",
+                                        size = 10.5,
+                                        color = Colors.Muted,
+                                    )
+                                }
+                                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                                    if (isActive) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Colors.GreenBack)
+                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                            Alignment.Center,
+                                        ) {
+                                            Txt("Active", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        IconView(Icon.Check, 12, Colors.Green, 2.5)
                                     }
                                 }
-                                if (isSelected) {
-                                    IconView(Icon.Check, 12, Colors.Green, 2.5)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box {
+                val chevronRot = animatedChevronRotation(tierMenuOpen)
+                Row(
+                    Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Colors.Surface)
+                        .border(1.dp, if (tierMenuOpen) Colors.Green else Color(0xFF262C38), RoundedCornerShape(7.dp))
+                        .press("Tier filter, ${selectedTier.filterLabel}") {
+                            presetMenuOpen = false
+                            tierMenuOpen = !tierMenuOpen
+                        }
+                        .padding(horizontal = 7.dp),
+                    Arrangement.spacedBy(3.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Txt(selectedTier.filterLabel, size = 11.5, color = Colors.Text, weight = FontWeight.SemiBold)
+                    IconView(
+                        Icon.Down,
+                        11,
+                        Colors.Muted,
+                        2.0,
+                        Modifier.graphicsLayer { rotationZ = chevronRot },
+                    )
+                }
+                AnimatedDropdownPopup(
+                    expanded = tierMenuOpen,
+                    onDismissRequest = { tierMenuOpen = false },
+                    alignment = Alignment.TopEnd,
+                    yOffset = 35.dp,
+                ) {
+                    Column(
+                        Modifier
+                            .width(194.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(TIER_MENU_BG)
+                            .border(1.dp, TIER_MENU_BORDER, RoundedCornerShape(11.dp))
+                            .padding(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for (choice in BrktConfidenceTier.entries) {
+                            val isSelected = choice == selectedTier
+                            val isConfigured = choice == configuredTier
+                            val rangeDesc = when (choice) {
+                                BrktConfidenceTier.LOW -> "0-5/5"
+                                BrktConfidenceTier.MED -> "3-5/5"
+                                BrktConfidenceTier.HIGH -> "4-5/5"
+                            }
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSelected) TIER_MENU_SELECTED else Color.Transparent)
+                                    .semantics { selected = isSelected }
+                                    .press(choice.filterLabel) {
+                                        tierMenuOpen = false
+                                        onSelectTier(choice)
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                                Arrangement.SpaceBetween,
+                                Alignment.CenterVertically,
+                            ) {
+                                Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                                    Txt(
+                                        choice.filterLabel,
+                                        size = 12,
+                                        color = Colors.Text,
+                                        weight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    )
+                                    Txt(rangeDesc, size = 10.5, color = Colors.Muted)
+                                }
+                                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                                    if (isConfigured) {
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(Colors.GreenBack)
+                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                            Alignment.Center,
+                                        ) {
+                                            Txt("Current", size = 9.5, color = Colors.Green, weight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        IconView(Icon.Check, 12, Colors.Green, 2.5)
+                                    }
                                 }
                             }
                         }
@@ -1296,6 +1495,7 @@ internal fun HeaderChip(
     trailingDown: Boolean,
     contentDesc: String,
     modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 9.dp,
     onClick: () -> Unit,
 ) {
     val bg = when {
@@ -1317,7 +1517,7 @@ internal fun HeaderChip(
             .border(1.dp, border, RoundedCornerShape(7.dp))
             .semantics { selected = active }
             .press(contentDesc, onClick = onClick)
-            .padding(horizontal = 9.dp),
+            .padding(horizontal = horizontalPadding),
         Arrangement.spacedBy(4.dp),
         Alignment.CenterVertically,
     ) {
@@ -1489,7 +1689,7 @@ internal fun BrktPerformanceCard(
 internal fun BrktUnifiedExpandedOverlay(
     visible: Boolean,
     isBacktest: Boolean,
-    badgeText: String,
+    badgeText: String?,
     mode: BrktPerfMode,
     gran: VisualGranularity,
     zoom: Float,
@@ -1515,6 +1715,8 @@ internal fun BrktUnifiedExpandedOverlay(
     onClose: () -> Unit,
     lazyTradeTray: (LazyListScope.() -> Unit)?,
     titlePrefix: String = if (isBacktest) "Brkt3" else "Live",
+    subtitleText: String? = null,
+    subtitleColor: Color = Colors.Muted,
 ) {
     val title = when (mode) {
         BrktPerfMode.Curve -> "$titlePrefix Curve"
@@ -1541,6 +1743,8 @@ internal fun BrktUnifiedExpandedOverlay(
         visible = visible,
         title = title,
         badgeText = badgeText,
+        subtitleText = subtitleText,
+        subtitleColor = subtitleColor,
         isHeatmap = mode == BrktPerfMode.Heatmap,
         onToggleHeatmap = { onMode(if (it) BrktPerfMode.Heatmap else BrktPerfMode.Bars) },
         isDayGranularity = gran == VisualGranularity.Day,

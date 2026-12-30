@@ -2,12 +2,14 @@ package io.github.serogee.signal.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
 import com.github.takahirom.roborazzi.ThresholdValidator
 import com.github.takahirom.roborazzi.captureRoboImage
+import kotlinx.coroutines.Dispatchers
 import org.junit.Rule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,7 +32,11 @@ abstract class Screenshots {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Manila"))
     }
 
-    fun show(content: @Composable () -> Unit) = compose.setContent { AppFrame(content) }
+    fun show(content: @Composable () -> Unit) = compose.setContent {
+        CompositionLocalProvider(LocalBacktestWrDispatcher provides Dispatchers.Unconfined) {
+            AppFrame(content)
+        }
+    }
 
     @OptIn(ExperimentalRoborazziApi::class)
     fun compare(name: String) = compose.onRoot().captureRoboImage(

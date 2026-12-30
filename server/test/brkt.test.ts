@@ -376,6 +376,13 @@ test('stop-first exit, R accounting, funding R, and summary backtest mark', () =
     summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, maxOpen: 6, maxPerSide: 3 }, now).backtest,
     0.45,
   );
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, rr: 2.25 }, now).backtest, 0.429);
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, rr: 2.5 }, now).backtest, 0.4);
+  assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, rr: 3 }, now).backtest, 0.359);
+  assert.equal(
+    summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, rr: 3, maxOpen: 5, maxPerSide: 0 }, now).backtest,
+    0.365,
+  );
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, volCoins: 2 }, now).backtest, null);
   assert.equal(summarizeBrkt(closed, { ...DEFAULT_BRKT_SETTINGS, btcRiseFilter: true }, now).backtest, null);
 });

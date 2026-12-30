@@ -11,6 +11,7 @@ import {
   type BrktBacktestMemory,
 } from '../src/brkt/backtest-sync.ts';
 import { BRKT_CAP_MODES } from '../src/brkt/settings.ts';
+import { BRKT_PRESET_KEYS } from '../src/brkt/summary.ts';
 import { brktFundingR, brktResultOf } from '../src/brkt/trades.ts';
 import { ALTCOINS } from '../src/scan/market.ts';
 import type { Candle } from '../src/strategy/candles.ts';
@@ -87,23 +88,34 @@ function makeOiMap(times: number[], value = 1000): Map<number, number> {
 test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, CTOI12M5, Taker52) with idempotency', async () => {
   const initial = initialBrktBacktestMemory();
   assert.equal(initial.version, BACKTEST_SEED_VERSION);
-  assert.equal(BACKTEST_SEED_VERSION, 7);
+  assert.equal(BACKTEST_SEED_VERSION, 8);
   assert.equal(BACKTEST_STATIC_END_DAY, Date.UTC(2026, 11, 24));
   for (const mode of BRKT_CAP_MODES) {
     const capSeed = initialBrktBacktestMemory(mode);
     assert.equal(capSeed.lastDay, BACKTEST_STATIC_END_DAY);
+    for (const preset of ['3_2', '3_175', '35_15', '3_225'] as const) {
+      assert.deepEqual(Object.keys(capSeed.books[preset].LOW.open), ['NOTUSDT']);
+      assert.deepEqual(Object.keys(capSeed.books[preset].MED.open), []);
+      assert.deepEqual(Object.keys(capSeed.books[preset].HIGH.open), []);
+    }
+    for (const preset of ['3_25', '3_3'] as const) {
+      assert.deepEqual(Object.keys(capSeed.books[preset].LOW.open).sort(), ['ATUSDT', 'NOTUSDT']);
+      assert.deepEqual(Object.keys(capSeed.books[preset].MED.open), ['ATUSDT']);
+      assert.deepEqual(Object.keys(capSeed.books[preset].HIGH.open), ['ATUSDT']);
+      assert.equal(capSeed.books[preset].MED.open.ATUSDT?.score, 4);
+      assert.equal(capSeed.books[preset].MED.open.ATUSDT?.checksMask, 27);
+      assert.equal(capSeed.books[preset].MED.open.ATUSDT?.oiChange12h, 0.0564);
+      assert.equal(capSeed.books[preset].MED.open.ATUSDT?.takerBuyRatio, 0.4519);
+    }
     assert.equal(capSeed.books['3_2'].LOW.open.NOTUSDT?.score, 2);
-    assert.deepEqual(Object.keys(capSeed.books['3_2'].MED.open), []);
   }
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.checksMask, 9);
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.oiChange12h, 0.0338);
   assert.equal(initial.books['3_2'].LOW.open.NOTUSDT?.takerBuyRatio, 0.453);
-  assert.deepEqual(Object.keys(initial.books['3_175'].MED.open), []);
-  assert.deepEqual(Object.keys(initial.books['35_15'].MED.open), []);
 
   // Isolate synthetic coin with empty starting open slots.
   const seed: BrktBacktestMemory = initialBrktBacktestMemory();
-  for (const preset of ['3_2', '3_175', '35_15'] as const) {
+  for (const preset of BRKT_PRESET_KEYS) {
     for (const tier of ['LOW', 'MED', 'HIGH'] as const) {
       seed.books[preset][tier].open = {};
     }
@@ -118,14 +130,14 @@ test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, C
   dailyBySym.set('THINUSDT', makeFlatDaily(DAY_27, 45, 0.4, 1.05, 0.95, 35_000_000));
 
   // Hour 2 on 2026-12-25 breaks decisively SHORT below R24 low (0.985 -> close 0.91) with taker sell 60% (tb=40%),
-  // OI flat (0% >= -5%), and globAcc 1.85 -> 4/5 HIGH! Hour 6 hits TP (low 0.60) on all 3 presets.
+  // OI flat (0% >= -5%), and globAcc 1.85 -> 4/5 HIGH! Hour 6 hits TP (low 0.50) on all 6 presets.
   const h1Start = DAY_25 - 48 * HOUR;
   const h1 = makeHourlyRange(h1Start, 48 + 72, {
     [DAY_25 + 2 * HOUR]: { open: 1.0, high: 1.0, low: 0.9, close: 0.91, takerBuyQuoteVolume: 800_000 },
     [DAY_25 + 3 * HOUR]: { open: 0.91, high: 0.92, low: 0.9, close: 0.91 },
     [DAY_25 + 4 * HOUR]: { open: 0.91, high: 0.92, low: 0.89, close: 0.9 },
     [DAY_25 + 5 * HOUR]: { open: 0.9, high: 0.91, low: 0.88, close: 0.89 },
-    [DAY_25 + 6 * HOUR]: { open: 0.89, high: 0.9, low: 0.6, close: 0.65 },
+    [DAY_25 + 6 * HOUR]: { open: 0.89, high: 0.9, low: 0.5, close: 0.55 },
   });
 
   let dailyFetches = 0;
@@ -152,15 +164,31 @@ test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, C
 
   // Before 2026-12-25 completes, targetDay is 2026-12-24 -> zero-fetch no-op.
   const sync = new BrktBacktestSync(seed, source);
+  const beforeSnap = sync.snapshot();
   assert.equal(await sync.sync(['TESTUSDT', 'THINUSDT'], DAY_25 + 12 * HOUR), null);
   assert.equal(dailyFetches, 0);
 
-  // At 2026-12-26 00:01:00 UTC, 2026-12-25 is complete -> steps 2026-12-25 across all 9 books.
+  // At 2026-12-26 00:01:00 UTC, 2026-12-25 is complete -> steps 2026-12-25 across all 72 books.
   const res1 = await sync.sync(['TESTUSDT', 'THINUSDT'], DAY_26 + 60_000);
   assert.ok(res1);
   assert.equal(res1.delta.throughDate, '2026-12-25');
   assert.equal(res1.memory.lastDay, DAY_25);
-  assert.equal(fundingFetches, 1, 'shared funding window fetched once across all 9 books');
+  assert.equal(fundingFetches, 1, 'shared funding window fetched once across all 72 books');
+  assert.deepEqual(Object.keys(res1.delta.presets), [...BRKT_PRESET_KEYS]);
+  for (const preset of BRKT_PRESET_KEYS) {
+    assert.equal(res1.delta.presets[preset].med.trades.length, 1, `${preset} stepped TESTUSDT`);
+    assert.equal(res1.delta.presets[preset].med.trades[0].won, true);
+  }
+  assert.ok(
+    res1.delta.presets['3_3'].med.trades[0].priceR > res1.delta.presets['3_25'].med.trades[0].priceR &&
+      res1.delta.presets['3_25'].med.trades[0].priceR > res1.delta.presets['3_225'].med.trades[0].priceR &&
+      res1.delta.presets['3_225'].med.trades[0].priceR > res1.delta.presets['3_2'].med.trades[0].priceR,
+    'higher R:R presets record proportionally larger winning priceR',
+  );
+
+  // snapshot() and restore() revert in-memory checkpoints cleanly after a failed save.
+  sync.restore(beforeSnap);
+  assert.equal(sync.lastDay, BACKTEST_STATIC_END_DAY);
 
   const med32 = res1.delta.presets['3_2'].med;
   assert.equal(med32.days.length, 1);
@@ -185,7 +213,7 @@ test('BrktBacktestSync steps completed UTC days under Brkt3 (R24, V50, Rule C, C
 test('BrktBacktestSync enforces Cap 5, anchors delist settlement to lastNonZeroTime, handles missing/empty/error delists, and matches day-by-day across midnight', async () => {
   const makeSeed = (): BrktBacktestMemory => {
     const s = initialBrktBacktestMemory();
-    for (const preset of ['3_2', '3_175', '35_15'] as const) {
+    for (const preset of BRKT_PRESET_KEYS) {
       for (const tier of ['LOW', 'MED', 'HIGH'] as const) {
         s.books[preset][tier].open = {};
         s.books[preset][tier].equity = 100;
@@ -355,10 +383,10 @@ test('BrktBacktestSync enforces Cap 5, anchors delist settlement to lastNonZeroT
   const purgedTr = medBug5.trades!.find((tr) => tr.symbol === 'PURGEDUSDT')!;
   assert.equal(purgedTr.won, false);
 
-  // Legacy memory with version 4 re-seeds cleanly to 2026-12-24 (version 7).
+  // Legacy memory with version 7 re-seeds cleanly to 2026-12-24 (version 8).
   const legacy: BrktBacktestMemory = {
     ...initialBrktBacktestMemory(),
-    version: 4,
+    version: 7,
     lastDay: Date.UTC(2026, 11, 20),
   };
   const reseeded = new BrktBacktestSync(legacy, source);
@@ -380,7 +408,7 @@ test('BrktBacktestSync steps all 4 cap modes (cap5, cap0, cap3, cap3s) with cons
   };
   // Pre-seed 3 open SHORT trades across all 4 cap modes so a 4th SHORT and a 1st LONG diverge by cap mode.
   for (const mode of BRKT_CAP_MODES) {
-    for (const preset of ['3_2', '3_175', '35_15'] as const) {
+    for (const preset of BRKT_PRESET_KEYS) {
       for (const tier of ['LOW', 'MED', 'HIGH'] as const) {
         seeds[mode].books[preset][tier].open = {};
       }
@@ -460,7 +488,7 @@ test('BrktBacktestSync steps all 4 cap modes (cap5, cap0, cap3, cap3s) with cons
 test('BrktBacktestSync multi-day catch-up includes mid-outage delisted COIN perpetuals via fetchAllSymbols and force-settles them', async () => {
   const seeds = initialBrktBacktestMemories();
   for (const mode of BRKT_CAP_MODES) {
-    for (const preset of ['3_2', '3_175', '35_15'] as const) {
+    for (const preset of BRKT_PRESET_KEYS) {
       for (const tier of ['LOW', 'MED', 'HIGH'] as const) {
         seeds[mode].books[preset][tier].open = {};
       }

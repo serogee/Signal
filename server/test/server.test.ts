@@ -3,6 +3,11 @@ import { beforeEach, test, type TestContext } from 'node:test';
 import { resetLimits } from '../src/binance/client.ts';
 import { CandleStream } from '../src/binance/candle-stream.ts';
 import type { BrktBot } from '../src/bot/bot.ts';
+import {
+  BACKTEST_STATIC_END_DAY,
+  buildBacktestDelta,
+  initialBrktBacktestMemories,
+} from '../src/brkt/backtest-sync.ts';
 import { DEFAULT_BRKT_SETTINGS } from '../src/brkt/settings.ts';
 import type { Alert } from '../src/run/alerts.ts';
 import { formatOutage, nextCheck, Server, type LiveInputs, type Store } from '../src/run/server.ts';
@@ -585,4 +590,87 @@ test('Server WS 1h close barrier waits for all Brkt symbols, isolates V5 at :00:
   await origRunBrktOnly(hour10);
   assert.equal(brktCheckCalls, brktBeforeBail, 'runBrktOnly bails when now < hourStart');
   assert.equal(server['brktFastHourSkipPending'], 0, 'early bail preserves :00:03 fallback');
+});
+
+test('Server restores BrktBacktestSync snapshot when saveBacktest fails and retries 10 minutes later', async (t) => {
+  const startAt = Date.UTC(2026, 11, 26, 1, 5, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: startAt });
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  let failFirstSave = true;
+  let saveCalls = 0;
+  const fakeStore = new FakeStore();
+  const store: Store = fakeStore;
+  let brktChanged:
+    ((inputs: { settings: typeof DEFAULT_BRKT_SETTINGS; watchlist: string[] }) => void) | null = null;
+  store.brkt = {
+    load: async () => ({ memory: null, trades: [] }),
+    watch: (cb) => {
+      brktChanged = cb;
+    },
+    save: async () => {},
+    deleteOld: async () => {},
+    loadBacktest: async () => null,
+    saveBacktest: async () => {
+      saveCalls++;
+      if (failFirstSave) {
+        failFirstSave = false;
+        throw new Error('firestore offline');
+      }
+    },
+  };
+
+  const log: string[] = [];
+  const server = new Server(
+    store,
+    async () => {},
+    (line) => log.push(line),
+  );
+  await server.start();
+  t.after(() => server.stop());
+
+  const btSync = server['brktBacktestSync']!;
+  const DAY_25 = Date.UTC(2026, 11, 25);
+  btSync.sync = async () => {
+    const nextMemories = initialBrktBacktestMemories();
+    for (const mode of ['cap5', 'cap0', 'cap3', 'cap3s'] as const) {
+      nextMemories[mode].lastDay = DAY_25;
+    }
+    btSync.restore(nextMemories);
+    const deltas = {
+      cap5: buildBacktestDelta(nextMemories.cap5, startAt),
+      cap0: buildBacktestDelta(nextMemories.cap0, startAt),
+      cap3: buildBacktestDelta(nextMemories.cap3, startAt),
+      cap3s: buildBacktestDelta(nextMemories.cap3s, startAt),
+    };
+    return { memory: nextMemories.cap5, delta: deltas.cap5, memories: nextMemories, deltas };
+  };
+
+  brktChanged!({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+  fakeStore.changed(INPUTS);
+  while (server['running']) await server['running'];
+
+  assert.equal(saveCalls, 1);
+  assert.equal(btSync.lastDay, BACKTEST_STATIC_END_DAY, 'failed save restores prior lastDay');
+  assert.ok(log.some((line) => line.includes('Backtest sync failed: firestore offline')));
+
+  // 5 minutes later: still within 10-minute retry backoff.
+  binance.now += 5 * 60_000;
+  t.mock.timers.tick(5 * 60_000);
+  server.checkNow();
+  while (server['running']) await server['running'];
+  assert.equal(saveCalls, 1);
+
+  // 10 minutes after initial failure: retries and commits cleanly.
+  binance.now += 5 * 60_000;
+  t.mock.timers.tick(5 * 60_000);
+  server.checkNow();
+  while (server['running']) await server['running'];
+  assert.equal(saveCalls, 2);
+  assert.equal(btSync.lastDay, DAY_25);
+  assert.ok(log.some((line) => line.includes('Backtest synced through 2026-12-25')));
 });

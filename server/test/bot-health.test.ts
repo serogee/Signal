@@ -48,10 +48,51 @@ test('evaluateHealthStream triggers ddFail regardless of trade count and skips s
   assert.equal(crashEval.status, 'FAILING');
   assert.equal(crashEval.ddFail, true);
 
-  // Custom preset (rr=3) has no WR baseline: skips statFail even with 100 low-WR trades, still tracks DD.
-  const customBaseline = resolveBotHealthBaseline({
+  // Higher-R:R standard presets (2.25R, 2.5R, 3R) resolve exact 5y baselines with exact break-even.
+  const rr225 = resolveBotHealthBaseline({
+    atrMult: 3,
+    rr: 2.25,
+    capMode: 'cap3s',
+    minConfidence: 'MED',
+    volCoins: 3,
+    spikeCoins: 0,
+  });
+  assert.equal(rr225.hasWrBaseline, true);
+  assert.equal(rr225.wins, 377);
+  assert.equal(rr225.trades, 879);
+  assert.equal(rr225.maxDd, 16.37);
+
+  const rr25 = resolveBotHealthBaseline({
+    atrMult: 3,
+    rr: 2.5,
+    capMode: 'cap3s',
+    minConfidence: 'MED',
+    volCoins: 3,
+    spikeCoins: 0,
+  });
+  assert.equal(rr25.hasWrBaseline, true);
+  assert.equal(rr25.wins, 338);
+  assert.equal(rr25.trades, 844);
+  assert.equal(rr25.maxDd, 16.35);
+
+  const rr3 = resolveBotHealthBaseline({
     atrMult: 3,
     rr: 3,
+    capMode: 'cap3s',
+    minConfidence: 'MED',
+    volCoins: 3,
+    spikeCoins: 0,
+  });
+  assert.equal(rr3.hasWrBaseline, true);
+  assert.equal(rr3.wins, 280);
+  assert.equal(rr3.trades, 779);
+  assert.equal(rr3.maxDd, 16.42);
+  assert.ok(Math.abs(rr3.breakEven - 0.254491) < 1e-4);
+
+  // Custom preset (rr=4) has no WR baseline: skips statFail even with 100 low-WR trades, still tracks DD.
+  const customBaseline = resolveBotHealthBaseline({
+    atrMult: 3,
+    rr: 4,
     capMode: 'cap3s',
     minConfidence: 'MED',
     volCoins: 3,
@@ -60,10 +101,10 @@ test('evaluateHealthStream triggers ddFail regardless of trade count and skips s
   assert.equal(customBaseline.hasWrBaseline, false);
   assert.equal(customBaseline.maxDd, CUSTOM_PRESET_FALLBACK_MAX_DD);
 
-  // 25% WR on 3R is breakeven (~0R net, small DD), so it must NOT trigger statFail on a custom preset.
+  // 20% WR on 4R is breakeven (~0R net, small DD), so it must NOT trigger statFail on a custom preset.
   const customTrades: HealthTradeSample[] = Array.from({ length: 100 }, (_, i) => {
-    const won = i % 4 === 0;
-    return { closedAt: BASE_TIME + i * HOUR, won, netR: won ? 3 : -1, fundingR: 0 };
+    const won = i % 5 === 0;
+    return { closedAt: BASE_TIME + i * HOUR, won, netR: won ? 4 : -1, fundingR: 0 };
   });
   const customEval = evaluateHealthStream(customTrades, customBaseline);
   assert.equal(customEval.statFail, false);

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BotMode
+import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktConfidenceTier
@@ -46,6 +48,7 @@ import io.github.serogee.signal.ui.WideButton
 import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
+import io.github.serogee.signal.ui.rememberSyncedWrMap
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
@@ -82,7 +85,9 @@ fun BrktSettingsPage(
     rememberEnterNow: Boolean = false,
     onRememberEnterNow: (Boolean) -> Unit = {},
     botSettings: BrktBotSettings? = null,
+    backtestDelta: BrktBacktestDelta? = null,
 ) {
+    val wrByPreset = rememberSyncedWrMap(settings.capMode, settings.minConfidence, backtestDelta)
     val liveSyncedOn = botSettings != null && botSettings.syncStrategy && botSettings.enabled && botSettings.mode == BotMode.LIVE
     val showSyncBanner = botSettings != null && botSettings.syncStrategy && botSettings.enabled
     var pendingLiveEdit by remember { mutableStateOf<Pair<String, (BrktSettings) -> BrktSettings>?>(null) }
@@ -139,7 +144,12 @@ fun BrktSettingsPage(
                         }
                     }
                     Line("Time frame") { Txt("1h (on close)", weight = FontWeight.SemiBold) }
-                    StopTargetDropdownRow(settings.preset) { picked ->
+                    StopTargetDropdownRow(
+                        preset = settings.preset,
+                        capMode = settings.capMode,
+                        minConfidence = settings.minConfidence,
+                        wrByPreset = wrByPreset,
+                    ) { picked ->
                         guardRiskyEdit("Change Stop / Target to ${picked.label}") {
                             it.copy(atrMult = picked.atrMult, rr = picked.rr)
                         }
@@ -478,18 +488,22 @@ private val MenuInactiveText = Color(0xFFC5CBD6)
 @Composable
 private fun StopTargetDropdownRow(
     preset: BrktPreset,
+    capMode: BrktCapMode,
+    minConfidence: BrktConfidenceTier,
+    wrByPreset: Map<BrktPreset, Int>,
     onSelect: (BrktPreset) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
     val chevronRot = animatedChevronRotation(open)
+    val activeWrPct = wrByPreset[preset] ?: preset.staticWrPct(minConfidence)
     Row(
         Modifier.fillMaxWidth().height(50.dp),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Txt("Stop / Target")
-            Txt("${preset.tag}, BE ${preset.breakEvenPct}%", size = 11, color = Colors.Muted)
+            Txt("${preset.tag}, WR ${activeWrPct}% | BE ${preset.breakEvenPct}%", size = 11, color = Colors.Muted)
         }
         Box {
             Row(
@@ -519,16 +533,35 @@ private fun StopTargetDropdownRow(
             ) {
                 Column(
                     Modifier
-                        .width(232.dp)
+                        .width(256.dp)
+                        .heightIn(max = 360.dp)
                         .shadow(14.dp, RoundedCornerShape(11.dp))
                         .clip(RoundedCornerShape(11.dp))
                         .background(MenuBg)
                         .border(1.dp, MenuBorder, RoundedCornerShape(11.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(4.dp),
                     Arrangement.spacedBy(2.dp),
                 ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
+                        Txt("Synced 5y WR", size = 10, color = Colors.Muted, weight = FontWeight.Medium)
+                        Txt(
+                            "${capMode.shortLabel}, ${minConfidence.filterLabel}",
+                            size = 10,
+                            color = Colors.Muted,
+                            weight = FontWeight.SemiBold,
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().padding(bottom = 2.dp).height(1.dp).background(Colors.Line))
                     for (option in BrktPreset.entries) {
                         val active = option == preset
+                        val wrPct = wrByPreset[option] ?: option.staticWrPct(minConfidence)
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -550,7 +583,7 @@ private fun StopTargetDropdownRow(
                                     weight = FontWeight.SemiBold,
                                 )
                                 Txt(
-                                    "${option.tag}, BE ${option.breakEvenPct}% (Med+ ${option.medWrPct}%)",
+                                    "${option.tag}, WR ${wrPct}% | BE ${option.breakEvenPct}%",
                                     size = 10.5,
                                     color = Colors.Muted,
                                 )

@@ -618,27 +618,87 @@ data class BrktBacktestTier(
     val won: Int = round(winRate * trades).toInt(),
 )
 
-/** Verified 5-year Stop / Target presets selectable in Settings -> Brkt3 -> Strategy. */
+/** Verified 5-year Stop / Target presets selectable in Settings -> Brkt3 -> Strategy and Backtest tracker. */
 enum class BrktPreset(
     val key: String,
     val atrMult: Double,
     val rr: Double,
     val label: String,
     val shortLabel: String,
+    val chipLabel: String,
     val tag: String,
     val breakEvenPct: Int,
+    val lowWrPct: Int,
     val medWrPct: Int,
+    val highWrPct: Int,
     val tierBacktest: List<BrktBacktestTier>,
 ) {
+    ATR3_RR3(
+        key = "3_3",
+        atrMult = 3.0,
+        rr = 3.0,
+        label = "3x ATR / 3R",
+        shortLabel = "3x / 3R",
+        chipLabel = "3R",
+        tag = "Max R:R",
+        breakEvenPct = 25,
+        lowWrPct = 32,
+        medWrPct = 36,
+        highWrPct = 35,
+        tierBacktest = listOf(
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 116.0 / 322.0, 322, 116),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 143.0 / 418.0, 418, 143),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 64.0 / 261.0, 261, 64),
+        ),
+    ),
+    ATR3_RR25(
+        key = "3_25",
+        atrMult = 3.0,
+        rr = 2.5,
+        label = "3x ATR / 2.5R",
+        shortLabel = "3x / 2.5R",
+        chipLabel = "2.5R",
+        tag = "High R:R",
+        breakEvenPct = 29,
+        lowWrPct = 36,
+        medWrPct = 40,
+        highWrPct = 41,
+        tierBacktest = listOf(
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 147.0 / 362.0, 362, 147),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 177.0 / 467.0, 467, 177),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 80.0 / 289.0, 289, 80),
+        ),
+    ),
+    ATR3_RR225(
+        key = "3_225",
+        atrMult = 3.0,
+        rr = 2.25,
+        label = "3x ATR / 2.25R",
+        shortLabel = "3x / 2.25R",
+        chipLabel = "2.25R",
+        tag = "Higher R:R",
+        breakEvenPct = 31,
+        lowWrPct = 39,
+        medWrPct = 43,
+        highWrPct = 42,
+        tierBacktest = listOf(
+            BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 163.0 / 382.0, 382, 163),
+            BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 202.0 / 484.0, 484, 202),
+            BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 85.0 / 296.0, 296, 85),
+        ),
+    ),
     ATR3_RR2(
         key = "3_2",
         atrMult = 3.0,
         rr = 2.0,
         label = "3x ATR / 2R",
         shortLabel = "3x / 2R",
+        chipLabel = "2R",
         tag = "Default",
         breakEvenPct = 34,
+        lowWrPct = 41,
         medWrPct = 45,
+        highWrPct = 45,
         tierBacktest = listOf(
             BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 178.0 / 402.0, 402, 178),
             BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 224.0 / 511.0, 511, 224),
@@ -651,9 +711,12 @@ enum class BrktPreset(
         rr = 1.75,
         label = "3x ATR / 1.75R",
         shortLabel = "3x / 1.75R",
+        chipLabel = "1.75R",
         tag = "Balanced",
         breakEvenPct = 37,
+        lowWrPct = 44,
         medWrPct = 47,
+        highWrPct = 48,
         tierBacktest = listOf(
             BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 205.0 / 432.0, 432, 205),
             BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 246.0 / 544.0, 544, 246),
@@ -666,15 +729,29 @@ enum class BrktPreset(
         rr = 1.5,
         label = "3.5x ATR / 1.5R",
         shortLabel = "3.5x / 1.5R",
+        chipLabel = "1.5R",
         tag = "Highest WR",
         breakEvenPct = 41,
+        lowWrPct = 48,
         medWrPct = 51,
+        highWrPct = 52,
         tierBacktest = listOf(
             BrktBacktestTier(BrktConfidenceTier.HIGH, "High (4-5/5)", 197.0 / 375.0, 375, 197),
             BrktBacktestTier(BrktConfidenceTier.MED, "Med (3/5)", 284.0 / 589.0, 589, 284),
             BrktBacktestTier(BrktConfidenceTier.LOW, "Low (0-2/5)", 146.0 / 354.0, 354, 146),
         ),
     );
+
+    /** Exact after-fee break-even win rate at typical 10% SL (matches server trades.ts brktBreakEven). */
+    val breakEven: Double
+        get() = 1.02 / (1.02 + rr - 0.012)
+
+    /** Standalone 3L+3S 5-year static win rate percentage for [tier] used as offline/initial fallback. */
+    fun staticWrPct(tier: BrktConfidenceTier): Int = when (tier) {
+        BrktConfidenceTier.LOW -> lowWrPct
+        BrktConfidenceTier.MED -> medWrPct
+        BrktConfidenceTier.HIGH -> highWrPct
+    }
 
     companion object {
         fun of(atrMult: Double, rr: Double): BrktPreset =
