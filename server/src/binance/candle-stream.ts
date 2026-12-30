@@ -31,27 +31,38 @@ interface Message {
 
 export type CandleCloseListener = (symbol: string, interval: string, openTime: number) => void;
 
+export interface CandleStreamOptions {
+  /** Silent window before reconnecting a quiet socket (default 30s for 1m streams; higher for quiet 1h streams). */
+  silentMs?: number;
+}
+
 /**
  * Live candles that Binance sends by itself. They do not count as requests, so checks go on while the address
  * is busy or banned. This matters behind a VPN, where strangers share the address.
  */
 export class CandleStream {
   private readonly updates = new Map<string, Update[]>();
+  private readonly refCounts = new Map<string, number>();
   private readonly closeListeners = new Set<CandleCloseListener>();
   private socket: WebSocket | null = null;
-  private timer: NodeJS.Timeout | null = null;
+  private reconnectTimer: NodeJS.Timeout | null = null;
+  private keepaliveTimer: NodeJS.Timeout | null = null;
   private heardAt = 0;
   private attempts = 0;
   private requestId = 0;
   private readonly open: (address: string) => WebSocket;
+  private readonly silentMs: number;
 
-  constructor(open = (address: string) => new WebSocket(address)) {
+  constructor(open = (address: string) => new WebSocket(address), options: CandleStreamOptions = {}) {
     this.open = open;
+    this.silentMs = options.silentMs ?? SILENT;
   }
 
   add(symbol: string, interval: string): void {
     const name = nameOf(symbol, interval);
-    if (this.updates.has(name)) return;
+    const prev = this.refCounts.get(name) ?? 0;
+    this.refCounts.set(name, prev + 1);
+    if (prev > 0) return;
     this.updates.set(name, []);
     if (!this.socket) this.connect();
     else if (this.socket.readyState === 1) this.send('SUBSCRIBE', [name]);
@@ -59,11 +70,19 @@ export class CandleStream {
 
   remove(symbol: string, interval: string): void {
     const name = nameOf(symbol, interval);
+    const prev = this.refCounts.get(name) ?? 0;
+    if (prev <= 0) return;
+    if (prev > 1) {
+      this.refCounts.set(name, prev - 1);
+      return;
+    }
+    this.refCounts.delete(name);
     if (!this.updates.delete(name)) return;
     if (this.socket?.readyState === 1) this.send('UNSUBSCRIBE', [name]);
   }
 
   close(): void {
+    this.refCounts.clear();
     this.updates.clear();
     this.disconnect();
   }
@@ -94,11 +113,20 @@ export class CandleStream {
   }
 
   private connect(): void {
+    if (this.socket) return;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
     const socket = this.open(ADDRESS);
     this.socket = socket;
     this.heardAt = Date.now();
     socket.onopen = () => {
-      if (this.updates.size > 0) this.send('SUBSCRIBE', [...this.updates.keys()]);
+      if (this.socket === socket && this.updates.size > 0) this.send('SUBSCRIBE', [...this.updates.keys()]);
     };
     socket.onmessage = ({ data }) => this.receive(String(data));
     socket.onerror = () => {};
@@ -107,21 +135,30 @@ export class CandleStream {
       this.disconnect();
       if (this.updates.size === 0) return;
       // 1, 2, 4 ... up to 60 seconds, because Binance limits new connections.
-      this.timer = setTimeout(() => this.connect(), Math.min(60, 2 ** this.attempts++) * 1000);
-      this.timer.unref();
+      this.reconnectTimer = setTimeout(
+        () => {
+          this.reconnectTimer = null;
+          this.connect();
+        },
+        Math.min(60, 2 ** this.attempts++) * 1000,
+      );
+      this.reconnectTimer.unref();
     };
-    this.timer = setInterval(() => {
-      if (Date.now() - this.heardAt <= SILENT || this.updates.size === 0) return;
+    this.keepaliveTimer = setInterval(() => {
+      if (Date.now() - this.heardAt <= this.silentMs || this.updates.size === 0) return;
       this.disconnect();
       this.connect();
     }, 10_000);
-    this.timer.unref();
+    this.keepaliveTimer.unref();
   }
 
   private disconnect(): void {
-    const { socket, timer } = this;
+    const { socket, reconnectTimer, keepaliveTimer } = this;
     this.socket = null;
-    if (timer) clearTimeout(timer);
+    this.reconnectTimer = null;
+    this.keepaliveTimer = null;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (keepaliveTimer) clearInterval(keepaliveTimer);
     socket?.close();
   }
 

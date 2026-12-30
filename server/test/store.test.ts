@@ -7,6 +7,8 @@ import {
   type BrktBacktestAllDeltas,
 } from '../src/brkt/backtest-sync.ts';
 import { BACKTEST_DOC_WARN_BYTES, FirestoreStore } from '../src/firebase/store.ts';
+import { brktPhoneSender } from '../src/firebase/send.ts';
+import { sampleBrktAlert } from '../src/brkt/alerts.ts';
 
 type SnapshotHandler = (snapshot: DocumentSnapshot) => void;
 type ErrorHandler = (error: Error) => void;
@@ -215,4 +217,66 @@ test('brkt.saveBacktest rethrows when cap3s fails and logs warnings for docs ove
     ),
   );
   assert.ok(logs.some((line) => line.includes('Backtest save failed for cap3s')));
+});
+
+test('FCM sender removes already-delivered alerts before throwing on partial failure and always deletes gone devices', async () => {
+  const deletedDocs: string[] = [];
+  const db = {
+    collection(name: string) {
+      assert.equal(name, 'devices');
+      return {
+        async get() {
+          return {
+            docs: [
+              { id: 'gone-phone', data: () => ({ token: 'tok-gone' }) },
+              { id: 'good-phone', data: () => ({ token: 'tok-good' }) },
+            ],
+          };
+        },
+      };
+    },
+    doc(path: string) {
+      return {
+        async delete() {
+          deletedDocs.push(path);
+        },
+      };
+    },
+  } as unknown as Firestore;
+
+  let call = 0;
+  const send = brktPhoneSender(
+    db,
+    () => {},
+    async () => {
+      call++;
+      if (call === 1) {
+        return {
+          responses: [
+            {
+              success: false,
+              error: { code: 'messaging/registration-token-not-registered', message: 'gone' },
+            },
+            { success: true },
+          ],
+        };
+      }
+      return {
+        responses: [{ success: false, error: { code: 'messaging/internal-error', message: 'FCM 500' } }],
+      };
+    },
+  );
+
+  const now = Date.UTC(2026, 11, 20, 12, 0, 0);
+  const a1 = { ...sampleBrktAlert('entry', now), id: '00000001' };
+  const a2 = { ...sampleBrktAlert('entry', now + 1000), id: '00000002' };
+  const queue = [a1, a2];
+
+  await assert.rejects(() => send(queue), /FCM 500/);
+  assert.deepEqual(
+    queue.map((a) => a.id),
+    ['00000002'],
+    'already-delivered alert is spliced out so retry never duplicates it',
+  );
+  assert.deepEqual(deletedDocs, ['devices/gone-phone'], 'stale device is still deleted in finally');
 });

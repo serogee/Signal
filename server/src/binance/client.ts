@@ -39,10 +39,16 @@ async function get<T>(path: string): Promise<T> {
     let failure: string;
     try {
       const response = await fetch(API + path, { signal: AbortSignal.timeout(10_000) });
-      used = {
-        weight: Number(response.headers.get('x-mbx-used-weight-1m')),
-        until: nextMinute(response),
-      };
+      const rawWeight = response.headers.get('x-mbx-used-weight-1m');
+      if (rawWeight !== null && rawWeight.trim() !== '') {
+        const parsedWeight = Number(rawWeight);
+        if (Number.isFinite(parsedWeight)) {
+          used = {
+            weight: parsedWeight,
+            until: nextMinute(response),
+          };
+        }
+      }
       if (response.ok) return (await response.json()) as T;
       const { status } = response;
       failure = `Binance answered ${status}${MEANING[status] ? `: ${MEANING[status]}` : ''}`;
@@ -68,6 +74,7 @@ export async function waitForRoom(): Promise<void> {
 export function resetLimits(): void {
   pausedUntil = 0;
   used = { weight: 0, until: 0 };
+  visionMetricsCache.clear();
 }
 
 export interface CandleRequest {
@@ -257,21 +264,30 @@ export async function fetchVisionDailyMetricsAll(
   const cached = visionMetricsCache.get(key);
   if (cached) return cached;
   const url = `${VISION_METRICS}/${symbol}/${symbol}-metrics-${dayStr}.zip`;
+  const dayMs = Date.parse(`${dayStr}T00:00:00Z`);
+  const todayStart = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+  const isOlderThanTwoDays = Number.isFinite(dayMs) && todayStart - dayMs > 2 * DAY_MS;
+  let shouldCache = false;
   let map = new Map<number, VisionHourlyMetrics>();
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
     if (response.ok) {
       const bytes = Buffer.from(await response.arrayBuffer());
       map = parseVisionDailyMetricsAll(unzip(bytes));
+      shouldCache = true;
+    } else if (response.status === 404 && isOlderThanTwoDays) {
+      shouldCache = true;
     }
   } catch {
-    // Missing or unreachable Vision day fails closed to an empty map.
+    // Missing or unreachable Vision day fails closed to an empty map without poisoning the cache.
   }
-  if (visionMetricsCache.size >= VISION_CACHE_MAX) {
-    const oldest = visionMetricsCache.keys().next().value;
-    if (oldest !== undefined) visionMetricsCache.delete(oldest);
+  if (shouldCache) {
+    if (visionMetricsCache.size >= VISION_CACHE_MAX) {
+      const oldest = visionMetricsCache.keys().next().value;
+      if (oldest !== undefined) visionMetricsCache.delete(oldest);
+    }
+    visionMetricsCache.set(key, map);
   }
-  visionMetricsCache.set(key, map);
   return map;
 }
 

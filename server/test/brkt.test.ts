@@ -3038,3 +3038,29 @@ test('BrktWatcher dispatchBotSignals skips prior-day 23:00 bar after 00:00:30 da
     globalThis.fetch = originalFetch;
   }
 });
+
+test('checkFormingBreakout returns null when smaAtr is NaN after a >6h exchange outage gap', () => {
+  // 15 bars before a 10h outage, then 10 bars after -> 25 total closed bars (>= R24=24),
+  // but fewer than atrLen=14 contiguous bars after the >6h gap, so smaAtr returns NaN.
+  const closed: Candle[] = [];
+  for (let i = 0; i < 15; i++) {
+    closed.push(candle(DAY0 + i * HOUR, 99, 100, 98, 99.5));
+  }
+  const afterGapStart = DAY0 + 25 * HOUR; // 10h gap after bar 14 (openTime = DAY0 + 14h)
+  for (let i = 0; i < 10; i++) {
+    closed.push(candle(afterGapStart + i * HOUR, 99, 100, 98, 99.5));
+  }
+  const liveOpen = afterGapStart + 10 * HOUR;
+  const live = candle(liveOpen, 99.5, 104, 99.5, 103.5);
+  const forming = checkFormingBreakout(
+    closed,
+    live,
+    100,
+    98,
+    NEUTRAL,
+    DEFAULT_BRKT_SETTINGS,
+    RULES,
+    liveOpen + 55 * 60_000,
+  );
+  assert.equal(forming, null, 'non-finite ATR after outage gap suppresses forming breakout');
+});

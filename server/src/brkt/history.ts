@@ -247,12 +247,10 @@ export function replayBrktCandles(
   const atr = smaAtr(candles1h, settings.atrLen);
 
   const byMinConf = emptyFloorBooks();
-  let since = from;
 
   for (let i = BRKT3_MIN_BARS - 1; i < candles1h.length; i++) {
     const bar = candles1h[i];
     if (bar.openTime < from) continue;
-    if (since === from && i === BRKT3_MIN_BARS - 1) since = Math.max(from, bar.openTime);
 
     for (const floor of FLOORS) {
       const book = byMinConf[floor];
