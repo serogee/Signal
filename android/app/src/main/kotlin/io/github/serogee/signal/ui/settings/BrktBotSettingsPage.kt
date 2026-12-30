@@ -748,7 +748,7 @@ private fun BotCustomPresetRow(
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Txt("Stop / Target")
             Txt("${preset.tag}, WR ${activeWrPct}% | BE ${preset.breakEvenPct}%", size = 11, color = Colors.Muted)
         }

@@ -282,6 +282,7 @@ class SettingsTest : Screenshots() {
         assertEquals(1.5, brktSettings.tierMult.high)
         compose.onNodeWithContentDescription("Min confidence Low+").performClick()
         assertEquals(BrktConfidenceTier.LOW, brktSettings.minConfidence)
+        compose.onNodeWithText("Default, WR 41% | BE 34%").assertIsDisplayed()
         compose.onNodeWithText("$2.71, min is $5").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Reset Confidence to default").performScrollTo().performClick()
         assertEquals(BrktConfidenceTier.MED, brktSettings.minConfidence)
