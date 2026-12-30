@@ -64,6 +64,8 @@ export interface BotOpenPosition {
   takeProfit: number;
   slPct: number;
   tpPct: number;
+  atrMult?: number;
+  rr?: number;
   leverage: number;
   plannedRiskUsdt: number;
   actualRiskUsdt: number;
@@ -129,6 +131,8 @@ export interface BotClosedTrade {
   fundingR: number;
   slPct: number;
   tpPct: number;
+  atrMult?: number;
+  rr?: number;
   openedAt: number;
   time: number;
   barOpenTime: number;

@@ -813,6 +813,7 @@ export class BrktWatcher {
       if (idx < BRKT3_MIN_BARS - 1) continue;
 
       const barDay = startOfDay(data.closed[idx].openTime);
+      if (barDay !== scan.day) continue;
       const levels = this.dailyLevelsFor(coin, barDay, scan.day);
       if (!levels || levels.yestVolume < BRKT3_MIN_VOLUME_USD) continue;
 

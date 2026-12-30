@@ -2556,3 +2556,597 @@ test('armTakeProfit falls back from LIMIT to TAKE_PROFIT_MARKET on -4016 and -40
     rmSync(tmp2.dir, { recursive: true, force: true });
   }
 });
+
+test('armTakeProfit handles TAKE_PROFIT_MARKET -2021 with price-breach verification and safe -2022 attribution', async () => {
+  for (const scenario of ['breached_filled', 'breached_2022', 'not_breached'] as const) {
+    let marketCloseCalls = 0;
+    let cancelCalls = 0;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '90' }]);
+      if (call.path === '/fapi/v1/leverageBracket')
+        return jsonResp([{ symbol: 'ARCUSDT', brackets: [{ initialLeverage: 5 }] }]);
+      if (call.path === '/fapi/v2/positionRisk') {
+        const amt = scenario === 'breached_2022' && marketCloseCalls > 0 ? '0' : '10';
+        return jsonResp([
+          {
+            symbol: 'ARCUSDT',
+            positionAmt: amt,
+            entryPrice: '1.0',
+            markPrice: scenario === 'not_breached' ? '1.05' : '1.22',
+            unRealizedProfit: '2.0',
+            leverage: '4',
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/openOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/openAlgoOrders') {
+        return jsonResp([
+          {
+            algoId: 5001,
+            clientAlgoId: buildCompactClientId('s', 'ARCUSDT', Math.floor((BASE - HOUR) / 1000)),
+            orderType: 'STOP_MARKET',
+            side: 'SELL',
+          },
+        ]);
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+        return jsonResp({ code: -2021, msg: 'Order would immediately trigger.' }, 400);
+      }
+      if (call.path === '/fapi/v1/ticker/price') {
+        return jsonResp({ price: scenario === 'not_breached' ? '1.05' : '1.22' });
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/order') {
+        marketCloseCalls++;
+        if (scenario === 'breached_2022') {
+          return jsonResp({ code: -2022, msg: 'ReduceOnly Order is rejected.' }, 400);
+        }
+        return jsonResp({ orderId: 9101, status: 'FILLED', executedQty: '10', avgPrice: '1.21' });
+      }
+      if (call.method === 'DELETE') {
+        cancelCalls++;
+        return jsonResp({});
+      }
+      if (call.path === '/fapi/v1/algoOrder') {
+        if (call.params.get('algoId') === '5001') {
+          return jsonResp({ algoId: 5001, actualOrderId: scenario === 'breached_2022' ? '9202' : '0' });
+        }
+        return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      if (call.path === '/fapi/v1/userTrades') {
+        if (scenario === 'breached_2022') {
+          return jsonResp([
+            {
+              id: 1,
+              orderId: 9202,
+              symbol: 'ARCUSDT',
+              side: 'SELL',
+              price: '0.90',
+              qty: '10',
+              realizedPnl: '-1.0',
+              commission: '0.005',
+              commissionAsset: 'USDT',
+              time: BASE + 5_000,
+            },
+          ]);
+        }
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 9101,
+            symbol: 'ARCUSDT',
+            side: 'SELL',
+            price: '1.21',
+            qty: '10',
+            realizedPnl: '2.1',
+            commission: '0.006',
+            commissionAsset: 'USDT',
+            time: BASE + 5_000,
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      return jsonResp({});
+    });
+
+    const tmp = tempPendingPath();
+    try {
+      const trader = new BinanceTrader({
+        apiKey: 'k',
+        apiSecret: 's',
+        pendingFilePath: tmp.path,
+        now: () => BASE + 30_000,
+        fetchImpl,
+        retryDelaysMs: [0, 0, 0],
+      });
+      const pos: BotOpenPosition = {
+        tradeId: 'live_ARCUSDT_tp2021',
+        mode: 'LIVE',
+        symbol: 'ARCUSDT',
+        side: 'LONG',
+        openedAt: BASE,
+        barOpenTime: BASE - HOUR,
+        qty: 10,
+        initialQty: 10,
+        stepDecimals: 0,
+        entrySignal: 1.0,
+        fillPrice: 1.0,
+        markPrice: 1.05,
+        stopLoss: 0.9,
+        takeProfit: 1.2,
+        slPct: 0.1,
+        tpPct: 0.2,
+        atrMult: 3,
+        rr: 2,
+        leverage: 4,
+        plannedRiskUsdt: 1.0,
+        actualRiskUsdt: 1.0,
+        marginUsdt: 2.5,
+        unrealizedPnlUsdt: 0.5,
+        unrealizedR: 0.5,
+        slArmed: true,
+        tpArmed: false,
+        tpOrderType: 'MARKET',
+        slAlgoId: '5001',
+        decimals: 4,
+        confidenceScore: 4,
+        confidenceTier: 'HIGH',
+      };
+
+      const rec = await trader.reconcile([pos], false, BASE + 30_000);
+      if (scenario === 'not_breached') {
+        assert.equal(marketCloseCalls, 0, 'Must NOT market-close when price did not breach TP');
+        assert.equal(rec.openPositions.length, 1);
+        assert.equal(rec.closedTrades.length, 0);
+        assert.equal(rec.errors.length, 1);
+      } else if (scenario === 'breached_filled') {
+        assert.equal(marketCloseCalls, 1);
+        assert.ok(cancelCalls >= 2);
+        assert.equal(rec.openPositions.length, 0);
+        assert.equal(rec.closedTrades.length, 1);
+        assert.equal(rec.closedTrades[0].exitReason, 'TAKE_PROFIT');
+        assert.equal(rec.closedTrades[0].atrMult, 3);
+        assert.equal(rec.closedTrades[0].rr, 2);
+      } else {
+        assert.equal(marketCloseCalls, 1);
+        assert.equal(rec.closedTrades.length, 1);
+        assert.equal(
+          rec.closedTrades[0].exitReason,
+          'STOP_LOSS',
+          '-2022 with orderId=null must classify from fills instead of forcing TAKE_PROFIT',
+        );
+      }
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('startupRecover reconciles offline-closed bot-pending entries, skips knownClosedTradeIds, and cancels stray orders', async () => {
+  const barSec = Math.floor((BASE - HOUR) / 1000);
+  const slId = buildCompactClientId('s', 'OFFUSDT', barSec);
+  const tpId = buildCompactClientId('t', 'OFFUSDT', barSec);
+  const entryId = buildCompactClientId('e', 'OFFUSDT', barSec);
+  const canceledSymbols: string[] = [];
+  const queriedAlgoClientIds: string[] = [];
+
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '99', availableBalance: '99' }]);
+    if (call.path === '/fapi/v1/leverageBracket') return jsonResp([]);
+    if (call.path === '/fapi/v2/positionRisk') return jsonResp([]);
+    if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+      if (call.params.get('symbol') === 'OFFUSDT' && call.params.get('origClientOrderId') === entryId) {
+        return jsonResp({ orderId: 3301, status: 'FILLED', executedQty: '10', avgPrice: '1.0' });
+      }
+      return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+    }
+    if (call.method === 'DELETE') {
+      canceledSymbols.push(call.params.get('symbol') ?? '');
+      return jsonResp({});
+    }
+    if (call.path === '/fapi/v1/algoOrder') {
+      const cid = call.params.get('clientAlgoId') ?? '';
+      queriedAlgoClientIds.push(cid);
+      if (cid === slId) return jsonResp({ algoId: 4401, actualOrderId: '3302' });
+      return jsonResp({ code: -2013, msg: 'Not found' }, 400);
+    }
+    if (call.path === '/fapi/v1/userTrades') {
+      return jsonResp([
+        {
+          id: 10,
+          orderId: 3301,
+          symbol: 'OFFUSDT',
+          side: 'BUY',
+          price: '1.0',
+          qty: '10',
+          realizedPnl: '0',
+          commission: '0.005',
+          commissionAsset: 'USDT',
+          time: BASE + 100,
+        },
+        {
+          id: 11,
+          orderId: 3302,
+          symbol: 'OFFUSDT',
+          side: 'SELL',
+          price: '0.9',
+          qty: '10',
+          realizedPnl: '-1.0',
+          commission: '0.0045',
+          commissionAsset: 'USDT',
+          time: BASE + 120_000,
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    writeFileSync(
+      tmp.path,
+      JSON.stringify({
+        OFFUSDT: {
+          tradeId: `live_OFFUSDT_${barSec}`,
+          symbol: 'OFFUSDT',
+          side: 'LONG',
+          barOpenTime: BASE - HOUR,
+          entryClientId: entryId,
+          slClientId: slId,
+          tpClientId: tpId,
+          qty: 10,
+          stepDecimals: 0,
+          entrySignal: 1.0,
+          stopLoss: 0.9,
+          takeProfit: 1.2,
+          slPct: 0.1,
+          tpPct: 0.2,
+          atrMult: 3,
+          rr: 2,
+          leverage: 4,
+          tpOrderType: 'LIMIT',
+          plannedRiskUsdt: 1.0,
+          decimals: 4,
+          confidenceScore: 4,
+          confidenceTier: 'HIGH',
+          createdAt: BASE,
+        },
+        DONEUSDT: {
+          tradeId: `live_DONEUSDT_${barSec}`,
+          symbol: 'DONEUSDT',
+          side: 'LONG',
+          barOpenTime: BASE - HOUR,
+          entryClientId: buildCompactClientId('e', 'DONEUSDT', barSec),
+          slClientId: buildCompactClientId('s', 'DONEUSDT', barSec),
+          tpClientId: buildCompactClientId('t', 'DONEUSDT', barSec),
+          qty: 5,
+          stepDecimals: 0,
+          entrySignal: 2.0,
+          stopLoss: 1.8,
+          takeProfit: 2.4,
+          slPct: 0.1,
+          tpPct: 0.2,
+          leverage: 4,
+          tpOrderType: 'LIMIT',
+          plannedRiskUsdt: 1.0,
+          decimals: 4,
+          confidenceScore: 4,
+          confidenceTier: 'HIGH',
+          createdAt: BASE,
+        },
+      }),
+      'utf8',
+    );
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE + 300_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const rec = await trader.startupRecover([], BASE + 300_000, new Set([`live_DONEUSDT_${barSec}`]));
+    assert.equal(rec.closedTrades.length, 1);
+    assert.equal(rec.closedTrades[0].symbol, 'OFFUSDT');
+    assert.equal(rec.closedTrades[0].exitReason, 'STOP_LOSS');
+    assert.ok(
+      canceledSymbols.includes('OFFUSDT'),
+      'cancels lingering bracket orders on offline-closed pending',
+    );
+    assert.ok(!canceledSymbols.includes('DONEUSDT'), 'skips knownClosedTradeIds without touching orders');
+    assert.ok(queriedAlgoClientIds.includes(slId), 'temporarily populates orderMeta for algo lookup');
+    assert.equal(trader.hasPendingEntries(), false);
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('reconcileClosedTrade accumulates partial TP + external/liquidation fills up to initialQty, excludes later manual trade, and rounds funding boundary', async () => {
+  const openedAt = Date.UTC(2026, 11, 20, 7, 0, 5);
+  const eightAm = Date.UTC(2026, 11, 20, 8, 0, 0);
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '95', availableBalance: '95' }]);
+    if (call.path === '/fapi/v1/leverageBracket') return jsonResp([]);
+    if (call.path === '/fapi/v2/positionRisk') return jsonResp([]);
+    if (call.method === 'DELETE') return jsonResp({});
+    if (call.path === '/fapi/v1/algoOrder') return jsonResp({ code: -2013, msg: 'Not found' }, 400);
+    if (call.path === '/fapi/v1/userTrades') {
+      return jsonResp([
+        {
+          id: 1,
+          orderId: 500,
+          symbol: 'PARTUSDT',
+          side: 'BUY',
+          price: '1.0',
+          qty: '10',
+          realizedPnl: '0',
+          commission: '0.005',
+          commissionAsset: 'USDT',
+          time: openedAt + 200,
+        },
+        // Partial Limit TP fill (3 of 10)
+        {
+          id: 2,
+          orderId: 601,
+          symbol: 'PARTUSDT',
+          side: 'SELL',
+          price: '1.2',
+          qty: '3',
+          realizedPnl: '0.6',
+          commission: '0.001',
+          commissionAsset: 'USDT',
+          time: openedAt + 30 * 60_000,
+        },
+        // External / liquidation fill closing remaining 7 of 10
+        {
+          id: 3,
+          orderId: 777,
+          symbol: 'PARTUSDT',
+          side: 'SELL',
+          price: '0.8',
+          qty: '7',
+          realizedPnl: '-1.4',
+          commission: '0.003',
+          commissionAsset: 'USDT',
+          time: eightAm + 10_000,
+        },
+        // Unrelated later manual trade after bot closed (must NOT be absorbed!)
+        {
+          id: 4,
+          orderId: 888,
+          symbol: 'PARTUSDT',
+          side: 'BUY',
+          price: '0.82',
+          qty: '50',
+          realizedPnl: '0',
+          commission: '0.05',
+          commissionAsset: 'USDT',
+          time: eightAm + 60_000,
+        },
+        {
+          id: 5,
+          orderId: 889,
+          symbol: 'PARTUSDT',
+          side: 'SELL',
+          price: '0.95',
+          qty: '50',
+          realizedPnl: '6.5',
+          commission: '0.05',
+          commissionAsset: 'USDT',
+          time: eightAm + 120_000,
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/income') {
+      // Stamped 1ms early at 07:59:59.999 -> Math.round maps to 08:00:00 (> openedAt 07:00:05).
+      return jsonResp([
+        { symbol: 'PARTUSDT', incomeType: 'FUNDING_FEE', income: '-0.05', asset: 'USDT', time: eightAm - 1 },
+      ]);
+    }
+    if (call.path === '/fapi/v1/allForceOrders') {
+      return jsonResp([
+        { orderId: 777, symbol: 'PARTUSDT', autoCloseType: 'LIQUIDATION', time: eightAm + 10_000 },
+      ]);
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => eightAm + 180_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const pos: BotOpenPosition = {
+      tradeId: 'live_PARTUSDT_part',
+      mode: 'LIVE',
+      symbol: 'PARTUSDT',
+      side: 'LONG',
+      openedAt,
+      barOpenTime: openedAt - HOUR,
+      qty: 10,
+      initialQty: 10,
+      stepDecimals: 0,
+      entryOrderId: null,
+      tpOrderId: '601',
+      entrySignal: 1.0,
+      fillPrice: 1.0,
+      markPrice: 0.9,
+      stopLoss: 0.9,
+      takeProfit: 1.2,
+      slPct: 0.1,
+      tpPct: 0.2,
+      leverage: 4,
+      plannedRiskUsdt: 1.0,
+      actualRiskUsdt: 1.0,
+      marginUsdt: 2.5,
+      unrealizedPnlUsdt: 0,
+      unrealizedR: 0,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    };
+    const rec = await trader.reconcile([pos], false, eightAm + 180_000);
+    assert.equal(rec.closedTrades.length, 1);
+    const closed = rec.closedTrades[0];
+    assert.equal(closed.exitReason, 'LIQUIDATION');
+    assert.equal(closed.time, eightAm + 10_000, 'closedAt stops at bot exit, excluding later manual trade');
+    // Gross = +0.6 - 1.4 = -0.8; fees = -(0.005 + 0.001 + 0.003) = -0.009; funding = -0.05; net = -0.859 -> -0.86
+    assert.equal(closed.netUsdt, -0.86);
+    assert.equal(closed.fundingUsdt, -0.05, '07:59:59.999 funding rounds to 08:00:00 and is counted');
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('verifyAndProtectOpenPosition handles -4116 SL re-arm with time-derived nonce and syncs orderMeta', async () => {
+  const seenSlClientIds: string[] = [];
+  let slPosts = 0;
+  let positionOpen = true;
+  const queriedAlgoIds: string[] = [];
+
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '90' }]);
+    if (call.path === '/fapi/v1/leverageBracket')
+      return jsonResp([{ symbol: 'REARMUSDT', brackets: [{ initialLeverage: 5 }] }]);
+    if (call.path === '/fapi/v2/positionRisk') {
+      return jsonResp(
+        positionOpen
+          ? [
+              {
+                symbol: 'REARMUSDT',
+                positionAmt: '10',
+                entryPrice: '1.0',
+                markPrice: '1.02',
+                unRealizedProfit: '0.2',
+                leverage: '4',
+              },
+            ]
+          : [],
+      );
+    }
+    if (call.path === '/fapi/v1/openOrders') {
+      return jsonResp([
+        {
+          orderId: 8801,
+          clientOrderId: buildCompactClientId('t', 'REARMUSDT', Math.floor((BASE - HOUR) / 1000)),
+          side: 'SELL',
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      slPosts++;
+      const cid = call.params.get('clientAlgoId')!;
+      seenSlClientIds.push(cid);
+      if (slPosts === 1) {
+        return jsonResp({ code: -4116, msg: 'ClientOrderId is duplicated.' }, 400);
+      }
+      return jsonResp({ algoId: 9902, clientAlgoId: cid });
+    }
+    if (call.method === 'GET' && call.path === '/fapi/v1/algoOrder') {
+      if (call.params.get('algoId')) queriedAlgoIds.push(call.params.get('algoId')!);
+      if (call.params.get('algoId') === '9902') {
+        return jsonResp({ algoId: 9902, actualOrderId: '9911' });
+      }
+      return jsonResp({ algoId: 1111, algoStatus: 'CANCELED' });
+    }
+    if (call.method === 'DELETE') return jsonResp({});
+    if (call.path === '/fapi/v1/userTrades') {
+      return jsonResp([
+        {
+          id: 1,
+          orderId: 9911,
+          symbol: 'REARMUSDT',
+          side: 'SELL',
+          price: '0.90',
+          qty: '10',
+          realizedPnl: '-1.0',
+          commission: '0.005',
+          commissionAsset: 'USDT',
+          time: BASE + 90_000,
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE + 30_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const pos: BotOpenPosition = {
+      tradeId: 'live_REARMUSDT_rearm',
+      mode: 'LIVE',
+      symbol: 'REARMUSDT',
+      side: 'LONG',
+      openedAt: BASE,
+      barOpenTime: BASE - HOUR,
+      qty: 10,
+      initialQty: 10,
+      stepDecimals: 0,
+      entrySignal: 1.0,
+      fillPrice: 1.0,
+      markPrice: 1.02,
+      stopLoss: 0.9,
+      takeProfit: 1.2,
+      slPct: 0.1,
+      tpPct: 0.2,
+      leverage: 4,
+      plannedRiskUsdt: 1.0,
+      actualRiskUsdt: 1.0,
+      marginUsdt: 2.5,
+      unrealizedPnlUsdt: 0.2,
+      unrealizedR: 0.2,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      slAlgoId: '1111',
+      tpOrderId: null,
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    };
+
+    const rearmed = await trader.reconcile([pos], false, BASE + 30_000);
+    assert.equal(rearmed.lockReason, null, '-4116 on canceled prior SL re-arms cleanly without locking');
+    assert.equal(rearmed.openPositions.length, 1);
+    assert.equal(rearmed.openPositions[0].slArmed, true);
+    assert.equal(rearmed.openPositions[0].slAlgoId, '9902');
+    assert.equal(
+      rearmed.openPositions[0].tpOrderId,
+      '8801',
+      'backfills missing LIMIT tpOrderId from openOrders',
+    );
+    assert.equal(seenSlClientIds.length, 2);
+    assert.notEqual(seenSlClientIds[0], seenSlClientIds[1], 'switches clientAlgoId via time-derived nonce');
+    assert.match(seenSlClientIds[1], /^b3s_[a-z0-9]+_REARMU_[a-f0-9]{4}$/);
+
+    // Subsequent close uses synced orderMeta.slAlgoId = 9902 (not stale 1111).
+    positionOpen = false;
+    const closed = await trader.reconcile(rearmed.openPositions, false, BASE + 95_000);
+    assert.equal(closed.closedTrades.length, 1);
+    assert.equal(closed.closedTrades[0].exitReason, 'STOP_LOSS');
+    assert.ok(queriedAlgoIds.includes('9902'));
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});

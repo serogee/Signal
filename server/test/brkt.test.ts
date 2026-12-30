@@ -2944,3 +2944,97 @@ test('BrktCoinHistory closes live forming-candle exits immediately after 60s gua
     'already-closed live trade is not double-closed or flipped to SL on bar close',
   );
 });
+
+test('BrktWatcher dispatchBotSignals skips prior-day 23:00 bar after 00:00:30 daily scan updates scan.day', async () => {
+  const dayD1 = DAY0 + DAY;
+  const dayD = dayD1 + DAY;
+  const bar23 = dayD - HOUR;
+  const h1: Candle[] = [];
+  for (let i = 0; i < 24; i++) {
+    h1.push(candle(bar23 - (24 - i) * HOUR, 99, 100, 98, 99.2, HOUR, 0.5));
+  }
+  // 23:00 UTC bar of Day D-1 breaks out strongly (Med+ 4/5 with LS=0.4, OI +10%, taker 0.65).
+  h1.push(candle(bar23, 99.5, 103.5, 99.4, 103.0, HOUR, 0.65));
+  // Forming 00:00 UTC bar of Day D.
+  h1.push(candle(dayD, 103.0, 103.1, 102.9, 103.0, HOUR, 0.5));
+
+  const d1 = [
+    { ...candle(dayD1 - DAY, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 120_000_000 },
+    { ...candle(dayD1, 99, 103.5, 98, 103, DAY, 0.5), quoteVolume: 120_000_000 },
+  ];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url: string | URL | Request) => {
+    const parsed = new URL(String(url));
+    if (parsed.pathname === '/fapi/v1/klines') {
+      const interval = parsed.searchParams.get('interval');
+      const rows = interval === '1d' ? d1 : h1;
+      return Response.json(rows.map(rawCandle));
+    }
+    if (parsed.pathname === '/fapi/v1/premiumIndex') return Response.json([]);
+    if (parsed.pathname === '/fapi/v1/fundingInfo') return Response.json([]);
+    if (parsed.pathname === '/fapi/v1/fundingRate') return Response.json([]);
+    return new Response('', { status: 404 });
+  };
+  try {
+    const watcher = new BrktWatcher(
+      { memory: null, trades: [] },
+      null,
+      () => {},
+      null,
+      async () => [{ timestamp: bar23, longShortRatio: 0.4 }],
+      async () => [
+        { timestamp: bar23 - 12 * HOUR, sumOpenInterest: 1000 },
+        { timestamp: bar23, sumOpenInterest: 1100 },
+      ],
+    );
+
+    const makeScan = (scanDay: number): SavedScan => ({
+      scan: {
+        time: scanDay + 30_000,
+        day: scanDay,
+        market: NEUTRAL,
+        symbols: ['NEWUSDT'],
+        coins: [
+          {
+            symbol: 'NEWUSDT',
+            volume: 120_000_000,
+            volumeRatio: 1,
+            change: 0.04,
+            swing: 0.08,
+            prevHigh: 100,
+            prevLow: 98,
+          },
+        ],
+      },
+      rules: { NEWUSDT: RULES },
+    });
+
+    // At 00:00:03 UTC (scan.day is still Day D-1): barDay === scan.day -> emits Bot candidate normally.
+    const emittedAt0000: string[] = [];
+    await watcher.check(makeScan(dayD1), { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] }, dayD + 3_000, {
+      strategy: DEFAULT_BRKT_SETTINGS,
+      evaluateEntries: true,
+      onSignals: ({ candidates }) => {
+        emittedAt0000.push(...candidates.map((c) => c.symbol));
+      },
+    });
+    assert.deepEqual(emittedAt0000, ['NEWUSDT'], '00:00:03 with Day D-1 scan emits Day D-1 23:00 candidate');
+
+    // At 00:01:03 UTC (after 00:00:30 scan sets scan.day = Day D): barDay (Day D-1) !== scan.day -> skipped!
+    const emittedAt0001: string[] = [];
+    await watcher.check(makeScan(dayD), { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] }, dayD + 63_000, {
+      strategy: DEFAULT_BRKT_SETTINGS,
+      evaluateEntries: true,
+      onSignals: ({ candidates }) => {
+        emittedAt0001.push(...candidates.map((c) => c.symbol));
+      },
+    });
+    assert.deepEqual(
+      emittedAt0001,
+      [],
+      '00:01:03 with Day D scan must NOT emit Day D-1 23:00 breakout on Day D picks',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
