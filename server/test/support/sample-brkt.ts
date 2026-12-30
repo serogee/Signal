@@ -644,6 +644,25 @@ export function sampleBrktDocuments(): SampleBrktDocuments {
     oiChange12h: 0.042,
     takerBuyRatio: 0.39,
   });
+  btMem.books['3_25'].MED.days.push({ day: '2026-12-25', r: 2.47, won: 1, lost: 0 });
+  btMem.books['3_25'].MED.trades!.push({
+    symbol: 'OUSDT',
+    side: 'SHORT',
+    openedAt: Date.UTC(2026, 11, 25, 2, 0),
+    closedAt: Date.UTC(2026, 11, 25, 18, 0),
+    entry: 0.6207,
+    slPct: 0.12,
+    tpPct: 0.3,
+    score: 3,
+    tier: 'MED',
+    checksMask: 25,
+    priceR: 2.49,
+    fundingR: -0.02,
+    netR: 2.47,
+    won: true,
+    oiChange12h: 0.042,
+    takerBuyRatio: 0.39,
+  });
   const backtestDelta = buildBacktestDelta(btMem, now);
 
   return { live, chart1, history, results, alerts, backtestDelta };

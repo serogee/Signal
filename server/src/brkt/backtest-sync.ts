@@ -60,12 +60,15 @@ const FINE = priceRules('0.00000001');
 export const BACKTEST_STATIC_END_DAY = Date.UTC(2026, 11, 24);
 
 /** Bumped whenever the bundled static baseline or delta schema changes so older checkpoints re-seed cleanly. */
-export const BACKTEST_SEED_VERSION = 7;
+export const BACKTEST_SEED_VERSION = 8;
 
 const PRESET_SPECS: readonly { key: BrktPresetKey; atrMult: number; rr: number }[] = [
   { key: '3_2', atrMult: 3, rr: 2 },
   { key: '3_175', atrMult: 3, rr: 1.75 },
   { key: '35_15', atrMult: 3.5, rr: 1.5 },
+  { key: '3_225', atrMult: 3, rr: 2.25 },
+  { key: '3_25', atrMult: 3, rr: 2.5 },
+  { key: '3_3', atrMult: 3, rr: 3 },
 ];
 
 const TIERS: readonly BrktMinConfidence[] = ['LOW', 'MED', 'HIGH'];
@@ -221,17 +224,39 @@ const notusdtCarry = (rr: number): BrktBacktestOpenTrade => {
   };
 };
 
+const atusdtCarry = (rr: number): BrktBacktestOpenTrade => {
+  const entry = 0.05764;
+  const slPct = 0.12;
+  const tpPct = slPct * rr;
+  return {
+    symbol: 'ATUSDT',
+    side: 'SHORT',
+    openedAt: 1_797_235_200_000,
+    entry,
+    stopLoss: entry * (1 + slPct),
+    takeProfit: entry * (1 - tpPct),
+    slPct,
+    tpPct,
+    tier: 'HIGH',
+    score: 4,
+    checksMask: 27,
+    oiChange12h: 0.0564,
+    takerBuyRatio: 0.4519,
+  };
+};
+
 const makeBook = (
   equity: number,
   peak: number,
   maxDd: number,
-  carry: BrktBacktestOpenTrade | null,
+  open: readonly BrktBacktestOpenTrade[] = [],
+  pending: readonly BrktBacktestPending[] = [],
 ): BrktBacktestBookMemory => ({
   equity,
   peak,
   maxDd,
-  open: carry ? { [carry.symbol]: { ...carry } } : {},
-  pending: [],
+  open: Object.fromEntries(open.map((trade) => [trade.symbol, { ...trade }])),
+  pending: pending.map((item) => ({ ...item })),
   days: [],
   trades: [],
 });
@@ -241,70 +266,130 @@ export function initialBrktBacktestMemory(capMode: BrktCapMode = 'cap5'): BrktBa
   const booksByCap: Record<BrktCapMode, BrktBacktestMemory['books']> = {
     cap5: {
       '3_2': {
-        LOW: makeBook(276.8198, 278.9692, 20.5376, notusdtCarry(2)),
-        MED: makeBook(304.5119, 306.6613, 15.4718, null),
-        HIGH: makeBook(166.543, 166.543, 12.3369, null),
+        LOW: makeBook(276.8198, 278.9692, 20.5376, [notusdtCarry(2)]),
+        MED: makeBook(304.5119, 306.6613, 15.4718),
+        HIGH: makeBook(166.543, 166.543, 12.3369),
       },
       '3_175': {
-        LOW: makeBook(246.2966, 248.4459, 21.415, notusdtCarry(1.75)),
-        MED: makeBook(270.5088, 272.6582, 13.7188, null),
-        HIGH: makeBook(144.1927, 144.1927, 12.5486, null),
+        LOW: makeBook(246.2966, 248.4459, 21.415, [notusdtCarry(1.75)]),
+        MED: makeBook(270.5088, 272.6582, 13.7188),
+        HIGH: makeBook(144.1927, 144.1927, 12.5486),
       },
       '35_15': {
-        LOW: makeBook(233.7242, 235.8735, 17.3553, notusdtCarry(1.5)),
-        MED: makeBook(255.4402, 257.5896, 11.9378, null),
-        HIGH: makeBook(124.6863, 124.6863, 13.5409, null),
+        LOW: makeBook(233.7242, 235.8735, 17.3553, [notusdtCarry(1.5)]),
+        MED: makeBook(255.4402, 257.5896, 11.9378),
+        HIGH: makeBook(124.6863, 124.6863, 13.5409),
+      },
+      '3_225': {
+        LOW: makeBook(289.6277, 290.7576, 21.2027, [notusdtCarry(2.25)]),
+        MED: makeBook(337.1695, 338.2993, 15.4718),
+        HIGH: makeBook(186.7601, 186.7601, 14.3602),
+      },
+      '3_25': {
+        LOW: makeBook(298.7079, 300.8573, 33.477, [atusdtCarry(2.5), notusdtCarry(2.5)]),
+        MED: makeBook(342.4699, 344.6192, 16.7567, [atusdtCarry(2.5)]),
+        HIGH: makeBook(196.452, 196.452, 16.7558, [atusdtCarry(2.5)]),
+      },
+      '3_3': {
+        LOW: makeBook(282.6642, 284.817, 32.8333, [atusdtCarry(3), notusdtCarry(3)]),
+        MED: makeBook(380.5546, 382.7039, 19.8177, [atusdtCarry(3)]),
+        HIGH: makeBook(203.1172, 203.1172, 15.3533, [atusdtCarry(3)]),
       },
     },
     cap0: {
       '3_2': {
-        LOW: makeBook(273.6503, 275.7997, 19.5369, notusdtCarry(2)),
-        MED: makeBook(305.3189, 307.4683, 15.4718, null),
-        HIGH: makeBook(165.5049, 165.5049, 12.3369, null),
+        LOW: makeBook(273.6503, 275.7997, 19.5369, [notusdtCarry(2)]),
+        MED: makeBook(305.3189, 307.4683, 15.4718),
+        HIGH: makeBook(165.5049, 165.5049, 12.3369),
       },
       '3_175': {
-        LOW: makeBook(248.6508, 250.8002, 20.6136, notusdtCarry(1.75)),
-        MED: makeBook(268.1438, 270.2932, 13.7188, null),
-        HIGH: makeBook(143.1546, 143.1546, 12.5486, null),
+        LOW: makeBook(248.6508, 250.8002, 20.6136, [notusdtCarry(1.75)]),
+        MED: makeBook(268.1438, 270.2932, 13.7188),
+        HIGH: makeBook(143.1546, 143.1546, 12.5486),
       },
       '35_15': {
-        LOW: makeBook(235.2663, 237.4156, 17.9803, notusdtCarry(1.5)),
-        MED: makeBook(254.3022, 256.4516, 11.9378, null),
-        HIGH: makeBook(123.6527, 123.6527, 13.5409, null),
+        LOW: makeBook(235.2663, 237.4156, 17.9803, [notusdtCarry(1.5)]),
+        MED: makeBook(254.3022, 256.4516, 11.9378),
+        HIGH: makeBook(123.6527, 123.6527, 13.5409),
+      },
+      '3_225': {
+        LOW: makeBook(300.379, 301.5088, 19.9135, [notusdtCarry(2.25)]),
+        MED: makeBook(337.8663, 338.9962, 15.4718),
+        HIGH: makeBook(183.6699, 183.6699, 14.3602),
+      },
+      '3_25': {
+        LOW: makeBook(299.3687, 301.5181, 26.7489, [atusdtCarry(2.5), notusdtCarry(2.5)]),
+        MED: makeBook(338.4984, 340.6477, 19.0094, [atusdtCarry(2.5)]),
+        HIGH: makeBook(191.3575, 191.3575, 17.7747, [atusdtCarry(2.5)]),
+      },
+      '3_3': {
+        LOW: makeBook(327.2649, 329.4177, 27.9858, [atusdtCarry(3), notusdtCarry(3)]),
+        MED: makeBook(382.7369, 384.8862, 19.8177, [atusdtCarry(3)]),
+        HIGH: makeBook(195.8416, 195.8416, 15.3533, [atusdtCarry(3)]),
       },
     },
     cap3: {
       '3_2': {
-        LOW: makeBook(239.7368, 241.8861, 20.4572, notusdtCarry(2)),
-        MED: makeBook(279.1951, 281.3445, 14.4582, null),
-        HIGH: makeBook(164.3003, 164.3003, 12.3369, null),
+        LOW: makeBook(239.7368, 241.8861, 20.4572, [notusdtCarry(2)]),
+        MED: makeBook(279.1951, 281.3445, 14.4582),
+        HIGH: makeBook(164.3003, 164.3003, 12.3369),
       },
       '3_175': {
-        LOW: makeBook(214.589, 216.7383, 21.415, notusdtCarry(1.75)),
-        MED: makeBook(234.2784, 236.4278, 13.7188, null),
-        HIGH: makeBook(145.5269, 145.5269, 12.3587, null),
+        LOW: makeBook(214.589, 216.7383, 21.415, [notusdtCarry(1.75)]),
+        MED: makeBook(234.2784, 236.4278, 13.7188),
+        HIGH: makeBook(145.5269, 145.5269, 12.3587),
       },
       '35_15': {
-        LOW: makeBook(201.4877, 203.6371, 19.8206, notusdtCarry(1.5)),
-        MED: makeBook(224.5938, 226.7432, 12.635, null),
-        HIGH: makeBook(129.2795, 129.2795, 12.7443, null),
+        LOW: makeBook(201.4877, 203.6371, 19.8206, [notusdtCarry(1.5)]),
+        MED: makeBook(224.5938, 226.7432, 12.635),
+        HIGH: makeBook(129.2795, 129.2795, 12.7443),
+      },
+      '3_225': {
+        LOW: makeBook(243.9221, 245.052, 21.0068, [notusdtCarry(2.25)]),
+        MED: makeBook(303.5199, 304.6498, 14.4582),
+        HIGH: makeBook(173.9632, 173.9632, 15.667),
+      },
+      '3_25': {
+        LOW: makeBook(196.4509, 198.6002, 24.6345, [atusdtCarry(2.5), notusdtCarry(2.5)]),
+        MED: makeBook(271.433, 273.5823, 15.5319, [atusdtCarry(2.5)]),
+        HIGH: makeBook(189.6557, 189.6557, 13.8654, [atusdtCarry(2.5)]),
+      },
+      '3_3': {
+        LOW: makeBook(160.7532, 161.7761, 22.2749, [atusdtCarry(3), notusdtCarry(3)]),
+        MED: makeBook(231.9851, 234.1344, 19.5389, [atusdtCarry(3)]),
+        HIGH: makeBook(157.2786, 157.2786, 12.3368, [atusdtCarry(3)]),
       },
     },
     cap3s: {
       '3_2': {
-        LOW: makeBook(248.6384, 250.7877, 20.6211, notusdtCarry(2)),
-        MED: makeBook(301.2217, 303.371, 14.4582, null),
-        HIGH: makeBook(173.0955, 173.0955, 12.3369, null),
+        LOW: makeBook(248.6384, 250.7877, 20.6211, [notusdtCarry(2)]),
+        MED: makeBook(301.2217, 303.371, 14.4582),
+        HIGH: makeBook(173.0955, 173.0955, 12.3369),
       },
       '3_175': {
-        LOW: makeBook(233.9169, 236.0662, 21.415, notusdtCarry(1.75)),
-        MED: makeBook(259.2468, 261.3962, 13.7188, null),
-        HIGH: makeBook(152.608, 152.608, 11.9373, null),
+        LOW: makeBook(233.9169, 236.0662, 21.415, [notusdtCarry(1.75)]),
+        MED: makeBook(259.2468, 261.3962, 13.7188),
+        HIGH: makeBook(152.608, 152.608, 11.9373),
       },
       '35_15': {
-        LOW: makeBook(224.7972, 226.9466, 17.5496, notusdtCarry(1.5)),
-        MED: makeBook(245.6679, 247.8172, 12.635, null),
-        HIGH: makeBook(132.4709, 132.4709, 12.5233, null),
+        LOW: makeBook(224.7972, 226.9466, 17.5496, [notusdtCarry(1.5)]),
+        MED: makeBook(245.6679, 247.8172, 12.635),
+        HIGH: makeBook(132.4709, 132.4709, 12.5233),
+      },
+      '3_225': {
+        LOW: makeBook(268.7225, 269.8524, 23.7208, [notusdtCarry(2.25)]),
+        MED: makeBook(328.4119, 329.5417, 16.3681),
+        HIGH: makeBook(176.0152, 176.0152, 14.6577),
+      },
+      '3_25': {
+        LOW: makeBook(266.1358, 268.2852, 25.2895, [atusdtCarry(2.5), notusdtCarry(2.5)]),
+        MED: makeBook(322.8174, 324.9667, 16.3474, [atusdtCarry(2.5)]),
+        HIGH: makeBook(191.3032, 191.3032, 13.8464, [atusdtCarry(2.5)]),
+      },
+      '3_3': {
+        LOW: makeBook(264.8795, 267.0322, 25.631, [atusdtCarry(3), notusdtCarry(3)]),
+        MED: makeBook(326.126, 328.2753, 16.4215, [atusdtCarry(3)]),
+        HIGH: makeBook(177.1068, 177.1068, 13.3378, [atusdtCarry(3)]),
       },
     },
   };
@@ -357,26 +442,20 @@ export function buildBacktestDelta(memory: BrktBacktestMemory, updatedAt: number
           : null,
     })),
   });
+  const presets = Object.fromEntries(
+    PRESET_SPECS.map(({ key }) => [
+      key,
+      {
+        low: tierDelta(memory.books[key].LOW),
+        med: tierDelta(memory.books[key].MED),
+        high: tierDelta(memory.books[key].HIGH),
+      },
+    ]),
+  ) as Record<BrktPresetKey, BrktBacktestPresetDelta>;
   return {
     throughDate: utcDayKey(memory.lastDay),
     updatedAt,
-    presets: {
-      '3_2': {
-        low: tierDelta(memory.books['3_2'].LOW),
-        med: tierDelta(memory.books['3_2'].MED),
-        high: tierDelta(memory.books['3_2'].HIGH),
-      },
-      '3_175': {
-        low: tierDelta(memory.books['3_175'].LOW),
-        med: tierDelta(memory.books['3_175'].MED),
-        high: tierDelta(memory.books['3_175'].HIGH),
-      },
-      '35_15': {
-        low: tierDelta(memory.books['35_15'].LOW),
-        med: tierDelta(memory.books['35_15'].MED),
-        high: tierDelta(memory.books['35_15'].HIGH),
-      },
-    },
+    presets,
   };
 }
 
@@ -408,8 +487,8 @@ const cloneAllMemories = (memories: BrktBacktestAllMemories): BrktBacktestAllMem
 });
 
 /**
- * Steps 36 flat-1x Brkt3 (3+0, R24, V50, Rule C, CTOI12M5, Taker52) shadow backtest books
- * (4 cap modes x 3 presets x Low+/Med+/High) through completed UTC days after 2026-12-24
+ * Steps 72 flat-1x Brkt3 (3+0, R24, V50, Rule C, CTOI12M5, Taker52) shadow backtest books
+ * (4 cap modes x 6 presets x Low+/Med+/High) through completed UTC days after 2026-12-24
  * using a single shared daily Binance fetch pass.
  */
 export class BrktBacktestSync {
@@ -446,6 +525,16 @@ export class BrktBacktestSync {
     return Math.min(...BRKT_CAP_MODES.map((mode) => this.memories[mode].lastDay));
   }
 
+  /** Returns a deep copy of all cap-mode checkpoints so callers can roll back after a failed save. */
+  snapshot(): BrktBacktestAllMemories {
+    return cloneAllMemories(this.memories);
+  }
+
+  /** Restores all cap-mode checkpoints from a prior snapshot after a failed persistence attempt. */
+  restore(snapshot: BrktBacktestAllMemories): void {
+    this.memories = cloneAllMemories(snapshot);
+  }
+
   /** Returns the latest completed UTC day eligible to step at [now]. */
   static targetDayFor(now: number): number {
     const today = startOfDay(now);
@@ -453,7 +542,7 @@ export class BrktBacktestSync {
   }
 
   /**
-   * Advances all 4 cap modes (36 virtual books) through every newly completed UTC day up to [now].
+   * Advances all 4 cap modes (72 virtual books) through every newly completed UTC day up to [now].
    * Returns null when all 4 cap modes are already up to date (zero network requests).
    */
   async sync(

@@ -541,19 +541,21 @@ export class Server {
     return { ok, hadProblems };
   }
 
-  /** Steps the 9 shadow backtest books once per completed UTC day, isolated from V5 and live Brkt. */
+  /** Steps the 72 shadow backtest books once per completed UTC day, isolated from V5 and live Brkt. */
   private async runBrktBacktestSync(symbols: string[]): Promise<void> {
     const brktStore = this.store.brkt;
     if (!brktStore?.saveBacktest || !this.brktBacktestSync) return;
     const now = this.now();
     if (now < this.brktBacktestRetryAt) return;
     if (BrktBacktestSync.targetDayFor(now) <= this.brktBacktestSync.lastDay) return;
+    const snapshot = this.brktBacktestSync.snapshot();
     try {
       const result = await this.brktBacktestSync.sync(symbols, now);
       if (!result) return;
       await brktStore.saveBacktest(result.memories, result.deltas);
       this.brktLog(`Backtest synced through ${result.delta.throughDate}`);
     } catch (error) {
+      this.brktBacktestSync.restore(snapshot);
       this.brktBacktestRetryAt = now + 10 * MINUTE;
       this.brktLog(`Backtest sync failed: ${messageOf(error)}`);
     }

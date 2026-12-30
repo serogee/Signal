@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { DocumentSnapshot, Firestore } from 'firebase-admin/firestore';
-import { FirestoreStore } from '../src/firebase/store.ts';
+import {
+  buildBacktestDelta,
+  initialBrktBacktestMemories,
+  type BrktBacktestAllDeltas,
+} from '../src/brkt/backtest-sync.ts';
+import { BACKTEST_DOC_WARN_BYTES, FirestoreStore } from '../src/firebase/store.ts';
 
 type SnapshotHandler = (snapshot: DocumentSnapshot) => void;
 type ErrorHandler = (error: Error) => void;
@@ -122,4 +127,92 @@ test('watchTests handles missing and deleted documents across reconnects', (t) =
   assert.equal(asked, 1);
   latest('requests/test').onNext(fakeSnapshot(20_000));
   assert.equal(asked, 2);
+});
+
+function makeBatchFirestore(
+  options: {
+    failPaths?: Set<string>;
+    commitHook?: (paths: string[]) => Promise<void>;
+  } = {},
+) {
+  const committedBatches: string[][] = [];
+  const written = new Map<string, unknown>();
+  const db = {
+    doc(path: string) {
+      return { path };
+    },
+    batch() {
+      const ops: { path: string; data: unknown }[] = [];
+      return {
+        set(ref: { path: string }, data: unknown) {
+          ops.push({ path: ref.path, data });
+        },
+        async commit() {
+          const paths = ops.map((op) => op.path);
+          if (options.commitHook) await options.commitHook(paths);
+          if (paths.some((p) => options.failPaths?.has(p))) {
+            throw new Error(`write failed for ${paths.join(', ')}`);
+          }
+          committedBatches.push(paths);
+          for (const op of ops) written.set(op.path, op.data);
+        },
+      };
+    },
+  } as unknown as Firestore;
+  return { db, committedBatches, written };
+}
+
+function makeAllDeltas(): {
+  memories: ReturnType<typeof initialBrktBacktestMemories>;
+  deltas: BrktBacktestAllDeltas;
+} {
+  const memories = initialBrktBacktestMemories();
+  const now = Date.UTC(2026, 11, 25);
+  const deltas: BrktBacktestAllDeltas = {
+    cap5: buildBacktestDelta(memories.cap5, now),
+    cap0: buildBacktestDelta(memories.cap0, now),
+    cap3: buildBacktestDelta(memories.cap3, now),
+    cap3s: buildBacktestDelta(memories.cap3s, now),
+  };
+  return { memories, deltas };
+}
+
+test('brkt.saveBacktest commits cap3s first in its own 2-doc batch and isolates cap0 failures', async () => {
+  const { db, committedBatches } = makeBatchFirestore({
+    failPaths: new Set(['memory/brktBacktest_cap0']),
+  });
+  const logs: string[] = [];
+  const store = new FirestoreStore(db, (line) => logs.push(line));
+  const { memories, deltas } = makeAllDeltas();
+
+  await store.brkt.saveBacktest!(memories, deltas);
+
+  assert.equal(committedBatches.length, 3, 'cap3s, cap5, and cap3 each commit in their own 2-doc batch');
+  assert.deepEqual(committedBatches[0], ['memory/brktBacktest_cap3s', 'brktResults/backtestDelta_cap3s']);
+  assert.ok(committedBatches.every((paths) => paths.length === 2));
+  assert.ok(logs.some((line) => line.includes('Backtest save failed for cap0')));
+});
+
+test('brkt.saveBacktest rethrows when cap3s fails and logs warnings for docs over 700 KB', async () => {
+  const { db, committedBatches } = makeBatchFirestore({
+    failPaths: new Set(['memory/brktBacktest_cap3s']),
+  });
+  const logs: string[] = [];
+  const store = new FirestoreStore(db, (line) => logs.push(line));
+  const { memories, deltas } = makeAllDeltas();
+  memories.cap3s.books['3_2'].LOW.days.push({
+    day: 'x'.repeat(BACKTEST_DOC_WARN_BYTES + 10_000),
+    r: 1,
+    won: 1,
+    lost: 0,
+  });
+
+  await assert.rejects(() => store.brkt.saveBacktest!(memories, deltas), /write failed/);
+  assert.equal(committedBatches.length, 0, 'stops immediately after cap3s failure');
+  assert.ok(
+    logs.some(
+      (line) => line.includes('memory/brktBacktest_cap3s') && line.includes('approaching 1 MiB limit'),
+    ),
+  );
+  assert.ok(logs.some((line) => line.includes('Backtest save failed for cap3s')));
 });
