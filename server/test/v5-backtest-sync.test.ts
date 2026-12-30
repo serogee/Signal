@@ -161,3 +161,77 @@ test('buildV5BacktestDelta produces clean rounded schema matching initial seed',
   assert.deepEqual(delta.lists['2_2'].days, []);
   assert.deepEqual(delta.lists['2_1'].trades, []);
 });
+
+test('V5BacktestSync throws on BTC/ALTCOINS fetch errors, supports snapshot/restore, and fetches full-day funding ranges', async () => {
+  const dec23 = Date.UTC(2026, 11, 23);
+  const dec24 = Date.UTC(2026, 11, 24);
+  const marketSyms = new Set(['BTCUSDT', ...ALTCOINS]);
+
+  // 1. Failing BTCUSDT fetch must reject sync() instead of synthesizing neutral market filters.
+  const failingSource: V5BacktestDataSource = {
+    async fetchDaily(symbol, limit) {
+      if (symbol === 'BTCUSDT') throw new Error('BTC 503');
+      return flatDaily(dec24, Math.min(limit, 40), 100, 500_000_000);
+    },
+    async fetch1m() {
+      return [];
+    },
+    async fetch15m() {
+      return [];
+    },
+    async fetchFunding() {
+      return [];
+    },
+  };
+  const failSync = new V5BacktestSync(null, failingSource);
+  await assert.rejects(() => failSync.sync(['BTCUSDT', ...ALTCOINS], dec24 + 60_000), /BTC 503/);
+
+  // 2. sumFunding fetches full [startOfDay(openedAt), startOfDay(closedAt) + DAY] so a second same-day trade gets its funding.
+  const fundingQueries: { symbol: string; start: number; end: number }[] = [];
+  const fundingSource: V5BacktestDataSource = {
+    async fetchDaily(symbol, limit) {
+      if (marketSyms.has(symbol)) return flatDaily(dec24, Math.min(limit, 40), 100, 500_000_000);
+      return flatDaily(dec24, Math.min(limit, 25), 1, 1_000_000);
+    },
+    async fetch1m() {
+      return [];
+    },
+    async fetch15m() {
+      return [];
+    },
+    async fetchFunding(symbol, startTime, endTime) {
+      fundingQueries.push({ symbol, start: startTime, end: endTime });
+      return [
+        { fundingTime: dec23 + 8 * 3_600_000, fundingRate: 0.0005 },
+        { fundingTime: dec23 + 16 * 3_600_000, fundingRate: 0.0007 },
+      ].filter((r) => r.fundingTime >= startTime && r.fundingTime <= endTime);
+    },
+  };
+  const sync = new V5BacktestSync(null, fundingSource);
+  const cache = new Map<string, Promise<FundingRate[]>>();
+  const firstTradeFunding = await sync['sumFunding'](
+    'ARCUSDT',
+    dec23 + 1 * 3_600_000,
+    dec23 + 9 * 3_600_000,
+    cache,
+  );
+  const secondTradeFunding = await sync['sumFunding'](
+    'ARCUSDT',
+    dec23 + 12 * 3_600_000,
+    dec23 + 18 * 3_600_000,
+    cache,
+  );
+  assert.equal(fundingQueries.length, 1, 'same-day trades share one full-day cached query');
+  assert.deepEqual(fundingQueries[0], { symbol: 'ARCUSDT', start: dec23, end: dec24 });
+  assert.equal(firstTradeFunding, 0.0005);
+  assert.equal(secondTradeFunding, 0.0007);
+
+  // 3. snapshot() / restore() isolates memory state cleanly.
+  const snap = sync.snapshot();
+  const modified = sync.snapshot();
+  modified.lastDay = dec23;
+  sync.restore(modified);
+  assert.equal(sync.lastDay, dec23);
+  sync.restore(snap);
+  assert.equal(sync.lastDay, V5_BACKTEST_STATIC_END_DAY);
+});

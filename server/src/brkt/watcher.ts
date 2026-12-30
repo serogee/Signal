@@ -641,7 +641,7 @@ export class BrktWatcher {
           live1h: data.live,
           prevHigh: liveR24?.high ?? coin.prevHigh,
           prevLow: liveR24?.low ?? coin.prevLow,
-          yestVolume: coin.yestVolume,
+          yestVolume: yestVol,
           daily: coin.d1.filter((c) => c.closeTime < coin.d1FetchedAt),
           scanDay: scan.day,
           marketForDay: (day: number) => this.marketFor(day, scan),

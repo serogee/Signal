@@ -75,6 +75,7 @@ export function scanCoin(symbol: string, daily: Candle[], now: number): ScannedC
   const yesterday = days[7];
   if (yesterday.quoteVolume < MIN_VOLUME || yesterday.close <= 0 || days[6].close <= 0) return null;
   const average = days.slice(0, 7).reduce((sum, c) => sum + c.quoteVolume, 0) / 7;
+  if (average <= 0) return null;
   const month = daily.filter((c) => c.openTime < today).slice(-COIN_DAYS);
   const isFull = month.length === COIN_DAYS && month[0].openTime === today - COIN_DAYS * DAY;
   const average20 = month.slice(0, -1).reduce((sum, c) => sum + c.quoteVolume, 0) / (COIN_DAYS - 1);
@@ -85,7 +86,7 @@ export function scanCoin(symbol: string, daily: Candle[], now: number): ScannedC
     change: yesterday.close / days[6].close - 1,
     swing: (yesterday.high - yesterday.low) / yesterday.close,
     range7: days.slice(1).reduce((sum, c) => sum + (c.high - c.low) / c.close, 0) / 7,
-    volumeRatio20: isFull ? yesterday.quoteVolume / average20 : null,
+    volumeRatio20: isFull && average20 > 0 ? yesterday.quoteVolume / average20 : null,
     prevHigh: yesterday.high,
     prevLow: yesterday.low,
   };

@@ -464,12 +464,14 @@ export class Server {
     const now = this.now();
     if (now < this.v5BacktestRetryAt) return;
     if (V5BacktestSync.targetDayFor(now) <= this.v5BacktestSync.lastDay) return;
+    const snapshot = this.v5BacktestSync.snapshot();
     try {
       const result = await this.v5BacktestSync.sync(symbols, now);
       if (!result) return;
       await this.store.saveV5Backtest(result.memory, result.delta);
       this.v5Log(`Backtest synced through ${result.delta.throughDate}`);
     } catch (error) {
+      this.v5BacktestSync.restore(snapshot);
       this.v5BacktestRetryAt = now + 10 * MINUTE;
       this.v5Log(`Backtest sync failed: ${messageOf(error)}`);
     }

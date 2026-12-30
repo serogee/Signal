@@ -9,6 +9,11 @@ import {
   initialBrktBacktestMemories,
 } from '../src/brkt/backtest-sync.ts';
 import { DEFAULT_BRKT_SETTINGS } from '../src/brkt/settings.ts';
+import {
+  buildV5BacktestDelta,
+  initialV5BacktestMemory,
+  V5_BACKTEST_STATIC_END_DAY,
+} from '../src/results/backtest-sync.ts';
 import type { Alert } from '../src/run/alerts.ts';
 import { formatOutage, nextCheck, Server, type LiveInputs, type Store } from '../src/run/server.ts';
 import { ProgressWriter, type ScanProgress } from '../src/run/scan-progress.ts';
@@ -673,4 +678,68 @@ test('Server restores BrktBacktestSync snapshot when saveBacktest fails and retr
   assert.equal(saveCalls, 2);
   assert.equal(btSync.lastDay, DAY_25);
   assert.ok(log.some((line) => line.includes('Backtest synced through 2026-12-25')));
+});
+
+test('Server restores V5BacktestSync snapshot when saveV5Backtest fails and retries 10 minutes later', async (t) => {
+  const startAt = Date.UTC(2026, 11, 24, 1, 5, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: startAt });
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  let failFirstSave = true;
+  let saveCalls = 0;
+  const fakeStore = new FakeStore();
+  const store: Store = fakeStore;
+  store.loadV5Backtest = async () => null;
+  store.saveV5Backtest = async () => {
+    saveCalls++;
+    if (failFirstSave) {
+      failFirstSave = false;
+      throw new Error('v5 firestore offline');
+    }
+  };
+
+  const log: string[] = [];
+  const server = new Server(
+    store,
+    async () => {},
+    (line) => log.push(line),
+  );
+  await server.start();
+  t.after(() => server.stop());
+
+  const v5Sync = server['v5BacktestSync']!;
+  const DAY_23 = Date.UTC(2026, 11, 23);
+  v5Sync.sync = async () => {
+    const nextMemory = initialV5BacktestMemory();
+    nextMemory.lastDay = DAY_23;
+    v5Sync.restore(nextMemory);
+    return { memory: nextMemory, delta: buildV5BacktestDelta(nextMemory, startAt) };
+  };
+
+  fakeStore.changed(INPUTS);
+  while (server['running']) await server['running'];
+
+  assert.equal(saveCalls, 1);
+  assert.equal(v5Sync.lastDay, V5_BACKTEST_STATIC_END_DAY, 'failed V5 save restores prior lastDay');
+  assert.ok(log.some((line) => line.includes('Backtest sync failed: v5 firestore offline')));
+
+  // 5 minutes later: still within 10-minute retry backoff.
+  binance.now += 5 * 60_000;
+  t.mock.timers.tick(5 * 60_000);
+  server.checkNow();
+  while (server['running']) await server['running'];
+  assert.equal(saveCalls, 1);
+
+  // 10 minutes after initial failure: retries and commits cleanly.
+  binance.now += 5 * 60_000;
+  t.mock.timers.tick(5 * 60_000);
+  server.checkNow();
+  while (server['running']) await server['running'];
+  assert.equal(saveCalls, 2);
+  assert.equal(v5Sync.lastDay, DAY_23);
+  assert.ok(log.some((line) => line.includes('Backtest synced through 2026-12-23')));
 });
