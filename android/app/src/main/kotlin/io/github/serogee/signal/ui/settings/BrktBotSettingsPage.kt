@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,6 +46,7 @@ import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.BotRiskMode
 import io.github.serogee.signal.data.BotStatus
 import io.github.serogee.signal.data.BotTpOrderType
+import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktConfidenceTier
@@ -58,6 +60,7 @@ import io.github.serogee.signal.ui.WideButton
 import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
+import io.github.serogee.signal.ui.rememberSyncedWrMap
 import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
@@ -101,6 +104,7 @@ fun BrktBotSettingsPage(
     onChange: ((BrktBotSettings) -> BrktBotSettings) -> Unit,
     onResetDemoLedger: () -> Unit,
     onBack: () -> Unit,
+    backtestDelta: BrktBacktestDelta? = null,
 ) {
     val defaults = BrktBotSettings()
     val serverCap = status?.serverMaxRiskUsd ?: 10.0
@@ -391,7 +395,17 @@ fun BrktBotSettingsPage(
                     }
 
                     if (!settings.syncStrategy) {
-                        BotCustomPresetRow(settings.custom.preset) { picked ->
+                        val wrByPreset = rememberSyncedWrMap(
+                            capMode = settings.custom.capMode,
+                            tier = settings.custom.minConfidence,
+                            backtestDelta = backtestDelta,
+                        )
+                        BotCustomPresetRow(
+                            preset = settings.custom.preset,
+                            capMode = settings.custom.capMode,
+                            minConfidence = settings.custom.minConfidence,
+                            wrByPreset = wrByPreset,
+                        ) { picked ->
                             onChange { it.copy(custom = it.custom.copy(atrMult = picked.atrMult, rr = picked.rr)) }
                         }
                         Line("Min confidence") {
@@ -719,15 +733,25 @@ private fun BotTierMultTile(
 }
 
 @Composable
-private fun BotCustomPresetRow(preset: BrktPreset, onSelect: (BrktPreset) -> Unit) {
+private fun BotCustomPresetRow(
+    preset: BrktPreset,
+    capMode: BrktCapMode,
+    minConfidence: BrktConfidenceTier,
+    wrByPreset: Map<BrktPreset, Int>,
+    onSelect: (BrktPreset) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     val rot = animatedChevronRotation(open)
+    val activeWrPct = wrByPreset[preset] ?: preset.staticWrPct(minConfidence)
     Row(
-        Modifier.fillMaxWidth().height(48.dp).lineBelow(),
+        Modifier.fillMaxWidth().height(52.dp).lineBelow(),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
-        Txt("Stop / Target")
+        Column(Modifier.weight(1f)) {
+            Txt("Stop / Target")
+            Txt("${preset.tag}, WR ${activeWrPct}% | BE ${preset.breakEvenPct}%", size = 11, color = Colors.Muted)
+        }
         Box {
             Row(
                 Modifier
@@ -750,16 +774,35 @@ private fun BotCustomPresetRow(preset: BrktPreset, onSelect: (BrktPreset) -> Uni
             ) {
                 Column(
                     Modifier
-                        .width(210.dp)
+                        .width(256.dp)
+                        .heightIn(max = 360.dp)
                         .shadow(14.dp, RoundedCornerShape(11.dp))
                         .clip(RoundedCornerShape(11.dp))
                         .background(MenuBg)
                         .border(1.dp, MenuBorder, RoundedCornerShape(11.dp))
+                        .verticalScroll(rememberScrollState())
                         .padding(4.dp),
                     Arrangement.spacedBy(2.dp),
                 ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        Arrangement.SpaceBetween,
+                        Alignment.CenterVertically,
+                    ) {
+                        Txt("Bot custom WR", size = 10, color = Colors.Muted, weight = FontWeight.Medium)
+                        Txt(
+                            "${capMode.shortLabel}, ${minConfidence.filterLabel}",
+                            size = 10,
+                            color = Colors.Muted,
+                            weight = FontWeight.SemiBold,
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().padding(bottom = 2.dp).height(1.dp).background(Colors.Line))
                     for (option in BrktPreset.entries) {
                         val active = option == preset
+                        val wrPct = wrByPreset[option] ?: option.staticWrPct(minConfidence)
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -773,12 +816,19 @@ private fun BotCustomPresetRow(preset: BrktPreset, onSelect: (BrktPreset) -> Uni
                             Arrangement.SpaceBetween,
                             Alignment.CenterVertically,
                         ) {
-                            Txt(
-                                option.label,
-                                size = 12.5,
-                                color = if (active) Colors.Text else MenuInactiveText,
-                                weight = FontWeight.SemiBold,
-                            )
+                            Column(Modifier.weight(1f)) {
+                                Txt(
+                                    option.label,
+                                    size = 12.5,
+                                    color = if (active) Colors.Text else MenuInactiveText,
+                                    weight = FontWeight.SemiBold,
+                                )
+                                Txt(
+                                    "${option.tag}, WR ${wrPct}% | BE ${option.breakEvenPct}%",
+                                    size = 10.5,
+                                    color = Colors.Muted,
+                                )
+                            }
                             if (active) IconView(Icon.Check, 14, Colors.Green, 2.5)
                         }
                     }

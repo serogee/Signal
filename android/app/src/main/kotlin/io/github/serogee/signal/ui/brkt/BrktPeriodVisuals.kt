@@ -980,6 +980,8 @@ internal fun BrktExpandedVisualsOverlay(
     visible: Boolean,
     title: String,
     badgeText: String? = null,
+    subtitleText: String? = null,
+    subtitleColor: Color = Colors.Muted,
     statText: String? = null,
     isHeatmap: Boolean,
     onToggleHeatmap: (Boolean) -> Unit,
@@ -1038,7 +1040,14 @@ internal fun BrktExpandedVisualsOverlay(
                     Arrangement.spacedBy(6.dp),
                     Alignment.CenterVertically,
                 ) {
-                    Txt(title, size = if (modeLabels != null) 14.5 else 15.0, weight = FontWeight.Bold)
+                    if (subtitleText != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Txt(title, size = if (modeLabels != null) 14.0 else 15.0, weight = FontWeight.Bold)
+                            Txt(subtitleText, size = 10.5, color = subtitleColor, weight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Txt(title, size = if (modeLabels != null) 14.5 else 15.0, weight = FontWeight.Bold)
+                    }
                     if (badgeText != null) {
                         Box(
                             Modifier

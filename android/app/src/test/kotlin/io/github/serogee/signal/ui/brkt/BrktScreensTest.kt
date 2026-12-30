@@ -269,14 +269,12 @@ class BrktScreensTest : Screenshots() {
     )
 
     private fun assertNoForbiddenPunctuation() {
-        val texts = compose.onRoot().fetchSemanticsNode().let { root ->
-            buildList {
-                fun walk(node: androidx.compose.ui.semantics.SemanticsNode) {
-                    node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.forEach { add(it.text) }
-                    node.children.forEach(::walk)
-                }
-                walk(root)
+        val texts = buildList {
+            fun walk(node: androidx.compose.ui.semantics.SemanticsNode) {
+                node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.forEach { add(it.text) }
+                node.children.forEach(::walk)
             }
+            compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().forEach(::walk)
         }
         for (text in texts) {
             assertFalse('\u00B7' in text, "Found middle dot in UI text: $text")
@@ -1447,6 +1445,63 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
+    fun `brkt backtest read-only preset picker tracks higher R presets, survives Live flip, gates Default ref, and cancels cleanly`() {
+        val customLiveResults = BrktResults(
+            atrMult = 3.0,
+            rr = 2.0,
+            breakEven = BrktPreset.ATR3_RR2.breakEven,
+            backtest = null,
+            day = BrktPeriod(0L, 0, 0, 0.0, 0.0, null, null, 0, 0.0, emptyList(), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), emptyList()),
+            week = BrktPeriod(0L, 0, 0, 0.0, 0.0, null, null, 0, 0.0, emptyList(), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), emptyList()),
+            month = BrktPeriod(0L, 0, 0, 0.0, 0.0, null, null, 0, 0.0, emptyList(), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), emptyList()),
+        )
+        show {
+            BrktResultsScreen(
+                results = Read(customLiveResults),
+                now = now,
+                settings = BrktSettings(),
+                onSwitchStrategy = {},
+                initialBacktest = true,
+            )
+        }
+        compose.onNodeWithText("Default ref").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Preset filter, 3x ATR / 2R").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Track preset (read-only)").assertIsDisplayed()
+        compose.onNodeWithText("Active").assertIsDisplayed()
+        compose.onNodeWithText("Max R:R, WR 36% | BE 25%").assertIsDisplayed()
+        compose.onNodeWithText("High R:R, WR 40% | BE 29%").assertIsDisplayed()
+        compose.onNodeWithText("Higher R:R, WR 43% | BE 31%").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Pick 3x ATR / 2.5R: updates hero, meta, gates Default ref -> Flat 1x, and shows tracking banner.
+        compose.onNodeWithContentDescription("Track 3x ATR / 2.5R").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3L+3S, 3x / 2.5R").assertIsDisplayed()
+        compose.onNodeWithText("Tracking 3x / 2.5R (not active)").assertIsDisplayed()
+        compose.onNodeWithText("Flat 1x").assertIsDisplayed()
+        compose.onNodeWithText("+322.8R").assertIsDisplayed()
+        compose.onNodeWithText("Above 29%").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Flip Backtest -> Live -> Backtest: hoisted viewPreset preserves 3x / 2.5R.
+        compose.onNodeWithContentDescription("Results source, All (Recommended)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Backtest").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Tracking 3x / 2.5R (not active)").assertIsDisplayed()
+        compose.onNodeWithText("+322.8R").assertIsDisplayed()
+
+        // Tapping x Cancel returns to active 3x / 2R and hides the tracking banner.
+        compose.onNodeWithContentDescription("Cancel preset tracking").performClick()
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Tracking 3x / 2.5R (not active)").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3L+3S, 3x / 2R").assertIsDisplayed()
+        compose.onNodeWithText("Default ref").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+    }
+
+    @Test
     fun `brkt chart anchor math maps entry timestamps to exact candle centers and clamps off-screen anchors`() {
         val hour = 3_600_000L
         val base = at(2026, 12, 18, 0, 0)
@@ -2311,6 +2366,9 @@ class BrktScreensTest : Screenshots() {
             throughDate = syncedDate,
             updatedAt = Instant.parse("2026-12-26T00:05:00Z").toEpochMilli(),
             presets = mapOf(
+                BrktPreset.ATR3_RR3 to BrktBacktestPresetDelta(emptyTier, emptyTier, emptyTier),
+                BrktPreset.ATR3_RR25 to BrktBacktestPresetDelta(emptyTier, emptyTier, emptyTier),
+                BrktPreset.ATR3_RR225 to BrktBacktestPresetDelta(emptyTier, emptyTier, emptyTier),
                 BrktPreset.ATR3_RR2 to BrktBacktestPresetDelta(low = lowDelta, med = lowDelta, high = lowDelta),
                 BrktPreset.ATR3_RR175 to BrktBacktestPresetDelta(emptyTier, emptyTier, emptyTier),
                 BrktPreset.ATR35_RR15 to BrktBacktestPresetDelta(emptyTier, emptyTier, emptyTier),

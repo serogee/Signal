@@ -402,9 +402,14 @@ class BrktBotScreenTest : Screenshots() {
         assertEquals(4, botSettings.leverage)
         assertEquals(BotTpOrderType.LIMIT, botSettings.tpOrderType)
 
-        // Unsync strategy reveals custom controls including custom tierMult steppers & resets cleanly
+        // Unsync strategy reveals custom controls including preset WR dropdown & custom tierMult steppers & resets cleanly
         compose.onNodeWithContentDescription("Sync with Brkt3").performScrollTo().performClick()
         assertFalse(botSettings.syncStrategy)
+        compose.onNodeWithText("Default, WR 45% | BE 34%").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Bot Stop / Target, 3x ATR / 2R").performClick()
+        compose.onNodeWithContentDescription("Bot preset 3x ATR / 3R").performClick()
+        assertEquals(3.0, botSettings.custom.rr, 0.001)
+        compose.onNodeWithText("Max R:R, WR 36% | BE 25%").assertIsDisplayed()
         compose.onNodeWithContentDescription("Bot min confidence High").performScrollTo().performClick()
         assertEquals(BrktConfidenceTier.HIGH, botSettings.custom.minConfidence)
         compose.onNodeWithContentDescription("Bot variable risk").performScrollTo().performClick()
@@ -413,6 +418,7 @@ class BrktBotScreenTest : Screenshots() {
         assertEquals(1.5, botSettings.custom.tierMult.high, 0.001)
         compose.onNodeWithContentDescription("Reset Strategy to default").performScrollTo().performClick()
         assertTrue(botSettings.syncStrategy)
+        assertEquals(2.0, botSettings.custom.rr, 0.001)
         assertEquals(BrktConfidenceTier.MED, botSettings.custom.minConfidence)
         assertEquals(1.25, botSettings.custom.tierMult.high, 0.001)
 
