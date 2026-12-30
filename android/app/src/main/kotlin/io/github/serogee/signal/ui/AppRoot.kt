@@ -61,6 +61,8 @@ import io.github.serogee.signal.ui.brkt.BrktResultsScreen
 import io.github.serogee.signal.ui.brkt.rememberBrktCoins
 import io.github.serogee.signal.ui.coins.CoinPanelHost
 import io.github.serogee.signal.ui.coins.CoinsTab
+import io.github.serogee.signal.ui.coins.copy
+import io.github.serogee.signal.ui.coins.openBinance
 import io.github.serogee.signal.ui.coins.rememberCoins
 import io.github.serogee.signal.ui.results.ResultsScreen
 import io.github.serogee.signal.ui.scan.AddCoinPage
@@ -220,49 +222,55 @@ private fun MainScreens(app: SignalApp) {
                             onSwitchStrategy = toggleStrategy,
                         )
                     }
-                    Tab.Bot -> BrktBotScreen(
-                        strategy = strategy,
-                        botSettings = botValue,
-                        appBrkt = brktValue,
-                        status = botStatus,
-                        results = if (botValue.mode == BotMode.LIVE) botLiveResults else botDemoResults,
-                        now = now,
-                        timeDisplay = timeDisplay,
-                        onSwitchStrategy = toggleStrategy,
-                        onOpenSettings = { page = Page.BrktBotSettings },
-                        onOpenResults = { tab = Tab.Results },
-                        onEnableOrSwitchMode = { mode, enabled ->
-                            brktBotSettings.saveImmediately { it.copy(mode = mode, enabled = enabled) }
-                        },
-                        onTurnOffNow = brktBotSettings::turnOffNow,
-                        onClosePosition = { pos ->
-                            app.database.sendBrktBotAction(
-                                action = BotActionKind.CLOSE_POSITION,
-                                mode = pos.mode,
-                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                symbol = pos.symbol,
-                                tradeId = pos.tradeId,
-                            )
-                        },
-                        onUnlock = {
-                            app.database.sendBrktBotAction(
-                                action = BotActionKind.UNLOCK,
-                                mode = botValue.mode,
-                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                expectedLockAt = botStatus?.value?.lockAt,
-                            )
-                        },
-                        onUnlockAndDisableHealthLock = {
-                            brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
-                            app.database.sendBrktBotAction(
-                                action = BotActionKind.UNLOCK,
-                                mode = botValue.mode,
-                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                expectedLockAt = botStatus?.value?.lockAt,
-                            )
-                        },
-                        loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
-                    )
+                    Tab.Bot -> {
+                        val botContext = LocalContext.current
+                        BrktBotScreen(
+                            strategy = strategy,
+                            botSettings = botValue,
+                            appBrkt = brktValue,
+                            status = botStatus,
+                            results = if (botValue.mode == BotMode.LIVE) botLiveResults else botDemoResults,
+                            now = now,
+                            timeDisplay = timeDisplay,
+                            openDirection = openDirection,
+                            onOpenBinance = { sym -> botContext.openBinance(sym) },
+                            onCopy = { text -> botContext.copy(text) },
+                            onSwitchStrategy = toggleStrategy,
+                            onOpenSettings = { page = Page.BrktBotSettings },
+                            onOpenResults = { tab = Tab.Results },
+                            onEnableOrSwitchMode = { mode, enabled ->
+                                brktBotSettings.saveImmediately { it.copy(mode = mode, enabled = enabled) }
+                            },
+                            onTurnOffNow = brktBotSettings::turnOffNow,
+                            onClosePosition = { pos ->
+                                app.database.sendBrktBotAction(
+                                    action = BotActionKind.CLOSE_POSITION,
+                                    mode = pos.mode,
+                                    statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                    symbol = pos.symbol,
+                                    tradeId = pos.tradeId,
+                                )
+                            },
+                            onUnlock = {
+                                app.database.sendBrktBotAction(
+                                    action = BotActionKind.UNLOCK,
+                                    mode = botValue.mode,
+                                    statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                    expectedLockAt = botStatus?.value?.lockAt,
+                                )
+                            },
+                            onUnlockAndDisableHealthLock = {
+                                brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
+                                app.database.sendBrktBotAction(
+                                    action = BotActionKind.UNLOCK,
+                                    mode = botValue.mode,
+                                    statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                    expectedLockAt = botStatus?.value?.lockAt,
+                                )
+                            },
+                            loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
+                        )
+                    }
                     Tab.Results -> when (strategy) {
                         Strategy.V5 -> ResultsScreen(
                             results = app.database.results.collectAsStateWithLifecycle(null).value,

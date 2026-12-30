@@ -1,16 +1,20 @@
 package io.github.serogee.signal.ui.brkt
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,22 +26,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.serogee.signal.data.BotAccountSummary
 import io.github.serogee.signal.data.BotClosedTrade
 import io.github.serogee.signal.data.BotExitReason
@@ -60,13 +68,14 @@ import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTradeModifier
 import io.github.serogee.signal.data.Candle
-import io.github.serogee.signal.data.isLiveBotRecovering
+import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.brkt3GatesForTrade
 import io.github.serogee.signal.data.computeBotRiskPreview
+import io.github.serogee.signal.data.isLiveBotRecovering
 import io.github.serogee.signal.data.toExecutionInfo
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.DragDismissSheet
@@ -78,7 +87,6 @@ import io.github.serogee.signal.ui.coins.profitColor
 import io.github.serogee.signal.ui.duration
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.press
-import io.github.serogee.signal.ui.price
 import io.github.serogee.signal.ui.settings.short
 import io.github.serogee.signal.ui.signed
 import io.github.serogee.signal.ui.symbolText
@@ -86,10 +94,10 @@ import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
+import io.github.serogee.signal.ui.theme.textStyle
+import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 private val MenuBg = Color(0xFF141820)
@@ -168,6 +176,9 @@ fun BrktBotScreen(
     onUnlock: () -> Unit,
     onUnlockAndDisableHealthLock: () -> Unit = onUnlock,
     timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
+    onOpenBinance: (String) -> Unit = {},
+    onCopy: (String) -> Unit = {},
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     if (strategy == Strategy.V5) {
@@ -241,6 +252,17 @@ fun BrktBotScreen(
     var pendingClose by remember { mutableStateOf<BotOpenPosition?>(null) }
     var unlockConfirmOpen by remember { mutableStateOf(false) }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
+    var activePositionId by remember(activeMode) { mutableStateOf<String?>(null) }
+    var swipedTradeId by remember(activeMode) { mutableStateOf<String?>(null) }
+
+    val activePosition = openPositions.find { it.tradeId == activePositionId }
+    LaunchedEffect(activePositionId, activePosition) {
+        if (activePositionId != null && activePosition == null) activePositionId = null
+    }
+    LaunchedEffect(pendingClose?.tradeId, openPositions) {
+        val target = pendingClose ?: return@LaunchedEffect
+        if (openPositions.none { it.tradeId == target.tradeId }) pendingClose = null
+    }
 
     val useUtc = timeDisplay == TimeDisplay.UTC
     val period = results?.let { historySpan.of(it) }
@@ -572,7 +594,25 @@ fun BrktBotScreen(
                     }
                 } else {
                     items(openPositions, key = { it.tradeId }) { pos ->
-                        BotOpenPositionRow(pos = pos, onClose = { pendingClose = pos })
+                        BotOpenPositionRow(
+                            pos = pos,
+                            openDirection = openDirection,
+                            isSwiped = swipedTradeId == pos.tradeId,
+                            modifier = Modifier.animateItem(),
+                            onSwipedChange = { open ->
+                                swipedTradeId = if (open) pos.tradeId else if (swipedTradeId == pos.tradeId) null else swipedTradeId
+                            },
+                            onOpenDetails = {
+                                swipedTradeId = null
+                                activeSnapshot = null
+                                activePositionId = pos.tradeId
+                            },
+                            onClose = {
+                                swipedTradeId = null
+                                activePositionId = null
+                                pendingClose = pos
+                            },
+                        )
                     }
                 }
 
@@ -655,7 +695,11 @@ fun BrktBotScreen(
                                         durationText = duration((tr.time - tr.openedAt).coerceAtLeast(0L)),
                                         showDivider = entry.showDivider,
                                         modifierTag = if (isManual) BrktTradeModifier.MANUAL_ACTIVE else null,
-                                        onClick = { activeSnapshot = tr.toSnapshot(maxSl = appBrkt.maxSl, useUtcTime = useUtc) },
+                                        onClick = {
+                                            activePositionId = null
+                                            swipedTradeId = null
+                                            activeSnapshot = tr.toSnapshot(maxSl = appBrkt.maxSl, useUtcTime = useUtc)
+                                        },
                                     )
                                 }
                             }
@@ -833,7 +877,7 @@ fun BrktBotScreen(
             }
         }
 
-        // Manual Close confirmation sheet
+        // Manual Close confirmation sheet (triggered from swipe-left Close)
         pendingClose?.let { pos ->
             DragDismissSheet(
                 visible = true,
@@ -842,32 +886,27 @@ fun BrktBotScreen(
                 paneTitleText = "Close ${pos.symbol}",
                 sheetBackground = Colors.Sheet,
             ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
-                    Arrangement.spacedBy(12.dp),
-                ) {
-                    Txt("Close ${symbolText(pos.symbol)}?", size = 16, weight = FontWeight.SemiBold)
-                    Txt(
-                        "Market-closes the open ${pos.side.name.lowercase()} position and cancels its SL and TP orders immediately.",
-                        size = 12.5,
-                        color = Colors.Muted,
-                        maxLines = 3,
-                    )
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) {
-                            WideButton("Cancel", { pendingClose = null }, main = false)
-                        }
-                        Box(Modifier.weight(1f)) {
-                            WideButton("Close position", {
-                                val target = pos
-                                pendingClose = null
-                                onClosePosition(target)
-                            })
-                        }
-                    }
-                }
+                BotCloseConfirmContent(
+                    pos = pos,
+                    onCancel = { pendingClose = null },
+                    onConfirm = {
+                        val target = pos
+                        pendingClose = null
+                        onClosePosition(target)
+                    },
+                )
             }
         }
+
+        BrktBotPositionSheet(
+            position = activePosition,
+            now = now,
+            loadCandles = loadSnapshotCandles,
+            onOpenBinance = onOpenBinance,
+            onClosePosition = onClosePosition,
+            onCopy = onCopy,
+            onDismiss = { activePositionId = null },
+        )
 
         BrktTradeSnapshotSheet(
             snapshot = activeSnapshot,
@@ -1082,63 +1121,132 @@ private fun PortfolioStat(
     }
 }
 
-@Composable
-private fun BotOpenPositionRow(pos: BotOpenPosition, onClose: () -> Unit) {
-    val pnlColor = profitColor(pos.unrealizedPnlUsdt)
-    val left = pos.stopLoss
-    val right = pos.takeProfit
-    val span = right - left
-    fun frac(v: Double): Float = if (span == 0.0) 0.5f else ((v - left) / span).toFloat().coerceIn(0f, 1f)
+private val SWIPE_CLOSE_WIDTH = 82.dp
+private val BOT_PNL_WIDTH = 64.dp
 
-    Row(
-        Modifier
+@Composable
+private fun BotOpenPositionRow(
+    pos: BotOpenPosition,
+    openDirection: OpenDirection,
+    isSwiped: Boolean,
+    modifier: Modifier = Modifier,
+    onSwipedChange: (Boolean) -> Unit,
+    onOpenDetails: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val pnlColor = profitColor(pos.unrealizedPnlUsdt)
+    val density = LocalDensity.current
+    val revealPx = with(density) { SWIPE_CLOSE_WIDTH.toPx() }
+    val offsetX = remember(pos.tradeId) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(isSwiped, revealPx) {
+        val target = if (isSwiped) -revealPx else 0f
+        if (offsetX.value != target) {
+            offsetX.animateTo(target, tween(200, easing = BrktEase))
+        }
+    }
+
+    Box(
+        modifier
             .fillMaxWidth()
-            .lineBelow()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        Arrangement.spacedBy(8.dp),
-        Alignment.CenterVertically,
+            .height(66.dp)
+            .clipToBounds()
+            .lineBelow(),
     ) {
-        Column(Modifier.weight(1f), Arrangement.spacedBy(3.dp)) {
-            Txt(symbolText(pos.symbol, 10), size = 14.5, weight = FontWeight.SemiBold)
-            Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-                SideTag(pos.side)
-                val armedLabel = when {
-                    pos.slArmed && pos.tpArmed -> "SL/TP"
-                    pos.slArmed -> "SL only"
-                    else -> "Unarmed"
+        // Revealed right-edge Close action behind the sliding 66dp row (composed only when dragged/swiped)
+        if (isSwiped || offsetX.value < -1f) {
+            Row(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(SWIPE_CLOSE_WIDTH)
+                    .fillMaxHeight()
+                    .background(Colors.RedBack)
+                    .press("Close ${pos.symbol}", onClick = onClose),
+                Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                Alignment.CenterVertically,
+            ) {
+                IconView(Icon.Cross, 13, Colors.Red, 2.2)
+                Txt("Close", size = 12, color = Colors.Red, weight = FontWeight.SemiBold)
+            }
+        }
+
+        // Foreground 66dp row matching Coins tab (176dp BrktOrderProgressBar)
+        Row(
+            Modifier
+                .fillMaxSize()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .background(Colors.Black)
+                .draggable(
+                    state = rememberDraggableState { delta ->
+                        val next = (offsetX.value + delta).coerceIn(-revealPx, 0f)
+                        scope.launch { offsetX.snapTo(next) }
+                    },
+                    orientation = Orientation.Horizontal,
+                    onDragStopped = { velocity ->
+                        val shouldOpen = offsetX.value < -revealPx * 0.42f || velocity < -600f
+                        onSwipedChange(shouldOpen)
+                        scope.launch {
+                            offsetX.animateTo(if (shouldOpen) -revealPx else 0f, tween(200, easing = BrktEase))
+                        }
+                    },
+                )
+                .press("Inspect ${pos.symbol}") {
+                    if (isSwiped || offsetX.value < -4f) {
+                        onSwipedChange(false)
+                    } else {
+                        onOpenDetails()
+                    }
                 }
-                val armedColor = if (pos.slArmed && pos.tpArmed) Colors.Green else if (pos.slArmed) Colors.Yellow else Colors.Red
-                val armedBg = if (pos.slArmed && pos.tpArmed) Colors.GreenBack else if (pos.slArmed) Colors.YellowBack else Colors.RedBack
-                Box(
-                    Modifier.clip(RoundedCornerShape(4.dp)).background(armedBg).padding(horizontal = 5.dp, vertical = 1.dp),
-                ) { Txt(armedLabel, size = 10, color = armedColor, weight = FontWeight.Medium) }
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+                Txt(symbolText(pos.symbol, 10), size = 15, weight = FontWeight.SemiBold)
+                Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+                    SideTag(pos.side)
+                    val armedLabel = when {
+                        pos.slArmed && pos.tpArmed -> "SL/TP"
+                        pos.slArmed -> "SL only"
+                        else -> "Unarmed"
+                    }
+                    val armedColor = if (pos.slArmed && pos.tpArmed) Colors.Green else if (pos.slArmed) Colors.Yellow else Colors.Red
+                    val armedBg = if (pos.slArmed && pos.tpArmed) Colors.GreenBack else if (pos.slArmed) Colors.YellowBack else Colors.RedBack
+                    Box(
+                        Modifier.clip(RoundedCornerShape(4.dp)).background(armedBg).padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) { Txt(armedLabel, size = 10, color = armedColor, weight = FontWeight.Medium) }
+                }
             }
-        }
-        Column(Modifier.width(104.dp), Arrangement.spacedBy(4.dp)) {
-            Canvas(Modifier.fillMaxWidth().height(12.dp)) {
-                val entryX = frac(pos.fillPrice) * size.width
-                val nowX = frac(pos.markPrice) * size.width
-                val thick = 4.dp.toPx()
-                val top = center.y - thick / 2
-                drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
-                drawRect(pnlColor, Offset(min(entryX, nowX), top), Size(max(entryX, nowX) - min(entryX, nowX), thick))
-                drawCircle(Colors.Black, 4.dp.toPx(), Offset(entryX, center.y))
-                drawCircle(Colors.Muted, 2.5.dp.toPx(), Offset(entryX, center.y))
-                drawRoundRect(pnlColor, Offset(nowX - 1.5.dp.toPx(), 0f), Size(3.dp.toPx(), size.height), CornerRadius(1.dp.toPx()))
+            Box(
+                Modifier
+                    .padding(start = 8.dp)
+                    .fillMaxHeight()
+                    .width(BRKT_ORDER_BAR_WIDTH)
+                    .padding(end = 4.dp),
+                Alignment.CenterStart,
+            ) {
+                BrktOrderProgressBar(
+                    side = pos.side,
+                    entry = pos.fillPrice,
+                    stopLoss = pos.stopLoss,
+                    takeProfit = pos.takeProfit,
+                    currentPrice = pos.markPrice,
+                    profit = pos.unrealizedPnlUsdt,
+                    decimals = pos.decimals,
+                    openDirection = openDirection,
+                )
             }
-            Txt("${price(pos.fillPrice, pos.decimals)} fill", size = 11, color = Colors.Muted)
-        }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Txt("${fmtUsdt(pos.unrealizedPnlUsdt, signedPrefix = true)} USDT", size = 13, color = pnlColor, weight = FontWeight.SemiBold)
-            Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Txt("${signed(pos.unrealizedR, 2)}R", size = 11.5, color = Colors.Muted)
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Colors.Raised)
-                        .press("Close ${pos.symbol}", onClick = onClose)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                ) { Txt("Close", size = 10.5, color = Colors.Text, weight = FontWeight.Medium) }
+            Column(
+                Modifier.padding(start = 4.dp).width(BOT_PNL_WIDTH),
+                horizontalAlignment = Alignment.End,
+            ) {
+                BasicText(
+                    formatSignedDollar(pos.unrealizedPnlUsdt),
+                    style = textStyle(14, pnlColor, FontWeight.SemiBold, TextAlign.End),
+                    maxLines = 1,
+                    autoSize = TextAutoSize.StepBased(10.sp, 14.sp, 0.5.sp),
+                )
+                Txt("${signed(pos.unrealizedR, 2)}R", size = 12, color = pnlColor)
             }
         }
     }
