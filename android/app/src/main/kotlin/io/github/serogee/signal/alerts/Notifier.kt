@@ -242,7 +242,7 @@ class Notifier(
         BotAlertType.TAKE_PROFIT -> Look(Icon.ArrowUpRight, Colors.Green, Colors.GreenBack)
         BotAlertType.STOP_LOSS -> Look(Icon.ArrowDownRight, Colors.Red, Colors.RedBack)
         BotAlertType.SKIPPED, BotAlertType.WATCH -> Look(Icon.Clock, Colors.Yellow, Colors.YellowBack)
-        BotAlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
+        BotAlertType.RECOVERED, BotAlertType.TEST -> Look(Icon.Check, Colors.Green, Colors.GreenBack)
     }
 
     /** The round symbol at the right of the card. */

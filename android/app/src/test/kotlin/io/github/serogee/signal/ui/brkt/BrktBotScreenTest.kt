@@ -627,4 +627,78 @@ class BrktBotScreenTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithText("Yesterday").assertIsDisplayed()
     }
+
+    @Test
+    fun `live bot shows Recovering until startupRecovered flips true and still allows immediate turn-off`() {
+        var botStatus by mutableStateOf(
+            contractStatus.copy(
+                mode = BotMode.LIVE,
+                enabled = true,
+                locked = false,
+                hasLiveKeys = true,
+                startupRecovered = false,
+                live = BotAccountSummary(walletUsdt = 118.40, freeMarginUsdt = 118.40, startingUsdt = 118.40, runwayR = 182),
+                openPositions = emptyList(),
+            ),
+        )
+        var turnedOff = false
+        show {
+            WithBar(Tab.Bot, Colors.Yellow) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = true, mode = BotMode.LIVE),
+                    appBrkt = BrktSettings(),
+                    status = Read(botStatus),
+                    results = contractResults.copy(mode = BotMode.LIVE),
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = { turnedOff = true },
+                    onClosePosition = {},
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Recovering...").assertIsDisplayed()
+        // Emergency turn-off stays immediately available while recovering
+        compose.onNodeWithContentDescription("Toggle Live Bot").performClick()
+        assertTrue(turnedOff)
+
+        // Flipping startupRecovered to true transitions status label cleanly to Live On
+        compose.runOnIdle { botStatus = botStatus.copy(startupRecovered = true) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Live On").assertIsDisplayed()
+    }
+
+    @Test
+    fun `alerts screen renders Live startup recovery complete closure row`() {
+        val recovered = BotAlert(
+            id = "bot-rec-1",
+            number = 9,
+            mode = BotMode.LIVE,
+            type = BotAlertType.RECOVERED,
+            time = now - 60_000L,
+            keepUntil = now + 86_400_000L,
+            symbol = null,
+            side = null,
+            title = "Live Bot: Live startup recovery complete",
+            body = "Binance positions synced, Live entries resumed",
+            silent = false,
+        )
+        show {
+            WithBar(Tab.Alerts, Colors.Green) {
+                BrktAlertsScreen(
+                    alerts = emptyList(),
+                    now = now,
+                    onSwitchStrategy = {},
+                    botAlerts = listOf(recovered),
+                )
+            }
+        }
+        compose.onNodeWithText("Live Bot: Live startup recovery complete").assertIsDisplayed()
+        compose.onNodeWithText("Binance positions synced, Live entries resumed").assertIsDisplayed()
+        compose.onNodeWithText("Live Bot").assertIsDisplayed()
+    }
 }

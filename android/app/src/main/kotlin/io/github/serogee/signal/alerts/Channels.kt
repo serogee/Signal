@@ -165,7 +165,7 @@ enum class AlertChannel(
 
         fun of(type: BotAlertType) = when (type) {
             BotAlertType.CRITICAL -> BotCritical
-            BotAlertType.ERROR -> BotErrors
+            BotAlertType.ERROR, BotAlertType.RECOVERED -> BotErrors
             BotAlertType.FILLED, BotAlertType.TEST -> BotFilled
             BotAlertType.TAKE_PROFIT -> BotTakeProfit
             BotAlertType.STOP_LOSS -> BotStopLoss

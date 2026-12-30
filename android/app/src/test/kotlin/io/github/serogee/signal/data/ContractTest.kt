@@ -403,7 +403,40 @@ class ContractTest {
         assertTrue(status.enabled)
         assertFalse(status.locked)
         assertFalse(status.hasLiveKeys)
+        assertFalse(status.startupRecovered)
         assertEquals(10.0, status.serverMaxRiskUsd, 0.001)
+
+        // Missing startupRecovered from older servers defaults to true so Live does not appear stuck recovering
+        val rawStatusMap = toPlain(
+            org.json.JSONTokener(
+                java.io.File(System.getProperty("contract")!!).resolve("brkt-bot-status.json").readText(),
+            ).nextValue(),
+        ) as Map<*, *>
+        val legacyStatus = Fields(rawStatusMap.filterKeys { it != "startupRecovered" }).toBotStatus()
+        assertTrue(legacyStatus.startupRecovered)
+
+        // isLiveBotRecovering only activates on enabled, unlocked Live Bot with keys before recovery completes
+        val liveUnrecovered = status.copy(mode = BotMode.LIVE, hasLiveKeys = true, startupRecovered = false)
+        assertTrue(isLiveBotRecovering(BotMode.LIVE, enabled = true, locked = false, status = liveUnrecovered))
+        assertFalse(isLiveBotRecovering(BotMode.LIVE, enabled = true, locked = true, status = liveUnrecovered))
+        assertFalse(isLiveBotRecovering(BotMode.LIVE, enabled = false, locked = false, status = liveUnrecovered))
+        assertFalse(isLiveBotRecovering(BotMode.DEMO, enabled = true, locked = false, status = liveUnrecovered))
+        assertFalse(
+            isLiveBotRecovering(
+                BotMode.LIVE,
+                enabled = true,
+                locked = false,
+                status = liveUnrecovered.copy(startupRecovered = true),
+            ),
+        )
+        assertFalse(
+            isLiveBotRecovering(
+                BotMode.LIVE,
+                enabled = true,
+                locked = false,
+                status = liveUnrecovered.copy(hasLiveKeys = false),
+            ),
+        )
         assertEquals(BotHealthStatus.NORMAL, status.healthStatus)
         assertEquals(107.94, status.demo.walletUsdt, 0.001)
         assertEquals(1, status.demo.demoEpoch)
