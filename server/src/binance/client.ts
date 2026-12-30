@@ -34,6 +34,11 @@ export function setBackgroundQuietWindow(hook: BackgroundQuietWindowHook | null)
   }
 }
 
+/** Clears the quiet-window hook only if [hook] is the currently registered one (safe for multi-instance tests). */
+export function clearBackgroundQuietWindow(hook: BackgroundQuietWindowHook): void {
+  if (backgroundQuietHook === hook) setBackgroundQuietWindow(null);
+}
+
 /** Remaining milliseconds inside the :58:30-:00:15 UTC top-of-hour quiet window, or 0 outside it. */
 export function quietWindowRemainingMs(now: number): number {
   const msOfHour = ((now % HOUR) + HOUR) % HOUR;

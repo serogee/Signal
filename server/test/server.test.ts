@@ -544,8 +544,8 @@ test('Server WS 1h close barrier waits for all Brkt symbols, isolates V5 at :00:
   while (server['running']) await server['running'];
   assert.equal(brktCheckCalls, brktBefore8 + 2, ':00:03 retries Brkt when early WS pass had problems');
 
-  // Queue priority: when running is busy with both pendingFastBrktHour and again=true,
-  // fast Brkt drains first WITHOUT clearing again so the queued regular run still executes after it.
+  // Queue priority: when brktRunning is busy with both pendingFastBrktHour and brktAgain=true,
+  // fast Brkt drains first WITHOUT clearing brktAgain so the queued regular Brkt check still executes after it.
   const hour9 = hour8 + HOUR;
   advanceTo(hour9 + 500);
   while (server['running']) await server['running'];
@@ -555,24 +555,24 @@ test('Server WS 1h close barrier waits for all Brkt symbols, isolates V5 at :00:
     releaseBlocker = resolve;
   });
   const origRunBrktOnly = server['runBrktOnly'].bind(server);
-  const origRun = server['run'].bind(server);
+  const origRunBrktLane = server['runBrktLane'].bind(server);
   server['runBrktOnly'] = async (h) => {
     order.push('fastBrkt');
     await origRunBrktOnly(h);
   };
-  server['run'] = async () => {
-    order.push('regularRun');
-    await origRun();
+  server['runBrktLane'] = async () => {
+    order.push('regularBrkt');
+    await origRunBrktLane();
   };
-  server['running'] = blocker.finally(() => server['drainQueue']());
-  server.checkNow(); // sets again = true
+  server['brktRunning'] = blocker.finally(() => server['drainBrktQueue']());
+  server.checkNow(); // sets brktAgain = true
   for (const sym of activeSymbols) push1hClose(sym, hour9 - HOUR); // sets pendingFastBrktHour = hour9
   releaseBlocker();
   while (server['running']) await server['running'];
   assert.deepEqual(
     order,
-    ['fastBrkt', 'regularRun'],
-    'pendingFastBrktHour drains before again without dropping it',
+    ['fastBrkt', 'regularBrkt'],
+    'pendingFastBrktHour drains before brktAgain without dropping it',
   );
 
   // Windows early-timer guard: plan(target) called 5ms early schedules the NEXT minute, not target again.
@@ -585,6 +585,7 @@ test('Server WS 1h close barrier waits for all Brkt symbols, isolates V5 at :00:
   }) as typeof setTimeout);
   server['plan'](hour9 + 3000);
   assert.ok(scheduledNext >= 59_000, `plan(target) advances to next minute (got ${scheduledNext}ms)`);
+  if (server['timer']) clearTimeout(server['timer']);
 
   // runBrktOnly safety guard: if clock offset nudges now < hourStart right before runBrkt(false),
   // it bails without calling brktWatcher.check() and without setting brktFastHourSkipPending.
@@ -742,4 +743,371 @@ test('Server restores V5BacktestSync snapshot when saveV5Backtest fails and retr
   assert.equal(saveCalls, 2);
   assert.equal(v5Sync.lastDay, DAY_23);
   assert.ok(log.some((line) => line.includes('Backtest synced through 2026-12-23')));
+});
+
+test('Server isolates Brkt3 lane and shutdown from a stalled V5 check, coalesces readClock, and fences backtests out of :55-:00', async (t) => {
+  const HOUR = 3_600_000;
+  const startAt = Date.UTC(2026, 11, 26, 6, 54, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: startAt });
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  const makeFakeStream = () => {
+    let closed = false;
+    let onMessage: ((event: { data: string }) => void) | null = null;
+    const sock = {
+      readyState: 1,
+      send() {},
+      close() {
+        closed = true;
+        this.readyState = 3;
+      },
+      set onmessage(fn: ((event: { data: string }) => void) | null) {
+        onMessage = fn;
+      },
+      onopen: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      onclose: null as (() => void) | null,
+    };
+    return {
+      stream: new CandleStream(() => sock as unknown as WebSocket),
+      isClosed: () => closed,
+      push1hClose(symbol: string, openTime: number) {
+        onMessage?.({
+          data: JSON.stringify({
+            data: {
+              s: symbol,
+              k: {
+                i: '1h',
+                t: openTime,
+                T: openTime + HOUR - 1,
+                o: '1',
+                h: '1.1',
+                l: '0.9',
+                c: '1.05',
+                q: '1000',
+                Q: '600',
+                x: true,
+              },
+            },
+          }),
+        });
+      },
+    };
+  };
+
+  const v5Ws = makeFakeStream();
+  const brktWs = makeFakeStream();
+
+  let releaseStalledV5: (() => void) | null = null;
+  let stallNextV5Save = false;
+  let brktChanged:
+    ((inputs: { settings: typeof DEFAULT_BRKT_SETTINGS; watchlist: string[] }) => void) | null = null;
+  const btOrder: string[] = [];
+
+  const fakeStore = new FakeStore();
+  const origSave = fakeStore.save.bind(fakeStore);
+  fakeStore.save = async (changes) => {
+    if (stallNextV5Save) {
+      stallNextV5Save = false;
+      await new Promise<void>((resolve) => {
+        releaseStalledV5 = resolve;
+      });
+    }
+    await origSave(changes);
+  };
+  const store: Store = fakeStore;
+  store.loadV5Backtest = async () => null;
+  store.saveV5Backtest = async () => {
+    btOrder.push('v5');
+  };
+  store.brkt = {
+    load: async () => ({ memory: null, trades: [] }),
+    watch: (cb) => {
+      brktChanged = cb;
+    },
+    save: async () => {},
+    deleteOld: async () => {},
+    loadBacktest: async () => null,
+    saveBacktest: async () => {
+      btOrder.push('brkt');
+    },
+  };
+
+  let botStopped = false;
+  let botBeginStopped = false;
+  const botStub = {
+    start: async () => {},
+    beginStopping: () => {
+      botBeginStopped = true;
+    },
+    stop: async () => {
+      botStopped = true;
+    },
+    isEnabled: () => true,
+    isActive: () => true,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const server = new Server(
+    store,
+    async () => {},
+    () => {},
+    v5Ws.stream,
+    null,
+    null,
+    null,
+    botStub,
+    brktWs.stream,
+  );
+  await server.start();
+
+  // Stub backtest syncs to record order without heavy 1m replays.
+  const DAY_25 = Date.UTC(2026, 11, 25);
+  const brktBt = server['brktBacktestSync']!;
+  const v5Bt = server['v5BacktestSync']!;
+  brktBt.sync = async () => {
+    const nextMemories = initialBrktBacktestMemories();
+    for (const mode of ['cap5', 'cap0', 'cap3', 'cap3s'] as const) nextMemories[mode].lastDay = DAY_25;
+    brktBt.restore(nextMemories);
+    const deltas = {
+      cap5: buildBacktestDelta(nextMemories.cap5, binance.now),
+      cap0: buildBacktestDelta(nextMemories.cap0, binance.now),
+      cap3: buildBacktestDelta(nextMemories.cap3, binance.now),
+      cap3s: buildBacktestDelta(nextMemories.cap3s, binance.now),
+    };
+    return { memory: nextMemories.cap5, delta: deltas.cap5, memories: nextMemories, deltas };
+  };
+  v5Bt.sync = async () => {
+    const nextMemory = initialV5BacktestMemory();
+    nextMemory.lastDay = DAY_25;
+    v5Bt.restore(nextMemory);
+    return { memory: nextMemory, delta: buildV5BacktestDelta(nextMemory, binance.now) };
+  };
+
+  let brktCheckCalls = 0;
+  const origBrktCheck = server['brktWatcher']!.check.bind(server['brktWatcher']);
+  server['brktWatcher']!.check = async (...args) => {
+    brktCheckCalls++;
+    return origBrktCheck(...args);
+  };
+
+  // Start at 06:55:03 UTC (inside :55-:00 backtest fence -> neither backtest sync runs yet!).
+  const moveTo = (ts: number) => {
+    const delta = ts - binance.now;
+    binance.now = ts;
+    if (delta > 0) t.mock.timers.tick(delta);
+  };
+  moveTo(Date.UTC(2026, 11, 26, 6, 55, 3));
+  brktChanged!({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+  fakeStore.changed(INPUTS);
+  while (server['running']) await server['running'];
+  assert.deepEqual(btOrder, [], ':55 fences out both Brkt and V5 backtest syncs');
+
+  // Coalesced readClock(): concurrent calls issue only a single /fapi/v1/time request.
+  const timeBefore = binance.requests.filter((r) => r.startsWith('/fapi/v1/time')).length;
+  server['clockReadAt'] = 0;
+  await Promise.all([server.readClock(), server.readClock()]);
+  assert.equal(
+    binance.requests.filter((r) => r.startsWith('/fapi/v1/time')).length,
+    timeBefore + 1,
+    'concurrent readClock calls coalesce to one fetchTime',
+  );
+
+  // Defer manual rescan at :58 when Bot is enabled.
+  const scansBefore58 = binance.requests.filter((r) => r.includes('exchangeInfo')).length;
+  moveTo(Date.UTC(2026, 11, 26, 6, 58, 3));
+  fakeStore.changed({ ...INPUTS, rescanAt: binance.now });
+  while (server['running']) await server['running'];
+  assert.equal(
+    binance.requests.filter((r) => r.includes('exchangeInfo')).length,
+    scansBefore58,
+    'manual rescan is deferred during :58 when Bot is enabled',
+  );
+
+  // Stall V5 at 06:59:55 -> Brkt3 WS fast-close at 07:00:00.500 still runs immediately without waiting for V5!
+  moveTo(Date.UTC(2026, 11, 26, 6, 59, 55));
+  stallNextV5Save = true;
+  server.checkNow();
+  await server['brktRunning'];
+  assert.ok(server['v5Running'] !== null, 'V5 lane is stalled in save');
+
+  const hour7 = Date.UTC(2026, 11, 26, 7, 0, 0);
+  moveTo(hour7 + 500);
+  const brktBefore7 = brktCheckCalls;
+  for (const sym of server['brktWatcher']!.activeHourlySymbols()) {
+    brktWs.push1hClose(sym, hour7 - HOUR);
+  }
+  await server['brktRunning'];
+  assert.equal(brktCheckCalls, brktBefore7 + 1, 'stalled V5 never blocks Brkt3 :00:00 WS fast path');
+  assert.ok(server['v5Running'] !== null, 'V5 is still stalled while Brkt3 completed');
+
+  // Release stalled V5, advance to 07:01:03 -> backtest syncs run with Brkt strictly BEFORE V5!
+  releaseStalledV5!();
+  while (server['running']) await server['running'];
+  moveTo(Date.UTC(2026, 11, 26, 7, 1, 3));
+  server.checkNow();
+  while (server['running']) await server['running'];
+  assert.deepEqual(btOrder, ['brkt', 'v5'], 'backtest sync runs at :01 with Brkt before V5');
+
+  // Shutdown order: stall V5 again, call stop() -> bot.stop() and WS close finish immediately without waiting for V5!
+  stallNextV5Save = true;
+  server.checkNow();
+  await server['brktRunning'];
+  assert.ok(server['v5Running'] !== null);
+  const stopPromise = server.stop();
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.equal(botBeginStopped, true);
+  assert.equal(botStopped, true, 'Server.stop releases bot/lease without waiting behind stalled V5');
+  assert.equal(brktWs.isClosed(), true, 'Server.stop closes dedicated Brkt stream immediately');
+  assert.equal(v5Ws.isClosed(), true, 'Server.stop closes V5 stream immediately');
+  releaseStalledV5!();
+  await stopPromise;
+});
+
+test('Server boots Brkt3 safely when V5 load fails, never writes V5 docs, and rolls over sharedScan on Day D+1', async (t) => {
+  const HOUR = 3_600_000;
+  const day1 = Date.UTC(2026, 11, 16, 0, 0, 0);
+  const startAt = day1 + 6 * HOUR + 3_000;
+  t.mock.timers.enable({ apis: ['Date'], now: startAt });
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  let v5SaveCalls = 0;
+  let brktSaveCalls = 0;
+  let brktChanged!: (inputs: { settings: typeof DEFAULT_BRKT_SETTINGS; watchlist: string[] }) => void;
+  const wsState = { onMessage: null as ((event: { data: string }) => void) | null };
+  const fakeSock = {
+    readyState: 1,
+    send() {},
+    close() {},
+    set onmessage(fn: ((event: { data: string }) => void) | null) {
+      wsState.onMessage = fn;
+    },
+    onopen: null as (() => void) | null,
+    onerror: null as (() => void) | null,
+    onclose: null as (() => void) | null,
+  };
+  const brktStream = new CandleStream(() => fakeSock as unknown as WebSocket);
+
+  const store: Store = {
+    load: async () => {
+      throw new Error('V5 Firestore unavailable');
+    },
+    loadScan: async () => null,
+    watch: () => {
+      throw new Error('V5 watch must not attach when watcher is null');
+    },
+    save: async () => {
+      v5SaveCalls++;
+    },
+    saveProgress: async () => {},
+    deleteOld: async () => {},
+    brkt: {
+      load: async () => ({ memory: null, trades: [] }),
+      watch: (cb) => {
+        brktChanged = cb;
+      },
+      save: async () => {
+        brktSaveCalls++;
+      },
+      deleteOld: async () => {},
+    },
+  };
+
+  const botStub = {
+    start: async () => {},
+    beginStopping: () => {},
+    stop: async () => {},
+    isEnabled: () => true,
+    isActive: () => true,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const logs: string[] = [];
+  const server = new Server(
+    store,
+    async () => {},
+    (line) => logs.push(line),
+    null,
+    null,
+    null,
+    null,
+    botStub,
+    brktStream,
+  );
+  await server.start();
+  t.after(() => server.stop());
+
+  assert.equal(server['watcher'], null, 'failed V5 load leaves watcher null instead of blank Watcher');
+  assert.ok(logs.some((l) => l.includes('Brkt3 keeps running')));
+
+  // Delivering Brkt inputs triggers standalone scan + Brkt check with zero V5 saves.
+  brktChanged!({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+  while (server['running']) await server['running'];
+  assert.equal(v5SaveCalls, 0, 'zero V5 Firestore writes when watcher is null');
+  assert.ok(brktSaveCalls >= 1, 'Brkt3 ran and saved using standalone sharedScan');
+  assert.equal(server['sharedScan']?.scan.day, day1);
+
+  // WS runBrktOnly works even when V5 this.inputs is null!
+  const hour7 = day1 + 7 * HOUR;
+  binance.now = hour7 + 500;
+  t.mock.timers.tick(hour7 + 500 - startAt);
+  const brktBeforeWs = brktSaveCalls;
+  for (const sym of server['brktWatcher']!.activeHourlySymbols()) {
+    wsState.onMessage?.({
+      data: JSON.stringify({
+        data: {
+          s: sym,
+          k: {
+            i: '1h',
+            t: hour7 - HOUR,
+            T: hour7 - 1,
+            o: '1',
+            h: '1.1',
+            l: '0.9',
+            c: '1.05',
+            q: '1000',
+            Q: '600',
+            x: true,
+          },
+        },
+      }),
+    });
+  }
+  while (server['running']) await server['running'];
+  assert.equal(brktSaveCalls, brktBeforeWs + 1, 'runBrktOnly executes without V5 inputs');
+
+  // Day D+1 at 00:00:35 UTC: standalone sharedScan rolls over cleanly once (single in-flight guard!).
+  const day2 = day1 + 86_400_000;
+  const atDay2Scan = day2 + 35_000;
+  const delta = atDay2Scan - binance.now;
+  binance.now = atDay2Scan;
+  t.mock.timers.tick(delta);
+  const exchBefore = binance.requests.filter((r) => r.includes('exchangeInfo')).length;
+  // Trigger two concurrent ensureStandaloneScan calls -> must coalesce to a single exchangeInfo/scan!
+  await Promise.all([server['ensureStandaloneScan'](atDay2Scan), server['ensureStandaloneScan'](atDay2Scan)]);
+  assert.equal(
+    binance.requests.filter((r) => r.includes('exchangeInfo')).length,
+    exchBefore + 1,
+    'single in-flight promise prevents overlapping 300-coin standalone scans',
+  );
+  assert.equal(server['sharedScan']?.scan.day, day2, 'sharedScan rolled over to Day D+1');
+  assert.equal(v5SaveCalls, 0);
 });

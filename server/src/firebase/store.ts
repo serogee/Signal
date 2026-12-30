@@ -44,7 +44,7 @@ import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
 import { tagLog, type LogTag } from '../run/log.ts';
 import type { ScanProgress } from '../run/scan-progress.ts';
 import type { BrktStore, LiveInputs, Log, Store } from '../run/server.ts';
-import { KEEP_TRADES, type Changes, type Saved } from '../run/watcher.ts';
+import { KEEP_TRADES, type Changes, type Saved, type SavedScan } from '../run/watcher.ts';
 
 const DAY = 86_400_000;
 /** Firestore tries for minutes when it is offline, which would hold up the next checks. */
@@ -113,6 +113,11 @@ export class FirestoreStore implements Store {
       orders: read(orders) ?? [],
       trades: [...open.docs, ...closed.docs].map((d) => d.data() as TradeRecord),
     };
+  }
+
+  async loadScan(): Promise<SavedScan | null> {
+    const scan = await this.timed(this.db.doc('memory/scan').get());
+    return (read(scan) as SavedScan | null) ?? null;
   }
 
   async save(changes: Changes): Promise<void> {
