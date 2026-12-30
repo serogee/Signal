@@ -102,7 +102,9 @@ export async function runServer(): Promise<void> {
     liveExecutor,
   });
   botRef = bot;
-  const server = new Server(store, send, log, new CandleStream(), history, sendBrkt, brktHistory, bot);
+  const v5Stream = new CandleStream();
+  const brktStream = new CandleStream(undefined, { silentMs: 90_000 });
+  const server = new Server(store, send, log, v5Stream, history, sendBrkt, brktHistory, bot, brktStream);
   syncedNowRef = () => server.syncedNow();
   syncClockRef = () => server.readClock(true);
 
