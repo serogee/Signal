@@ -16,7 +16,7 @@ export type BotExitReason =
 export type BotHealthStatus = 'TOO_EARLY' | 'NORMAL' | 'WATCH' | 'FAILING';
 
 export type BotAlertType =
-  'CRITICAL' | 'ERROR' | 'FILLED' | 'TAKE_PROFIT' | 'STOP_LOSS' | 'SKIPPED' | 'WATCH' | 'TEST';
+  'CRITICAL' | 'ERROR' | 'RECOVERED' | 'FILLED' | 'TAKE_PROFIT' | 'STOP_LOSS' | 'SKIPPED' | 'WATCH' | 'TEST';
 
 export type BotActionKind = 'CLOSE_POSITION' | 'RESET_DEMO' | 'UNLOCK';
 
@@ -109,6 +109,7 @@ export interface BotStatusDocument {
   lockReason: string | null;
   lockAt: number | null;
   hasLiveKeys: boolean;
+  startupRecovered: boolean;
   serverMaxRiskUsd: number;
   healthStatus: BotHealthStatus;
   strategySummary: string;

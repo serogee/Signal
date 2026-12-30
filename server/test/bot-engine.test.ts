@@ -1520,6 +1520,7 @@ test('BrktBot gates Live entries and reconcile on startupRecovered without starv
   });
 
   await bot.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
   // While startupRecover is failing, :00 candidate must NOT invoke openPosition.
   await bot.onBarSignals({
     candidates: [makeCandidate({ symbol: 'ARCUSDT' })],
@@ -1528,6 +1529,7 @@ test('BrktBot gates Live entries and reconcile on startupRecovered without starv
     now,
   });
   assert.equal(openCalls, 0);
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
   assert.ok(bot.currentStatus()?.recentEvents.some((e) => e.title.includes('startup recovery')));
 
   // Reconcile past UTC midnight skips liveExecutor.reconcile while still persisting housekeeping.
@@ -1537,11 +1539,18 @@ test('BrktBot gates Live entries and reconcile on startupRecovered without starv
   assert.equal(reconcileCalls, 0);
   assert.ok(store.writes.length > writesBefore, 'reconcile still completes persistence while recovery fails');
 
-  // Once startupRecover succeeds, reconcile and new entries resume cleanly.
+  // Once startupRecover succeeds, reconcile and new entries resume cleanly and closure alert fires.
   recoverShouldFail = false;
   now += 30_000;
   await bot.reconcile(now);
   assert.equal(reconcileCalls, 1);
+  assert.equal(bot.currentStatus()?.startupRecovered, true);
+  const recoveredAlert = store.writes.flatMap((w) => w.alerts).find((a) => a.type === 'RECOVERED');
+  assert.ok(recoveredAlert, 'healing after an incomplete warning must emit a RECOVERED closure alert');
+  assert.equal(recoveredAlert.title, 'Live Bot: Live startup recovery complete');
+  assert.equal(recoveredAlert.body, 'Binance positions synced, Live entries resumed');
+  assert.ok(!recoveredAlert.title.includes('\u00b7') && !recoveredAlert.title.includes('\u2014'));
+  assert.ok(!recoveredAlert.body.includes('\u00b7') && !recoveredAlert.body.includes('\u2014'));
   await bot.onBarSignals({
     candidates: [
       makeCandidate({
@@ -1557,6 +1566,94 @@ test('BrktBot gates Live entries and reconcile on startupRecovered without starv
   });
   assert.equal(openCalls, 1);
   await bot.stop();
+});
+
+test('BrktBot suppresses startup recovery alert during 120s idle grace and alerts only once stalled past 120s', async () => {
+  const store = new FakeBotStore();
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  let recoverShouldFail = true;
+  const executor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => {
+      if (recoverShouldFail) throw new Error('lease held');
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'test' }),
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  // Case 1: Clean restart heals within 60s while idle -> neither incomplete nor complete alert fires.
+  let now = BASE + 3_000;
+  const cleanBot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+  const allAlerts = (s: FakeBotStore) => s.writes.flatMap((w) => w.alerts);
+  await cleanBot.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(cleanBot.currentStatus()?.startupRecovered, false);
+  now += 60_000;
+  await cleanBot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now });
+  assert.equal(allAlerts(store).length, 0, 'idle tick inside 120s grace must not emit incomplete alert');
+  recoverShouldFail = false;
+  now += 30_000;
+  await cleanBot.reconcile(now);
+  assert.equal(cleanBot.currentStatus()?.startupRecovered, true);
+  assert.equal(allAlerts(store).length, 0, 'clean heal without prior incomplete warning must stay silent');
+  await cleanBot.stop();
+
+  // Case 2: Stall past 120s while idle -> emits incomplete alert, then emits RECOVERED once healed.
+  const store2 = new FakeBotStore();
+  store2.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  recoverShouldFail = true;
+  let now2 = BASE + 3_000;
+  const stalledBot = new BrktBot({
+    store: store2,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now2,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+  await stalledBot.start(DEFAULT_BRKT_SETTINGS);
+  now2 += 125_000;
+  await stalledBot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now: now2 });
+  assert.ok(allAlerts(store2).some((a) => a.type === 'ERROR' && a.title.includes('incomplete')));
+  recoverShouldFail = false;
+  now2 += 30_000;
+  await stalledBot.reconcile(now2);
+  assert.equal(stalledBot.currentStatus()?.startupRecovered, true);
+  assert.equal(allAlerts(store2).filter((a) => a.type === 'RECOVERED').length, 1);
+  // Subsequent reconciles must not re-emit RECOVERED.
+  now2 += 30_000;
+  await stalledBot.reconcile(now2);
+  assert.equal(allAlerts(store2).filter((a) => a.type === 'RECOVERED').length, 1);
+  await stalledBot.stop();
 });
 
 test('BrktBot.beginStopping blocks new entries without consuming entry keys, and onBarSignals enforces live nowFn()', async () => {
