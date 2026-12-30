@@ -118,7 +118,7 @@ Default `3L+3S` (`cap3s`) `MED+` 5-year reference: `3_3` (`280/779`, `35.94%`, `
 
 ## 4. Settings Invariants and Migration
 
-- `config/brktSettings` preserves its 18-key Firestore document schema while silently coercing `maxSl = 12%`, `altFilter = true`, `btcFilter = true`, and `btcRiseFilter = false` on read and write across server and Android.
+- `config/brktSettings` preserves its 19-key Firestore document schema while silently coercing `maxSl = 12%`, `altFilter = true`, `btcFilter = true`, and `btcRiseFilter = false` on read and write across server and Android.
 - `BrktSettingsPage.kt` removes the `Filters` group and `Max stop loss` selector, keeps the 4-mode `Max open cap` selector (`Off`, `3 L/S`, `5 L/S`, `3L+3S` default) and `Coins a day` (default `3+0`), and renders a read-only `Brkt3 rules` summary.
 - Static `BK3` binaries (`android/app/src/main/res/raw/brkt_backtest_{3_3,3_25,3_225,3_2,3_175,35_15}.bin`) bundle all 4 cap modes across all 6 presets and 3 tiers through `2026-12-24`, paired with per-cap daily Firestore sync (`brktResults/backtestDelta*`).
 - Live Firestore cutover uses `scripts/reset-brkt3.ts` (`--dry-run` default; `--apply` archives legacy `Brkt2` and per-cap state to `.local/brkt2-archive-YYYYMMDD.json` before resetting `brkt*` collections and checkpoints without touching V5).
