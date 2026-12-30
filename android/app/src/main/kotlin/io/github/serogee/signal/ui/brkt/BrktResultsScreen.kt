@@ -1130,7 +1130,7 @@ private fun BrktBacktestResultsSection(
             visible = isExpanded,
             isBacktest = true,
             badgeText = null,
-            subtitleText = "${viewPreset.chipLabel} | ${tier.filterLabel}",
+            subtitleText = "${viewPreset.shortLabel} | ${tier.filterLabel}",
             subtitleColor = if (isTrackingOther) Colors.Blue else Colors.Muted,
             mode = chartMode,
             gran = gran,
@@ -1295,7 +1295,7 @@ private fun BrktBacktestHeaderBar(
                     if (trackingOther) {
                         Box(Modifier.size(5.dp).background(Colors.Blue, CircleShape))
                     }
-                    Txt(selectedPreset.chipLabel, size = 11.5, color = presetFg, weight = FontWeight.SemiBold)
+                    Txt(selectedPreset.shortLabel, size = 11.5, color = presetFg, weight = FontWeight.SemiBold)
                     IconView(
                         Icon.Down,
                         11,

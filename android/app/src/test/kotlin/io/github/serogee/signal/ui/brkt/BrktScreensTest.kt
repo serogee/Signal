@@ -1465,6 +1465,7 @@ class BrktScreensTest : Screenshots() {
             )
         }
         compose.onNodeWithText("Default ref").assertIsDisplayed()
+        compose.onNodeWithText("3x / 2R").assertIsDisplayed()
         compose.onNodeWithContentDescription("Preset filter, 3x ATR / 2R").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Track preset (read-only)").assertIsDisplayed()
@@ -1474,15 +1475,28 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Higher R:R, WR 43% | BE 31%").assertIsDisplayed()
         assertNoForbiddenPunctuation()
 
-        // Pick 3x ATR / 2.5R: updates hero, meta, gates Default ref -> Flat 1x, and shows tracking banner.
+        // Pick 3x ATR / 2.5R: updates chip to 3x / 2.5R, hero, meta, gates Default ref -> Flat 1x, and shows tracking banner.
         compose.onNodeWithContentDescription("Track 3x ATR / 2.5R").performClick()
         compose.waitForIdle()
+        compose.onNodeWithText("3x / 2.5R").assertIsDisplayed()
         compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3L+3S, 3x / 2.5R").assertIsDisplayed()
         compose.onNodeWithText("Tracking 3x / 2.5R (not active)").assertIsDisplayed()
         compose.onNodeWithText("Flat 1x").assertIsDisplayed()
         compose.onNodeWithText("+322.8R").assertIsDisplayed()
         compose.onNodeWithText("Above 29%").assertIsDisplayed()
         assertNoForbiddenPunctuation()
+
+        // Pick 3.5x ATR / 1.5R and verify full ATR multiplier preview on the chip, then switch back to 2.5R.
+        compose.onNodeWithContentDescription("Preset filter, 3x ATR / 2.5R").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Track 3.5x ATR / 1.5R").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("3.5x / 1.5R").assertIsDisplayed()
+        compose.onNodeWithText("Tracking 3.5x / 1.5R (not active)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Preset filter, 3.5x ATR / 1.5R").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Track 3x ATR / 2.5R").performClick()
+        compose.waitForIdle()
 
         // Flip Backtest -> Live -> Backtest: hoisted viewPreset preserves 3x / 2.5R.
         compose.onNodeWithContentDescription("Results source, All (Recommended)").performClick()
