@@ -16,9 +16,21 @@ const DAY = 86_400_000;
 const YEAR = 365 * DAY;
 const RECENT = 200;
 
-export type BrktPresetKey = '3_2' | '3_175' | '35_15';
+export type BrktPresetKey = '3_2' | '3_175' | '35_15' | '3_225' | '3_25' | '3_3';
+
+export const BRKT_PRESET_KEYS: readonly BrktPresetKey[] = [
+  '3_2',
+  '3_175',
+  '35_15',
+  '3_225',
+  '3_25',
+  '3_3',
+] as const;
 
 export function brktPresetKey(atrMult: number, rr: number): BrktPresetKey | null {
+  if (Math.abs(atrMult - 3) < 1e-6 && Math.abs(rr - 3) < 1e-6) return '3_3';
+  if (Math.abs(atrMult - 3) < 1e-6 && Math.abs(rr - 2.5) < 1e-6) return '3_25';
+  if (Math.abs(atrMult - 3) < 1e-6 && Math.abs(rr - 2.25) < 1e-6) return '3_225';
   if (Math.abs(atrMult - 3) < 1e-6 && Math.abs(rr - 2) < 1e-6) return '3_2';
   if (Math.abs(atrMult - 3) < 1e-6 && Math.abs(rr - 1.75) < 1e-6) return '3_175';
   if (Math.abs(atrMult - 3.5) < 1e-6 && Math.abs(rr - 1.5) < 1e-6) return '35_15';
@@ -34,21 +46,33 @@ const BACKTEST_WIN_RATE: Record<BrktCapMode, Record<BrktPresetKey, Record<BrktMi
     '3_2': { LOW: 0.414, MED: 0.445, HIGH: 0.444 },
     '3_175': { LOW: 0.438, MED: 0.47, HIGH: 0.469 },
     '35_15': { LOW: 0.476, MED: 0.51, HIGH: 0.513 },
+    '3_225': { LOW: 0.389, MED: 0.424, HIGH: 0.424 },
+    '3_25': { LOW: 0.365, MED: 0.399, HIGH: 0.401 },
+    '3_3': { LOW: 0.323, MED: 0.365, HIGH: 0.357 },
   },
   cap0: {
     '3_2': { LOW: 0.411, MED: 0.444, HIGH: 0.443 },
     '3_175': { LOW: 0.438, MED: 0.469, HIGH: 0.468 },
     '35_15': { LOW: 0.475, MED: 0.509, HIGH: 0.512 },
+    '3_225': { LOW: 0.388, MED: 0.423, HIGH: 0.421 },
+    '3_25': { LOW: 0.361, MED: 0.395, HIGH: 0.397 },
+    '3_3': { LOW: 0.324, MED: 0.36, HIGH: 0.351 },
   },
   cap3: {
     '3_2': { LOW: 0.415, MED: 0.449, HIGH: 0.45 },
     '3_175': { LOW: 0.438, MED: 0.465, HIGH: 0.476 },
     '35_15': { LOW: 0.474, MED: 0.508, HIGH: 0.524 },
+    '3_225': { LOW: 0.39, MED: 0.429, HIGH: 0.426 },
+    '3_25': { LOW: 0.353, MED: 0.393, HIGH: 0.409 },
+    '3_3': { LOW: 0.309, MED: 0.34, HIGH: 0.348 },
   },
   cap3s: {
     '3_2': { LOW: 0.409, MED: 0.45, HIGH: 0.453 },
     '3_175': { LOW: 0.438, MED: 0.47, HIGH: 0.478 },
     '35_15': { LOW: 0.476, MED: 0.511, HIGH: 0.523 },
+    '3_225': { LOW: 0.387, MED: 0.429, HIGH: 0.424 },
+    '3_25': { LOW: 0.361, MED: 0.4, HIGH: 0.405 },
+    '3_3': { LOW: 0.323, MED: 0.359, HIGH: 0.354 },
   },
 };
 

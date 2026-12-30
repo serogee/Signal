@@ -128,6 +128,83 @@
         "days": [],
         "trades": []
       }
+    },
+    "3_225": {
+      "low": {
+        "maxDd": 21.2,
+        "days": [],
+        "trades": []
+      },
+      "med": {
+        "maxDd": 15.47,
+        "days": [],
+        "trades": []
+      },
+      "high": {
+        "maxDd": 14.36,
+        "days": [],
+        "trades": []
+      }
+    },
+    "3_25": {
+      "low": {
+        "maxDd": 33.48,
+        "days": [],
+        "trades": []
+      },
+      "med": {
+        "maxDd": 16.76,
+        "days": [
+          {
+            "day": "2026-12-25",
+            "r": 2.47,
+            "won": 1,
+            "lost": 0
+          }
+        ],
+        "trades": [
+          {
+            "symbol": "OUSDT",
+            "side": "SHORT",
+            "openedAt": 1798164000000,
+            "closedAt": 1798221600000,
+            "entry": 0.6207,
+            "slPct": 0.12,
+            "tpPct": 0.3,
+            "score": 3,
+            "tier": "MED",
+            "checksMask": 25,
+            "priceR": 2.49,
+            "fundingR": -0.02,
+            "netR": 2.47,
+            "won": true,
+            "oiChange12h": 0.042,
+            "takerBuyRatio": 0.39
+          }
+        ]
+      },
+      "high": {
+        "maxDd": 16.76,
+        "days": [],
+        "trades": []
+      }
+    },
+    "3_3": {
+      "low": {
+        "maxDd": 32.83,
+        "days": [],
+        "trades": []
+      },
+      "med": {
+        "maxDd": 19.82,
+        "days": [],
+        "trades": []
+      },
+      "high": {
+        "maxDd": 15.35,
+        "days": [],
+        "trades": []
+      }
     }
   }
 }
