@@ -32,6 +32,7 @@ import io.github.serogee.signal.data.BrktCapMode
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Settings
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.StatusDot
@@ -69,6 +70,9 @@ fun SettingsScreen(
     onUpdate: () -> Unit,
     openDirection: OpenDirection = OpenDirection.ENTRY,
     onOpenDirection: (OpenDirection) -> Unit = {},
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
+    onTimeDisplay: (TimeDisplay) -> Unit = {},
+    now: Long = System.currentTimeMillis(),
     botSettings: BrktBotSettings? = null,
     botStatus: BotStatus? = null,
     onBrktBot: (() -> Unit)? = null,
@@ -161,6 +165,7 @@ fun SettingsScreen(
         }
         Group("App") {
             OpenDirectionLine(openDirection, onOpenDirection)
+            TimeDisplayLine(timeDisplay, now, onTimeDisplay)
             Line("Notifications", onClick = onNotifications) { Arrow() }
             Line("Phone setup", onClick = onPhoneSetup) { Arrow() }
             Line("Server") {
@@ -194,6 +199,47 @@ private fun OpenDirectionLine(current: OpenDirection, onPick: (OpenDirection) ->
                         .height(44.dp)
                         .semantics { selected = on }
                         .press("Open direction ${option.label}") { onPick(option) },
+                    Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .width(54.dp)
+                            .height(30.dp)
+                            .background(if (on) Colors.Text else Colors.Raised, RoundedCornerShape(6.dp)),
+                        Alignment.Center,
+                    ) {
+                        Txt(
+                            option.label,
+                            size = 13,
+                            color = if (on) Colors.Black else Colors.Text,
+                            weight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeDisplayLine(current: TimeDisplay, now: Long, onPick: (TimeDisplay) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(57.dp).lineBelow(),
+        Arrangement.SpaceBetween,
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Txt("Time display")
+            Txt(current.summary(now), size = 12, color = Colors.Muted)
+        }
+        Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            for (option in TimeDisplay.entries) {
+                val on = option == current
+                Box(
+                    Modifier
+                        .height(44.dp)
+                        .semantics { selected = on }
+                        .press("Time display ${option.label}") { onPick(option) },
                     Alignment.Center,
                 ) {
                     Box(

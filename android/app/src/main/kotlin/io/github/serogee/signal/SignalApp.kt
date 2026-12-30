@@ -24,6 +24,7 @@ import io.github.serogee.signal.data.GitHubUpdates
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Rescan
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.Updates
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,6 +83,14 @@ class SignalApp : Application() {
     fun setOpenDirection(next: OpenDirection) {
         openDirection.value = next
         screen.edit { putString(OPEN_DIRECTION_KEY, next.key) }
+    }
+
+    /** Phone-local clock preference (Local vs UTC) across live results, bot trades, past signals, and alerts. */
+    val timeDisplay by lazy { MutableStateFlow(TimeDisplay.of(screen.getString(TIME_DISPLAY_KEY, null))) }
+
+    fun setTimeDisplay(next: TimeDisplay) {
+        timeDisplay.value = next
+        screen.edit { putString(TIME_DISPLAY_KEY, next.key) }
     }
 
     /** Phone-local Brkt 30d/90d level hint visibility toggles. */
@@ -157,6 +166,7 @@ class SignalApp : Application() {
     private companion object {
         const val STRATEGY_KEY = "active_strategy"
         const val OPEN_DIRECTION_KEY = "open_direction"
+        const val TIME_DISPLAY_KEY = "time_display"
         const val BRKT_HINT_SWEEP_KEY = "brkt_hint_sweep"
         const val BRKT_HINT_LOW30_KEY = "brkt_hint_low30"
         const val BRKT_ORDER_FORMAT_KEY = "brkt_order_format"

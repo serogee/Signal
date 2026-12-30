@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.History
 import io.github.serogee.signal.data.PastSignal
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.ui.SideTag
 import io.github.serogee.signal.ui.brkt.BrktGroupedItem
 import io.github.serogee.signal.ui.brkt.BrktMonthSeparator
@@ -78,13 +79,16 @@ fun LazyListScope.coinHistory(
     decimals: Int,
     now: Long,
     modifier: Modifier,
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
     onSelectSignal: ((PastSignal) -> Unit)? = null,
 ) {
     if (read == null) return
-    item { WinRates(read.value, now, modifier) }
+    val zone = timeDisplay.zoneId()
+    val useUtc = timeDisplay == TimeDisplay.UTC
+    item { WinRates(read.value, now, zone, modifier) }
     val grouped = groupByBrktMonth(
         items = read.value?.signals.orEmpty(),
-        yearMonthOf = { brktYearMonthOf(it.time, useUtc = false) },
+        yearMonthOf = { brktYearMonthOf(it.time, useUtc = useUtc) },
         keyOf = { idx, s -> "v5-sig-${s.time}-$idx" },
     )
     items(grouped, key = { it.key }) { entry ->
@@ -94,6 +98,7 @@ fun LazyListScope.coinHistory(
                 signal = entry.item,
                 decimals = entry.item.decimals ?: decimals,
                 now = now,
+                zone = zone,
                 modifier = modifier,
                 showDivider = entry.showDivider,
                 onClick = onSelectSignal?.takeIf { entry.item.won != null && entry.item.closedAt != null }
@@ -104,7 +109,7 @@ fun LazyListScope.coinHistory(
 }
 
 @Composable
-private fun WinRates(history: History?, now: Long, modifier: Modifier) {
+private fun WinRates(history: History?, now: Long, zone: ZoneId, modifier: Modifier) {
     Column(modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp)) {
         Row(Modifier.fillMaxWidth().height(20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Txt("Win rate", Modifier.semantics { heading() }, weight = FontWeight.SemiBold)
@@ -122,7 +127,7 @@ private fun WinRates(history: History?, now: Long, modifier: Modifier) {
             return@Column
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-            for ((name, since) in winRatePeriods(now)) {
+            for ((name, since) in winRatePeriods(now, zone)) {
                 val rate = winRate(history.signals, since)
                 val color = winRateColor(rate.percent, wholePercent(history.breakEven))
                 Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
@@ -146,6 +151,7 @@ private fun SignalRow(
     signal: PastSignal,
     decimals: Int,
     now: Long,
+    zone: ZoneId,
     modifier: Modifier,
     showDivider: Boolean,
     onClick: (() -> Unit)?,
@@ -171,7 +177,7 @@ private fun SignalRow(
                     Txt(price(signal.entry, decimals), weight = FontWeight.SemiBold)
                     SideTag(signal.side)
                 }
-                Txt(pastTime(signal.time, now), size = 11.5, color = Colors.Muted, lineHeight = 16.0 / 11.5)
+                Txt(pastTime(signal.time, now, zone), size = 11.5, color = Colors.Muted, lineHeight = 16.0 / 11.5)
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 when {

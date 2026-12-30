@@ -34,6 +34,7 @@ import io.github.serogee.signal.data.BrktAlertType
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktLevelHints
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.brktAlertHintTag
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.SideTag
@@ -47,6 +48,7 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.timeOf
+import java.time.ZoneId
 
 private sealed interface UnifiedBrktAlert {
     val key: String
@@ -73,6 +75,7 @@ fun BrktAlertsScreen(
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
     botAlerts: List<BotAlert> = emptyList(),
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
 ) = Column(Modifier.fillMaxSize()) {
     StrategyTitleBar("Alerts", Strategy.BRKT, active = strategyActive, onSwitch = onSwitchStrategy) {
         Txt("Min: ${minConfidence.filterLabel}", size = 12, color = Colors.Muted)
@@ -83,7 +86,8 @@ fun BrktAlertsScreen(
             .sortedByDescending { it.time }
     }
     if (combined.isEmpty()) return@Column Message("No Brkt3 alerts yet")
-    val days = remember(combined, dayOf(now, now)) { combined.groupBy { dayOf(it.time, now) } }
+    val zone = timeDisplay.zoneId()
+    val days = remember(combined, dayOf(now, now, zone), zone) { combined.groupBy { dayOf(it.time, now, zone) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {
             item(day) {
@@ -91,8 +95,8 @@ fun BrktAlertsScreen(
             }
             items(list, { it.key }) { item ->
                 when (item) {
-                    is UnifiedBrktAlert.Signal -> BrktAlertRow(item.alert, levelHints)
-                    is UnifiedBrktAlert.Bot -> BrktBotAlertRow(item.alert)
+                    is UnifiedBrktAlert.Signal -> BrktAlertRow(item.alert, levelHints, zone)
+                    is UnifiedBrktAlert.Bot -> BrktBotAlertRow(item.alert, zone)
                 }
             }
         }
@@ -100,7 +104,7 @@ fun BrktAlertsScreen(
 }
 
 @Composable
-private fun BrktBotAlertRow(alert: BotAlert) {
+private fun BrktBotAlertRow(alert: BotAlert, zone: ZoneId) {
     val (icon, tint) = when (alert.type) {
         BotAlertType.CRITICAL -> Icon.Warning to Colors.Red
         BotAlertType.ERROR -> Icon.Warning to Colors.Yellow
@@ -150,13 +154,13 @@ private fun BrktBotAlertRow(alert: BotAlert) {
                 val color = if (alert.r < 0) Colors.Red else Colors.Green
                 Txt("${signed(alert.r, 2)}R", color = color, weight = FontWeight.SemiBold)
             }
-            Txt(timeOf(alert.time), size = 12, color = Colors.Muted)
+            Txt(timeOf(alert.time, zone), size = 12, color = Colors.Muted)
         }
     }
 }
 
 @Composable
-private fun BrktAlertRow(alert: BrktAlert, levelHints: BrktLevelHints) {
+private fun BrktAlertRow(alert: BrktAlert, levelHints: BrktLevelHints, zone: ZoneId) {
     val isClosed = alert.type == BrktAlertType.CLOSED ||
         alert.type == BrktAlertType.TAKE_PROFIT ||
         alert.type == BrktAlertType.STOP_LOSS
@@ -202,7 +206,7 @@ private fun BrktAlertRow(alert: BrktAlert, levelHints: BrktLevelHints) {
                 }
                 alert.entry != null -> Txt(price(alert.entry, alert.decimals), weight = FontWeight.Medium)
             }
-            Txt(timeOf(alert.time), size = 12, color = Colors.Muted)
+            Txt(timeOf(alert.time, zone), size = 12, color = Colors.Muted)
         }
     }
 }

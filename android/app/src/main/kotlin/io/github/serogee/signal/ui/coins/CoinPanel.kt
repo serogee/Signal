@@ -69,6 +69,7 @@ import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Side
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.toDisplay
 import io.github.serogee.signal.ui.IconButton
 import io.github.serogee.signal.ui.SideTag
@@ -107,6 +108,7 @@ data class CoinView(
     val settings: Settings? = null,
     /** False when the server is offline or the coin has left the list, because its checks are old then. */
     val isFresh: Boolean = true,
+    val timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
 ) {
     /** The coin with the prices of an order now, or null when it is too late for one. */
     val lateEntry
@@ -205,11 +207,13 @@ fun CoinPanel(
             ) {
                 item { Column { Body(panel, shown, actions) } }
                 if (shown.yesterday == null) {
+                    val useUtc = shown.timeDisplay == TimeDisplay.UTC
                     coinHistory(
                         read = shown.history,
                         decimals = shown.coin.decimals,
                         now = shown.now,
                         modifier = Modifier.fade { panel.late },
+                        timeDisplay = shown.timeDisplay,
                         onSelectSignal = { signal ->
                             val sl = (shown.settings?.stopLoss ?: 4.0) / 100.0
                             val tp = (shown.settings?.takeProfit ?: 8.0) / 100.0
@@ -218,6 +222,7 @@ fun CoinPanel(
                                 decimals = shown.coin.decimals,
                                 defaultSlPct = sl,
                                 defaultTpPct = tp,
+                                useUtcTime = useUtc,
                             )
                         },
                     )

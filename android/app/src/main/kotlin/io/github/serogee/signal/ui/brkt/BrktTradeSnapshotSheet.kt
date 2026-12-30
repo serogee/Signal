@@ -152,7 +152,11 @@ fun brktPriceDecimals(value: Double): Int {
     }
 }
 
-fun BrktClosedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTradeSnapshot {
+fun BrktClosedTrade.toSnapshot(
+    maxSl: Double = 12.0,
+    rr: Double = 2.0,
+    useUtcTime: Boolean = false,
+): BrktTradeSnapshot {
     val resolvedTpPct = tpPct ?: (slPct * rr)
     val dir = if (side == Side.LONG) 1.0 else -1.0
     val resolvedStop = stopLoss ?: entry?.let { it * (1.0 - dir * slPct) }
@@ -178,12 +182,16 @@ fun BrktClosedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTrad
         checks = checks,
         brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
         maxSl = maxSl,
-        useUtcTime = true,
+        useUtcTime = useUtcTime,
         sourceLabel = "Live",
     )
 }
 
-fun BlendedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTradeSnapshot {
+fun BlendedTrade.toSnapshot(
+    maxSl: Double = 12.0,
+    rr: Double = 2.0,
+    useUtcTime: Boolean = false,
+): BrktTradeSnapshot {
     val resolvedTpPct = tpPct ?: (slPct * rr)
     val dir = if (side == Side.LONG) 1.0 else -1.0
     val resolvedStop = stopLoss ?: entry?.let { it * (1.0 - dir * slPct) }
@@ -214,7 +222,7 @@ fun BlendedTrade.toSnapshot(maxSl: Double = 12.0, rr: Double = 2.0): BrktTradeSn
         checks = checks,
         brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
         maxSl = maxSl,
-        useUtcTime = true,
+        useUtcTime = useUtcTime,
         sourceLabel = label,
         botExecution = botExecution,
         overrideNote = overrideNote,
@@ -251,6 +259,7 @@ fun BrktPastSignal.toSnapshot(
     decimals: Int,
     maxSl: Double = 12.0,
     rr: Double = 2.0,
+    useUtcTime: Boolean = false,
 ): BrktTradeSnapshot? {
     val outcome = won ?: return null
     val end = closedAt ?: return null
@@ -279,7 +288,7 @@ fun BrktPastSignal.toSnapshot(
         checks = checks,
         brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
         maxSl = maxSl,
-        useUtcTime = false,
+        useUtcTime = useUtcTime,
         sourceLabel = "History",
     )
 }
@@ -310,7 +319,11 @@ fun V5BacktestTrade.toSnapshot(): BrktTradeSnapshot {
     )
 }
 
-fun ClosedTrade.toSnapshot(defaultSlPct: Double = 0.04, defaultTpPct: Double = 0.08): BrktTradeSnapshot {
+fun ClosedTrade.toSnapshot(
+    defaultSlPct: Double = 0.04,
+    defaultTpPct: Double = 0.08,
+    useUtcTime: Boolean = false,
+): BrktTradeSnapshot {
     val slPct = if (entry != null && stopLoss != null && entry > 0.0) abs(entry - stopLoss) / entry else defaultSlPct
     val tpPct = if (entry != null && takeProfit != null && entry > 0.0) abs(takeProfit - entry) / entry else defaultTpPct
     val interval = if (openedAt != null) v5SnapshotWindow(openedAt, time).first else "1m"
@@ -330,7 +343,7 @@ fun ClosedTrade.toSnapshot(defaultSlPct: Double = 0.04, defaultTpPct: Double = 0
         priceR = priceR,
         fundingR = fundingR,
         decimals = decimals ?: entry?.let(::brktPriceDecimals) ?: 4,
-        useUtcTime = false,
+        useUtcTime = useUtcTime,
         sourceLabel = "Live",
         interval = interval,
         hideConfidence = true,
@@ -342,6 +355,7 @@ fun PastSignal.toSnapshot(
     decimals: Int,
     defaultSlPct: Double = 0.04,
     defaultTpPct: Double = 0.08,
+    useUtcTime: Boolean = false,
 ): BrktTradeSnapshot? {
     val outcome = won ?: return null
     val end = closedAt ?: return null
@@ -365,7 +379,7 @@ fun PastSignal.toSnapshot(
         tpPct = tpPct,
         netR = r ?: if (outcome) (defaultTpPct / defaultSlPct) else -1.0,
         decimals = this.decimals ?: decimals,
-        useUtcTime = false,
+        useUtcTime = useUtcTime,
         sourceLabel = "History",
         interval = interval,
         hideConfidence = true,
