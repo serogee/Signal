@@ -3,23 +3,29 @@ import type { BrktSettings } from '../brkt/settings.ts';
 import type { BrktDailyStat, BrktTierBreakdown, BrktTierStat } from '../brkt/summary.ts';
 import { brktBreakEven, brktNetR, type BrktTradeRecord } from '../brkt/trades.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
+import type { Side } from '../strategy/setup.ts';
 import type { BotMode } from './settings.ts';
-import type { BotClosedTrade, BotResultsDocument, BotResultsPeriod } from './types.ts';
+import type { BotClosedTrade, BotResultsDocument, BotResultsPeriod, BotSkippedEntry } from './types.ts';
 
 const DAY = 86_400_000;
 const YEAR = 365 * DAY;
 const RECENT_MAX = 200;
+const SKIP_REASON_MAX = 140;
 
 export interface BotSkipRecord {
   time: number;
   mode: BotMode;
   symbol: string;
   reason: string;
+  side?: Side;
+  barOpenTime?: number;
 }
 
 const utcDayKey = (time: number): string => new Date(time).toISOString().slice(0, 10);
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
+const truncateReason = (reason: string): string =>
+  reason.length > SKIP_REASON_MAX ? `${reason.slice(0, SKIP_REASON_MAX - 3)}...` : reason;
 
 function paperKey(symbol: string, side: string, barOpenTime: number): string {
   return `${symbol}|${side}|${barOpenTime}`;
@@ -47,7 +53,22 @@ function periodOf(
   from: number,
 ): BotResultsPeriod {
   const closed = allClosed.filter((t) => t.time >= from).sort((a, b) => a.time - b.time);
-  const skippedCount = skips.filter((s) => s.time >= from).length;
+  const periodSkips = skips.filter((s) => s.time >= from).sort((a, b) => a.time - b.time);
+  const skippedCount = periodSkips.length;
+  const recentSkips: BotSkippedEntry[] = periodSkips
+    .filter(
+      (s): s is BotSkipRecord & { side: Side; barOpenTime: number } =>
+        s.side !== undefined && s.barOpenTime !== undefined,
+    )
+    .slice(-RECENT_MAX)
+    .reverse()
+    .map((s) => ({
+      symbol: s.symbol,
+      side: s.side,
+      barOpenTime: s.barOpenTime,
+      time: s.time,
+      reason: truncateReason(s.reason),
+    }));
 
   let won = 0;
   let sumR = 0;
@@ -113,6 +134,7 @@ function periodOf(
     daily: [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day)),
     byTier: tierBreakdownOf(closed),
     recent: closed.slice(-RECENT_MAX).reverse(),
+    skips: recentSkips,
   };
 }
 

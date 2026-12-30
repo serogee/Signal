@@ -5,6 +5,7 @@ import type { BotSignalCandidate } from '../src/bot/demo-engine.ts';
 import { LotRulesCache } from '../src/bot/lot-rules.ts';
 import { DEFAULT_BRKT_BOT_SETTINGS, type BotEnvConfig, type BrktBotSettings } from '../src/bot/settings.ts';
 import type { BotPersistenceChanges, BotSavedState, BotStore } from '../src/bot/store.ts';
+import { summarizeBotResults } from '../src/bot/summary.ts';
 import type {
   BotActionRequest,
   BotAlertDocument,
@@ -918,5 +919,547 @@ test('startup recovery evaluates -5R blowup lock immediately and emits specific 
     titles.some((t) => t.includes('partial TP + SL')),
     `Expected partial TP + SL title: ${titles.join('; ')}`,
   );
+  await bot.stop();
+});
+
+test('onBarSignals skips redundant Firestore lease renewals while >= 45s remains and renews below 45s', async () => {
+  let now = BASE;
+  let leaseCalls = 0;
+  const store = new FakeBotStore();
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  const origAcquire = store.acquireOrRenewLease.bind(store);
+  store.acquireOrRenewLease = async (ownerId, ts, ttlMs) => {
+    leaseCalls++;
+    return origAcquire(ownerId, ts, ttlMs);
+  };
+
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'not expected' }),
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start();
+  assert.equal(leaseCalls, 1, 'boot startup recovery acquires the 90s lease');
+
+  // 30s later (60s remaining >= 45s threshold): onBarSignals must NOT perform a redundant lease tx.
+  now += 30_000;
+  await bot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now });
+  assert.equal(leaseCalls, 1, 'onBarSignals skips renewLiveLease while >= 45s remains');
+
+  // 20s later (40s remaining < 45s threshold): onBarSignals renews cleanly.
+  now += 20_000;
+  await bot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now });
+  assert.equal(leaseCalls, 2, 'onBarSignals renews live lease once < 45s remains');
+
+  await bot.stop();
+});
+
+test('LIVE FOK skips never trip 3-error lock, null limitPrice skips before runaway guard, and pending drains after LIVE->DEMO switch', async () => {
+  let now = BASE + 3_000;
+  let seenLimitPrice: number | null = null;
+  let reconcileCalls = 0;
+  let pendingFlag = false;
+  const store = new FakeBotStore();
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    hasPendingEntries: () => pendingFlag,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async (input) => {
+      seenLimitPrice = input.limitPrice;
+      return { ok: false, kind: 'SKIP', reason: `FOK unfilled beyond maxDrift (cap ${input.limitPrice})` };
+    },
+    closePositionManual: async () => null,
+    reconcile: async () => {
+      reconcileCalls++;
+      pendingFlag = false;
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start();
+
+  // 4 consecutive FOK SKIPs must NEVER engage the 3-error hard lock.
+  for (let i = 0; i < 4; i++) {
+    const barOpen = BASE - HOUR + i * HOUR;
+    now = barOpen + HOUR + 3_000;
+    await bot.onBarSignals({
+      candidates: [
+        makeCandidate({
+          symbol: 'ARCUSDT',
+          barOpenTime: barOpen,
+          barCloseTime: barOpen + HOUR - 1,
+          openedAt: barOpen + HOUR,
+        }),
+      ],
+      barUpdates: [],
+      paperTrades: [],
+      now,
+    });
+  }
+  assert.equal(seenLimitPrice, 1.01, 'openPosition receives inward-rounded FOK limitPrice');
+  assert.equal(bot.currentStatus()?.locked, false, '4 FOK SKIP results never trip hard lock');
+
+  // Invalid FOK limitPrice (tick: 0) records SKIP before incrementing runaway guard attempts.
+  const attemptsBeforeBad = [...(store.writes.at(-1)?.memory.locks.LIVE.recentAttempts ?? [])];
+  const barBad = BASE + 5 * HOUR;
+  now = barBad + HOUR + 3_000;
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ARCUSDT',
+        tick: 0,
+        barOpenTime: barBad,
+        barCloseTime: barBad + HOUR - 1,
+        openedAt: barBad + HOUR,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  const savedMem = store.writes.at(-1)?.memory;
+  assert.deepEqual(
+    savedMem?.locks.LIVE.recentAttempts,
+    attemptsBeforeBad,
+    'invalid FOK limit skips before runaway guard',
+  );
+
+  // Switching LIVE -> DEMO while bot-pending.json exists still triggers liveExecutor.reconcile()!
+  pendingFlag = true;
+  store.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: true });
+  await bot.enqueue(async () => {});
+  const beforeRec = reconcileCalls;
+  await bot.reconcile(now + 30_000);
+  assert.equal(
+    reconcileCalls,
+    beforeRec + 1,
+    'reconcile drains pending entries even after LIVE->DEMO switch',
+  );
+
+  await bot.stop();
+});
+
+test('skips keep 200 per mode, log margin rejects without lock, truncate reasons, preserve legacy counts, and roll over at UTC midnight', async () => {
+  const longReason = 'R'.repeat(180);
+  const summary = summarizeBotResults({
+    mode: 'LIVE',
+    trades: [],
+    skips: [
+      // Legacy skip without side / barOpenTime counts in skippedCount but is excluded from typed skips.
+      { time: BASE - 2 * HOUR, mode: 'LIVE', symbol: 'OLDUSDT', reason: 'Legacy skip' },
+      {
+        time: BASE - HOUR,
+        mode: 'LIVE',
+        symbol: 'ARCUSDT',
+        side: 'LONG',
+        barOpenTime: BASE - 2 * HOUR,
+        reason: longReason,
+      },
+    ],
+    paperTrades: [],
+    strategy: DEFAULT_BRKT_SETTINGS,
+    now: BASE,
+  });
+  assert.equal(summary.day.skippedCount, 2);
+  assert.equal(summary.day.skips.length, 1);
+  assert.equal(summary.day.skips[0].symbol, 'ARCUSDT');
+  assert.equal(summary.day.skips[0].side, 'LONG');
+  assert.equal(summary.day.skips[0].barOpenTime, BASE - 2 * HOUR);
+  assert.equal(summary.day.skips[0].reason.length, 140);
+  assert.ok(summary.day.skips[0].reason.endsWith('...'));
+
+  // BrktBot: per-mode 200-skip ring buffer + margin rejects (local & Binance -2019) + UTC midnight rollover.
+  let now = BASE + 3_000;
+  const store = new FakeBotStore();
+  // Seed 2 LIVE skips from BASE - HOUR so we verify 205 DEMO skips cannot evict them.
+  store.saved.memory = {
+    alertNumber: 0,
+    eventNumber: 0,
+    demo: { epoch: 1, startingUsdt: 100, realizedBalance: 100, open: {} },
+    live: {
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      startingUsdt: 100,
+      open: {},
+      lastBalanceSyncAt: BASE,
+    },
+    locks: {
+      DEMO: {
+        locked: false,
+        reason: null,
+        at: null,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+      LIVE: {
+        locked: false,
+        reason: null,
+        at: null,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+    },
+    handledActionIds: [],
+    handledEntryKeys: [],
+    skips: [
+      {
+        time: BASE - HOUR,
+        mode: 'LIVE',
+        symbol: 'LIVEKEEP1USDT',
+        side: 'SHORT',
+        barOpenTime: BASE - 2 * HOUR,
+        reason: 'Live skip 1',
+      },
+      {
+        time: BASE - 30 * 60_000,
+        mode: 'LIVE',
+        symbol: 'LIVEKEEP2USDT',
+        side: 'LONG',
+        barOpenTime: BASE - HOUR,
+        reason: 'Live skip 2',
+      },
+    ],
+    recentEvents: [],
+    unsentAlerts: [],
+    notifiedIncidents: [],
+  };
+
+  let liveMarginRejects = 0;
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => {
+      liveMarginRejects++;
+      return { ok: false, kind: 'MARGIN', reason: 'Binance -2019: Margin is insufficient.' };
+    },
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { mainnetApiKey: 'k', mainnetApiSecret: 's', demoApiKey: null, demoApiSecret: null, maxRiskUsd: 10 },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  // First reconcile on the same UTC day must NOT trigger a redundant save.
+  const writesAfterStart = store.writes.length;
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(store.writes.length, writesAfterStart, 'same-day reconcile skips redundant results save');
+
+  // Record 205 DEMO skips (204 drifted + 1 local INSUFFICIENT_MARGIN); LIVE skips must remain intact!
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'DEMO',
+    enabled: true,
+    demoStartingUsdt: 100,
+  });
+  await bot.enqueue(async () => {});
+  for (let i = 0; i < 204; i++) {
+    const barOpen = BASE - HOUR + i * 1_000;
+    await bot.onBarSignals({
+      candidates: [
+        makeCandidate({
+          symbol: 'ARCUSDT',
+          barOpenTime: barOpen,
+          barCloseTime: now - 3_000,
+          livePrice: 1.05, // 5% drift -> skip
+        }),
+      ],
+      barUpdates: [],
+      paperTrades: [],
+      now,
+    });
+  }
+
+  // Trigger a local INSUFFICIENT_MARGIN skip on DEMO (low balance = 0.5 USDT, min margin > 0.5).
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'DEMO',
+    enabled: true,
+    demoStartingUsdt: 0.5,
+  });
+  await bot.enqueue(async () => {});
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ENAUSDT',
+        barOpenTime: BASE + 500_000,
+        barCloseTime: now - 3_000,
+        livePrice: 1.0,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+
+  const memAfterDemo = store.writes.at(-1)!.memory;
+  assert.equal(memAfterDemo.skips.filter((s) => s.mode === 'DEMO').length, 200);
+  assert.equal(memAfterDemo.skips.filter((s) => s.mode === 'LIVE').length, 2);
+  assert.ok(
+    store.writes.at(-1)!.demoResults?.day.skips.some((s) => s.symbol === 'ENAUSDT'),
+    'local INSUFFICIENT_MARGIN is recorded in demoResults.day.skips',
+  );
+
+  // Trigger 4 consecutive LIVE Binance -2019 MARGIN rejects -> recorded in liveResults.day.skips without tripping 3-error lock.
+  store.onSettings({
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'LIVE',
+    enabled: true,
+  });
+  await bot.enqueue(async () => {});
+  for (let i = 0; i < 4; i++) {
+    const barOpen = BASE + 600_000 + i * 1_000;
+    await bot.onBarSignals({
+      candidates: [
+        makeCandidate({
+          symbol: 'WIFUSDT',
+          barOpenTime: barOpen,
+          barCloseTime: now - 3_000,
+          livePrice: 1.0,
+        }),
+      ],
+      barUpdates: [],
+      paperTrades: [],
+      now,
+    });
+  }
+  assert.equal(liveMarginRejects, 4);
+  assert.equal(bot.currentStatus()!.locked, false, '-2019 margin skips never trip 3-error lock');
+  const lastLiveRes = store.writes.at(-1)!.liveResults!;
+  assert.equal(lastLiveRes.day.skippedCount, 6);
+  assert.ok(lastLiveRes.day.skips.some((s) => s.symbol === 'WIFUSDT' && s.reason.includes('-2019')));
+
+  // Advance past UTC midnight while idle: reconcile refreshes both demoResults and liveResults so day.skips clears to 0!
+  now = Date.UTC(2026, 11, 21, 0, 0, 30);
+  await bot.reconcile(now);
+  const midnightWrite = store.writes.at(-1)!;
+  assert.ok(midnightWrite.demoResults, 'UTC midnight rollover refreshes demoResults');
+  assert.ok(midnightWrite.liveResults, 'UTC midnight rollover refreshes liveResults');
+  assert.equal(midnightWrite.demoResults.day.skippedCount, 0);
+  assert.equal(midnightWrite.demoResults.day.skips.length, 0);
+  assert.equal(midnightWrite.liveResults.day.skippedCount, 0);
+  assert.equal(midnightWrite.liveResults.day.skips.length, 0);
+  // Week still retains yesterday's skips.
+  assert.equal(midnightWrite.liveResults.week.skippedCount, 6);
+
+  await bot.stop();
+});
+
+test('BrktBot passes knownClosedTradeIds to startupRecover, reconcile, and syncLiveBalanceIfNeeded', async () => {
+  const store = new FakeBotStore();
+  store.saved.settings = {
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'LIVE',
+    enabled: true,
+  };
+  store.saved.liveTrades = [
+    {
+      tradeId: 'live_SKYAIUSDT_1798516800',
+      mode: 'LIVE',
+      symbol: 'SKYAIUSDT',
+      side: 'SHORT',
+      won: true,
+      exitWon: true,
+      r: 1.74,
+      priceR: 1.76,
+      fundingR: -0.02,
+      slPct: 0.12,
+      tpPct: 0.24,
+      openedAt: BASE - 10 * HOUR,
+      time: BASE - 5 * HOUR,
+      barOpenTime: BASE - 11 * HOUR,
+      entry: 0.048,
+      fillPrice: 0.048,
+      exitPrice: 0.0365,
+      slippagePct: 0,
+      stopLoss: 0.05376,
+      takeProfit: 0.03648,
+      qty: 100,
+      leverage: 4,
+      plannedRiskUsdt: 0.65,
+      actualRiskUsdt: 0.65,
+      feeUsdt: -0.01,
+      fundingUsdt: -0.01,
+      netUsdt: 1.13,
+      tpOrderType: 'LIMIT',
+      exitReason: 'TAKE_PROFIT',
+      orderId: 'ord-skyai',
+      decimals: 5,
+      confidenceScore: 3,
+      confidenceTier: 'MED',
+      checks: null,
+      oiChange12h: null,
+      takerBuyRatio: null,
+    },
+  ];
+
+  const startupSets: string[][] = [];
+  const reconcileSets: string[][] = [];
+  // Omit fetchBalance so syncLiveBalanceIfNeeded exercises its reconcile() fallback path.
+  const executor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    startupRecover: async (_open, _now, knownClosed) => {
+      startupSets.push([...(knownClosed ?? [])]);
+      return {
+        walletUsdt: 30,
+        freeMarginUsdt: 28,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'unused' }),
+    closePositionManual: async () => null,
+    reconcile: async (_open, _locked, _now, knownClosed) => {
+      reconcileSets.push([...(knownClosed ?? [])]);
+      return {
+        walletUsdt: 30,
+        freeMarginUsdt: 28,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  let now = BASE;
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  assert.deepEqual(startupSets, [['live_SKYAIUSDT_1798516800']]);
+
+  // Regular 30s reconcile passes knownClosedTradeIds.
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.deepEqual(reconcileSets.at(-1), ['live_SKYAIUSDT_1798516800']);
+
+  // Stale balance refresh on :00 candidate exercises syncLiveBalanceIfNeeded -> reconcile(knownClosedTradeIds).
+  const beforeSyncCalls = reconcileSets.length;
+  now += 5 * 60_000;
+  await bot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT', barOpenTime: now - HOUR, barCloseTime: now - 3_000 })],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.ok(reconcileSets.length > beforeSyncCalls, 'syncLiveBalanceIfNeeded invoked reconcile fallback');
+  assert.deepEqual(reconcileSets.at(-1), ['live_SKYAIUSDT_1798516800']);
+
   await bot.stop();
 });

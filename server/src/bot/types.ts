@@ -156,6 +156,14 @@ export interface BotClosedTrade {
   takerBuyRatio: number | null;
 }
 
+export interface BotSkippedEntry {
+  symbol: string;
+  side: Side;
+  barOpenTime: number;
+  time: number;
+  reason: string;
+}
+
 export interface BotResultsPeriod {
   from: number;
   won: number;
@@ -174,6 +182,7 @@ export interface BotResultsPeriod {
   daily: BrktDailyStat[];
   byTier: BrktTierBreakdown;
   recent: BotClosedTrade[];
+  skips: BotSkippedEntry[];
 }
 
 export interface BotResultsDocument {

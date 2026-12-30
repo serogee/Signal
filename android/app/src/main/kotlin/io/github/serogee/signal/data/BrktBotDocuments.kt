@@ -167,6 +167,17 @@ private fun Fields.toBotResultsPeriod() = BotResultsPeriod(
     },
     byTier = mapOrNull("byTier")?.toBotTierBreakdown() ?: BrktTierBreakdown(),
     recent = runCatching { maps("recent") }.getOrDefault(emptyList()).map { it.toBotClosedTrade() },
+    skips = runCatching { maps("skips") }.getOrDefault(emptyList()).mapNotNull { entry ->
+        runCatching {
+            BotSkippedEntry(
+                symbol = entry.string("symbol"),
+                side = entry.enum("side"),
+                barOpenTime = entry.long("barOpenTime"),
+                time = entry.long("time"),
+                reason = entry.string("reason"),
+            )
+        }.getOrNull()
+    },
 )
 
 private fun Fields.toBotTierBreakdown() = BrktTierBreakdown(

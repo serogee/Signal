@@ -147,7 +147,13 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
   const lotRules = parseDualLotRules(symInfo);
   if (!lotRules) throw new Error(`Lot rules missing for ${symbol}.`);
   const tickStr = symInfo.filters.find((f) => f.filterType === 'PRICE_FILTER')?.tickSize ?? '0.1';
+  const tick = Number(tickStr);
   const decimals = tickStr.replace(/0+$/, '').split('.')[1]?.length ?? 0;
+  const snapTick = (raw: number, dir: 'floor' | 'ceil'): number => {
+    if (!Number.isFinite(tick) || tick <= 0) return Number(raw.toFixed(decimals));
+    const steps = dir === 'floor' ? Math.floor(raw / tick + 1e-9) : Math.ceil(raw / tick - 1e-9);
+    return Number((steps * tick).toFixed(decimals));
+  };
   const price = Number(tickerResp.price);
   const step = commonLotStep(lotRules.marketLot.stepSize, lotRules.limitLot.stepSize);
   const stepDecimals = decimalsOfStep(step);
@@ -157,9 +163,12 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
     (lotRules.minNotional * 1.15) / price,
   );
   const qty = ceilToStep(minQty, step);
-  const slPrice = Number((price * 0.94).toFixed(decimals));
-  const tpPrice = Number((price * 1.06).toFixed(decimals));
+  const expireCapPrice = snapTick(price * 0.99, 'floor');
+  const fillCapPrice = snapTick(price * 1.01, 'floor');
+  const slPrice = snapTick(price * 0.94, 'floor');
+  const tpPrice = snapTick(price * 1.06, 'ceil');
   const nowSec = Math.floor(Date.now() / 1000);
+  const expireEntryId = buildCompactClientId('e', symbol, nowSec - 1);
   const entryId = buildCompactClientId('e', symbol, nowSec);
   const slId = buildCompactClientId('s', symbol, nowSec);
   const tpId = buildCompactClientId('t', symbol, nowSec);
@@ -170,19 +179,70 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
     .catch(() => {});
   await client.signedRequest('POST', '/fapi/v1/leverage', { symbol, leverage: 4 });
 
-  // 1. Market entry (verify via GET /fapi/v1/order if immediate POST omits avgPrice)
-  const entry = await client.signedRequest<{ orderId: number; executedQty?: string; avgPrice?: string }>(
-    'POST',
-    '/fapi/v1/order',
-    {
+  // 1a. Tight LIMIT FOK probe (-1.0% below market on BUY) must expire cleanly with zero fill (or -4016/-4024).
+  try {
+    const expiredResp = await client.signedRequest<{
+      orderId?: number;
+      status?: string;
+      executedQty?: string;
+    }>('POST', '/fapi/v1/order', {
       symbol,
       side: 'BUY',
-      type: 'MARKET',
+      type: 'LIMIT',
+      timeInForce: 'FOK',
+      price: expireCapPrice.toFixed(decimals),
       quantity: qty.toFixed(stepDecimals),
-      newClientOrderId: entryId,
+      newClientOrderId: expireEntryId,
       newOrderRespType: 'RESULT',
-    },
-  );
+    });
+    const expQty = Number(expiredResp.executedQty ?? 0);
+    if (expQty > 0) {
+      await client
+        .signedRequest('POST', '/fapi/v1/order', {
+          symbol,
+          side: 'SELL',
+          type: 'MARKET',
+          quantity: expQty.toFixed(stepDecimals),
+          reduceOnly: 'true',
+        })
+        .catch(() => {});
+    }
+    if (expQty > 0 || !expiredResp.status?.startsWith('EXPIRED')) {
+      throw new Error(
+        `Unexpected tight FOK probe response: status=${expiredResp.status} executedQty=${expiredResp.executedQty}`,
+      );
+    }
+    printConsole(
+      'Brkt3',
+      `1a. Tight LIMIT FOK expired cleanly: status=${expiredResp.status} cap=${expireCapPrice.toFixed(decimals)}`,
+    );
+  } catch (err) {
+    if (err instanceof BinanceApiError && (err.code === -5021 || err.code === -4016 || err.code === -4024)) {
+      printConsole(
+        'Brkt3',
+        `1a. Tight LIMIT FOK rejected cleanly (${err.code}) at cap=${expireCapPrice.toFixed(decimals)}`,
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  // 1b. Filling LIMIT FOK entry (+1.0% cap on BUY; verify via GET /fapi/v1/order if immediate POST omits avgPrice)
+  const entry = await client.signedRequest<{
+    orderId: number;
+    status?: string;
+    executedQty?: string;
+    avgPrice?: string;
+  }>('POST', '/fapi/v1/order', {
+    symbol,
+    side: 'BUY',
+    type: 'LIMIT',
+    timeInForce: 'FOK',
+    price: fillCapPrice.toFixed(decimals),
+    quantity: qty.toFixed(stepDecimals),
+    newClientOrderId: entryId,
+    newOrderRespType: 'RESULT',
+  });
   let executedQty = Number(entry.executedQty ?? 0);
   let avgPrice = Number(entry.avgPrice ?? 0);
   if (executedQty <= 0 || avgPrice <= 0) {
@@ -194,9 +254,12 @@ export async function runBotSmoke(symbol = 'BTCUSDT'): Promise<void> {
     executedQty = Number(verified.executedQty ?? executedQty);
     avgPrice = Number(verified.avgPrice ?? avgPrice);
   }
+  if (executedQty <= 0) {
+    throw new Error(`LIMIT FOK entry did not fill on Demo API (status=${entry.status ?? 'UNKNOWN'}).`);
+  }
   printConsole(
     'Brkt3',
-    `1. Entry filled: orderId=${entry.orderId} qty=${executedQty} avg=${avgPrice > 0 ? avgPrice : 'pending'}`,
+    `1b. LIMIT FOK entry filled: orderId=${entry.orderId} qty=${executedQty} avg=${avgPrice > 0 ? avgPrice : 'pending'} cap=${fillCapPrice.toFixed(decimals)}`,
   );
 
   try {

@@ -29,12 +29,15 @@ interface Message {
   };
 }
 
+export type CandleCloseListener = (symbol: string, interval: string, openTime: number) => void;
+
 /**
  * Live candles that Binance sends by itself. They do not count as requests, so checks go on while the address
  * is busy or banned. This matters behind a VPN, where strangers share the address.
  */
 export class CandleStream {
   private readonly updates = new Map<string, Update[]>();
+  private readonly closeListeners = new Set<CandleCloseListener>();
   private socket: WebSocket | null = null;
   private timer: NodeJS.Timeout | null = null;
   private heardAt = 0;
@@ -63,6 +66,14 @@ export class CandleStream {
   close(): void {
     this.updates.clear();
     this.disconnect();
+  }
+
+  /** Subscribes to finalized kline close events (k.x === true) and returns an unsubscribe handle. */
+  onCandleClose(listener: CandleCloseListener): () => void {
+    this.closeListeners.add(listener);
+    return () => {
+      this.closeListeners.delete(listener);
+    };
   }
 
   /**
@@ -141,6 +152,15 @@ export class CandleStream {
     if (last?.candle.openTime === k.t) list.pop();
     list.push(update);
     if (list.length > KEEP) list.shift();
+    if (k.x && this.closeListeners.size > 0) {
+      for (const listener of [...this.closeListeners]) {
+        try {
+          listener(data.s, k.i, k.t);
+        } catch {
+          // Isolate listener errors so WebSocket candle ingestion never breaks.
+        }
+      }
+    }
   }
 }
 

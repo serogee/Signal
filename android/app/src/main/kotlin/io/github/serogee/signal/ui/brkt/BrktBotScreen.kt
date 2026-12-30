@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.BotAccountSummary
 import io.github.serogee.signal.data.BotClosedTrade
+import io.github.serogee.signal.data.BotExitReason
 import io.github.serogee.signal.data.BotHealthStatus
 import io.github.serogee.signal.data.BotLeverageSeverity
 import io.github.serogee.signal.data.BotMode
@@ -55,10 +56,12 @@ import io.github.serogee.signal.data.BotRiskMode
 import io.github.serogee.signal.data.BotStatus
 import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
+import io.github.serogee.signal.data.BrktTradeModifier
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.brkt3GatesForTrade
 import io.github.serogee.signal.data.computeBotRiskPreview
 import io.github.serogee.signal.data.toExecutionInfo
@@ -114,7 +117,7 @@ private fun fmtUsdt(value: Double, signedPrefix: Boolean = false): String {
     }
 }
 
-fun BotClosedTrade.toSnapshot(maxSl: Double = 12.0): BrktTradeSnapshot = BrktTradeSnapshot(
+fun BotClosedTrade.toSnapshot(maxSl: Double = 12.0, useUtcTime: Boolean = false): BrktTradeSnapshot = BrktTradeSnapshot(
     symbol = symbol,
     side = side,
     won = won,
@@ -135,7 +138,7 @@ fun BotClosedTrade.toSnapshot(maxSl: Double = 12.0): BrktTradeSnapshot = BrktTra
     checks = checks,
     brkt3 = brkt3GatesForTrade(side, oiChange12h, takerBuyRatio),
     maxSl = maxSl,
-    useUtcTime = true,
+    useUtcTime = useUtcTime,
     sourceLabel = if (mode == BotMode.LIVE) "Live Bot" else "Demo Bot",
     botExecution = toExecutionInfo(),
 )
@@ -161,6 +164,7 @@ fun BrktBotScreen(
     onClosePosition: (BotOpenPosition) -> Unit,
     onUnlock: () -> Unit,
     onUnlockAndDisableHealthLock: () -> Unit = onUnlock,
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     if (strategy == Strategy.V5) {
@@ -234,12 +238,13 @@ fun BrktBotScreen(
     var unlockConfirmOpen by remember { mutableStateOf(false) }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
+    val useUtc = timeDisplay == TimeDisplay.UTC
     val period = results?.let { historySpan.of(it) }
     val recentTrades = period?.recent.orEmpty()
-    val groupedTrades = remember(recentTrades) {
+    val groupedTrades = remember(recentTrades, useUtc) {
         groupByBrktMonth(
             items = recentTrades,
-            yearMonthOf = { brktYearMonthOf(it.time, useUtc = true) },
+            yearMonthOf = { brktYearMonthOf(it.time, useUtc = useUtc) },
             keyOf = { idx, tr -> "bot-${tr.tradeId}-$idx" },
         )
     }
@@ -624,6 +629,7 @@ fun BrktBotScreen(
                                 is BrktGroupedItem.Header -> BrktMonthSeparator(entry.label)
                                 is BrktGroupedItem.Entry -> {
                                     val tr = entry.item
+                                    val isManual = tr.exitReason == BotExitReason.MANUAL_CLOSE
                                     BrktUnifiedTradeRow(
                                         won = tr.won,
                                         primaryLabel = symbolText(tr.symbol),
@@ -631,11 +637,12 @@ fun BrktBotScreen(
                                         confidenceTier = tr.confidenceTier,
                                         confidenceScore = tr.confidenceScore,
                                         slPct = tr.slPct,
-                                        timestampText = brktRowTimestamp(tr.time, now, useUtc = true),
+                                        timestampText = brktRowTimestamp(tr.time, now, useUtc = useUtc),
                                         r = tr.r,
                                         durationText = duration((tr.time - tr.openedAt).coerceAtLeast(0L)),
                                         showDivider = entry.showDivider,
-                                        onClick = { activeSnapshot = tr.toSnapshot(maxSl = appBrkt.maxSl) },
+                                        modifierTag = if (isManual) BrktTradeModifier.MANUAL_ACTIVE else null,
+                                        onClick = { activeSnapshot = tr.toSnapshot(maxSl = appBrkt.maxSl, useUtcTime = useUtc) },
                                     )
                                 }
                             }

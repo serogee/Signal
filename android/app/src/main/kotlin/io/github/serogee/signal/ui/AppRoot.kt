@@ -135,6 +135,7 @@ private fun MainScreens(app: SignalApp) {
     var flipAt by remember { mutableLongStateOf(0L) }
     val strategy by app.strategy.collectAsStateWithLifecycle()
     val openDirection by app.openDirection.collectAsStateWithLifecycle()
+    val timeDisplay by app.timeDisplay.collectAsStateWithLifecycle()
     val brktLevelHints by app.brktLevelHints.collectAsStateWithLifecycle()
     val brktOrderFormat by app.brktOrderFormat.collectAsStateWithLifecycle()
     val brktRememberEnterNow by app.brktRememberEnterNow.collectAsStateWithLifecycle()
@@ -204,6 +205,7 @@ private fun MainScreens(app: SignalApp) {
                             onScan = { page = Page.Scan },
                             openDirection = openDirection,
                             levelHints = brktLevelHints,
+                            timeDisplay = timeDisplay,
                             strategyActive = brktValue.enabled,
                             onSwitchStrategy = toggleStrategy,
                         )
@@ -215,6 +217,7 @@ private fun MainScreens(app: SignalApp) {
                         status = botStatus,
                         results = if (botValue.mode == BotMode.LIVE) botLiveResults else botDemoResults,
                         now = now,
+                        timeDisplay = timeDisplay,
                         onSwitchStrategy = toggleStrategy,
                         onOpenSettings = { page = Page.BrktBotSettings },
                         onOpenResults = { tab = Tab.Results },
@@ -258,6 +261,7 @@ private fun MainScreens(app: SignalApp) {
                             strategyActive = v5Value.enabled,
                             onSwitchStrategy = toggleStrategy,
                             settings = v5Value,
+                            timeDisplay = timeDisplay,
                             backtestDelta = app.database.v5BacktestDelta.collectAsStateWithLifecycle(null).value?.value,
                             loadSnapshotCandles = { sym, interval, start, end ->
                                 app.candles.loadRange(sym, interval, start, end)
@@ -277,6 +281,7 @@ private fun MainScreens(app: SignalApp) {
                                 botSettings = botValue,
                                 botDemoResults = botDemoResults,
                                 botLiveResults = botLiveResults,
+                                timeDisplay = timeDisplay,
                                 loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                             )
                         }
@@ -288,6 +293,7 @@ private fun MainScreens(app: SignalApp) {
                             strategy = Strategy.V5,
                             strategyActive = v5Value.enabled,
                             onSwitchStrategy = toggleStrategy,
+                            timeDisplay = timeDisplay,
                         )
                         Strategy.BRKT -> BrktAlertsScreen(
                             alerts = app.database.brktAlerts.collectAsStateWithLifecycle(null).value,
@@ -297,6 +303,7 @@ private fun MainScreens(app: SignalApp) {
                             strategyActive = brktValue.enabled,
                             onSwitchStrategy = toggleStrategy,
                             botAlerts = app.database.brktBotAlerts.collectAsStateWithLifecycle(emptyList()).value,
+                            timeDisplay = timeDisplay,
                         )
                     }
                     Tab.Settings -> {
@@ -315,6 +322,9 @@ private fun MainScreens(app: SignalApp) {
                             onUpdate = { context.nextUpdateStep(app.updates) },
                             openDirection = openDirection,
                             onOpenDirection = app::setOpenDirection,
+                            timeDisplay = timeDisplay,
+                            onTimeDisplay = app::setTimeDisplay,
+                            now = now,
                             botSettings = brktBotSettings.value,
                             botStatus = botStatus?.value,
                             onBrktBot = { page = Page.BrktBotSettings },
@@ -423,9 +433,10 @@ private fun MainScreens(app: SignalApp) {
                 savedEnterNowMode = brktSavedEnterNowMode,
                 onSaveEnterNowMode = app::setBrktSavedEnterNowMode,
                 botPositions = botStatus?.value?.openPositions.orEmpty().filter { it.mode == botValue.mode },
+                timeDisplay = timeDisplay,
             )
         } else {
-            CoinPanelHost(coins, now)
+            CoinPanelHost(coins, now, timeDisplay = timeDisplay)
         }
     }
 }

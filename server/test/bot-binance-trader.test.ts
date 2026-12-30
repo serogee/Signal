@@ -180,7 +180,13 @@ test('openPosition executes full 6-step bracket with RESULT, uppercase priceProt
       assert.equal(call.params.get('leverage'), '3', 'Must clamp 4x configured leverage to bracket max 3x');
       return jsonResp({ leverage: 3 });
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
+      assert.equal(call.params.get('type'), 'LIMIT');
+      assert.equal(call.params.get('price'), '1.0100');
       assert.equal(call.params.get('newOrderRespType'), 'RESULT');
       assert.ok((call.params.get('newClientOrderId') ?? '').length <= 28);
       return jsonResp({ orderId: 1001, status: 'FILLED', executedQty: '10.0', avgPrice: '1.0010' });
@@ -193,7 +199,12 @@ test('openPosition executes full 6-step bracket with RESULT, uppercase priceProt
       assert.ok((call.params.get('clientAlgoId') ?? '').length <= 28);
       return jsonResp({ algoId: 7777, clientAlgoId: call.params.get('clientAlgoId') });
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'LIMIT') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
       assert.equal(call.params.get('reduceOnly'), 'true');
       return jsonResp({ orderId: 2002, status: 'NEW' });
     }
@@ -222,6 +233,7 @@ test('openPosition executes full 6-step bracket with RESULT, uppercase priceProt
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
 
@@ -266,7 +278,11 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
     if (call.path === '/fapi/v1/marginType') return jsonResp({});
     if (call.path === '/fapi/v1/leverage') return jsonResp({});
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
       slPosted = true;
       const err = new Error('request timed out');
       err.name = 'TimeoutError';
@@ -275,7 +291,12 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
     if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
       return jsonResp({ code: -4116, msg: 'ClientOrderId is duplicated.' }, 400);
     }
-    if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'LIMIT') {
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
       return jsonResp({ orderId: 902, status: 'NEW' });
     }
     return jsonResp({});
@@ -299,6 +320,7 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(res.ok, true);
@@ -336,6 +358,7 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(lockRes.ok, false);
@@ -350,6 +373,7 @@ test('openPosition handles entry timeout verification, -4116 SL duplicate verifi
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(marginRes.ok, false);
@@ -427,6 +451,7 @@ test('SL -2021 differentiates real markPrice breach (IMMEDIATE_SL, no lock) from
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(breachedRes.ok, false);
@@ -445,6 +470,7 @@ test('SL -2021 differentiates real markPrice breach (IMMEDIATE_SL, no lock) from
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(bugRes.ok, false);
@@ -464,6 +490,7 @@ test('SL -2021 differentiates real markPrice breach (IMMEDIATE_SL, no lock) from
       tpOrderType: 'LIMIT',
       plannedRiskUsdt: 1.0,
       lotRules: LOT_RULES,
+      limitPrice: 1.01,
       now: BASE + 3_000,
     });
     assert.equal(nakedRes.ok, false);
@@ -877,6 +904,8 @@ test('reconcile recognizes Binance Algo orderType field and ignores empty actual
     // closedAt must come from actual closing fill timestamp (BASE + 1000), not wall-clock now (BASE + 5000)!
     assert.equal(closedOut.closedTrades[0].time, BASE + 1000);
     assert.equal(closedOut.closedTrades[0].feeUsdt, -0.05);
+    assert.equal(closedOut.closedTrades[0].exitReason, 'MANUAL_CLOSE');
+    assert.equal(closedOut.closedTrades[0].exitWon, true);
   } finally {
     rmSync(tmp.dir, { recursive: true, force: true });
   }
@@ -1154,5 +1183,1376 @@ test('fetchForceOrders clamps startTime to <= 7 days on multi-week holds so liqu
     assert.equal(out.closedTrades[0].exitReason, 'LIQUIDATION');
   } finally {
     rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('openPosition retries transient Step 1-2 timeouts/-1007, skips redundant marginType/leverage, and tags timeout paths', async () => {
+  // 1. Transient timeout on openOrders + Binance -1007 on leverage recover via 1 fast retry;
+  //    already-ISOLATED positionRisk skips POST /fapi/v1/marginType; startupRecover preloads leverageBracket.
+  let openOrdersAttempts = 0;
+  let leverageAttempts = 0;
+  const { fetchImpl, calls } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '100' }]);
+    if (call.path === '/fapi/v1/leverageBracket') {
+      return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+    }
+    if (call.path === '/fapi/v2/positionRisk') {
+      // Lowercase "isolated" with leverage "2" (differs from configured 4x -> skip marginType, POST leverage).
+      return jsonResp([
+        { symbol: '1000000MOGUSDT', positionAmt: '0', marginType: 'isolated', leverage: '2' },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders') {
+      openOrdersAttempts++;
+      if (openOrdersAttempts === 1) {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      return jsonResp([]);
+    }
+    if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+    if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+      return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+    }
+    if (call.path === '/fapi/v1/leverage') {
+      leverageAttempts++;
+      if (leverageAttempts === 1) {
+        return jsonResp({ code: -1007, msg: 'Timeout waiting for response from backend server.' }, 503);
+      }
+      return jsonResp({ leverage: 4 });
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
+      return jsonResp({ orderId: 4001, status: 'FILLED', executedQty: '10', avgPrice: '1.001' });
+    }
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      return jsonResp({ algoId: 4002, clientAlgoId: call.params.get('clientAlgoId') });
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
+      return jsonResp({ orderId: 4003, status: 'NEW' });
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE + 3_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+
+    // Startup recovery pre-loads leverageBracket once.
+    await trader.startupRecover([], BASE);
+    const bracketsAfterStartup = calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length;
+    assert.equal(bracketsAfterStartup, 1);
+
+    const res = await trader.openPosition({
+      candidate: makeCandidate(),
+      qty: 10,
+      stepDecimals: 1,
+      leverage: 4,
+      tpOrderType: 'LIMIT',
+      plannedRiskUsdt: 1.0,
+      lotRules: LOT_RULES,
+      limitPrice: 1.01,
+      now: BASE + 3_000,
+    });
+    assert.equal(res.ok, true, 'transient Step 1 timeout and Step 2 -1007 both recover cleanly');
+    assert.equal(openOrdersAttempts, 2);
+    assert.equal(leverageAttempts, 2);
+    assert.equal(
+      calls.filter((c) => c.path === '/fapi/v1/marginType').length,
+      0,
+      'skips redundant marginType POST when positionRisk confirms isolated',
+    );
+    assert.equal(
+      calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length,
+      bracketsAfterStartup,
+      'openPosition reuses startup-warmed leverageBracket cache',
+    );
+
+    // Idle reconcile refreshes leverageBracket only inside the 60s balance branch once >24h stale.
+    await trader.reconcile([], false, BASE + 10_000); // warms lastIdleBalanceAt, brackets still fresh
+    assert.equal(calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length, 1);
+    await trader.reconcile([], false, BASE + 24 * HOUR + 10_000); // >60s balance + >24h stale brackets
+    assert.equal(calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length, 2);
+    await trader.reconcile([], false, BASE + 24 * HOUR + 40_000); // within 60s idle balance -> early return
+    assert.equal(calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length, 2);
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+
+  // 2. When positionRisk confirms BOTH isolated + 4x, skip both POSTs; when an existing position exists,
+  //    checkCleanSymbol preserves SKIP precedence even if GET /fapi/v1/order throws a timeout;
+  //    persistent timeout on openOrders tags (GET /fapi/v1/openOrders) in the error message.
+  let mode: 'BOTH_SET' | 'EXISTING_POS_ORDER_FAIL' | 'PERSISTENT_TIMEOUT' = 'BOTH_SET';
+  const { fetchImpl: fetchImpl2, calls: calls2 } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v1/leverageBracket') {
+      return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+    }
+    if (call.path === '/fapi/v2/positionRisk') {
+      return jsonResp([
+        {
+          symbol: '1000000MOGUSDT',
+          positionAmt: mode === 'EXISTING_POS_ORDER_FAIL' ? '5' : '0',
+          marginType: 'isolated',
+          leverage: '4',
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders') {
+      if (mode === 'PERSISTENT_TIMEOUT') {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      return jsonResp([]);
+    }
+    if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+    if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+      if (mode === 'EXISTING_POS_ORDER_FAIL') {
+        return jsonResp({ code: -1001, msg: 'Disconnected' }, 503);
+      }
+      return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
+      return jsonResp({ orderId: 5001, status: 'FILLED', executedQty: '10', avgPrice: '1.001' });
+    }
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      return jsonResp({ algoId: 5002, clientAlgoId: call.params.get('clientAlgoId') });
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
+      return jsonResp({ orderId: 5003, status: 'NEW' });
+    }
+    return jsonResp({});
+  });
+
+  const tmp2 = tempPendingPath();
+  try {
+    const trader2 = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp2.path,
+      now: () => BASE + 3_000,
+      fetchImpl: fetchImpl2,
+      retryDelaysMs: [0, 0, 0],
+    });
+
+    const okRes = await trader2.openPosition({
+      candidate: makeCandidate(),
+      qty: 10,
+      stepDecimals: 1,
+      leverage: 4,
+      tpOrderType: 'LIMIT',
+      plannedRiskUsdt: 1.0,
+      lotRules: LOT_RULES,
+      limitPrice: 1.01,
+      now: BASE + 3_000,
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(calls2.filter((c) => c.path === '/fapi/v1/marginType').length, 0);
+    assert.equal(calls2.filter((c) => c.path === '/fapi/v1/leverage').length, 0);
+
+    mode = 'EXISTING_POS_ORDER_FAIL';
+    const skipRes = await trader2.openPosition({
+      candidate: makeCandidate(),
+      qty: 10,
+      stepDecimals: 1,
+      leverage: 4,
+      tpOrderType: 'LIMIT',
+      plannedRiskUsdt: 1.0,
+      lotRules: LOT_RULES,
+      limitPrice: 1.01,
+      now: BASE + 3_000,
+    });
+    assert.equal(skipRes.ok, false);
+    if (!skipRes.ok) assert.equal(skipRes.kind, 'SKIP', 'existing position keeps SKIP precedence');
+
+    mode = 'PERSISTENT_TIMEOUT';
+    const timeoutRes = await trader2.openPosition({
+      candidate: makeCandidate(),
+      qty: 10,
+      stepDecimals: 1,
+      leverage: 4,
+      tpOrderType: 'LIMIT',
+      plannedRiskUsdt: 1.0,
+      lotRules: LOT_RULES,
+      limitPrice: 1.01,
+      now: BASE + 3_000,
+    });
+    assert.equal(timeoutRes.ok, false);
+    if (!timeoutRes.ok) {
+      assert.equal(timeoutRes.kind, 'ERROR');
+      assert.match(timeoutRes.reason, /Network error \(GET \/fapi\/v1\/openOrders\):/);
+    }
+  } finally {
+    rmSync(tmp2.dir, { recursive: true, force: true });
+  }
+});
+
+test('openPosition LIMIT FOK handles EXPIRED/EXPIRED_IN_MATCH, -4016/-4024, single-pass timeout verify, non-clobbering avgPrice=0, and reconcile pending self-healing', async () => {
+  type Scenario =
+    | 'EXPIRED'
+    | 'EXPIRED_IN_MATCH'
+    | 'ERR_5021'
+    | 'ERR_4016'
+    | 'ERR_4024'
+    | 'TIMEOUT_EXPIRED'
+    | 'FILLED_ZERO_AVG_NULL_VERIFY'
+    | 'PRIOR_EXPIRED_CLEAN_CHECK'
+    | 'AMBIGUOUS_OUTAGE_HEAL';
+
+  let scenario: Scenario = 'EXPIRED';
+  let postAttempted = false;
+  let verifyOrderCalls = 0;
+  let postPosRiskCalls = 0;
+  let healOpenPos = false;
+
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance') {
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '97.5' }]);
+    }
+    if (call.path === '/fapi/v1/leverageBracket') {
+      return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+    }
+    if (call.path === '/fapi/v2/positionRisk') {
+      if (healOpenPos) {
+        return jsonResp([
+          {
+            symbol: '1000000MOGUSDT',
+            positionAmt: '10',
+            entryPrice: '1.005',
+            markPrice: '1.006',
+            unRealizedProfit: '0.01',
+            leverage: '4',
+            marginType: 'isolated',
+          },
+        ]);
+      }
+      if (postAttempted) {
+        postPosRiskCalls++;
+        if (scenario === 'AMBIGUOUS_OUTAGE_HEAL') {
+          const err = new Error('The operation was aborted due to timeout');
+          err.name = 'TimeoutError';
+          throw err;
+        }
+      }
+      return jsonResp([
+        { symbol: '1000000MOGUSDT', positionAmt: '0', marginType: 'isolated', leverage: '4' },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders' || call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+    if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+      if (!postAttempted) {
+        if (scenario === 'PRIOR_EXPIRED_CLEAN_CHECK') {
+          return jsonResp({ orderId: 777, status: 'EXPIRED', executedQty: '0', avgPrice: '0' });
+        }
+        return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      verifyOrderCalls++;
+      if (scenario === 'TIMEOUT_EXPIRED') {
+        return jsonResp({ orderId: 888, status: 'EXPIRED', executedQty: '0', avgPrice: '0' });
+      }
+      if (scenario === 'FILLED_ZERO_AVG_NULL_VERIFY' || scenario === 'AMBIGUOUS_OUTAGE_HEAL') {
+        return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('timeInForce') === 'FOK'
+    ) {
+      postAttempted = true;
+      if (scenario === 'EXPIRED') {
+        return jsonResp({ orderId: 6001, status: 'EXPIRED', executedQty: '0', avgPrice: '0' });
+      }
+      if (scenario === 'EXPIRED_IN_MATCH') {
+        return jsonResp({ orderId: 6002, status: 'EXPIRED_IN_MATCH', executedQty: '0', avgPrice: '0' });
+      }
+      if (scenario === 'ERR_5021') {
+        return jsonResp(
+          {
+            code: -5021,
+            msg: 'Due to the order could not be filled immediately, the FOK order has been rejected.',
+          },
+          400,
+        );
+      }
+      if (scenario === 'ERR_4016') {
+        return jsonResp({ code: -4016, msg: "Limit price can't be higher than maxPrice." }, 400);
+      }
+      if (scenario === 'ERR_4024') {
+        return jsonResp({ code: -4024, msg: "Limit price can't be lower than minPrice." }, 400);
+      }
+      if (scenario === 'TIMEOUT_EXPIRED' || scenario === 'AMBIGUOUS_OUTAGE_HEAL') {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      if (scenario === 'FILLED_ZERO_AVG_NULL_VERIFY') {
+        return jsonResp({ orderId: 6003, status: 'FILLED', executedQty: '10', avgPrice: '0' });
+      }
+    }
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      return jsonResp({ algoId: 6100, clientAlgoId: call.params.get('clientAlgoId') });
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
+      return jsonResp({ orderId: 6101, status: 'NEW' });
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE + 3_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const run = () => {
+      postAttempted = false;
+      verifyOrderCalls = 0;
+      postPosRiskCalls = 0;
+      return trader.openPosition({
+        candidate: makeCandidate(),
+        qty: 10,
+        stepDecimals: 1,
+        leverage: 4,
+        tpOrderType: 'LIMIT',
+        plannedRiskUsdt: 1.0,
+        lotRules: LOT_RULES,
+        limitPrice: 1.01,
+        now: BASE + 3_000,
+      });
+    };
+
+    // 1. Immediate HTTP 200 EXPIRED and EXPIRED_IN_MATCH skip verifyEntryOrder & positionRisk and clear pending.
+    for (const s of ['EXPIRED', 'EXPIRED_IN_MATCH'] as const) {
+      scenario = s;
+      const r = await run();
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.equal(r.kind, 'SKIP');
+      assert.equal(verifyOrderCalls, 0, `${s} must not call verifyEntryOrder`);
+      assert.equal(postPosRiskCalls, 0, `${s} must not call post-entry positionRisk`);
+      assert.equal(trader.hasPendingEntries(), false);
+    }
+
+    // 2. -5021 (Binance FOK reject) and -4016 / -4024 (PERCENT_PRICE) return SKIP and clear pending.
+    for (const s of ['ERR_5021', 'ERR_4016', 'ERR_4024'] as const) {
+      scenario = s;
+      const r = await run();
+      assert.equal(r.ok, false);
+      if (!r.ok) assert.equal(r.kind, 'SKIP');
+      assert.equal(verifyOrderCalls, 0, `${s} must not call verifyEntryOrder`);
+      assert.equal(postPosRiskCalls, 0, `${s} must not call post-entry positionRisk`);
+      assert.equal(trader.hasPendingEntries(), false);
+    }
+
+    // 3. Timeout -> single-pass verifyEntryOrder confirms EXPIRED -> SKIP with 1 verify call and 0 positionRisk.
+    scenario = 'TIMEOUT_EXPIRED';
+    const timeoutExp = await run();
+    assert.equal(timeoutExp.ok, false);
+    if (!timeoutExp.ok) assert.equal(timeoutExp.kind, 'SKIP');
+    assert.equal(verifyOrderCalls, 1, 'verifyEntryOrder runs once and exits on EXPIRED');
+    assert.equal(postPosRiskCalls, 0, 'terminal EXPIRED short-circuits without redundant positionRisk');
+    assert.equal(trader.hasPendingEntries(), false);
+
+    // 4. HTTP 200 FILLED with avgPrice="0" does NOT clobber filledQty=10 if verifyEntryOrder returns null.
+    scenario = 'FILLED_ZERO_AVG_NULL_VERIFY';
+    const zeroAvgRes = await run();
+    assert.equal(zeroAvgRes.ok, true, 'known filledQty survives null verifyEntryOrder');
+    if (zeroAvgRes.ok) {
+      assert.equal(zeroAvgRes.position.qty, 10);
+      assert.equal(
+        zeroAvgRes.position.fillPrice,
+        makeCandidate().livePrice,
+        'falls back to candidate.livePrice',
+      );
+      assert.equal(zeroAvgRes.position.slArmed, true);
+      assert.equal(zeroAvgRes.position.tpArmed, true);
+    }
+
+    // 5. checkCleanSymbol skips previously EXPIRED entryClientId to prevent -4116 after crash.
+    scenario = 'PRIOR_EXPIRED_CLEAN_CHECK';
+    const priorExp = await run();
+    assert.equal(priorExp.ok, false);
+    if (!priorExp.ok) {
+      assert.equal(priorExp.kind, 'SKIP');
+      assert.match(priorExp.reason, /EXPIRED/);
+    }
+
+    // 6. Ambiguous timeout where both verifiers fail retains bot-pending.json; next idle reconcile self-heals!
+    scenario = 'AMBIGUOUS_OUTAGE_HEAL';
+    const ambig = await run();
+    assert.equal(ambig.ok, false);
+    if (!ambig.ok) assert.equal(ambig.kind, 'ERROR');
+    assert.equal(trader.hasPendingEntries(), true, 'retains bot-pending.json when positionRisk fails');
+
+    healOpenPos = true;
+    const healed = await trader.reconcile([], false, BASE + 33_000);
+    assert.equal(
+      healed.openPositions.length,
+      1,
+      'reconcile drains bot-pending.json and adopts filled position',
+    );
+    assert.equal(healed.openPositions[0].slArmed, true, 'self-healed position immediately arms SL');
+    assert.equal(healed.openPositions[0].tpArmed, true, 'self-healed position immediately arms TP');
+    assert.equal(trader.hasPendingEntries(), false, 'bot-pending.json cleared after self-heal');
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('startupRecover defers pending deletion until Step 3 succeeds, HTTP 400/-1007 & 408 verify fills, and active reconcile refreshes stale leverageBracket', async () => {
+  // 1. HTTP 400 with Binance -1007 and HTTP 408 on POST /fapi/v1/order must NOT delete pending and MUST verify fill.
+  for (const errResp of [
+    { status: 400, body: { code: -1007, msg: 'Timeout waiting for response from backend server.' } },
+    { status: 408, body: { code: -1001, msg: 'Disconnected.' } },
+  ]) {
+    let posted = false;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v1/leverageBracket')
+        return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+      if (call.path === '/fapi/v2/positionRisk')
+        return jsonResp([
+          { symbol: '1000000MOGUSDT', positionAmt: '0', marginType: 'isolated', leverage: '4' },
+        ]);
+      if (call.path === '/fapi/v1/openOrders' || call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+      if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+        return posted
+          ? jsonResp({ orderId: 7101, status: 'FILLED', executedQty: '10', avgPrice: '1.002' })
+          : jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === '/fapi/v1/order' &&
+        call.params.get('timeInForce') === 'FOK'
+      ) {
+        posted = true;
+        return jsonResp(errResp.body, errResp.status);
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+        return jsonResp({ algoId: 7102, clientAlgoId: call.params.get('clientAlgoId') });
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === '/fapi/v1/order' &&
+        call.params.get('type') === 'LIMIT' &&
+        call.params.get('reduceOnly') === 'true'
+      ) {
+        return jsonResp({ orderId: 7103, status: 'NEW' });
+      }
+      return jsonResp({});
+    });
+    const tmp = tempPendingPath();
+    try {
+      const trader = new BinanceTrader({
+        apiKey: 'k',
+        apiSecret: 's',
+        pendingFilePath: tmp.path,
+        now: () => BASE + 3_000,
+        fetchImpl,
+        retryDelaysMs: [0, 0, 0],
+      });
+      const res = await trader.openPosition({
+        candidate: makeCandidate(),
+        qty: 10,
+        stepDecimals: 1,
+        leverage: 4,
+        tpOrderType: 'LIMIT',
+        plannedRiskUsdt: 1.0,
+        lotRules: LOT_RULES,
+        limitPrice: 1.01,
+        now: BASE + 3_000,
+      });
+      assert.equal(
+        res.ok,
+        true,
+        `HTTP ${errResp.status}/${errResp.body.code} verifies fill instead of discarding pending`,
+      );
+      if (res.ok) {
+        assert.equal(res.position.slArmed, true);
+        assert.equal(res.position.tpArmed, true);
+      }
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  }
+
+  // 2. If startupRecover throws mid-Step 3 (during reconcile pending drain), bot-pending.json MUST remain on disk
+  //    so the next 30s reconcile retries, arms SL/TP, and only then removes bot-pending.json;
+  //    and active reconcile refreshes stale leverageBracket after 24h.
+  let failStep3OpenOrders = true;
+  const { fetchImpl, calls } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '97.5' }]);
+    if (call.path === '/fapi/v1/leverageBracket')
+      return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+    if (call.path === '/fapi/v2/positionRisk') {
+      return jsonResp([
+        {
+          symbol: '1000000MOGUSDT',
+          positionAmt: '10',
+          entryPrice: '1.002',
+          markPrice: '1.004',
+          unRealizedProfit: '0.02',
+          leverage: '4',
+          marginType: 'isolated',
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders') {
+      if (failStep3OpenOrders) {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      return jsonResp([]);
+    }
+    if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      return jsonResp({ algoId: 8101, clientAlgoId: call.params.get('clientAlgoId') });
+    }
+    if (
+      call.method === 'POST' &&
+      call.path === '/fapi/v1/order' &&
+      call.params.get('type') === 'LIMIT' &&
+      call.params.get('reduceOnly') === 'true'
+    ) {
+      return jsonResp({ orderId: 8102, status: 'NEW' });
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const barSec = Math.floor((BASE - HOUR) / 1000);
+    writeFileSync(
+      tmp.path,
+      JSON.stringify({
+        '1000000MOGUSDT': {
+          tradeId: `live_1000000MOGUSDT_${barSec}`,
+          symbol: '1000000MOGUSDT',
+          side: 'LONG',
+          barOpenTime: BASE - HOUR,
+          entryClientId: buildCompactClientId('e', '1000000MOGUSDT', barSec),
+          slClientId: buildCompactClientId('s', '1000000MOGUSDT', barSec),
+          tpClientId: buildCompactClientId('t', '1000000MOGUSDT', barSec),
+          qty: 10,
+          stepDecimals: 1,
+          entrySignal: 1.0,
+          stopLoss: 0.9,
+          takeProfit: 1.2,
+          slPct: 0.1,
+          tpPct: 0.2,
+          leverage: 4,
+          tpOrderType: 'LIMIT',
+          plannedRiskUsdt: 1.0,
+          decimals: 4,
+          confidenceScore: 4,
+          confidenceTier: 'HIGH',
+          createdAt: BASE + 3_000,
+        },
+      }),
+    );
+
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE + 33_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+
+    // First reconcile throws in Step 3 -> degradedOutage=true AND bot-pending.json MUST still exist!
+    const failedRec = await trader.reconcile([], false, BASE + 33_000);
+    assert.equal(failedRec.degradedOutage, true);
+    assert.equal(trader.hasPendingEntries(), true, 'bot-pending.json survives Step 3 failure');
+
+    // Second reconcile succeeds -> adopts position, arms SL/TP, and deletes bot-pending.json!
+    failStep3OpenOrders = false;
+    const healedRec = await trader.reconcile([], false, BASE + 63_000);
+    assert.equal(healedRec.degradedOutage, false);
+    assert.equal(healedRec.openPositions.length, 1);
+    assert.equal(healedRec.openPositions[0].slArmed, true);
+    assert.equal(healedRec.openPositions[0].tpArmed, true);
+    assert.equal(trader.hasPendingEntries(), false, 'bot-pending.json removed after Steps 1-3 succeed');
+
+    // Active reconcile refreshes leverageBracket once >24h stale while holding an open position.
+    const bracketsBefore = calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length;
+    await trader.reconcile(healedRec.openPositions, false, BASE + 120_000);
+    assert.equal(calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length, bracketsBefore);
+    await trader.reconcile(healedRec.openPositions, false, BASE + 24 * HOUR + 120_000);
+    assert.equal(
+      calls.filter((c) => c.path === '/fapi/v1/leverageBracket').length,
+      bracketsBefore + 1,
+      'active reconcile refreshes stale leverageBracket after 24h',
+    );
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('reconcile classifies external mid-bracket closes as MANUAL_CLOSE with price-unit inner buffer', async () => {
+  async function runCase(pos: BotOpenPosition, fillPrice: number, realizedPnl: number) {
+    const exitSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '200', availableBalance: '200' }]);
+      if (call.path === '/fapi/v2/positionRisk') return jsonResp([]);
+      if (call.path === '/fapi/v1/openOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/income') return jsonResp([]);
+      if (call.method === 'GET' && call.path === '/fapi/v1/algoOrder') {
+        return jsonResp({ algoId: 1001, actualOrderId: '' });
+      }
+      if (call.path === '/fapi/v1/userTrades') {
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 9999,
+            symbol: pos.symbol,
+            side: exitSide,
+            price: String(fillPrice),
+            qty: String(pos.qty),
+            realizedPnl: String(realizedPnl),
+            commission: '0.02',
+            commissionAsset: 'USDT',
+            time: BASE + 1000,
+          },
+        ]);
+      }
+      return jsonResp({});
+    });
+    const tmp = tempPendingPath();
+    try {
+      const trader = new BinanceTrader({
+        apiKey: 'k',
+        apiSecret: 's',
+        pendingFilePath: tmp.path,
+        now: () => BASE + 5000,
+        fetchImpl,
+        retryDelaysMs: [0, 0, 0],
+      });
+      const rec = await trader.reconcile([pos], false, BASE + 5000);
+      assert.equal(rec.closedTrades.length, 1);
+      return rec.closedTrades[0];
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  }
+
+  const btcLong: BotOpenPosition = {
+    tradeId: 'live_BTCUSDT_buf',
+    mode: 'LIVE',
+    symbol: 'BTCUSDT',
+    side: 'LONG',
+    openedAt: BASE - HOUR,
+    barOpenTime: BASE - 2 * HOUR,
+    qty: 0.01,
+    entrySignal: 50000,
+    fillPrice: 50000,
+    markPrice: 49500,
+    stopLoss: 47000,
+    takeProfit: 56000,
+    slPct: 0.06,
+    tpPct: 0.12,
+    leverage: 4,
+    plannedRiskUsdt: 30,
+    actualRiskUsdt: 30,
+    marginUsdt: 125,
+    unrealizedPnlUsdt: -5,
+    unrealizedR: -0.1667,
+    slArmed: true,
+    tpArmed: true,
+    tpOrderType: 'LIMIT',
+    decimals: 1,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+  };
+  // SL wick fill bounced to 47100 (within 0.05 * 3000 = 150 inner buffer of SL=47000) -> STOP_LOSS!
+  const slWick = await runCase(btcLong, 47100, -29);
+  assert.equal(slWick.exitReason, 'STOP_LOSS');
+  assert.equal(slWick.exitWon, false);
+
+  // Manual close in loss strictly inside bracket (48500 > 47150) -> MANUAL_CLOSE!
+  const manualLoss = await runCase(btcLong, 48500, -15);
+  assert.equal(manualLoss.exitReason, 'MANUAL_CLOSE');
+  assert.equal(manualLoss.exitWon, false);
+
+  // Sub-cent SHORT: fill=0.005, SL=0.0055, TP=0.004 -> innerBuf = 0.0005 * 0.05 = 0.000025.
+  const subCentShort: BotOpenPosition = {
+    ...btcLong,
+    tradeId: 'live_MEMEUSDT_buf',
+    symbol: 'MEMEUSDT',
+    side: 'SHORT',
+    qty: 2000,
+    entrySignal: 0.005,
+    fillPrice: 0.005,
+    markPrice: 0.0048,
+    stopLoss: 0.0055,
+    takeProfit: 0.004,
+    slPct: 0.1,
+    tpPct: 0.2,
+    plannedRiskUsdt: 1,
+    actualRiskUsdt: 1,
+    marginUsdt: 2.5,
+    decimals: 5,
+  };
+  const subManual = await runCase(subCentShort, 0.0048, 0.4);
+  assert.equal(subManual.exitReason, 'MANUAL_CLOSE');
+  assert.equal(subManual.exitWon, true);
+
+  const subSlWick = await runCase(subCentShort, 0.00549, -0.98);
+  assert.equal(subSlWick.exitReason, 'STOP_LOSS');
+});
+
+test('startupRecover ignores manual positions on previously bot-traded coins across closed IDs, wiped history, chunk boundaries, 500-order pages, and stray SL orders', async () => {
+  const prevBarSec = Math.floor((BASE - 10 * HOUR) / 1000);
+  const prevEntryId = buildCompactClientId('e', 'SKYAIUSDT', prevBarSec);
+  const prevTradeId = `live_SKYAIUSDT_${prevBarSec}`;
+
+  const crossBarSec = Math.floor((BASE - 9 * DAY) / 1000);
+  const crossEntryId = buildCompactClientId('e', 'CROSSUSDT', crossBarSec);
+
+  const flipBarSec = Math.floor((BASE - 8 * HOUR) / 1000);
+  const flipEntryId = buildCompactClientId('e', 'FLIPUSDT', flipBarSec);
+
+  const strayBarSec = Math.floor((BASE - 6 * HOUR) / 1000);
+  const straySlId = buildCompactClientId('s', 'STRAYUSDT', strayBarSec);
+
+  const busyBarSec = Math.floor((BASE - 3 * DAY) / 1000);
+  const busyEntryId = buildCompactClientId('e', 'BUSYUSDT', busyBarSec);
+
+  const orphanBarSec = Math.floor((BASE - 2 * HOUR) / 1000);
+  const orphanEntryId = buildCompactClientId('e', 'ORPHANUSDT', orphanBarSec);
+  const orphanSlId = buildCompactClientId('s', 'ORPHANUSDT', orphanBarSec);
+  const orphanTpId = buildCompactClientId('t', 'ORPHANUSDT', orphanBarSec);
+
+  const slOrTpPosts: string[] = [];
+  let busyPages = 0;
+
+  const { fetchImpl } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance') {
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '80' }]);
+    }
+    if (call.path === '/fapi/v2/positionRisk') {
+      return jsonResp([
+        // 1. SKYAI: manual SHORT after an already-closed bot SHORT earlier the same day
+        {
+          symbol: 'SKYAIUSDT',
+          positionAmt: '-200',
+          entryPrice: '0.025',
+          markPrice: '0.024',
+          unRealizedProfit: '0.2',
+          leverage: '4',
+        },
+        // 2. CROSS: b3e_* SHORT 9d ago (chunk 1) closed 5d ago (chunk 0) across 7d boundary
+        {
+          symbol: 'CROSSUSDT',
+          positionAmt: '-10',
+          entryPrice: '1.0',
+          markPrice: '0.99',
+          unRealizedProfit: '0.1',
+          leverage: '4',
+        },
+        // 3. FLIP: opposite-direction manual LONG after a historical bot SHORT
+        {
+          symbol: 'FLIPUSDT',
+          positionAmt: '10',
+          entryPrice: '2.0',
+          markPrice: '2.05',
+          unRealizedProfit: '0.5',
+          leverage: '4',
+        },
+        // 4. STRAY: offline close + manual reopen while an old bot SL algo remained open
+        {
+          symbol: 'STRAYUSDT',
+          positionAmt: '-15',
+          entryPrice: '1.5',
+          markPrice: '1.48',
+          unRealizedProfit: '0.3',
+          leverage: '4',
+        },
+        // 5. BUSY: >500 orders in chunk 0 with older b3e_* on page 0 and newer manual entry on page 1
+        {
+          symbol: 'BUSYUSDT',
+          positionAmt: '20',
+          entryPrice: '3.0',
+          markPrice: '3.05',
+          unRealizedProfit: '1.0',
+          leverage: '4',
+        },
+        // 6. ORPHAN: genuine unclosed bot SHORT with valid SL+TP should still be adopted
+        {
+          symbol: 'ORPHANUSDT',
+          positionAmt: '-10',
+          entryPrice: '1.0',
+          markPrice: '0.98',
+          unRealizedProfit: '0.2',
+          leverage: '4',
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openAlgoOrders') {
+      const sym = call.params.get('symbol');
+      if (sym === 'STRAYUSDT') {
+        return jsonResp([
+          {
+            algoId: 801,
+            clientAlgoId: straySlId,
+            orderType: 'STOP_MARKET',
+            side: 'BUY',
+            triggerPrice: '1.7',
+          },
+        ]);
+      }
+      if (sym === 'ORPHANUSDT') {
+        return jsonResp([
+          {
+            algoId: 802,
+            clientAlgoId: orphanSlId,
+            orderType: 'STOP_MARKET',
+            side: 'BUY',
+            triggerPrice: '1.12',
+          },
+          {
+            algoId: 803,
+            clientAlgoId: orphanTpId,
+            orderType: 'TAKE_PROFIT_MARKET',
+            side: 'BUY',
+            triggerPrice: '0.76',
+          },
+        ]);
+      }
+      return jsonResp([]);
+    }
+    if (call.path === '/fapi/v1/openOrders') return jsonResp([]);
+    if (call.path === '/fapi/v1/allOrders') {
+      const sym = call.params.get('symbol');
+      const start = Number(call.params.get('startTime'));
+      const end = Number(call.params.get('endTime'));
+      if (sym === 'SKYAIUSDT' && end === BASE) {
+        return jsonResp([
+          {
+            orderId: 1,
+            clientOrderId: prevEntryId,
+            side: 'SELL',
+            reduceOnly: 'false',
+            executedQty: '200',
+            time: BASE - 9 * HOUR,
+            updateTime: BASE - 9 * HOUR,
+          },
+          {
+            orderId: 2,
+            clientOrderId: 'web_close',
+            side: 'BUY',
+            reduceOnly: 'true',
+            executedQty: '200',
+            time: BASE - 4 * HOUR,
+            updateTime: BASE - 4 * HOUR,
+          },
+          // String reduceOnly: 'false' must NOT be misread as truthy by Boolean('false')!
+          {
+            orderId: 3,
+            clientOrderId: 'web_manual_short',
+            side: 'SELL',
+            reduceOnly: 'false',
+            executedQty: '200',
+            time: BASE - HOUR,
+            updateTime: BASE - HOUR,
+          },
+        ]);
+      }
+      if (sym === 'CROSSUSDT') {
+        if (end === BASE) {
+          // Chunk 0 (5 days ago): exit BUY fill closing chunk 1's bot SHORT
+          return jsonResp([
+            {
+              orderId: 21,
+              clientOrderId: 'b3t_CROSS',
+              side: 'BUY',
+              reduceOnly: true,
+              executedQty: '10',
+              time: BASE - 5 * DAY,
+              updateTime: BASE - 5 * DAY,
+            },
+          ]);
+        }
+        if (crossBarSec * 1000 >= start && crossBarSec * 1000 <= end) {
+          return jsonResp([
+            {
+              orderId: 20,
+              clientOrderId: crossEntryId,
+              side: 'SELL',
+              reduceOnly: false,
+              executedQty: '10',
+              time: crossBarSec * 1000 + HOUR,
+              updateTime: crossBarSec * 1000 + HOUR,
+            },
+          ]);
+        }
+        return jsonResp([]);
+      }
+      if (sym === 'FLIPUSDT' && end === BASE) {
+        return jsonResp([
+          {
+            orderId: 30,
+            clientOrderId: flipEntryId,
+            side: 'SELL',
+            reduceOnly: false,
+            executedQty: '10',
+            time: BASE - 7 * HOUR,
+            updateTime: BASE - 7 * HOUR,
+          },
+        ]);
+      }
+      if (sym === 'STRAYUSDT' && end === BASE) {
+        return jsonResp([
+          {
+            orderId: 40,
+            clientOrderId: buildCompactClientId('e', 'STRAYUSDT', strayBarSec),
+            side: 'SELL',
+            reduceOnly: false,
+            executedQty: '15',
+            time: BASE - 5 * HOUR,
+            updateTime: BASE - 5 * HOUR,
+          },
+          {
+            orderId: 41,
+            clientOrderId: 'manual_reopen',
+            side: 'SELL',
+            reduceOnly: 'false',
+            executedQty: '15',
+            time: BASE - 30 * 60_000,
+            updateTime: BASE - 30 * 60_000,
+          },
+        ]);
+      }
+      if (sym === 'BUSYUSDT' && end === BASE) {
+        busyPages++;
+        const firstPageStart = BASE - 7 * DAY;
+        const page0BaseTime = firstPageStart + 1_000;
+        if (start <= page0BaseTime) {
+          // 500 orders on page 0: order 0 is an older filled b3e_* and order 1 is an unfilled order updated at BASE - 10_000
+          // (after page 1's manual entry at BASE - 60_000) to verify the cursor uses creation time (o.time), not updateTime!
+          const page0 = Array.from({ length: 500 }, (_, i) => ({
+            orderId: 1000 + i,
+            clientOrderId: i === 0 ? busyEntryId : `noise_${i}`,
+            side: i === 0 ? 'BUY' : 'SELL',
+            reduceOnly: i === 0 ? false : true,
+            executedQty: i === 0 ? '20' : '0',
+            time: page0BaseTime + i * 1_000,
+            updateTime: i === 1 ? BASE - 10_000 : page0BaseTime + i * 1_000,
+          }));
+          return jsonResp(page0);
+        }
+        if (start <= BASE - 60_000) {
+          return jsonResp([
+            {
+              orderId: 2000,
+              clientOrderId: 'manual_after_500',
+              side: 'BUY',
+              reduceOnly: 'false',
+              executedQty: '20',
+              time: BASE - 60_000,
+              updateTime: BASE - 60_000,
+            },
+          ]);
+        }
+        return jsonResp([]);
+      }
+      if (sym === 'ORPHANUSDT' && end === BASE) {
+        return jsonResp([
+          {
+            orderId: 50,
+            clientOrderId: orphanEntryId,
+            side: 'SELL',
+            reduceOnly: false,
+            executedQty: '10',
+            time: BASE - HOUR,
+            updateTime: BASE - HOUR,
+          },
+        ]);
+      }
+      return jsonResp([]);
+    }
+    if (call.method === 'POST' && (call.path === '/fapi/v1/algoOrder' || call.path === '/fapi/v1/order')) {
+      slOrTpPosts.push(`${call.path}:${call.params.get('symbol')}`);
+      return jsonResp({ algoId: 9001, orderId: 9002, status: 'NEW' });
+    }
+    return jsonResp({});
+  });
+
+  const tmp = tempPendingPath();
+  try {
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp.path,
+      now: () => BASE,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+
+    // Run 1: with knownClosedTradeIds populated (SKYAI already in liveTrades)
+    const outWithHistory = await trader.startupRecover([], BASE, new Set([prevTradeId]));
+    assert.deepEqual(
+      outWithHistory.openPositions.map((p) => p.symbol),
+      ['ORPHANUSDT'],
+    );
+    assert.equal(outWithHistory.closedTrades.length, 0);
+    assert.equal(outWithHistory.lockReason, null);
+    assert.deepEqual(slOrTpPosts, [], 'No SL/TP orders may be placed on ignored manual positions');
+    assert.ok(busyPages >= 2, 'Paginated past 500-order cap on BUSYUSDT using creation time cursor');
+
+    // Run 2: with wiped knownClosedTradeIds (empty set) -> SKYAI/CROSS/FLIP/STRAY/BUSY still stay untouched!
+    const outWiped = await trader.startupRecover([], BASE, new Set());
+    assert.deepEqual(
+      outWiped.openPositions.map((p) => p.symbol),
+      ['ORPHANUSDT'],
+    );
+    assert.equal(outWiped.closedTrades.length, 0);
+    assert.equal(outWiped.lockReason, null);
+    assert.deepEqual(slOrTpPosts, []);
+  } finally {
+    rmSync(tmp.dir, { recursive: true, force: true });
+  }
+});
+
+test('armTakeProfit falls back from LIMIT to TAKE_PROFIT_MARKET on -4016 and -4024 with fresh retry budget, orderMeta sync, and clean TAKE_PROFIT close reconciliation', async () => {
+  for (const rejectCode of [-4016, -4024] as const) {
+    const logs: string[] = [];
+    let limitTpAttempts = 0;
+    let marketTpAttempts = 0;
+    let openAlgosState: { algoId: number; clientAlgoId: string; orderType: string; side: string }[] = [];
+    let positionOpen = true;
+    const tpClientId = buildCompactClientId('t', 'SKYAIUSDT', Math.floor((BASE - HOUR) / 1000));
+
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance') {
+        return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '95' }]);
+      }
+      if (call.path === '/fapi/v1/leverageBracket') {
+        return jsonResp([{ symbol: 'SKYAIUSDT', brackets: [{ initialLeverage: 5 }] }]);
+      }
+      if (call.path === '/fapi/v2/positionRisk') {
+        return jsonResp(
+          positionOpen
+            ? [
+                {
+                  symbol: 'SKYAIUSDT',
+                  positionAmt: '-200',
+                  entryPrice: '0.025',
+                  markPrice: '0.024',
+                  unRealizedProfit: '0.2',
+                  leverage: '4',
+                  marginType: 'isolated',
+                },
+              ]
+            : [],
+        );
+      }
+      if (call.path === '/fapi/v1/openOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp(openAlgosState);
+      if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+        return jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400);
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/order') {
+        if (call.params.get('timeInForce') === 'FOK') {
+          return jsonResp({
+            orderId: 5001,
+            status: 'FILLED',
+            executedQty: '200',
+            avgPrice: '0.025',
+          });
+        }
+        // GTC LIMIT TP -> reject with -4016 / -4024 PERCENT_PRICE!
+        limitTpAttempts++;
+        return jsonResp({ code: rejectCode, msg: 'Limit price outside PERCENT_PRICE band.' }, 400);
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+        const type = call.params.get('type');
+        const cid = call.params.get('clientAlgoId')!;
+        if (type === 'STOP_MARKET') {
+          openAlgosState.push({ algoId: 6001, clientAlgoId: cid, orderType: 'STOP_MARKET', side: 'BUY' });
+          return jsonResp({ algoId: 6001 });
+        }
+        if (type === 'TAKE_PROFIT_MARKET') {
+          marketTpAttempts++;
+          // First attempt on -4016 simulates a transient timeout after exchange accepted it -> verifies fresh retry budget + findOpenAlgoOrder!
+          if (rejectCode === -4016 && marketTpAttempts === 1) {
+            openAlgosState.push({
+              algoId: 6002,
+              clientAlgoId: cid,
+              orderType: 'TAKE_PROFIT_MARKET',
+              side: 'BUY',
+            });
+            return jsonResp({ code: -1007, msg: 'Timeout waiting for response' }, 408);
+          }
+          openAlgosState.push({
+            algoId: 6002,
+            clientAlgoId: cid,
+            orderType: 'TAKE_PROFIT_MARKET',
+            side: 'BUY',
+          });
+          return jsonResp({ algoId: 6002 });
+        }
+      }
+      if (call.method === 'DELETE') return jsonResp({ code: 200 });
+      if (call.method === 'GET' && call.path === '/fapi/v1/algoOrder') {
+        const algoId = call.params.get('algoId');
+        if (algoId === '6002') {
+          return jsonResp({ algoId: 6002, clientAlgoId: tpClientId, actualOrderId: '7777' });
+        }
+        return jsonResp({ algoId: 6001, actualOrderId: '' });
+      }
+      if (call.path === '/fapi/v1/userTrades') {
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 7777,
+            symbol: 'SKYAIUSDT',
+            side: 'BUY',
+            price: '0.019',
+            qty: '200',
+            realizedPnl: '1.20',
+            commission: '0.01',
+            commissionAsset: 'USDT',
+            time: BASE + 60_000,
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/income') return jsonResp([]);
+      if (call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      return jsonResp({});
+    });
+
+    const tmp = tempPendingPath();
+    try {
+      // Step 1: openPosition with LIMIT TP hits -4016 / -4024 -> falls back immediately to TAKE_PROFIT_MARKET!
+      positionOpen = false; // clean symbol pre-entry check sees 0 position
+      const origFetch = fetchImpl;
+      let entered = false;
+      const entryAwareFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (
+          init?.method === 'POST' &&
+          url.includes('/fapi/v1/order') &&
+          String(init.body ?? '').includes('timeInForce=FOK')
+        ) {
+          entered = true;
+          positionOpen = true;
+        }
+        return origFetch(input, init);
+      };
+      const liveTrader = new BinanceTrader({
+        apiKey: 'k',
+        apiSecret: 's',
+        pendingFilePath: tmp.path,
+        now: () => BASE,
+        fetchImpl: entryAwareFetch,
+        log: (msg) => logs.push(msg),
+        retryDelaysMs: [0, 0, 0],
+      });
+
+      const res = await liveTrader.openPosition({
+        candidate: makeCandidate({
+          symbol: 'SKYAIUSDT',
+          side: 'SHORT',
+          barOpenTime: BASE - HOUR,
+          entryPrice: 0.025,
+          livePrice: 0.025,
+          stopLoss: 0.028,
+          takeProfit: 0.019,
+          slPct: 0.12,
+          tpPct: 0.24,
+          decimals: 5,
+        }),
+        qty: 200,
+        stepDecimals: 0,
+        leverage: 4,
+        tpOrderType: 'LIMIT',
+        plannedRiskUsdt: 0.6,
+        lotRules: LOT_RULES,
+        limitPrice: 0.02475,
+        now: BASE,
+      });
+
+      assert.equal(entered, true);
+      assert.equal(res.ok, true);
+      assert.equal(res.tpWarning, undefined, 'Fallback to TAKE_PROFIT_MARKET emits no tpWarning error');
+      assert.equal(limitTpAttempts, 1, 'Does not retry rejected LIMIT TP after -4016/-4024');
+      assert.equal(marketTpAttempts, 1);
+      assert.equal(res.position.tpArmed, true);
+      assert.equal(res.position.tpOrderType, 'MARKET');
+      assert.equal(res.position.tpOrderId, null);
+      assert.equal(res.position.tpAlgoId, '6002');
+      assert.ok(logs.some((l) => l.includes(`Binance ${rejectCode}`) && l.includes('TAKE_PROFIT_MARKET')));
+
+      // Step 2: Subsequent reconcile sees existing TAKE_PROFIT_MARKET algo (hasTp=true) with zero extra TP calls.
+      const recOpen = await liveTrader.reconcile([res.position], false, BASE + 30_000);
+      assert.equal(recOpen.errors.length, 0);
+      assert.equal(recOpen.openPositions.length, 1);
+      assert.equal(recOpen.openPositions[0].tpOrderType, 'MARKET');
+      assert.equal(recOpen.openPositions[0].tpAlgoId, '6002');
+      assert.equal(limitTpAttempts, 1);
+      assert.equal(marketTpAttempts, 1);
+
+      // Step 3: When TAKE_PROFIT_MARKET fills, reconcile resolves actualOrderId=7777 and classifies TAKE_PROFIT!
+      positionOpen = false;
+      const recClosed = await liveTrader.reconcile(recOpen.openPositions, false, BASE + 65_000);
+      assert.equal(recClosed.closedTrades.length, 1);
+      assert.equal(recClosed.closedTrades[0].exitReason, 'TAKE_PROFIT');
+      assert.equal(recClosed.closedTrades[0].tpOrderType, 'MARKET');
+    } finally {
+      rmSync(tmp.dir, { recursive: true, force: true });
+    }
+  }
+
+  // Step 4: verifyAndProtectOpenPosition (reconcile on savedOpen after restart with empty orderMeta)
+  // falls back cleanly on -4016 and also syncs pre-existing TAKE_PROFIT_MARKET algo on a LIMIT-typed position.
+  let verifyLimitCalls = 0;
+  let verifyMarketCalls = 0;
+  const verifyAlgos: { algoId?: number; clientAlgoId: string; orderType: string; side: string }[] = [
+    {
+      algoId: 8001,
+      clientAlgoId: buildCompactClientId('s', 'ARCUSDT', Math.floor((BASE - HOUR) / 1000)),
+      orderType: 'STOP_MARKET',
+      side: 'BUY',
+    },
+  ];
+  const { fetchImpl: verifyFetch } = makeMockFetch((call) => {
+    if (call.path === '/fapi/v2/balance')
+      return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '95' }]);
+    if (call.path === '/fapi/v1/leverageBracket')
+      return jsonResp([{ symbol: 'ARCUSDT', brackets: [{ initialLeverage: 5 }] }]);
+    if (call.path === '/fapi/v2/positionRisk') {
+      return jsonResp([
+        {
+          symbol: 'ARCUSDT',
+          positionAmt: '-100',
+          entryPrice: '1.0',
+          markPrice: '0.98',
+          unRealizedProfit: '2.0',
+          leverage: '4',
+        },
+      ]);
+    }
+    if (call.path === '/fapi/v1/openOrders') return jsonResp([]);
+    if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp(verifyAlgos);
+    if (call.method === 'POST' && call.path === '/fapi/v1/order') {
+      verifyLimitCalls++;
+      return jsonResp({ code: -4016, msg: "Limit price can't be lower than minPrice." }, 400);
+    }
+    if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+      verifyMarketCalls++;
+      verifyAlgos.push({
+        algoId: 8002,
+        clientAlgoId: call.params.get('clientAlgoId')!,
+        orderType: 'TAKE_PROFIT_MARKET',
+        side: 'BUY',
+      });
+      return jsonResp({ algoId: 8002 });
+    }
+    return jsonResp({});
+  });
+
+  const tmp2 = tempPendingPath();
+  try {
+    const trader2 = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp2.path,
+      now: () => BASE,
+      fetchImpl: verifyFetch,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const savedPos: BotOpenPosition = {
+      tradeId: 'live_ARCUSDT_reconcile_tp',
+      mode: 'LIVE',
+      symbol: 'ARCUSDT',
+      side: 'SHORT',
+      openedAt: BASE,
+      barOpenTime: BASE - HOUR,
+      qty: 100,
+      initialQty: 100,
+      stepDecimals: 0,
+      entrySignal: 1.0,
+      fillPrice: 1.0,
+      markPrice: 0.98,
+      stopLoss: 1.12,
+      takeProfit: 0.76,
+      slPct: 0.12,
+      tpPct: 0.24,
+      leverage: 4,
+      plannedRiskUsdt: 12,
+      actualRiskUsdt: 12,
+      marginUsdt: 25,
+      unrealizedPnlUsdt: 2,
+      unrealizedR: 0.1667,
+      slArmed: true,
+      tpArmed: false,
+      tpOrderType: 'LIMIT',
+      tpOrderId: 'stale-limit-id',
+      tpAlgoId: null,
+      decimals: 4,
+      confidenceScore: 3,
+      confidenceTier: 'MED',
+    };
+
+    const first = await trader2.reconcile([savedPos], false, BASE + 30_000);
+    assert.equal(first.errors.length, 0);
+    assert.equal(verifyLimitCalls, 1);
+    assert.equal(verifyMarketCalls, 1);
+    assert.equal(first.openPositions[0].tpArmed, true);
+    assert.equal(first.openPositions[0].tpOrderType, 'MARKET');
+    assert.equal(first.openPositions[0].tpOrderId, null);
+    assert.equal(first.openPositions[0].tpAlgoId, '8002');
+
+    // Reconciling even a stale LIMIT-typed copy recognizes the open TAKE_PROFIT_MARKET algo and syncs fields cleanly.
+    const second = await trader2.reconcile([savedPos], false, BASE + 60_000);
+    assert.equal(second.errors.length, 0);
+    assert.equal(verifyLimitCalls, 1, 'No duplicate TP placement when TAKE_PROFIT_MARKET already exists');
+    assert.equal(verifyMarketCalls, 1);
+    assert.equal(second.openPositions[0].tpOrderType, 'MARKET');
+    assert.equal(second.openPositions[0].tpOrderId, null);
+    assert.equal(second.openPositions[0].tpAlgoId, '8002');
+  } finally {
+    rmSync(tmp2.dir, { recursive: true, force: true });
   }
 });

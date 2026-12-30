@@ -2305,3 +2305,635 @@ test('BrktWatcher fetches missing OI and L/S for brktHistory even when checkBarE
   assert.equal(histDoc.trades[0].takerBuyRatio, 0.4);
   assert.equal(histDoc.trades[0].checks?.retailTrapped, true);
 });
+
+test('BrktWatcher.prewarmMetrics warms L/S and OI for Paper picks, botExtraCoins, and open Paper trades with zero :00 REST waits', async (t) => {
+  // Base 24 closed bars [DAY0 - 22h .. DAY0 + 1h], then bar at DAY0 + 2h breaks SHORT on PICKUSDT and EXTRAUSDT.
+  const barOpen = DAY0 + 2 * HOUR;
+  const makeBars = (breaks: boolean): Candle[] => {
+    const out: Candle[] = [];
+    for (let i = -22; i <= 3; i++) {
+      const openTime = DAY0 + i * HOUR;
+      if (i === 2 && breaks) out.push(candle(openTime, 1, 1.0, 0.9, 0.91, HOUR, 0.4));
+      else if (i === 3) out.push(candle(openTime, 0.91, 0.92, 0.9, 0.91, HOUR, 0.5));
+      else out.push(candle(openTime, 1, 1.01, 0.99, 1));
+    }
+    return out;
+  };
+  const h1BySymbol: Record<string, Candle[]> = {
+    PICKUSDT: makeBars(true),
+    OPENUSDT: makeBars(false),
+    EXTRAUSDT: makeBars(true),
+    ROTUSDT: makeBars(false),
+  };
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+
+  let now = barOpen + 57 * 60_000 + 3000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const sym = searchParams.get('symbol')!;
+      const src = searchParams.get('interval') === '1d' ? d1 : h1BySymbol[sym];
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/premiumIndex' || pathname === '/fapi/v1/fundingInfo') {
+      return Response.json([]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  const lsCalls: string[] = [];
+  const oiCalls: string[] = [];
+  const logs: string[] = [];
+  const saved: BrktSaved = {
+    memory: {
+      alertNumber: 0,
+      lastScanDay: DAY0,
+      unsent: [],
+      coins: {
+        OPENUSDT: {
+          pick: { kind: 'volatile', rank: 2 },
+          rules: RULES,
+          memory: {
+            candle: barOpen - HOUR,
+            formingCandle: 0,
+            trade: {
+              id: 'OPENUSDT-open',
+              strategyVersion: BRKT_STRATEGY_VERSION,
+              symbol: 'OPENUSDT',
+              side: 'SHORT',
+              pick: { kind: 'volatile', rank: 2 },
+              candle: barOpen - 2 * HOUR,
+              openedAt: barOpen - HOUR,
+              closedAt: null,
+              won: null,
+              entry: 1,
+              stopLoss: 1.1,
+              takeProfit: 0.8,
+              slPct: 0.1,
+              tpPct: 0.2,
+              atrMult: 3,
+              rr: 2,
+              risk: 0.65,
+              r: null,
+              fundingR: 0,
+              decimals: 4,
+            },
+            shadowTrade: null,
+          },
+        },
+      },
+    },
+    trades: [],
+  };
+
+  const watcher = new BrktWatcher(
+    saved,
+    null,
+    (msg) => logs.push(msg),
+    null,
+    async (symbol, _start, end) => {
+      lsCalls.push(`${symbol}@${end}`);
+      return [{ timestamp: barOpen, longShortRatio: 1.85 }];
+    },
+    async (symbol, _start, end) => {
+      oiCalls.push(`${symbol}@${end}`);
+      return [
+        { timestamp: barOpen - 12 * HOUR, sumOpenInterest: 1000 },
+        { timestamp: barOpen, sumOpenInterest: 1050 },
+      ];
+    },
+  );
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['PICKUSDT', 'OPENUSDT', 'EXTRAUSDT', 'ROTUSDT'],
+      coins: [
+        { symbol: 'PICKUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.4 },
+        { symbol: 'OPENUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.3 },
+        { symbol: 'EXTRAUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.2 },
+        { symbol: 'ROTUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.1 },
+      ],
+    },
+    rules: { PICKUSDT: RULES, OPENUSDT: RULES, EXTRAUSDT: RULES, ROTUSDT: RULES },
+  };
+  const paperInputs: BrktInputs = {
+    settings: { ...DEFAULT_BRKT_SETTINGS, volCoins: 2, spikeCoins: 0 },
+    watchlist: [],
+  };
+  const botCandidates: string[] = [];
+  const botOverlay = {
+    strategy: { ...DEFAULT_BRKT_SETTINGS, volCoins: 3 as const, spikeCoins: 0 as const },
+    evaluateEntries: true,
+    openSymbols: ['ROTUSDT'],
+    onSignals: ({ candidates }: { candidates: { symbol: string }[] }) => {
+      botCandidates.push(...candidates.map((c) => c.symbol));
+    },
+  };
+
+  // :57:03 regular check registers this.coins (PICKUSDT, OPENUSDT) and botExtraCoins (EXTRAUSDT, ROTUSDT).
+  // Step 3 warms OI for PICKUSDT only (skips OPENUSDT because coin.memory.trade !== null, and skips botExtraCoins).
+  await watcher.check(scan, paperInputs, now, botOverlay);
+  assert.deepEqual(oiCalls, [`PICKUSDT@${barOpen}`]);
+  assert.deepEqual(lsCalls, []);
+
+  // Pre-warm at :57:03 warms L/S for PICKUSDT + both L/S and OI for OPENUSDT and EXTRAUSDT; skips ROTUSDT.
+  const prewarm1 = await watcher.prewarmMetrics(scan, paperInputs, now, botOverlay);
+  assert.equal(prewarm1.barOpenTime, barOpen);
+  assert.equal(prewarm1.warmed, 3);
+  assert.equal(prewarm1.alreadyCached, 0);
+  assert.deepEqual(
+    new Set(lsCalls),
+    new Set([`PICKUSDT@${barOpen}`, `OPENUSDT@${barOpen}`, `EXTRAUSDT@${barOpen}`]),
+  );
+  assert.deepEqual(
+    new Set(oiCalls),
+    new Set([`PICKUSDT@${barOpen}`, `OPENUSDT@${barOpen}`, `EXTRAUSDT@${barOpen}`]),
+  );
+  assert.deepEqual(logs, [], 'prewarmMetrics stays silent on success');
+
+  // Calling prewarmMetrics again at :58:03 is a complete RAM no-op.
+  const prewarm2 = await watcher.prewarmMetrics(scan, paperInputs, barOpen + 58 * 60_000 + 3000, botOverlay);
+  assert.equal(prewarm2.warmed, 0);
+  assert.equal(prewarm2.alreadyCached, 3);
+  assert.equal(lsCalls.length, 3);
+  assert.equal(oiCalls.length, 3);
+
+  // Subsequent :00:03 breakout check hits RAM with ZERO additional L/S calls and zero OI calls for barOpen!
+  const lsBeforeClose = lsCalls.length;
+  const oiForBarOpenBefore = oiCalls.filter((c) => c.endsWith(`@${barOpen}`)).length;
+  now = barOpen + HOUR + 3000;
+  const closeRes = await watcher.check(scan, paperInputs, now, botOverlay);
+  assert.equal(lsCalls.length, lsBeforeClose, ':00 breakout makes 0 extra fetchLongShort calls');
+  assert.equal(
+    oiCalls.filter((c) => c.endsWith(`@${barOpen}`)).length,
+    oiForBarOpenBefore,
+    ':00 breakout makes 0 extra fetchOpenInterest calls for the closing bar',
+  );
+  assert.ok(closeRes.trades.some((tr) => tr.symbol === 'PICKUSDT' && tr.candle === barOpen));
+  assert.deepEqual(new Set(botCandidates), new Set(['PICKUSDT', 'EXTRAUSDT']));
+});
+
+test('BrktWatcher.prewarmMetrics applies 3% proximity filter to watched coins, handles errors, gating, and 23:57 UTC rollover', async (t) => {
+  const bar23 = DAY0 + 23 * HOUR;
+  const makeWatchedBars = (liveClose: number, spikeAtClose = false): Candle[] => {
+    const out: Candle[] = [];
+    for (let i = -1; i <= 24; i++) {
+      const openTime = DAY0 + i * HOUR;
+      if (i === 23) {
+        const close = spikeAtClose ? 0.85 : liveClose;
+        out.push(candle(openTime, 1.0, 1.0, Math.min(close, 1.0), close, HOUR, 0.4));
+      } else if (i === 24) {
+        out.push(candle(openTime, 0.85, 0.86, 0.84, 0.85, HOUR, 0.5));
+      } else {
+        // Rolling 24h band: [0.90, 1.10]
+        out.push(candle(openTime, 1.0, 1.1, 0.9, 1.0));
+      }
+    }
+    return out;
+  };
+
+  let spikeFar = false;
+  let now = bar23 + 57 * 60_000 + 3000;
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+  const d1LowVol: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 30_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 30_000_000 },
+  ];
+
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      const sym = searchParams.get('symbol')!;
+      if (searchParams.get('interval') === '1d') {
+        return Response.json(
+          (sym === 'LOWVOLUSDT' ? d1LowVol : d1).filter((c) => c.openTime <= now).map(rawCandle),
+        );
+      }
+      const src =
+        sym === 'NEARUSDT'
+          ? makeWatchedBars(0.92) // 2.2% above 0.90 -> within 3%
+          : sym === 'FARUSDT'
+            ? makeWatchedBars(1.0, spikeFar) // 11% from both 0.90 and 1.10 -> skipped until spike
+            : makeWatchedBars(1.0);
+      return Response.json(src.filter((c) => c.openTime <= now).map(rawCandle));
+    }
+    if (pathname === '/fapi/v1/premiumIndex' || pathname === '/fapi/v1/fundingInfo') {
+      return Response.json([]);
+    }
+    return new Response('', { status: 404 });
+  });
+
+  let failLsOnce = true;
+  const lsCalls: string[] = [];
+  const watcher = new BrktWatcher(
+    { memory: null, trades: [] },
+    null,
+    () => {},
+    null,
+    async (symbol, _s, end) => {
+      lsCalls.push(`${symbol}@${end}`);
+      if (failLsOnce && symbol === 'NEARUSDT') {
+        failLsOnce = false;
+        throw new Error('transient timeout');
+      }
+      return [{ timestamp: bar23, longShortRatio: 1.9 }];
+    },
+    async () => [
+      { timestamp: bar23 - 12 * HOUR, sumOpenInterest: 1000 },
+      { timestamp: bar23, sumOpenInterest: 1050 },
+    ],
+  );
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['LOWVOLUSDT', 'NEARUSDT', 'FARUSDT'],
+      coins: [
+        { symbol: 'LOWVOLUSDT', volume: 30_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.4 },
+        { symbol: 'NEARUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.2 },
+        { symbol: 'FARUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.1 },
+      ],
+    },
+    rules: { LOWVOLUSDT: RULES, NEARUSDT: RULES, FARUSDT: RULES },
+  };
+  const inputs: BrktInputs = {
+    settings: { ...DEFAULT_BRKT_SETTINGS, volCoins: 1, spikeCoins: 0 },
+    watchlist: ['NEARUSDT', 'FARUSDT'],
+  };
+
+  // Register coins at 23:57:03 UTC.
+  await watcher.check(scan, inputs, now);
+
+  // Disabled Paper + absent/locked Bot skips pre-warm completely.
+  const disabledRes = await watcher.prewarmMetrics(
+    scan,
+    { ...inputs, settings: { ...inputs.settings, enabled: false } },
+    now,
+    { strategy: inputs.settings, evaluateEntries: false, onSignals: () => {} },
+  );
+  assert.equal(disabledRes.warmed, 0);
+  assert.equal(lsCalls.length, 0);
+
+  // Disabled Paper + active Bot skips <$50M Bot picks.
+  const lowVolBotRes = await watcher.prewarmMetrics(
+    scan,
+    { ...inputs, settings: { ...inputs.settings, enabled: false } },
+    now,
+    { strategy: inputs.settings, evaluateEntries: true, onSignals: () => {} },
+  );
+  assert.equal(lowVolBotRes.warmed, 0);
+  assert.equal(lsCalls.length, 0);
+
+  // Enabled Paper at 23:57:03 warms LOWVOLUSDT (<$50M Paper pick) + NEARUSDT (<=3%) for 23:00:00 (not 00:00:00),
+  // skips FARUSDT, and swallows transient NEARUSDT failure without caching null.
+  const warm2357 = await watcher.prewarmMetrics(scan, inputs, now);
+  assert.equal(warm2357.barOpenTime, bar23);
+  assert.deepEqual(new Set(lsCalls), new Set([`LOWVOLUSDT@${bar23}`, `NEARUSDT@${bar23}`]));
+
+  // Retry at 23:58:03 skips already-warm LOWVOLUSDT and cleanly retries NEARUSDT!
+  const warm2358 = await watcher.prewarmMetrics(scan, inputs, bar23 + 58 * 60_000 + 3000);
+  assert.equal(warm2358.warmed, 1);
+  assert.equal(warm2358.alreadyCached, 1);
+  assert.equal(lsCalls.filter((c) => c === `NEARUSDT@${bar23}`).length, 2);
+
+  // If FARUSDT unexpectedly spikes past 0.90 at 00:00:03, lazy fetch still fires cleanly.
+  spikeFar = true;
+  now = DAY0 + DAY + 3000;
+  const closeRes = await watcher.check(scan, inputs, now);
+  assert.ok(lsCalls.includes(`FARUSDT@${bar23}`), 'skipped watched coin falls back lazily at :00');
+  assert.ok(closeRes.trades.some((tr) => tr.symbol === 'FARUSDT' && tr.candle === bar23));
+});
+
+test('BrktWatcher.activeHourlySymbols scopes WS barrier to strategy picks, real open strategy trades, and botExtraCoins', async (t) => {
+  const barOpen = DAY0 + 2 * HOUR;
+  const bars: Candle[] = [];
+  for (let i = -24; i <= 2; i++) bars.push(candle(DAY0 + i * HOUR, 1, 1.01, 0.99, 1));
+  const d1: Candle[] = [
+    { ...candle(DAY0 - DAY, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+    { ...candle(DAY0, 1, 1.05, 0.95, 1, DAY), quoteVolume: 120_000_000 },
+  ];
+  const now = barOpen + 3000;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const { pathname, searchParams } = new URL(String(url));
+    if (pathname === '/fapi/v1/klines') {
+      return Response.json(
+        (searchParams.get('interval') === '1d' ? d1 : bars).filter((c) => c.openTime <= now).map(rawCandle),
+      );
+    }
+    if (pathname === '/fapi/v1/premiumIndex' || pathname === '/fapi/v1/fundingInfo') return Response.json([]);
+    return new Response('', { status: 404 });
+  });
+
+  const makeTrade = (sym: string, shadow: boolean): BrktTradeRecord => ({
+    id: `${sym}-1`,
+    strategyVersion: BRKT_STRATEGY_VERSION,
+    symbol: sym,
+    side: 'SHORT',
+    pick: { kind: 'volatile', rank: 1 },
+    candle: DAY0,
+    openedAt: DAY0 + HOUR,
+    closedAt: null,
+    won: null,
+    entry: 1,
+    stopLoss: 1.1,
+    takeProfit: 0.8,
+    slPct: 0.1,
+    tpPct: 0.2,
+    atrMult: 3,
+    rr: 2,
+    risk: 0.65,
+    shadow,
+    r: null,
+    fundingR: 0,
+    decimals: 4,
+  });
+
+  const saved: BrktSaved = {
+    memory: {
+      alertNumber: 0,
+      lastScanDay: DAY0,
+      unsent: [],
+      coins: {
+        OPENSTRATUSDT: {
+          pick: { kind: 'volatile', rank: 2 },
+          rules: RULES,
+          memory: {
+            candle: barOpen,
+            formingCandle: 0,
+            trade: makeTrade('OPENSTRATUSDT', false),
+            shadowTrade: null,
+          },
+        },
+        SHADOWONLYUSDT: {
+          pick: { kind: 'volatile', rank: 3 },
+          rules: RULES,
+          memory: {
+            candle: barOpen,
+            formingCandle: 0,
+            trade: null,
+            shadowTrade: makeTrade('SHADOWONLYUSDT', true),
+          },
+        },
+      },
+    },
+    trades: [],
+  };
+
+  const watcher = new BrktWatcher(
+    saved,
+    null,
+    () => {},
+    null,
+    async () => [],
+    async () => [],
+  );
+
+  // Even before first check(), shadow-only rotated coin is excluded while open strategy trade is kept.
+  assert.deepEqual(watcher.activeHourlySymbols(), ['OPENSTRATUSDT']);
+
+  const scan: SavedScan = {
+    scan: {
+      time: DAY0 + 30_000,
+      day: DAY0,
+      market: NEUTRAL,
+      symbols: ['PICK1USDT', 'BOTEXTRAUSDT', 'WATCHEDUSDT', 'OPENSTRATUSDT', 'SHADOWONLYUSDT'],
+      coins: [
+        { symbol: 'PICK1USDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.4 },
+        { symbol: 'BOTEXTRAUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.3 },
+        { symbol: 'WATCHEDUSDT', volume: 120_000_000, volumeRatio: 1.5, change: -0.05, swing: 0.1 },
+      ],
+    },
+    rules: {
+      PICK1USDT: RULES,
+      BOTEXTRAUSDT: RULES,
+      WATCHEDUSDT: RULES,
+      OPENSTRATUSDT: RULES,
+      SHADOWONLYUSDT: RULES,
+    },
+  };
+
+  await watcher.check(
+    scan,
+    { settings: { ...DEFAULT_BRKT_SETTINGS, volCoins: 1, spikeCoins: 0 }, watchlist: ['WATCHEDUSDT'] },
+    now,
+    {
+      strategy: { ...DEFAULT_BRKT_SETTINGS, volCoins: 2, spikeCoins: 0 },
+      evaluateEntries: true,
+      openSymbols: [],
+      onSignals: () => {},
+    },
+  );
+
+  assert.deepEqual(
+    new Set(watcher.activeHourlySymbols()),
+    new Set(['PICK1USDT', 'OPENSTRATUSDT', 'BOTEXTRAUSDT']),
+    'excludes watched and rotated-off shadowTrade-only coins from WS barrier',
+  );
+});
+
+test('BrktCoinHistory parallel shadow slots prevent Low breakouts from masking Med+ entries without extra replays', async () => {
+  // Build 24 warmup bars in [98, 100], then:
+  // - Bar 24 (t0): LONG breakout at 100.3 (Low 2/5: LONG=0, overshoot<0.5 ATR=0, SL uncapped=1, Vol>=100M=1, LS=1.5->trapped=0) -> shadowOpen under MED
+  // - Bar 25 (t0 + 1h): LONG breakout at 103.0 (Med 3/5: decisiveBreak=1, slUncapped=1, highLiquidity=1, LS=0.4->trapped=1 -> High 4/5 or Med 3/5 w/ Rule C) -> enters open without being masked by Bar 24!
+  // - Bar 26 (t0 + 2h): another Low breakout while open is active -> ignored by shadowOpen (strict watcher.ts parity)
+  // - Bar 27 (t0 + 3h): rallies to hit TP for both shadowOpen (Bar 24) and open (Bar 25)
+  const bars: Candle[] = [];
+  for (let i = 0; i < 25; i++) {
+    bars.push(candle(DAY0 + i * HOUR, 99, 100, 98, 99.2, HOUR, 0.5));
+  }
+  const tLow = DAY0 + 25 * HOUR;
+  const tMed = DAY0 + 26 * HOUR;
+  const tAfter = DAY0 + 27 * HOUR;
+  const tExit = DAY0 + 28 * HOUR;
+
+  // Bar 25: subtle LONG breakout above 100 (overshoot = 0.2 / 2 = 0.1 ATR < 0.5 -> decisiveBreak=false, LS=1.4 -> trapped=false -> Low 1/5)
+  bars.push(candle(tLow, 99.5, 100.4, 99.3, 100.2, HOUR, 0.6));
+  // Bar 26: strong LONG breakout above 100.4 (close=102.5, overshoot > 0.5 ATR -> decisiveBreak=true, LS=0.5 -> trapped=true, vol=80M < 100M -> Med 3/5 w/ Rule C)
+  bars.push(candle(tMed, 100.2, 102.8, 100.0, 102.5, HOUR, 0.62));
+  // Bar 27: holds inside SL/TP of both trades
+  bars.push(candle(tAfter, 102.5, 104.0, 102.0, 103.5, HOUR, 0.6));
+  // Bar 28: pumps sharply to hit TP of both trades
+  bars.push(candle(tExit, 103.5, 125.0, 103.0, 124.0, HOUR, 0.6));
+
+  const daily = [
+    { ...candle(DAY0 - DAY, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+    { ...candle(DAY0, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+  ];
+  const lsMap = new Map<number, number>([
+    [tLow, 1.4], // LONG with LS > 1 -> retailTrapped = false -> score 1/5 (slUncapped only, vol 80M < 100M) -> LOW
+    [tMed, 0.5], // LONG with LS < 1 -> retailTrapped = true + decisiveBreak + slUncapped -> score 3/5 MED Rule C
+    [tAfter, 1.5],
+  ]);
+  const oiMap = new Map<number, number>([
+    [tLow - 12 * HOUR, 1000],
+    [tLow, 1050],
+    [tMed - 12 * HOUR, 1000],
+    [tMed, 1060],
+    [tAfter - 12 * HOUR, 1000],
+    [tAfter, 1070],
+  ]);
+
+  // 1. Full replay under MED must emit BOTH the Low shadow trade and the unmasked Med active trade.
+  const full = replayBrktCandles(bars, daily, [], [], DEFAULT_BRKT_SETTINGS, RULES, DAY0, lsMap, oiMap);
+  assert.ok(full);
+  assert.equal(full.closed.length, 2, 'both Low shadow trade and unmasked Med active trade closed');
+  const fullEntries = full.closed.map((tr) => tr.entry).sort((a, b) => a - b);
+  assert.deepEqual(fullEntries, [100.2, 102.5]);
+  assert.equal(
+    full.byMinConf?.LOW.closed.length,
+    1,
+    'under LOW floor, Bar 24 occupies open and blocks Bar 25',
+  );
+  assert.equal(
+    full.byMinConf?.HIGH.closed.length,
+    1,
+    'under HIGH floor, Bar 24 occupies shadowOpen and blocks Bar 25 shadow',
+  );
+
+  // 2. Incremental BrktCoinHistory.update shows simultaneous Open rows, sorts newest first, and switches floors with zero REST replays.
+  let replayCalls = 0;
+  const history = new BrktCoinHistory(async (_sym, s, r) => {
+    replayCalls++;
+    return replayBrktCandles(bars.slice(0, 25), daily, [], [], s, r, DAY0, lsMap, oiMap);
+  });
+
+  const baseCheck = (closed1h: Candle[], settings = DEFAULT_BRKT_SETTINGS, now = DAY0 + 26 * HOUR) => ({
+    symbol: 'MAGMAUSDT',
+    closed1h,
+    prevHigh: 100,
+    prevLow: 98,
+    yestVolume: 80_000_000,
+    daily,
+    scanDay: DAY0 + DAY,
+    market: NEUTRAL,
+    lsByBarTime: lsMap,
+    oiByBarTime: oiMap,
+    rules: RULES,
+    settings,
+    now,
+  });
+
+  assert.equal(history.update(baseCheck(bars.slice(0, 25))), null);
+  await history.idle();
+  assert.equal(replayCalls, 1);
+
+  // Initial document after warmup (0 trades)
+  const initialDoc = history.update(baseCheck(bars.slice(0, 25)));
+  assert.ok(initialDoc);
+  assert.equal(initialDoc.trades.length, 0);
+
+  // Advance through Bar 25 (Low) and Bar 26 (Med) -> BOTH are simultaneously open under MED, sorted newest first!
+  const overlapDoc = history.update(baseCheck(bars.slice(0, 27), DEFAULT_BRKT_SETTINGS, tMed + HOUR + 5_000));
+  assert.ok(overlapDoc);
+  assert.equal(overlapDoc.trades.length, 2, 'simultaneous Low shadowOpen and Med open are both visible');
+  assert.equal(overlapDoc.trades[0].entry, 102.5, 'newest entry (Med) appears first');
+  assert.equal(overlapDoc.trades[0].won, null);
+  assert.equal(overlapDoc.trades[1].entry, 100.2, 'older shadow entry (Low) appears second');
+  assert.equal(overlapDoc.trades[1].won, null);
+
+  // Switching minConfidence to LOW and back to MED reuses RAM floor books with ZERO extra REST replays.
+  const lowFloorDoc = history.update(
+    baseCheck(bars.slice(0, 27), { ...DEFAULT_BRKT_SETTINGS, minConfidence: 'LOW' }, tMed + HOUR + 10_000),
+  );
+  assert.ok(lowFloorDoc);
+  assert.equal(lowFloorDoc.trades.length, 1);
+  assert.equal(lowFloorDoc.trades[0].entry, 100.2);
+  assert.equal(replayCalls, 1, 'toggling minConfidence never triggers a REST replay');
+
+  const medAgainDoc = history.update(
+    baseCheck(bars.slice(0, 27), DEFAULT_BRKT_SETTINGS, tMed + HOUR + 15_000),
+  );
+  assert.ok(medAgainDoc);
+  assert.equal(medAgainDoc.trades.length, 2);
+  assert.equal(replayCalls, 1);
+
+  // No-op check on same bar returns null (no redundant Firestore writes).
+  assert.equal(
+    history.update(baseCheck(bars.slice(0, 27), DEFAULT_BRKT_SETTINGS, tMed + HOUR + 20_000)),
+    null,
+  );
+});
+
+test('BrktCoinHistory closes live forming-candle exits immediately after 60s guard and avoids false stop-first flip', async () => {
+  const bars: Candle[] = [];
+  for (let i = 0; i < 25; i++) {
+    bars.push(candle(DAY0 + i * HOUR, 99, 100, 98, 99.2, HOUR, 0.5));
+  }
+  const tSig = DAY0 + 25 * HOUR;
+  // Strong Med 3/5 LONG breakout at 102.5 (ATR ~= 2.0, SL ~= 6.0 -> ~96.5, TP ~= 114.5)
+  bars.push(candle(tSig, 99.5, 102.8, 99.4, 102.5, HOUR, 0.65));
+
+  const daily = [
+    { ...candle(DAY0 - DAY, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+    { ...candle(DAY0, 99, 100, 98, 99, DAY, 0.5), quoteVolume: 80_000_000 },
+  ];
+  const lsMap = new Map<number, number>([[tSig, 0.45]]);
+  const oiMap = new Map<number, number>([
+    [tSig - 12 * HOUR, 1000],
+    [tSig, 1080],
+  ]);
+
+  const history = new BrktCoinHistory(async (_sym, s, r) =>
+    replayBrktCandles(bars.slice(0, 25), daily, [], [], s, r, DAY0, lsMap, oiMap),
+  );
+  const openedAt = tSig + HOUR;
+
+  const makeCheck = (closed1h: Candle[], live1h: Candle | null, now: number) => ({
+    symbol: 'MAGMAUSDT',
+    closed1h,
+    live1h,
+    prevHigh: 100,
+    prevLow: 98,
+    yestVolume: 80_000_000,
+    daily,
+    scanDay: DAY0 + DAY,
+    market: NEUTRAL,
+    lsByBarTime: lsMap,
+    oiByBarTime: oiMap,
+    rules: RULES,
+    settings: DEFAULT_BRKT_SETTINGS,
+    now,
+  });
+
+  history.update(makeCheck(bars.slice(0, 25), null, openedAt));
+  await history.idle();
+  assert.ok(history.update(makeCheck(bars.slice(0, 25), null, openedAt)));
+
+  // At :00:03 (within 60s fresh-open guard): forming bar spiking past TP must NOT close the trade yet.
+  const spikeLive = candle(openedAt, 102.5, 125.0, 102.0, 124.0, HOUR, 0.7);
+  const openDoc = history.update(makeCheck(bars, spikeLive, openedAt + 3_000));
+  assert.ok(openDoc);
+  assert.equal(openDoc.trades.length, 1);
+  assert.equal(openDoc.trades[0].won, null, '60s fresh-open guard prevents immediate :00:03 close');
+
+  // At :04:00 (past 60s guard): forming bar hitting TP closes immediately with closedAt === now!
+  const hitAt = openedAt + 4 * 60_000;
+  const tpDoc = history.update(makeCheck(bars, spikeLive, hitAt));
+  assert.ok(tpDoc);
+  assert.equal(tpDoc.trades.length, 1);
+  assert.equal(tpDoc.trades[0].won, true);
+  assert.equal(tpDoc.trades[0].closedAt, hitAt, 'live exit uses exact wall-clock now without +1');
+
+  // At :05:00: no redundant doc emitted while bar is still forming.
+  assert.equal(history.update(makeCheck(bars, spikeLive, hitAt + 60_000)), null);
+
+  // At next :00 close: even if the finalized 1h bar later crashed through SL, the trade stays a Win (not flipped to SL)!
+  const wickedClosed = candle(openedAt, 102.5, 125.0, 80.0, 85.0, HOUR, 0.4);
+  const afterClose = history.update(makeCheck([...bars, wickedClosed], null, openedAt + HOUR + 3_000));
+  assert.equal(
+    afterClose,
+    null,
+    'already-closed live trade is not double-closed or flipped to SL on bar close',
+  );
+});

@@ -24,6 +24,7 @@ import io.github.serogee.signal.alerts.label
 import io.github.serogee.signal.data.Alert
 import io.github.serogee.signal.data.AlertType
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.ui.Message
 import io.github.serogee.signal.ui.StrategyTitleBar
 import io.github.serogee.signal.ui.color
@@ -36,6 +37,8 @@ import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.timeOf
+import java.time.Instant
+import java.time.ZoneId
 
 /** The last alerts, newest first. [alerts] is null until they were read. */
 @Composable
@@ -45,23 +48,26 @@ fun AlertsScreen(
     strategy: Strategy? = null,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
 ) = Column(Modifier.fillMaxSize()) {
     StrategyTitleBar("Alerts", strategy, active = strategyActive, onSwitch = onSwitchStrategy)
     if (alerts == null) return@Column
     if (alerts.isEmpty()) return@Column Message("No alerts yet")
-    val days = remember(alerts, dayOf(now, now)) { alerts.groupBy { dayOf(it.time, now) } }
+    val zone = timeDisplay.zoneId()
+    val todayKey = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val days = remember(alerts, todayKey, zone) { alerts.groupBy { dayOf(it.time, now, zone) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {
             item(day) {
                 Txt(day, Modifier.padding(vertical = 4.dp).semantics { heading() }, 12, Colors.Muted)
             }
-            items(list, { it.id }) { AlertRow(it) }
+            items(list, { it.id }) { AlertRow(it, zone) }
         }
     }
 }
 
 @Composable
-private fun AlertRow(alert: Alert) {
+private fun AlertRow(alert: Alert, zone: ZoneId) {
     Row(Modifier.fillMaxWidth().height(56.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Box(Modifier.width(24.dp), Alignment.Center) { IconView(alert.type.icon, 20, alert.type.color, 2) }
         val symbol = alert.symbol
@@ -83,7 +89,7 @@ private fun AlertRow(alert: Alert) {
                 }
                 alert.entry != null -> Txt(price(alert.entry, alert.decimals), weight = FontWeight.Medium)
             }
-            Txt(timeOf(alert.time), size = 12, color = Colors.Muted)
+            Txt(timeOf(alert.time, zone), size = 12, color = Colors.Muted)
         }
     }
 }

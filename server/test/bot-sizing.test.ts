@@ -7,6 +7,7 @@ import {
   checkFreshnessAndDrift,
   commonLotStep,
   computeEffectiveRisk,
+  computeFokLimitPrice,
   isBotClientId,
   sizeBotOrder,
   type DualLotRules,
@@ -206,4 +207,166 @@ test('buildCompactClientId stays <= 22 chars even on long Binance symbols and is
     buildCompactClientId('e', '1000000PEPEUSDT', barSec),
   );
   assert.equal(isBotClientId('manual_order_1'), false);
+});
+
+test('computeFokLimitPrice rounds strictly inward to tick and fails closed on invalid bounds', () => {
+  // 12% SL -> 1.00% cap. LONG rounds inward via floor; SHORT rounds inward via ceil.
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'LONG',
+      signalPrice: 1.003,
+      stopLoss: 0.88,
+      slPct: 0.12,
+      tick: 0.005,
+      decimals: 3,
+    }),
+    1.01, // 1.003 * 1.01 = 1.01303 -> floor to 0.005 = 1.010 (never exceeds 1.00%)
+  );
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'SHORT',
+      signalPrice: 1.003,
+      stopLoss: 1.12,
+      slPct: 0.12,
+      tick: 0.005,
+      decimals: 3,
+    }),
+    0.995, // 1.003 * 0.99 = 0.99297 -> ceil to 0.005 = 0.995 (never exceeds 1.00%)
+  );
+
+  // 2% SL -> 0.15 * 0.02 = 0.30% cap.
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'LONG',
+      signalPrice: 100,
+      stopLoss: 98,
+      slPct: 0.02,
+      tick: 0.1,
+      decimals: 1,
+    }),
+    100.3,
+  );
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'SHORT',
+      signalPrice: 100,
+      stopLoss: 102,
+      slPct: 0.02,
+      tick: 0.1,
+      decimals: 1,
+    }),
+    99.7,
+  );
+
+  // Coarse tick on sub-cent perp with 2% SL snaps strictly inward to signalPrice.
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'LONG',
+      signalPrice: 0.0025,
+      stopLoss: 0.00245,
+      slPct: 0.02,
+      tick: 0.00001,
+      decimals: 5,
+    }),
+    0.0025,
+  );
+
+  // Fail-closed guards: non-positive tick, inverted stopLoss, NaN.
+  assert.equal(
+    computeFokLimitPrice({ side: 'LONG', signalPrice: 10, stopLoss: 9, slPct: 0.1, tick: 0, decimals: 2 }),
+    null,
+  );
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'LONG',
+      signalPrice: 10,
+      stopLoss: 10.5,
+      slPct: 0.1,
+      tick: 0.01,
+      decimals: 2,
+    }),
+    null,
+  );
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'SHORT',
+      signalPrice: 10,
+      stopLoss: 9.5,
+      slPct: 0.1,
+      tick: 0.01,
+      decimals: 2,
+    }),
+    null,
+  );
+  assert.equal(
+    computeFokLimitPrice({
+      side: 'LONG',
+      signalPrice: NaN,
+      stopLoss: 9,
+      slPct: 0.1,
+      tick: 0.01,
+      decimals: 2,
+    }),
+    null,
+  );
+});
+
+test('sizeBotOrder validates limitPrice fail-closed and applies SHORT notional and LONG margin guards', () => {
+  const rules: DualLotRules = {
+    marketLot: { stepSize: 1, minQty: 1, maxQty: 100_000 },
+    limitLot: { stepSize: 1, minQty: 1, maxQty: 100_000 },
+    minNotional: 5,
+  };
+
+  // Fail-closed on invalid limitPrice (0 / NaN).
+  for (const bad of [0, -1, NaN, Infinity]) {
+    const res = sizeBotOrder({
+      entryPrice: 1,
+      stopLoss: 0.9,
+      effectiveRisk: 1,
+      serverMaxRiskUsd: 10,
+      availableBalance: 50,
+      leverage: 4,
+      lotRules: rules,
+      limitPrice: bad,
+    });
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.reason, 'INVALID_PRICE');
+  }
+
+  // SHORT with lower limitPrice: qty=10 at entry=0.526 ($5.26 >= $5.25) drops to $5.20 at limit=0.520 (< $5.25) -> bumps to 11.
+  const shortGuard = sizeBotOrder({
+    entryPrice: 0.526,
+    stopLoss: 0.588, // stopDist = 0.062 -> rawQty = 0.65 / 0.062 = 10.48 -> floor 10
+    effectiveRisk: 0.65,
+    serverMaxRiskUsd: 10,
+    availableBalance: 20,
+    leverage: 4,
+    lotRules: rules,
+    limitPrice: 0.52,
+  });
+  assert.equal(shortGuard.ok, true);
+  if (shortGuard.ok) {
+    assert.equal(shortGuard.qty, 11, 'SHORT bumps qty so qty * limitPrice meets minNotional');
+    assert.equal(shortGuard.bumped, true);
+    assert.ok(
+      Math.abs(shortGuard.notional - 11 * 0.526) < 1e-9,
+      'returned notional stays anchored to entryPrice',
+    );
+  }
+
+  // LONG with higher limitPrice: margin is checked against limitPrice (higher than entryPrice).
+  // qty=10, entry=1.00, limit=1.01, lev=4 -> entry margin*1.05 = 2.625, limit margin*1.05 = 2.65125.
+  const longMargin = sizeBotOrder({
+    entryPrice: 1.0,
+    stopLoss: 0.9,
+    effectiveRisk: 1.0,
+    serverMaxRiskUsd: 10,
+    availableBalance: 2.64,
+    leverage: 4,
+    lotRules: rules,
+    limitPrice: 1.01,
+  });
+  assert.equal(longMargin.ok, false);
+  if (!longMargin.ok) assert.equal(longMargin.reason, 'INSUFFICIENT_MARGIN');
 });

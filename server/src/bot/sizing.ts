@@ -205,6 +205,40 @@ export function ceilToStep(value: number, step: number): number {
   return snapStep(units, step, decimals);
 }
 
+/** Computes an inward-rounded LIMIT FOK entry price cap anchored strictly to signalPrice. */
+export function computeFokLimitPrice(input: {
+  side: 'LONG' | 'SHORT';
+  signalPrice: number;
+  stopLoss: number;
+  slPct: number;
+  tick: number;
+  decimals: number;
+}): number | null {
+  const { side, signalPrice, stopLoss, slPct, tick, decimals } = input;
+  if (
+    !Number.isFinite(signalPrice) ||
+    signalPrice <= 0 ||
+    !Number.isFinite(stopLoss) ||
+    stopLoss <= 0 ||
+    !Number.isFinite(slPct) ||
+    slPct <= 0 ||
+    !Number.isFinite(tick) ||
+    tick <= 0 ||
+    !Number.isInteger(decimals) ||
+    decimals < 0
+  ) {
+    return null;
+  }
+  const maxDriftPct = Math.min(BOT_MAX_DRIFT_FLAT, BOT_MAX_DRIFT_SL_SHARE * Math.max(0, slPct));
+  const rawCap = side === 'LONG' ? signalPrice * (1 + maxDriftPct) : signalPrice * (1 - maxDriftPct);
+  const steps = side === 'LONG' ? Math.floor(rawCap / tick + 1e-9) : Math.ceil(rawCap / tick - 1e-9);
+  if (steps <= 0) return null;
+  const limitPrice = Number((steps * tick).toFixed(decimals));
+  if (!Number.isFinite(limitPrice) || limitPrice <= 0) return null;
+  if (side === 'LONG' ? limitPrice <= stopLoss : limitPrice >= stopLoss) return null;
+  return limitPrice;
+}
+
 /** Sizes a bot entry across MARKET_LOT_SIZE + LOT_SIZE, minNotional buffer, +15% cap, server cap, and margin. */
 export function sizeBotOrder(input: {
   entryPrice: number;
@@ -214,6 +248,7 @@ export function sizeBotOrder(input: {
   availableBalance: number;
   leverage: number;
   lotRules: DualLotRules;
+  limitPrice?: number;
 }): OrderSizingResult {
   const stopDist = Math.abs(input.entryPrice - input.stopLoss);
   if (
@@ -228,6 +263,9 @@ export function sizeBotOrder(input: {
   ) {
     return { ok: false, reason: 'INVALID_PRICE', detail: 'Invalid entry, stop loss, risk, or leverage' };
   }
+  if (input.limitPrice !== undefined && (!Number.isFinite(input.limitPrice) || input.limitPrice <= 0)) {
+    return { ok: false, reason: 'INVALID_PRICE', detail: 'Invalid limit price' };
+  }
 
   const commonStep = commonLotStep(input.lotRules.marketLot.stepSize, input.lotRules.limitLot.stepSize);
   const commonMinQty = Math.max(input.lotRules.marketLot.minQty, input.lotRules.limitLot.minQty);
@@ -241,16 +279,20 @@ export function sizeBotOrder(input: {
     input.lotRules.minNotional * BOT_MIN_NOTIONAL_BUFFER_MULT,
     BOT_MIN_NOTIONAL_FLOOR_USDT,
   );
+  const notionalPrice =
+    input.limitPrice !== undefined ? Math.min(input.entryPrice, input.limitPrice) : input.entryPrice;
+  const marginPrice =
+    input.limitPrice !== undefined ? Math.max(input.entryPrice, input.limitPrice) : input.entryPrice;
   const rawQty = input.effectiveRisk / stopDist;
   const flooredQty = Math.min(floorToStep(rawQty, commonStep), commonMaxQty);
 
   let chosenQty = 0;
   let bumped = false;
 
-  if (flooredQty >= commonMinQty - EPS && flooredQty * input.entryPrice >= minNotionalBuffered - EPS) {
+  if (flooredQty >= commonMinQty - EPS && flooredQty * notionalPrice >= minNotionalBuffered - EPS) {
     chosenQty = flooredQty;
   } else {
-    const minQtyForNotional = Math.max(commonMinQty, minNotionalBuffered / input.entryPrice);
+    const minQtyForNotional = Math.max(commonMinQty, minNotionalBuffered / notionalPrice);
     const ceilQty = ceilToStep(minQtyForNotional, commonStep);
     if (ceilQty > commonMaxQty + EPS) {
       return {
@@ -274,7 +316,7 @@ export function sizeBotOrder(input: {
   }
 
   const notional = chosenQty * input.entryPrice;
-  const requiredMargin = notional / input.leverage;
+  const requiredMargin = (chosenQty * marginPrice) / input.leverage;
   if (input.availableBalance < requiredMargin * BOT_MARGIN_BUFFER_MULT - EPS) {
     return {
       ok: false,

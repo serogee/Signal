@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test, type TestContext } from 'node:test';
 import { resetLimits } from '../src/binance/client.ts';
+import { CandleStream } from '../src/binance/candle-stream.ts';
+import type { BrktBot } from '../src/bot/bot.ts';
+import { DEFAULT_BRKT_SETTINGS } from '../src/brkt/settings.ts';
 import type { Alert } from '../src/run/alerts.ts';
 import { formatOutage, nextCheck, Server, type LiveInputs, type Store } from '../src/run/server.ts';
 import { ProgressWriter, type ScanProgress } from '../src/run/scan-progress.ts';
@@ -275,4 +278,311 @@ test('logs connection failed once per outage and connection restored once on rec
     log.filter((line) => line.includes('Connection restored')),
     ['[Server] Connection restored (offline for 2m)', '[Server] Connection restored (offline for 2m)'],
   );
+});
+
+test('readClock defers periodic 15m sync when requested but still syncs on sleep jump or force', async (t) => {
+  const { binance, server } = await start(t);
+  const timeCalls = () => binance.requests.filter((r) => r.startsWith('/fapi/v1/time')).length;
+  const initialCalls = timeCalls();
+  assert.equal(initialCalls, 1);
+
+  // Advance 15 minutes in 1-minute steps so no sleep jump triggers; deferPeriodic=true skips the sync.
+  for (let i = 0; i < 15; i++) {
+    binance.now += 60_000;
+    t.mock.timers.tick(60_000);
+    await server.readClock(false, true);
+  }
+  assert.equal(timeCalls(), initialCalls, 'periodic refresh deferred on :00');
+
+  // Normal non-deferred call refreshes immediately.
+  await server.readClock(false, false);
+  assert.equal(timeCalls(), initialCalls + 1);
+
+  // Sleep jump (> 2m) still forces a sync even when deferPeriodic=true.
+  binance.now += 3 * 60_000;
+  t.mock.timers.tick(3 * 60_000);
+  await server.readClock(false, true);
+  assert.equal(timeCalls(), initialCalls + 2, 'sleep jump overrides deferPeriodic');
+
+  // force=true always syncs immediately.
+  await server.readClock(true, true);
+  assert.equal(timeCalls(), initialCalls + 3);
+});
+
+test('Server triggers Brkt pre-warm at :57 and :58 (<40s) and skips at :58:45 and :59', async (t) => {
+  const base = Date.UTC(2026, 11, 16, 6, 56, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: base });
+  const binance = new FakeBinance(base, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  let prewarmCalls = 0;
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  let brktChanged:
+    ((inputs: { settings: typeof DEFAULT_BRKT_SETTINGS; watchlist: string[] }) => void) | null = null;
+  const store: Store = new FakeStore();
+  store.brkt = {
+    load: async () => ({ memory: null, trades: [] }),
+    watch: (cb) => {
+      brktChanged = cb;
+    },
+    save: async () => {},
+    deleteOld: async () => {},
+  };
+
+  const server = new Server(
+    store,
+    async () => {},
+    () => {},
+  );
+  await server.start();
+  t.after(() => server.stop());
+
+  const origPrewarm = server['brktWatcher']!.prewarmMetrics.bind(server['brktWatcher']);
+  server['brktWatcher']!.prewarmMetrics = async (...args) => {
+    prewarmCalls++;
+    return origPrewarm(...args);
+  };
+
+  brktChanged!({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+  (store as FakeStore).changed(INPUTS);
+  while (server['running']) await server['running'];
+  assert.equal(prewarmCalls, 0, ':56:03 does not pre-warm');
+
+  const tickTo = async (minute: number, second: number) => {
+    const target = Date.UTC(2026, 11, 16, 6, minute, second);
+    const delta = target - binance.now;
+    binance.now = target;
+    t.mock.timers.tick(delta);
+    server.checkNow();
+    while (server['running']) await server['running'];
+  };
+
+  await tickTo(57, 3);
+  assert.equal(prewarmCalls, 1, ':57:03 triggers pre-warm');
+
+  await tickTo(58, 3);
+  assert.equal(prewarmCalls, 2, ':58:03 (<40s) triggers pre-warm');
+
+  await tickTo(58, 45);
+  assert.equal(prewarmCalls, 2, ':58:45 (>=40s) skips pre-warm');
+
+  await tickTo(59, 3);
+  assert.equal(prewarmCalls, 2, ':59:03 skips pre-warm');
+});
+
+test('Server WS 1h close barrier waits for all Brkt symbols, isolates V5 at :00:03, retries on problems, and guards clock floor and early timers', async (t) => {
+  const HOUR = 3_600_000;
+  const startAt = Date.UTC(2026, 11, 16, 6, 59, 3);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: startAt });
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => binance.fetch(url));
+
+  // Minimal fake WebSocket for CandleStream close events.
+  let onMessage: ((event: { data: string }) => void) | null = null;
+  const fakeSocket = {
+    readyState: 1,
+    send() {},
+    close() {
+      this.readyState = 3;
+    },
+    set onmessage(fn: ((event: { data: string }) => void) | null) {
+      onMessage = fn;
+    },
+    onopen: null as (() => void) | null,
+    onerror: null as (() => void) | null,
+    onclose: null as (() => void) | null,
+  };
+  const stream = new CandleStream(() => fakeSocket as unknown as WebSocket);
+  const push1hClose = (symbol: string, openTime: number) => {
+    const closeTime = openTime + HOUR - 1;
+    onMessage?.({
+      data: JSON.stringify({
+        data: {
+          s: symbol,
+          k: {
+            i: '1h',
+            t: openTime,
+            T: closeTime,
+            o: '1',
+            h: '1.1',
+            l: '0.9',
+            c: '1.05',
+            q: '1000',
+            Q: '600',
+            x: true,
+          },
+        },
+      }),
+    });
+  };
+
+  let brktChanged:
+    ((inputs: { settings: typeof DEFAULT_BRKT_SETTINGS; watchlist: string[] }) => void) | null = null;
+  const fakeStore = new FakeStore();
+  const store: Store = fakeStore;
+  store.brkt = {
+    load: async () => ({ memory: null, trades: [] }),
+    watch: (cb) => {
+      brktChanged = cb;
+    },
+    save: async () => {},
+    deleteOld: async () => {},
+  };
+
+  const botStub = {
+    start: async () => {},
+    stop: async () => {},
+    isEnabled: () => true,
+    isActive: () => true,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const server = new Server(
+    store,
+    async () => {},
+    () => {},
+    stream,
+    null,
+    null,
+    null,
+    botStub,
+  );
+  await server.start();
+  t.after(() => server.stop());
+  // Drive scheduled :00:03 ticks deterministically so jumping hours does not fire 59 background timers.
+  if (server['timer']) clearTimeout(server['timer']);
+
+  let brktCheckCalls = 0;
+  let brktCheckTimes: number[] = [];
+  let injectProblem = false;
+  const origBrktCheck = server['brktWatcher']!.check.bind(server['brktWatcher']);
+  server['brktWatcher']!.check = async (...args) => {
+    brktCheckCalls++;
+    brktCheckTimes.push(args[2]);
+    const res = await origBrktCheck(...args);
+    return injectProblem ? { ...res, problems: ['synthetic blip'] } : res;
+  };
+
+  brktChanged!({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+  fakeStore.changed(INPUTS);
+  while (server['running']) await server['running'];
+
+  const activeSymbols = server['brktWatcher']!.activeHourlySymbols();
+  assert.ok(activeSymbols.length >= 2, 'BrktWatcher tracks active hourly symbols');
+  const v5Before = fakeStore.saves.length;
+  const brktBefore = brktCheckCalls;
+
+  // Advance to 07:00:00.500 (closing bar 06:00:00).
+  const hour7 = Date.UTC(2026, 11, 16, 7, 0, 0);
+  const advanceTo = (target: number) => {
+    const delta = target - binance.now;
+    binance.now = target;
+    t.mock.timers.tick(delta);
+  };
+  advanceTo(hour7 + 500);
+
+  // Closing only the last symbol first must NOT trigger until ALL active symbols close.
+  push1hClose(activeSymbols.at(-1)!, hour7 - HOUR);
+  await Promise.resolve();
+  assert.equal(brktCheckCalls, brktBefore, 'barrier waits until all active symbols close');
+
+  for (const sym of activeSymbols.slice(0, -1)) push1hClose(sym, hour7 - HOUR);
+  while (server['running']) await server['running'];
+  assert.equal(brktCheckCalls, brktBefore + 1, 'barrier fires Brkt immediately once all symbols close');
+  assert.equal(fakeStore.saves.length, v5Before, 'early WS trigger leaves V5 untouched until :00:03');
+
+  // Regular 07:00:03.0 tick consumes the one-shot skip (no duplicate Brkt) and runs V5 cleanly.
+  advanceTo(hour7 + 3000);
+  server.checkNow();
+  while (server['running']) await server['running'];
+  assert.equal(brktCheckCalls, brktBefore + 1, ':00:03 skips duplicate Brkt after clean early WS pass');
+  assert.equal(fakeStore.saves.length, v5Before + 1, ':00:03 runs V5 normally');
+
+  // User edit at 07:00:15 still runs Brkt immediately (never suppressed for the whole minute).
+  advanceTo(hour7 + 15_000);
+  brktChanged!({ settings: { ...DEFAULT_BRKT_SETTINGS }, watchlist: [] });
+  while (server['running']) await server['running'];
+  assert.equal(brktCheckCalls, brktBefore + 2, ':00:15 user settings edit runs Brkt immediately');
+
+  // Hour 08:00: clock-floor guard + per-coin problem triggers :00:03 retry.
+  const hour8 = hour7 + HOUR;
+  advanceTo(hour8 - 20); // 20ms BEFORE 08:00:00.000
+  while (server['running']) await server['running'];
+  injectProblem = true;
+  const brktBefore8 = brktCheckCalls;
+  for (const sym of activeSymbols) push1hClose(sym, hour8 - HOUR);
+  await Promise.resolve();
+  assert.equal(brktCheckCalls, brktBefore8, 'clock-floor guard defers execution until now >= hourStart');
+
+  // Advance 45ms past 08:00:00.000 (20ms remaining + 20ms guard) so the clock-floor timer fires with now >= hour8.
+  advanceTo(hour8 + 25);
+  while (server['running']) await server['running'];
+  assert.equal(brktCheckCalls, brktBefore8 + 1);
+  assert.ok(brktCheckTimes.at(-1)! >= hour8, 'fast Brkt runs with now >= hourStart');
+
+  // Because early pass had changes.problems, 08:00:03.0 MUST retry Brkt!
+  injectProblem = false;
+  advanceTo(hour8 + 3000);
+  server.checkNow();
+  while (server['running']) await server['running'];
+  assert.equal(brktCheckCalls, brktBefore8 + 2, ':00:03 retries Brkt when early WS pass had problems');
+
+  // Queue priority: when running is busy with both pendingFastBrktHour and again=true,
+  // fast Brkt drains first WITHOUT clearing again so the queued regular run still executes after it.
+  const hour9 = hour8 + HOUR;
+  advanceTo(hour9 + 500);
+  while (server['running']) await server['running'];
+  const order: string[] = [];
+  let releaseBlocker!: () => void;
+  const blocker = new Promise<void>((resolve) => {
+    releaseBlocker = resolve;
+  });
+  const origRunBrktOnly = server['runBrktOnly'].bind(server);
+  const origRun = server['run'].bind(server);
+  server['runBrktOnly'] = async (h) => {
+    order.push('fastBrkt');
+    await origRunBrktOnly(h);
+  };
+  server['run'] = async () => {
+    order.push('regularRun');
+    await origRun();
+  };
+  server['running'] = blocker.finally(() => server['drainQueue']());
+  server.checkNow(); // sets again = true
+  for (const sym of activeSymbols) push1hClose(sym, hour9 - HOUR); // sets pendingFastBrktHour = hour9
+  releaseBlocker();
+  while (server['running']) await server['running'];
+  assert.deepEqual(
+    order,
+    ['fastBrkt', 'regularRun'],
+    'pendingFastBrktHour drains before again without dropping it',
+  );
+
+  // Windows early-timer guard: plan(target) called 5ms early schedules the NEXT minute, not target again.
+  advanceTo(hour9 + 2995); // 5ms before 09:00:03.000
+  let scheduledNext = 0;
+  const origSetTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', ((fn: () => void, ms?: number) => {
+    scheduledNext = ms ?? 0;
+    return origSetTimeout(fn, ms);
+  }) as typeof setTimeout);
+  server['plan'](hour9 + 3000);
+  assert.ok(scheduledNext >= 59_000, `plan(target) advances to next minute (got ${scheduledNext}ms)`);
+
+  // runBrktOnly safety guard: if clock offset nudges now < hourStart right before runBrkt(false),
+  // it bails without calling brktWatcher.check() and without setting brktFastHourSkipPending.
+  const hour10 = hour9 + HOUR;
+  advanceTo(hour10 - 5);
+  server['brktFastHourSkipPending'] = 0;
+  const brktBeforeBail = brktCheckCalls;
+  await origRunBrktOnly(hour10);
+  assert.equal(brktCheckCalls, brktBeforeBail, 'runBrktOnly bails when now < hourStart');
+  assert.equal(server['brktFastHourSkipPending'], 0, 'early bail preserves :00:03 fallback');
 });

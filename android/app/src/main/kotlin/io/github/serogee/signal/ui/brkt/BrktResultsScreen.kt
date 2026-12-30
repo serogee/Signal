@@ -85,6 +85,7 @@ import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.HealthWindow
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.blendBrktResults
 import io.github.serogee.signal.data.brktGreenMonths
 import io.github.serogee.signal.data.brktGroupByMonthBars
@@ -117,6 +118,7 @@ import io.github.serogee.signal.ui.theme.textStyle
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.abs
@@ -156,8 +158,8 @@ private fun formatCount(value: Int) = String.format(Locale.US, "%,d", value)
 private fun money(value: Double, plus: Boolean = true): String =
     signed(value, 2, plus).let { if (it[0].isDigit()) "$$it" else "${it[0]}$${it.drop(1)}" }
 
-private fun utcDateOf(timeMillis: Long): LocalDate =
-    Instant.ofEpochMilli(timeMillis).atZone(ZoneOffset.UTC).toLocalDate()
+private fun dateInZone(timeMillis: Long, zone: ZoneId): LocalDate =
+    Instant.ofEpochMilli(timeMillis).atZone(zone).toLocalDate()
 
 internal data class BrktKpiTile(
     val name: String,
@@ -245,6 +247,7 @@ fun BrktResultsScreen(
     botDemoResults: BotResults? = null,
     botLiveResults: BotResults? = null,
     initialSource: BrktResultsSource = BrktResultsSource.ALL,
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle> = { _, _, _ -> emptyList() },
 ) {
     var showBacktest by rememberSaveable { mutableStateOf(initialBacktest) }
@@ -296,6 +299,7 @@ fun BrktResultsScreen(
         settings = settings,
         now = now,
         start = start,
+        timeDisplay = timeDisplay,
         onPickSource = { source = it },
         onOpenBacktest = { showBacktest = true },
         loadSnapshotCandles = loadSnapshotCandles,
@@ -462,6 +466,7 @@ private fun BrktLiveResultsSection(
     settings: BrktSettings,
     now: Long,
     start: BrktSpan,
+    timeDisplay: TimeDisplay,
     onPickSource: (BrktResultsSource) -> Unit,
     onOpenBacktest: () -> Unit,
     loadSnapshotCandles: suspend (symbol: String, startTime: Long, endTime: Long) -> List<Candle>,
@@ -471,14 +476,28 @@ private fun BrktLiveResultsSection(
     var gran by rememberSaveable { mutableStateOf(VisualGranularity.Day) }
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var selectedPeriod by remember(span, source, chartMode, gran) { mutableStateOf<BrktVisualSelection?>(null) }
+    var selectedPeriod by remember(span, source, chartMode, gran, timeDisplay) { mutableStateOf<BrktVisualSelection?>(null) }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
+    val zone = timeDisplay.zoneId()
+    val useUtc = timeDisplay == TimeDisplay.UTC
     val paperPeriod = value?.let { span.of(it) }
     val demoPeriod = botDemoResults?.let { span.ofBot(it) }
     val livePeriod = botLiveResults?.let { span.ofBot(it) }
-    val blended = remember(source, paperPeriod, demoPeriod, livePeriod, settings, botSettings) {
-        blendBrktResults(source, paperPeriod, demoPeriod, livePeriod, settings, botSettings)
+    val demoAll = botDemoResults?.all
+    val liveAll = botLiveResults?.all
+    val blended = remember(source, paperPeriod, demoPeriod, livePeriod, demoAll, liveAll, settings, botSettings, timeDisplay) {
+        blendBrktResults(
+            source = source,
+            paper = paperPeriod,
+            demo = demoPeriod,
+            live = livePeriod,
+            appBrkt = settings,
+            botSettings = botSettings,
+            liveAll = liveAll,
+            demoAll = demoAll,
+            timeDisplay = timeDisplay,
+        )
     }
     val atrMult = value?.atrMult ?: botLiveResults?.atrMult ?: botDemoResults?.atrMult ?: settings.atrMult
     val rr = value?.rr ?: botLiveResults?.rr ?: botDemoResults?.rr ?: settings.rr
@@ -486,23 +505,24 @@ private fun BrktLiveResultsSection(
     val minConf = value?.minConfidence ?: settings.minConfidence
     val backtestRef = value?.backtest
 
+    val bucketZone = if (blended.dailyUsesServerUtc) ZoneOffset.UTC else zone
     val liveDays = blended.daily
     val (greenMo, totalMo) = remember(liveDays) { brktGreenMonths(liveDays) }
     val liveBars = remember(liveDays, gran) { barsOf(liveDays, gran, fillMonthGaps = false) }
     val monthBlocks = remember(liveDays) { brktGroupByYearQuarters(liveDays, includeEmptyQuarters = false) }
-    val today = remember(now) { utcDateOf(now) }
+    val today = remember(now, bucketZone) { dateInZone(now, bucketZone) }
     val dayBlocks = remember(liveDays, today) {
         val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
         brktGroupBySundayCalendar(liveDays, maxDate = cap)
     }
-    val filteredRecent = remember(blended.recent, selectedPeriod) {
+    val filteredRecent = remember(blended.recent, selectedPeriod, bucketZone) {
         val sel = selectedPeriod ?: return@remember blended.recent
-        blended.recent.filter { sel.matches(utcDateOf(it.time)) }
+        blended.recent.filter { sel.matches(dateInZone(it.time, bucketZone)) }
     }
-    val groupedRecent = remember(filteredRecent) {
+    val groupedRecent = remember(filteredRecent, useUtc) {
         groupByBrktMonth(
             items = filteredRecent,
-            yearMonthOf = { brktYearMonthOf(it.time, useUtc = true) },
+            yearMonthOf = { brktYearMonthOf(it.time, useUtc = useUtc) },
             keyOf = { idx, tr -> "${tr.key}-$idx" },
         )
     }
@@ -515,8 +535,9 @@ private fun BrktLiveResultsSection(
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
     }
 
-    val curveFromLabel = if (span == BrktSpan.Day) shortTime(blended.from) else dayOf(blended.from, now)
+    val curveFromLabel = if (span == BrktSpan.Day) shortTime(blended.from, zone) else dayOf(blended.from, now, zone)
     val curveToLabel = if (span == BrktSpan.Day) "Now" else "Today"
+    val liveBarSource = if (blended.dailyUsesServerUtc && !useUtc) "Live realized R (UTC)" else "Live realized R"
     val isExpanded = expanded && blended.trades > 0
 
     Box(Modifier.fillMaxSize()) {
@@ -635,7 +656,7 @@ private fun BrktLiveResultsSection(
                             totalMo = totalMo,
                             totalTrades = blended.trades,
                             selection = selectedPeriod,
-                            barSource = "Live realized R",
+                            barSource = liveBarSource,
                             onMode = { chartMode = it; zoom = 1.0f },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
@@ -673,8 +694,9 @@ private fun BrktLiveResultsSection(
                         grouped = groupedRecent,
                         showOriginBadges = blended.showOriginBadges,
                         now = now,
+                        useUtc = useUtc,
                         onSelectTrade = { tr ->
-                            activeSnapshot = tr.toSnapshot(maxSl = settings.maxSl, rr = rr)
+                            activeSnapshot = tr.toSnapshot(maxSl = settings.maxSl, rr = rr, useUtcTime = useUtc)
                         },
                     )
                 }
@@ -701,7 +723,7 @@ private fun BrktLiveResultsSection(
             totalMo = totalMo,
             totalTrades = blended.trades,
             selection = selectedPeriod,
-            barSource = "Live realized R",
+            barSource = liveBarSource,
             onMode = { chartMode = it; zoom = 1.0f },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
@@ -725,12 +747,18 @@ private fun BrktLiveResultsSection(
                                 confidenceTier = trade.confidenceTier,
                                 confidenceScore = trade.confidenceScore,
                                 slPct = trade.slPct,
-                                timestampText = brktRowTimestamp(trade.time, now, useUtc = true),
+                                timestampText = brktRowTimestamp(
+                                    trade.time,
+                                    now,
+                                    useUtc = useUtc,
+                                    compact = blended.showOriginBadges || trade.modifier != null,
+                                ),
                                 r = trade.r,
                                 durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                                 showDivider = idx < filteredRecent.lastIndex,
                                 originTag = if (blended.showOriginBadges) trade.origin else null,
-                                onClick = { activeSnapshot = trade.toSnapshot(maxSl = settings.maxSl, rr = rr) },
+                                modifierTag = trade.modifier,
+                                onClick = { activeSnapshot = trade.toSnapshot(maxSl = settings.maxSl, rr = rr, useUtcTime = useUtc) },
                             )
                         }
                     }
@@ -1748,6 +1776,7 @@ private fun LazyListScope.brktGroupedBlendedTradeItems(
     grouped: List<BrktGroupedItem<BlendedTrade>>,
     showOriginBadges: Boolean,
     now: Long,
+    useUtc: Boolean,
     onSelectTrade: (BlendedTrade) -> Unit,
 ) {
     items(grouped, key = { it.key }) { entry ->
@@ -1762,11 +1791,17 @@ private fun LazyListScope.brktGroupedBlendedTradeItems(
                     confidenceTier = trade.confidenceTier,
                     confidenceScore = trade.confidenceScore,
                     slPct = trade.slPct,
-                    timestampText = brktRowTimestamp(trade.time, now, useUtc = true),
+                    timestampText = brktRowTimestamp(
+                        trade.time,
+                        now,
+                        useUtc = useUtc,
+                        compact = showOriginBadges || trade.modifier != null,
+                    ),
                     r = trade.r,
                     durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                     showDivider = entry.showDivider,
                     originTag = if (showOriginBadges) trade.origin else null,
+                    modifierTag = trade.modifier,
                     onClick = { onSelectTrade(trade) },
                 )
             }

@@ -1,8 +1,12 @@
 package io.github.serogee.signal.data
 
+import java.time.Instant
+import java.time.LocalDate
+import java.util.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -38,6 +42,7 @@ class BrktResultsBlendingTest {
         netUsdt: Double,
         feeUsdt: Double = -0.02,
         fundingUsdt: Double = -0.01,
+        exitReason: BotExitReason = if (r > 0) BotExitReason.TAKE_PROFIT else BotExitReason.STOP_LOSS,
     ) = BotClosedTrade(
         tradeId = id,
         mode = mode,
@@ -67,7 +72,7 @@ class BrktResultsBlendingTest {
         fundingUsdt = fundingUsdt,
         netUsdt = netUsdt,
         tpOrderType = BotTpOrderType.LIMIT,
-        exitReason = if (r > 0) BotExitReason.TAKE_PROFIT else BotExitReason.STOP_LOSS,
+        exitReason = exitReason,
         orderId = "ord-$id",
         decimals = 4,
     )
@@ -201,7 +206,7 @@ class BrktResultsBlendingTest {
         assertEquals(45.2, blended.r, 0.001)
         assertEquals(0.65, blended.riskHint)
         assertTrue(blended.hasKindSplits)
-        assertFalse(blended.showOriginBadges)
+        assertTrue(blended.showOriginBadges)
         assertNull(blended.sourceSubtitle)
     }
 
@@ -259,5 +264,336 @@ class BrktResultsBlendingTest {
         assertEquals(1, blended.liveCount)
         assertEquals(1, blended.paperCount)
         assertEquals(0.90, blended.r, 0.001)
+    }
+
+    @Test
+    fun `manual close prioritizes closed Paper in ALL, keeps active blue Manual on LIVE and Option 2 fallback while Paper open`() {
+        // ARC: Live manually closed AND Paper already closed -> Paper wins in ALL with MANUAL_PAPER & null botExecution
+        // ENA: Live & Demo both manually closed while Paper is still open -> Option 2: Live beats Demo with MANUAL_ACTIVE
+        val live = BotResultsPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 1.10,
+            usdt = 1.10,
+            recent = listOf(
+                botTrade("live-ena", BotMode.LIVE, "ENAUSDT", Side.LONG, t0 + 2 * hour, t0 + 4 * hour, 0.50, 0.50, exitReason = BotExitReason.MANUAL_CLOSE),
+                botTrade("live-arc", BotMode.LIVE, "ARCUSDT", Side.SHORT, t0, t0 + 3 * hour, 0.60, 0.60, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val demo = BotResultsPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 0.45,
+            usdt = 0.45,
+            recent = listOf(
+                botTrade("demo-ena", BotMode.DEMO, "ENAUSDT", Side.LONG, t0 + 2 * hour, t0 + 4 * hour, 0.45, 0.45, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val paper = paperPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 1.98,
+            dollars = 1.29,
+            risk = 0.65,
+            recent = listOf(
+                paperTrade("ARCUSDT", Side.SHORT, t0 + hour, t0 + 6 * hour, 1.98),
+            ),
+        )
+
+        val all = blendBrktResults(BrktResultsSource.ALL, paper, demo, live, BrktSettings(), BrktBotSettings())
+        assertEquals(2, all.trades)
+        assertEquals(1, all.paperCount)
+        assertEquals(1, all.liveCount)
+        assertEquals(0, all.demoCount)
+        assertEquals(1.98 + 0.50, all.r, 0.001)
+
+        val arcRow = all.recent.first { it.symbol == "ARCUSDT" }
+        assertEquals(BrktTradeOrigin.PAPER, arcRow.origin)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, arcRow.modifier)
+        assertNull(arcRow.botExecution, "Overridden manual Paper row must clear botExecution to prevent double cards")
+        val arcNote = assertNotNull(arcRow.overrideNote)
+        assertEquals(BotMode.LIVE, arcNote.botMode)
+        assertEquals(BotOverrideKind.MANUAL_CLOSE, arcNote.kind)
+        assertTrue(arcNote.detail.contains("+0.60R"))
+
+        val enaRow = all.recent.first { it.symbol == "ENAUSDT" }
+        assertEquals(BrktTradeOrigin.LIVE, enaRow.origin)
+        assertEquals(BrktTradeModifier.MANUAL_ACTIVE, enaRow.modifier)
+        assertNotNull(enaRow.botExecution)
+        assertNull(enaRow.overrideNote)
+
+        // LIVE filter turns origin pills on and tags manual closes with active blue Manual
+        val liveOnly = blendBrktResults(BrktResultsSource.LIVE, paper, demo, live, BrktSettings(), BrktBotSettings())
+        assertTrue(liveOnly.showOriginBadges)
+        assertTrue(liveOnly.recent.all { it.modifier == BrktTradeModifier.MANUAL_ACTIVE })
+        assertEquals(1.10, liveOnly.r, 0.001)
+
+        // PAPER filter keeps closed Paper stats unchanged (never open ENA), with Paper + Manual pill and override note
+        val paperOnly = blendBrktResults(BrktResultsSource.PAPER, paper, demo, live, BrktSettings(), BrktBotSettings())
+        assertEquals(1, paperOnly.trades)
+        assertEquals(1, paperOnly.won)
+        assertEquals(1.98, paperOnly.r, 0.001)
+        assertEquals(1.29, paperOnly.dollars, 0.001)
+        assertEquals(0.65, paperOnly.riskHint)
+        assertTrue(paperOnly.hasKindSplits)
+        assertTrue(paperOnly.showOriginBadges)
+        assertEquals(BrktTradeOrigin.PAPER, paperOnly.recent.first().origin)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, paperOnly.recent.first().modifier)
+        assertNull(paperOnly.recent.first().botExecution)
+        val paperArcNote = assertNotNull(paperOnly.recent.first().overrideNote)
+        assertEquals(BotMode.LIVE, paperArcNote.botMode)
+        assertEquals(BotOverrideKind.MANUAL_CLOSE, paperArcNote.kind)
+        assertNull(paperOnly.sourceSubtitle)
+    }
+
+    @Test
+    fun `skip-only ALL preserves over-200 server Paper aggregates while annotating skipped rows`() {
+        val paper = paperPeriod(
+            from = t0,
+            won = 110,
+            trades = 250,
+            r = 88.5,
+            dollars = 57.53,
+            risk = 0.65,
+            volatile = Count(110, 250),
+            recent = listOf(
+                paperTrade("WIFUSDT", Side.SHORT, t0 + hour, t0 + 4 * hour, 1.98),
+                paperTrade("ARCUSDT", Side.LONG, t0 + 2 * hour, t0 + 5 * hour, -1.00),
+            ),
+        )
+        val live = BotResultsPeriod(
+            from = t0,
+            skippedCount = 1,
+            skips = listOf(
+                BotSkippedEntry("WIFUSDT", Side.SHORT, t0, t0 + hour + 3_000L, "Price drifted 1.45% (max 1.00%)"),
+            ),
+        )
+        val all = blendBrktResults(BrktResultsSource.ALL, paper, null, live, BrktSettings(), BrktBotSettings())
+        // Server aggregates preserved without truncating to paper.recent.size (2)
+        assertEquals(250, all.trades)
+        assertEquals(110, all.won)
+        assertEquals(88.5, all.r, 0.001)
+        assertEquals(0.65, all.riskHint)
+        assertTrue(all.hasKindSplits)
+        assertTrue(all.showOriginBadges)
+        assertEquals("1 Live skip, 250 Paper", all.sourceSubtitle)
+
+        val wif = all.recent.first { it.symbol == "WIFUSDT" }
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, wif.modifier)
+        assertEquals(BotOverrideKind.SKIPPED, wif.overrideNote?.kind)
+        assertEquals("Price drifted 1.45% (max 1.00%)", wif.overrideNote?.detail)
+        assertNull(all.recent.first { it.symbol == "ARCUSDT" }.modifier)
+
+        // PAPER filter preserves exact Paper aggregates with Paper + Skipped pill and no Bot skip subtitle
+        val paperOnly = blendBrktResults(BrktResultsSource.PAPER, paper, null, live, BrktSettings(), BrktBotSettings())
+        assertEquals(250, paperOnly.trades)
+        assertEquals(110, paperOnly.won)
+        assertEquals(88.5, paperOnly.r, 0.001)
+        assertEquals(57.53, paperOnly.dollars, 0.001)
+        assertTrue(paperOnly.hasKindSplits)
+        assertTrue(paperOnly.showOriginBadges)
+        assertNull(paperOnly.sourceSubtitle)
+        assertEquals(0, paperOnly.skippedCount)
+        val paperWif = paperOnly.recent.first { it.symbol == "WIFUSDT" }
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, paperWif.modifier)
+        assertEquals(BotOverrideKind.SKIPPED, paperWif.overrideNote?.kind)
+        assertEquals("Price drifted 1.45% (max 1.00%)", paperWif.overrideNote?.detail)
+        assertNull(paperOnly.recent.first { it.symbol == "ARCUSDT" }.modifier)
+    }
+
+    @Test
+    fun `cross-span liveAll annotates Day Paper rows across midnight without hiding non-manual trades`() {
+        val dayStart = t0 + 24 * hour
+        val paperDay = paperPeriod(
+            from = dayStart,
+            won = 2,
+            trades = 3,
+            r = 2.95,
+            dollars = 1.92,
+            recent = listOf(
+                // 1) Entry 23:00 yesterday (barOpen = dayStart - 2h), Live skipped yesterday, Paper closed 02:00 today
+                paperTrade("WIFUSDT", Side.SHORT, dayStart - hour, dayStart + 2 * hour, 1.98),
+                // 2) Entry 22:00 yesterday (barOpen = dayStart - 3h), Live closed manually 23:30 yesterday, Paper closed 03:00 today
+                paperTrade("TAOUSDT", Side.LONG, dayStart - 2 * hour, dayStart + 3 * hour, -1.01),
+                // 3) Entry 21:00 yesterday (barOpen = dayStart - 4h), Live hit TP 23:55 yesterday (non-manual), Paper hit TP 00:05 today
+                paperTrade("ARCUSDT", Side.SHORT, dayStart - 3 * hour, dayStart + 300_000L, 1.98),
+            ),
+        )
+        val liveDay = BotResultsPeriod(from = dayStart) // empty today
+        val liveAll = BotResultsPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 2.50,
+            usdt = 2.50,
+            skippedCount = 1,
+            recent = listOf(
+                botTrade("live-tao-man", BotMode.LIVE, "TAOUSDT", Side.LONG, dayStart - 3 * hour, dayStart - 1_800_000L, 0.55, 0.55, exitReason = BotExitReason.MANUAL_CLOSE),
+                botTrade("live-arc-tp", BotMode.LIVE, "ARCUSDT", Side.SHORT, dayStart - 4 * hour, dayStart - 300_000L, 1.95, 1.95, exitReason = BotExitReason.TAKE_PROFIT),
+            ),
+            skips = listOf(
+                BotSkippedEntry("WIFUSDT", Side.SHORT, dayStart - 2 * hour, dayStart - hour + 3_000L, "Binance -2019: Margin is insufficient."),
+            ),
+        )
+
+        val dayView = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = paperDay,
+            demo = null,
+            live = liveDay,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+            liveAll = liveAll,
+            demoAll = null,
+        )
+        assertEquals(3, dayView.trades)
+        assertTrue(dayView.showOriginBadges)
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, dayView.recent.first { it.symbol == "WIFUSDT" }.modifier)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, dayView.recent.first { it.symbol == "TAOUSDT" }.modifier)
+        // Non-manual yesterday Live trade in liveAll must NOT hide today's ARC Paper row!
+        val arc = dayView.recent.first { it.symbol == "ARCUSDT" }
+        assertEquals(BrktTradeOrigin.PAPER, arc.origin)
+        assertNull(arc.modifier)
+
+        // PAPER filter also tags cross-span skips and manual closes across midnight without altering Paper totals
+        val paperDayView = blendBrktResults(
+            source = BrktResultsSource.PAPER,
+            paper = paperDay,
+            demo = null,
+            live = liveDay,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+            liveAll = liveAll,
+            demoAll = null,
+        )
+        assertEquals(3, paperDayView.trades)
+        assertEquals(2.95, paperDayView.r, 0.001)
+        assertTrue(paperDayView.showOriginBadges)
+        assertNull(paperDayView.sourceSubtitle)
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, paperDayView.recent.first { it.symbol == "WIFUSDT" }.modifier)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, paperDayView.recent.first { it.symbol == "TAOUSDT" }.modifier)
+        assertNull(paperDayView.recent.first { it.symbol == "ARCUSDT" }.modifier)
+    }
+
+    @Test
+    fun `blendBrktResults re-buckets daily stats in chosen timezone up to 200 trades and flags server UTC fallback above 200`() {
+        val savedTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Manila"))
+            // 2026-12-17 18:00 UTC == 2026-12-18 02:00 Asia/Manila
+            val closedMs = Instant.parse("2026-12-17T18:00:00Z").toEpochMilli()
+            val single = paperPeriod(
+                from = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli(),
+                won = 1,
+                trades = 1,
+                r = 1.98,
+                dollars = 1.29,
+                recent = listOf(paperTrade("ARCUSDT", Side.SHORT, closedMs - 4 * hour, closedMs, 1.98)),
+            ).copy(daily = listOf(BrktDailyStat("2026-12-17", 1.98, 1, 0)))
+
+            val localView = blendBrktResults(
+                source = BrktResultsSource.ALL,
+                paper = single,
+                demo = null,
+                live = null,
+                appBrkt = BrktSettings(),
+                botSettings = null,
+                timeDisplay = TimeDisplay.LOCAL,
+            )
+            assertFalse(localView.dailyUsesServerUtc)
+            assertEquals(listOf(LocalDate.of(2026, 12, 18)), localView.daily.map { it.date })
+
+            val utcView = blendBrktResults(
+                source = BrktResultsSource.ALL,
+                paper = single,
+                demo = null,
+                live = null,
+                appBrkt = BrktSettings(),
+                botSettings = null,
+                timeDisplay = TimeDisplay.UTC,
+            )
+            assertFalse(utcView.dailyUsesServerUtc)
+            assertEquals(listOf(LocalDate.of(2026, 12, 17)), utcView.daily.map { it.date })
+
+            // >200 trades (trades > recent.size): falls back to server UTC daily and marks dailyUsesServerUtc = true.
+            val truncated = single.copy(trades = 250)
+            val fallbackView = blendBrktResults(
+                source = BrktResultsSource.ALL,
+                paper = truncated,
+                demo = null,
+                live = null,
+                appBrkt = BrktSettings(),
+                botSettings = null,
+                timeDisplay = TimeDisplay.LOCAL,
+            )
+            assertTrue(fallbackView.dailyUsesServerUtc)
+            assertEquals(listOf(LocalDate.of(2026, 12, 17)), fallbackView.daily.map { it.date })
+        } finally {
+            TimeZone.setDefault(savedTz)
+        }
+    }
+
+    @Test
+    fun `TimeDisplay summary formats positive, zero, negative, and half-hour offsets cleanly`() {
+        val savedTz = TimeZone.getDefault()
+        val winterMs = Instant.parse("2026-12-16T12:00:00Z").toEpochMilli()
+        try {
+            assertEquals("Exchange UTC clock", TimeDisplay.UTC.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Manila"))
+            assertEquals("Your timezone (UTC+8)", TimeDisplay.LOCAL.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            assertEquals("Your timezone (UTC+0)", TimeDisplay.LOCAL.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+            assertEquals("Your timezone (UTC+5:30)", TimeDisplay.LOCAL.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            assertEquals("Your timezone (UTC-5)", TimeDisplay.LOCAL.summary(winterMs))
+        } finally {
+            TimeZone.setDefault(savedTz)
+        }
+    }
+
+    @Test
+    fun `manual override hold duration matches Format duration for sub-minute and exact 24h holds`() {
+        val bar1 = t0
+        val bar2 = t0 + 2 * hour
+        val bar3 = t0 + 4 * hour
+        val live = BotResultsPeriod(
+            from = t0,
+            won = 3,
+            trades = 3,
+            r = 1.5,
+            usdt = 1.5,
+            recent = listOf(
+                // <1m hold (30s)
+                botTrade("sub-min", BotMode.LIVE, "ARCUSDT", Side.SHORT, bar1, bar1 + hour + 33_000L, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+                // Exact 24h hold
+                botTrade("exact-1d", BotMode.LIVE, "TAOUSDT", Side.LONG, bar2, bar2 + 25 * hour + 3_000L, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+                // 30h hold (1d 6h)
+                botTrade("day-plus", BotMode.LIVE, "WIFUSDT", Side.SHORT, bar3, bar3 + 31 * hour + 3_000L, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val paper = paperPeriod(
+            from = t0,
+            won = 3,
+            trades = 3,
+            r = 6.0,
+            dollars = 3.9,
+            recent = listOf(
+                paperTrade("ARCUSDT", Side.SHORT, bar1 + hour, bar1 + 5 * hour, 2.0),
+                paperTrade("TAOUSDT", Side.LONG, bar2 + hour, bar2 + 28 * hour, 2.0),
+                paperTrade("WIFUSDT", Side.SHORT, bar3 + hour, bar3 + 34 * hour, 2.0),
+            ),
+        )
+        val blended = blendBrktResults(BrktResultsSource.ALL, paper, null, live, BrktSettings(), BrktBotSettings())
+        assertTrue(blended.recent.first { it.symbol == "ARCUSDT" }.overrideNote!!.detail.endsWith("after <1m"))
+        assertTrue(blended.recent.first { it.symbol == "TAOUSDT" }.overrideNote!!.detail.endsWith("after 1d"))
+        assertTrue(blended.recent.first { it.symbol == "WIFUSDT" }.overrideNote!!.detail.endsWith("after 1d 6h"))
     }
 }

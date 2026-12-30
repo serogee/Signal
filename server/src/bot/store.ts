@@ -48,7 +48,7 @@ export interface BotMemoryState {
   handledActionIds: string[];
   /** Rolling last 200 executed/attempted entry keys (mode:symbol:barOpenTime). */
   handledEntryKeys: string[];
-  /** Rolling last 200 skip records for results skippedCount. */
+  /** Rolling last 200 skip records per mode for results skippedCount and skips. */
   skips: BotSkipRecord[];
   /** Rolling last 50 UI events mirrored into brktBot/status. */
   recentEvents: BotEvent[];

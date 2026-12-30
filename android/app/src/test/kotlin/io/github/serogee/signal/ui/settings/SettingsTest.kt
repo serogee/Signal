@@ -29,6 +29,7 @@ import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Release
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Stopped
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.UpdateState
 import io.github.serogee.signal.ui.BottomBar
 import io.github.serogee.signal.ui.Screenshots
@@ -43,6 +44,8 @@ class SettingsTest : Screenshots() {
     private var brktLevelHints by mutableStateOf(BrktLevelHints())
     private var brktRememberEnterNow by mutableStateOf(false)
     private var openDirection by mutableStateOf(OpenDirection.ENTRY)
+    private var timeDisplay by mutableStateOf(TimeDisplay.LOCAL)
+    private val fixedNow = 1_797_402_603_000L
     private val pressed = mutableListOf<String>()
 
     @Composable
@@ -69,6 +72,9 @@ class SettingsTest : Screenshots() {
             onUpdate = { pressed += "update" },
             openDirection = openDirection,
             onOpenDirection = { openDirection = it },
+            timeDisplay = timeDisplay,
+            onTimeDisplay = { timeDisplay = it },
+            now = fixedNow,
             botSettings = BrktBotSettings(),
             onBrktBot = { pressed += "bot" },
         )
@@ -106,6 +112,13 @@ class SettingsTest : Screenshots() {
         compose.onNodeWithText("Track price, up right").assertIsDisplayed()
         compose.onNodeWithContentDescription("Open direction Entry").performClick()
         assertEquals(OpenDirection.ENTRY, openDirection)
+        compose.onNodeWithText("Time display").assertIsDisplayed()
+        compose.onNodeWithText("Your timezone (UTC+8)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Time display UTC").performClick()
+        assertEquals(TimeDisplay.UTC, timeDisplay)
+        compose.onNodeWithText("Exchange UTC clock").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Time display Local").performClick()
+        assertEquals(TimeDisplay.LOCAL, timeDisplay)
         compose.onNodeWithContentDescription("Open V5 settings").performClick()
         compose.onNodeWithContentDescription("Open Brkt3 settings").performClick()
         compose.onNodeWithContentDescription("Open Brkt3 Binance Bot settings").performScrollTo().performClick()
