@@ -1345,3 +1345,121 @@ test('skips keep 200 per mode, log margin rejects without lock, truncate reasons
 
   await bot.stop();
 });
+
+test('BrktBot passes knownClosedTradeIds to startupRecover, reconcile, and syncLiveBalanceIfNeeded', async () => {
+  const store = new FakeBotStore();
+  store.saved.settings = {
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'LIVE',
+    enabled: true,
+  };
+  store.saved.liveTrades = [
+    {
+      tradeId: 'live_SKYAIUSDT_1798516800',
+      mode: 'LIVE',
+      symbol: 'SKYAIUSDT',
+      side: 'SHORT',
+      won: true,
+      exitWon: true,
+      r: 1.74,
+      priceR: 1.76,
+      fundingR: -0.02,
+      slPct: 0.12,
+      tpPct: 0.24,
+      openedAt: BASE - 10 * HOUR,
+      time: BASE - 5 * HOUR,
+      barOpenTime: BASE - 11 * HOUR,
+      entry: 0.048,
+      fillPrice: 0.048,
+      exitPrice: 0.0365,
+      slippagePct: 0,
+      stopLoss: 0.05376,
+      takeProfit: 0.03648,
+      qty: 100,
+      leverage: 4,
+      plannedRiskUsdt: 0.65,
+      actualRiskUsdt: 0.65,
+      feeUsdt: -0.01,
+      fundingUsdt: -0.01,
+      netUsdt: 1.13,
+      tpOrderType: 'LIMIT',
+      exitReason: 'TAKE_PROFIT',
+      orderId: 'ord-skyai',
+      decimals: 5,
+      confidenceScore: 3,
+      confidenceTier: 'MED',
+      checks: null,
+      oiChange12h: null,
+      takerBuyRatio: null,
+    },
+  ];
+
+  const startupSets: string[][] = [];
+  const reconcileSets: string[][] = [];
+  // Omit fetchBalance so syncLiveBalanceIfNeeded exercises its reconcile() fallback path.
+  const executor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    startupRecover: async (_open, _now, knownClosed) => {
+      startupSets.push([...(knownClosed ?? [])]);
+      return {
+        walletUsdt: 30,
+        freeMarginUsdt: 28,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'unused' }),
+    closePositionManual: async () => null,
+    reconcile: async (_open, _locked, _now, knownClosed) => {
+      reconcileSets.push([...(knownClosed ?? [])]);
+      return {
+        walletUsdt: 30,
+        freeMarginUsdt: 28,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  let now = BASE;
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  assert.deepEqual(startupSets, [['live_SKYAIUSDT_1798516800']]);
+
+  // Regular 30s reconcile passes knownClosedTradeIds.
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.deepEqual(reconcileSets.at(-1), ['live_SKYAIUSDT_1798516800']);
+
+  // Stale balance refresh on :00 candidate exercises syncLiveBalanceIfNeeded -> reconcile(knownClosedTradeIds).
+  const beforeSyncCalls = reconcileSets.length;
+  now += 5 * 60_000;
+  await bot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT', barOpenTime: now - HOUR, barCloseTime: now - 3_000 })],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.ok(reconcileSets.length > beforeSyncCalls, 'syncLiveBalanceIfNeeded invoked reconcile fallback');
+  assert.deepEqual(reconcileSets.at(-1), ['live_SKYAIUSDT_1798516800']);
+
+  await bot.stop();
+});

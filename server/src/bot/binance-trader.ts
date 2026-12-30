@@ -21,6 +21,8 @@ const RECV_WINDOW = 5_000;
 const DAY_MS = 86_400_000;
 const SEVEN_DAYS_MS = 7 * DAY_MS;
 const ORPHAN_LOOKBACK_DAYS = 30;
+const ALL_ORDERS_PAGE_LIMIT = 500;
+const MAX_ALL_ORDERS_PAGES_PER_CHUNK = 10;
 const IDLE_BALANCE_INTERVAL_MS = 60_000;
 const LEVERAGE_BRACKET_TTL_MS = DAY_MS;
 const FUNDING_JITTER_MS = 30_000;
@@ -32,6 +34,11 @@ const round2 = (value: number): number => Math.round(value * 100) / 100;
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
 const formatQty = (qty: number, decimals: number): string => qty.toFixed(Math.max(0, decimals));
 const formatPrice = (price: number, decimals: number): string => price.toFixed(Math.max(0, decimals));
+const isTrueFlag = (value: boolean | string | undefined): boolean => value === true || value === 'true';
+
+function sortOrdersNewestFirst(orders: readonly RawOrderResp[]): RawOrderResp[] {
+  return [...orders].reverse().sort((a, b) => (b.updateTime ?? b.time ?? 0) - (a.updateTime ?? a.time ?? 0));
+}
 
 export class BinanceApiError extends Error {
   readonly status: number;
@@ -119,6 +126,8 @@ interface RawOrderResp {
   avgPrice?: string;
   origQty?: string;
   side?: string;
+  reduceOnly?: boolean | string;
+  closePosition?: boolean | string;
   updateTime?: number;
   time?: number;
 }
@@ -888,7 +897,11 @@ export class BinanceTrader implements LiveBotExecutor {
    * - Arms missing SL/TP (checking markPrice first) or emergency-closes unrecoverable orphans
    * - Settles any saved positions closed while offline.
    */
-  async startupRecover(savedOpen: readonly BotOpenPosition[], now: number): Promise<LiveReconcileOutput> {
+  async startupRecover(
+    savedOpen: readonly BotOpenPosition[],
+    now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
+  ): Promise<LiveReconcileOutput> {
     const errors: LiveReconcileOutput['errors'] = [];
     const closedTrades: BotClosedTrade[] = [];
     let lockReason: string | null = null;
@@ -976,7 +989,7 @@ export class BinanceTrader implements LiveBotExecutor {
     // 2. Detect crash-orphaned bot positions (even >7d old!) on Binance not present in managed map.
     for (const [symbol, risk] of nonZeroBySymbol) {
       if (managed.has(symbol)) continue;
-      const detected = await this.detectOrphanBotPosition(symbol, risk, now);
+      const detected = await this.detectOrphanBotPosition(symbol, risk, now, knownClosedTradeIds);
       if (!detected) continue; // Unrelated manual position -> leave untouched!
 
       if (detected.stopLoss !== null && detected.takeProfit !== null) {
@@ -1084,10 +1097,11 @@ export class BinanceTrader implements LiveBotExecutor {
     openPositions: readonly BotOpenPosition[],
     _locked: boolean,
     now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
   ): Promise<LiveReconcileOutput> {
     if (!this.inFlight && this.hasPendingEntries()) {
       try {
-        const rec = await this.startupRecover(openPositions, now);
+        const rec = await this.startupRecover(openPositions, now, knownClosedTradeIds);
         this.lastIdleBalanceAt = now;
         return rec;
       } catch (error) {
@@ -1718,40 +1732,137 @@ export class BinanceTrader implements LiveBotExecutor {
     return { position: updated };
   }
 
+  private async fetchWindowOrders(
+    symbol: string,
+    startTime: number,
+    endTime: number,
+  ): Promise<RawOrderResp[]> {
+    const collected: RawOrderResp[] = [];
+    const seenIds = new Set<string>();
+    let cursorStart = startTime;
+
+    for (let page = 0; page < MAX_ALL_ORDERS_PAGES_PER_CHUNK; page++) {
+      const batch = await this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/allOrders', {
+        symbol,
+        startTime: cursorStart,
+        endTime,
+        limit: ALL_ORDERS_PAGE_LIMIT,
+      });
+      if (!Array.isArray(batch) || batch.length === 0) break;
+
+      let maxTime = -1;
+      for (const o of batch) {
+        const idKey = o.orderId !== undefined ? String(o.orderId) : null;
+        if (idKey !== null) {
+          if (seenIds.has(idKey)) continue;
+          seenIds.add(idKey);
+        }
+        collected.push(o);
+        const createdAt = o.time ?? o.updateTime;
+        if (typeof createdAt === 'number' && Number.isFinite(createdAt) && createdAt > maxTime) {
+          maxTime = createdAt;
+        }
+      }
+
+      if (batch.length < ALL_ORDERS_PAGE_LIMIT) break;
+      if (maxTime < cursorStart) break;
+      const nextStart = maxTime + 1;
+      if (nextStart > endTime) break;
+      cursorStart = nextStart;
+    }
+
+    return collected;
+  }
+
   private async detectOrphanBotPosition(
     symbol: string,
     risk: RawPositionRisk,
     now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
   ): Promise<{ position: BotOpenPosition; stopLoss: number | null; takeProfit: number | null } | null> {
+    const rawAmt = Number(risk.positionAmt);
+    const side: Side = rawAmt >= 0 ? 'LONG' : 'SHORT';
+    const entrySide: 'BUY' | 'SELL' = side === 'LONG' ? 'BUY' : 'SELL';
+    const exitSide: 'BUY' | 'SELL' = side === 'LONG' ? 'SELL' : 'BUY';
+
     const [openAlgos, openOrders] = await Promise.all([
       this.client.signedRequest<RawAlgoOrderResp[]>('GET', '/fapi/v1/openAlgoOrders', { symbol }),
       this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/openOrders', { symbol }),
     ]);
 
-    const botSl = openAlgos.find((a) => isBotClientId(a.clientAlgoId, 's'));
-    const botTpAlgo = openAlgos.find((a) => isBotClientId(a.clientAlgoId, 't'));
-    const botTpLimit = openOrders.find((o) => isBotClientId(o.clientOrderId, 't'));
+    const sideMatchesExit = (orderSide?: string): boolean => !orderSide || orderSide === exitSide;
+    const isNotClosedBotId = (clientId?: string): boolean => {
+      if (!clientId) return false;
+      const parsedBarSec = parseBarOpenSecFromClientId(clientId);
+      return parsedBarSec === null || !knownClosedTradeIds?.has(`live_${symbol}_${parsedBarSec}`);
+    };
+    const isFilledOpeningOrder = (o: RawOrderResp): boolean =>
+      Number(o.executedQty ?? 0) > 0 &&
+      (o.side === undefined || o.side === entrySide) &&
+      !isTrueFlag(o.reduceOnly) &&
+      !isTrueFlag(o.closePosition);
+
+    const botSl = openAlgos.find(
+      (a) =>
+        isBotClientId(a.clientAlgoId, 's') && sideMatchesExit(a.side) && isNotClosedBotId(a.clientAlgoId),
+    );
+    const botTpAlgo = openAlgos.find(
+      (a) =>
+        isBotClientId(a.clientAlgoId, 't') && sideMatchesExit(a.side) && isNotClosedBotId(a.clientAlgoId),
+    );
+    const botTpLimit = openOrders.find(
+      (o) =>
+        isBotClientId(o.clientOrderId, 't') && sideMatchesExit(o.side) && isNotClosedBotId(o.clientOrderId),
+    );
 
     let matchedId = botSl?.clientAlgoId ?? botTpAlgo?.clientAlgoId ?? botTpLimit?.clientOrderId ?? null;
 
-    // If no open bot SL/TP orders exist, paginate allOrders backwards in 7-day chunks up to 30 days for b3e_*.
-    if (!matchedId) {
+    if (matchedId) {
+      // Cross-check the latest 7-day window so an offline close + manual reopen under a stray b3s_/b3t_ is ignored.
+      const parsedBarSec = parseBarOpenSecFromClientId(matchedId);
+      if (parsedBarSec !== null) {
+        const recentOrders = await this.fetchWindowOrders(symbol, Math.max(0, now - SEVEN_DAYS_MS), now);
+        const latestOpening = sortOrdersNewestFirst(recentOrders).find(isFilledOpeningOrder);
+        if (latestOpening && !isBotClientId(latestOpening.clientOrderId, 'e')) {
+          const openTs = latestOpening.updateTime ?? latestOpening.time ?? 0;
+          if (openTs === 0 || openTs > parsedBarSec * 1000 + 3_600_000) {
+            return null;
+          }
+        }
+      }
+    } else {
+      // No open bot SL/TP orders: walk 7-day chunks newest-first up to 30 days and accumulate newer closing fills.
+      let newerExitQty = 0;
       for (let chunk = 0; chunk < Math.ceil(ORPHAN_LOOKBACK_DAYS / 7); chunk++) {
         const endTime = now - chunk * SEVEN_DAYS_MS;
         const startTime = Math.max(0, endTime - SEVEN_DAYS_MS);
-        const orders = await this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/allOrders', {
-          symbol,
-          startTime,
-          endTime,
-          limit: 500,
-        });
-        const entry = [...orders]
-          .reverse()
-          .find((o) => isBotClientId(o.clientOrderId, 'e') && Number(o.executedQty ?? 0) > 0);
-        if (entry?.clientOrderId) {
-          matchedId = entry.clientOrderId;
+        const orders = await this.fetchWindowOrders(symbol, startTime, endTime);
+        const newestFirst = sortOrdersNewestFirst(orders);
+
+        let foundOpening = false;
+        for (const o of newestFirst) {
+          const execQty = Number(o.executedQty ?? 0);
+          if (execQty <= 0) continue;
+          if (o.side === exitSide) {
+            newerExitQty += execQty;
+            continue;
+          }
+          if (!isFilledOpeningOrder(o)) continue;
+
+          foundOpening = true;
+          if (!isBotClientId(o.clientOrderId, 'e') || !o.clientOrderId) {
+            return null;
+          }
+          if (!isNotClosedBotId(o.clientOrderId)) {
+            return null;
+          }
+          if (newerExitQty >= execQty - 1e-8) {
+            return null;
+          }
+          matchedId = o.clientOrderId;
           break;
         }
+        if (foundOpening) break;
       }
     }
 
@@ -1759,8 +1870,6 @@ export class BinanceTrader implements LiveBotExecutor {
 
     const barOpenSec = parseBarOpenSecFromClientId(matchedId) ?? Math.floor(now / 1000);
     const barOpenTime = barOpenSec * 1000;
-    const rawAmt = Number(risk.positionAmt);
-    const side: Side = rawAmt >= 0 ? 'LONG' : 'SHORT';
     const qty = Math.abs(rawAmt);
     const fillPrice = Number(risk.entryPrice) || Number(risk.markPrice) || 0;
     const markPrice = Number(risk.markPrice) || fillPrice;
