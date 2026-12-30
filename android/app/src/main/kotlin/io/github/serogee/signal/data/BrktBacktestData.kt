@@ -3,6 +3,8 @@ package io.github.serogee.signal.data
 import android.content.Context
 import io.github.serogee.signal.R
 import java.io.InputStream
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -195,6 +197,9 @@ private const val V2_MAGIC_3: Byte = 0x00
 private const val V3_CAPS_MAGIC_3: Byte = 0x01
 
 private fun rawResOf(preset: BrktPreset): Int = when (preset) {
+    BrktPreset.ATR3_RR3 -> R.raw.brkt_backtest_3_3
+    BrktPreset.ATR3_RR25 -> R.raw.brkt_backtest_3_25
+    BrktPreset.ATR3_RR225 -> R.raw.brkt_backtest_3_225
     BrktPreset.ATR3_RR2 -> R.raw.brkt_backtest_3_2
     BrktPreset.ATR3_RR175 -> R.raw.brkt_backtest_3_175
     BrktPreset.ATR35_RR15 -> R.raw.brkt_backtest_35_15
@@ -202,6 +207,11 @@ private fun rawResOf(preset: BrktPreset): Int = when (preset) {
 
 object BrktBacktestData {
     private val cached = mutableMapOf<BrktPreset, Map<BrktCapMode, BrktBacktestBundle>>()
+
+    fun peek(
+        preset: BrktPreset = BrktPreset.ATR3_RR2,
+        capMode: BrktCapMode = BrktCapMode.CAP_5,
+    ): BrktBacktestBundle? = synchronized(this) { cached[preset]?.get(capMode) }
 
     fun load(
         context: Context,
@@ -217,6 +227,25 @@ object BrktBacktestData {
         }
     }
 }
+
+/** Rounds a [0.0, 1.0] win-rate fraction identically to Format.kt wholePct (BigDecimal HALF_UP). */
+fun brktWholeWrPct(winRate: Double): Int {
+    if (!winRate.isFinite()) return 0
+    return BigDecimal.valueOf(winRate * 100.0).setScale(0, RoundingMode.HALF_UP).toInt()
+}
+
+/** Computes the live-synced Backtest win-rate percentage for [preset], [capMode], and [tier]. */
+fun brktSyncedWrPct(
+    context: Context,
+    preset: BrktPreset,
+    capMode: BrktCapMode,
+    tier: BrktConfidenceTier,
+    backtestDelta: BrktBacktestDelta?,
+): Int = runCatching {
+    val staticBundle = BrktBacktestData.load(context, preset, capMode)
+    val stats = mergeBrktBacktest(staticBundle, backtestDelta, preset).of(tier)
+    if (stats.trades > 0) brktWholeWrPct(stats.winRate) else preset.staticWrPct(tier)
+}.getOrElse { preset.staticWrPct(tier) }
 
 /** Builds full backtest metrics, curve, daily buckets, splits, and drawdown from chronologically sorted trades. */
 private fun buildBacktestStatsFromTrades(

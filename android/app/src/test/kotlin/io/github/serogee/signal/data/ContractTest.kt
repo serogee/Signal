@@ -312,6 +312,13 @@ class ContractTest {
         assertEquals(0.39, assertNotNull(med32.trades.first().takerBuyRatio), 1e-6)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.days.size)
         assertEquals(1, delta.presets.getValue(BrktPreset.ATR3_RR175).med.trades.size)
+        assertEquals(BrktPreset.entries.toSet(), delta.presets.keys)
+        val med25 = delta.presets.getValue(BrktPreset.ATR3_RR25).med
+        assertEquals(1, med25.days.size)
+        assertEquals(1, med25.trades.size)
+        assertEquals("OUSDT", med25.trades.first().symbol)
+        assertEquals(2.47, med25.trades.first().netR, 1e-4)
+        assertEquals(0.3, med25.trades.first().tpPct, 1e-4)
     }
 
     @Test

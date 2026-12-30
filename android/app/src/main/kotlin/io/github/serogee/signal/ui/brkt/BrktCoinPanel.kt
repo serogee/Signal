@@ -1721,7 +1721,7 @@ private fun BrktSetupWinRate(
         .filter { it.meets(settings.minConfidence) }
         .all { liveStatOf(liveTiers, it).trades >= LIVE_TIER_MIN_TRADES }
     var showLive by remember(coin.symbol, preset) { mutableStateOf(hasEnoughLive) }
-    val breakEven = matchingResults?.breakEven ?: (preset.breakEvenPct / 100.0)
+    val breakEven = matchingResults?.breakEven ?: preset.breakEven
     val activeTier = coin.confidence?.tier
     val customRef = !showLive && matchingResults != null && matchingResults.backtest == null
 
