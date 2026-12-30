@@ -27,6 +27,7 @@ import {
   migrateLegacyBrktSettings,
   readBrktSettings,
   writeBrktSettings,
+  type BrktCapMode,
   type BrktSettings,
 } from '../brkt/settings.ts';
 import type { BrktTradeRecord } from '../brkt/trades.ts';
@@ -51,6 +52,9 @@ const PATIENCE = 30_000;
 const LISTEN_AGAIN = 30_000;
 const DEFAULT_STALL_THRESHOLD = 2;
 const DEFAULT_RECONNECT_COOLDOWN_MS = 60_000;
+export const BACKTEST_DOC_WARN_BYTES = 700_000;
+const PRIMARY_BACKTEST_CAP: BrktCapMode = 'cap3s';
+const SECONDARY_BACKTEST_CAPS: readonly BrktCapMode[] = ['cap5', 'cap3', 'cap0'];
 
 export interface FirestoreStoreOptions {
   /** Called after consecutive 30s timeouts to tear down a wedged gRPC socket and return a fresh client. */
@@ -288,17 +292,54 @@ export class FirestoreStore implements Store {
       memory: BrktBacktestMemory | BrktBacktestAllMemories,
       delta: BrktBacktestDeltaDocument | BrktBacktestAllDeltas,
     ): Promise<void> => {
-      const batch = this.db.batch();
-      if ('cap5' in memory && 'cap5' in delta) {
-        for (const mode of BRKT_CAP_MODES) {
-          const { memoryDoc, deltaDoc } = brktBacktestDocPaths(mode);
-          batch.set(this.db.doc(memoryDoc), { json: JSON.stringify(memory[mode]) });
-          batch.set(this.db.doc(deltaDoc), delta[mode]);
+      const warnIfLarge = (path: string, bytes: number) => {
+        if (bytes > BACKTEST_DOC_WARN_BYTES) {
+          this.brktLog(
+            `Backtest document ${path} reached ${Math.round(bytes / 1024)} KB (approaching 1 MiB limit)`,
+          );
         }
-      } else {
-        batch.set(this.db.doc('memory/brktBacktest'), { json: JSON.stringify(memory) });
-        batch.set(this.db.doc('brktResults/backtestDelta'), delta);
+      };
+
+      if ('cap5' in memory && 'cap5' in delta) {
+        const commitCap = async (mode: BrktCapMode): Promise<void> => {
+          const { memoryDoc, deltaDoc } = brktBacktestDocPaths(mode);
+          const memoryJson = JSON.stringify(memory[mode]);
+          warnIfLarge(memoryDoc, Buffer.byteLength(memoryJson, 'utf8'));
+          warnIfLarge(deltaDoc, Buffer.byteLength(JSON.stringify(delta[mode]), 'utf8'));
+          const batch = this.db.batch();
+          batch.set(this.db.doc(memoryDoc), { json: memoryJson });
+          batch.set(this.db.doc(deltaDoc), delta[mode]);
+          await this.timed(batch.commit());
+        };
+
+        try {
+          await commitCap(PRIMARY_BACKTEST_CAP);
+        } catch (error) {
+          this.brktLog(
+            `Backtest save failed for ${PRIMARY_BACKTEST_CAP}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          throw error;
+        }
+
+        const results = await Promise.allSettled(SECONDARY_BACKTEST_CAPS.map((mode) => commitCap(mode)));
+        results.forEach((result, idx) => {
+          if (result.status === 'rejected') {
+            const mode = SECONDARY_BACKTEST_CAPS[idx];
+            const reason = result.reason;
+            this.brktLog(
+              `Backtest save failed for ${mode}: ${reason instanceof Error ? reason.message : String(reason)}`,
+            );
+          }
+        });
+        return;
       }
+
+      const memoryJson = JSON.stringify(memory);
+      warnIfLarge('memory/brktBacktest', Buffer.byteLength(memoryJson, 'utf8'));
+      warnIfLarge('brktResults/backtestDelta', Buffer.byteLength(JSON.stringify(delta), 'utf8'));
+      const batch = this.db.batch();
+      batch.set(this.db.doc('memory/brktBacktest'), { json: memoryJson });
+      batch.set(this.db.doc('brktResults/backtestDelta'), delta);
       await this.timed(batch.commit());
     },
 
