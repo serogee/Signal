@@ -37,6 +37,7 @@ import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.timeOf
+import java.time.Instant
 import java.time.ZoneId
 
 /** The last alerts, newest first. [alerts] is null until they were read. */
@@ -53,7 +54,8 @@ fun AlertsScreen(
     if (alerts == null) return@Column
     if (alerts.isEmpty()) return@Column Message("No alerts yet")
     val zone = timeDisplay.zoneId()
-    val days = remember(alerts, dayOf(now, now, zone), zone) { alerts.groupBy { dayOf(it.time, now, zone) } }
+    val todayKey = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val days = remember(alerts, todayKey, zone) { alerts.groupBy { dayOf(it.time, now, zone) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {
             item(day) {

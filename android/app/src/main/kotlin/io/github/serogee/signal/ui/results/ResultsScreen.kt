@@ -338,6 +338,7 @@ private fun V5LiveResultsSection(
 
     val curveFromLabel = if (span == Span.Day) shortTime(period.from, zone) else dayOf(period.from, now, zone)
     val curveToLabel = if (span == Span.Day) "Now" else "Today"
+    val liveBarSource = if (usedServerDaily && useUtc) "Live realized R (Local)" else "Live realized R"
     val isExpanded = expanded && period.trades > 0
 
     val defaultSl = settings.stopLoss / 100.0
@@ -407,7 +408,7 @@ private fun V5LiveResultsSection(
                             totalMo = totalMo,
                             totalTrades = period.trades,
                             selection = selectedPeriod,
-                            barSource = "Live realized R",
+                            barSource = liveBarSource,
                             onMode = { chartMode = it; zoom = 1.0f },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
@@ -463,7 +464,7 @@ private fun V5LiveResultsSection(
             totalMo = totalMo,
             totalTrades = period.trades,
             selection = selectedPeriod,
-            barSource = "Live realized R",
+            barSource = liveBarSource,
             onMode = { chartMode = it; zoom = 1.0f },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
