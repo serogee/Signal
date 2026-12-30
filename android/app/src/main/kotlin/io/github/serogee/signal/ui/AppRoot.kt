@@ -6,8 +6,15 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,10 +64,13 @@ import io.github.serogee.signal.ui.brkt.BrktAlertsScreen
 import io.github.serogee.signal.ui.brkt.BrktBotScreen
 import io.github.serogee.signal.ui.brkt.BrktCoinPanelHost
 import io.github.serogee.signal.ui.brkt.BrktCoinsTab
+import io.github.serogee.signal.ui.brkt.BrktEase
 import io.github.serogee.signal.ui.brkt.BrktResultsScreen
 import io.github.serogee.signal.ui.brkt.rememberBrktCoins
 import io.github.serogee.signal.ui.coins.CoinPanelHost
 import io.github.serogee.signal.ui.coins.CoinsTab
+import io.github.serogee.signal.ui.coins.copy
+import io.github.serogee.signal.ui.coins.openBinance
 import io.github.serogee.signal.ui.coins.rememberCoins
 import io.github.serogee.signal.ui.results.ResultsScreen
 import io.github.serogee.signal.ui.scan.AddCoinPage
@@ -150,6 +160,12 @@ private fun MainScreens(app: SignalApp) {
     val botStatus = app.database.brktBotStatus.collectAsStateWithLifecycle(null).value
     val botDemoResults = app.database.brktBotDemoResults.collectAsStateWithLifecycle(null).value?.value
     val botLiveResults = app.database.brktBotLiveResults.collectAsStateWithLifecycle(null).value?.value
+    val v5Results = app.database.results.collectAsStateWithLifecycle(null).value
+    val v5BacktestDelta = app.database.v5BacktestDelta.collectAsStateWithLifecycle(null).value?.value
+    val brktResults = app.database.brktResults.collectAsStateWithLifecycle(null).value
+    val v5Alerts = app.database.alerts.collectAsStateWithLifecycle(null).value
+    val brktAlerts = app.database.brktAlerts.collectAsStateWithLifecycle(null).value
+    val brktBotAlerts = app.database.brktBotAlerts.collectAsStateWithLifecycle(emptyList()).value
     val coins = rememberCoins(app, settings)
     val brktCoins = rememberBrktCoins(app, brktSettings)
     AlertsEffect(app)
@@ -178,6 +194,8 @@ private fun MainScreens(app: SignalApp) {
     val v5Value = settings.value ?: Settings()
     val brktValue = brktSettings.value ?: BrktSettings()
     val botValue = brktBotSettings.value ?: BrktBotSettings()
+    val brktDeltaFlow = remember(brktValue.capMode) { app.database.brktBacktestDelta(brktValue.capMode) }
+    val brktBacktestDelta = brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value
     val currentActive = if (strategy == Strategy.BRKT) brktValue.enabled else v5Value.enabled
     val botRecovering = isLiveBotRecovering(
         mode = botValue.mode,
@@ -197,95 +215,102 @@ private fun MainScreens(app: SignalApp) {
     CompositionLocalProvider(LocalStrategyFlip provides flipAt) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                when (tab) {
-                    Tab.Coins -> when (strategy) {
-                        Strategy.V5 -> CoinsTab(
-                            state = coins,
-                            now = now,
-                            onAdd = { page = Page.AddCoin },
-                            onScan = { page = Page.Scan },
-                            openDirection = openDirection,
-                            strategyActive = v5Value.enabled,
-                            onSwitchStrategy = toggleStrategy,
-                        )
-                        Strategy.BRKT -> BrktCoinsTab(
-                            state = brktCoins,
-                            now = now,
-                            onAdd = { page = Page.AddCoin },
-                            onScan = { page = Page.Scan },
-                            openDirection = openDirection,
-                            levelHints = brktLevelHints,
-                            timeDisplay = timeDisplay,
-                            strategyActive = brktValue.enabled,
-                            onSwitchStrategy = toggleStrategy,
-                        )
-                    }
-                    Tab.Bot -> BrktBotScreen(
-                        strategy = strategy,
-                        botSettings = botValue,
-                        appBrkt = brktValue,
-                        status = botStatus,
-                        results = if (botValue.mode == BotMode.LIVE) botLiveResults else botDemoResults,
-                        now = now,
-                        timeDisplay = timeDisplay,
-                        onSwitchStrategy = toggleStrategy,
-                        onOpenSettings = { page = Page.BrktBotSettings },
-                        onOpenResults = { tab = Tab.Results },
-                        onEnableOrSwitchMode = { mode, enabled ->
-                            brktBotSettings.saveImmediately { it.copy(mode = mode, enabled = enabled) }
-                        },
-                        onTurnOffNow = brktBotSettings::turnOffNow,
-                        onClosePosition = { pos ->
-                            app.database.sendBrktBotAction(
-                                action = BotActionKind.CLOSE_POSITION,
-                                mode = pos.mode,
-                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                symbol = pos.symbol,
-                                tradeId = pos.tradeId,
+                Crossfade(
+                    targetState = tab,
+                    animationSpec = tween(90),
+                    label = "mainTab",
+                ) { activeTab ->
+                    when (activeTab) {
+                        Tab.Coins -> when (strategy) {
+                            Strategy.V5 -> CoinsTab(
+                                state = coins,
+                                now = now,
+                                onAdd = { page = Page.AddCoin },
+                                onScan = { page = Page.Scan },
+                                openDirection = openDirection,
+                                strategyActive = v5Value.enabled,
+                                onSwitchStrategy = toggleStrategy,
                             )
-                        },
-                        onUnlock = {
-                            app.database.sendBrktBotAction(
-                                action = BotActionKind.UNLOCK,
-                                mode = botValue.mode,
-                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                expectedLockAt = botStatus?.value?.lockAt,
+                            Strategy.BRKT -> BrktCoinsTab(
+                                state = brktCoins,
+                                now = now,
+                                onAdd = { page = Page.AddCoin },
+                                onScan = { page = Page.Scan },
+                                openDirection = openDirection,
+                                levelHints = brktLevelHints,
+                                timeDisplay = timeDisplay,
+                                strategyActive = brktValue.enabled,
+                                onSwitchStrategy = toggleStrategy,
                             )
-                        },
-                        onUnlockAndDisableHealthLock = {
-                            brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
-                            app.database.sendBrktBotAction(
-                                action = BotActionKind.UNLOCK,
-                                mode = botValue.mode,
-                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                expectedLockAt = botStatus?.value?.lockAt,
+                        }
+                        Tab.Bot -> {
+                            val botContext = LocalContext.current
+                            BrktBotScreen(
+                                strategy = strategy,
+                                botSettings = botValue,
+                                appBrkt = brktValue,
+                                status = botStatus,
+                                results = if (botValue.mode == BotMode.LIVE) botLiveResults else botDemoResults,
+                                now = now,
+                                timeDisplay = timeDisplay,
+                                openDirection = openDirection,
+                                onOpenBinance = { sym -> botContext.openBinance(sym) },
+                                onCopy = { text -> botContext.copy(text) },
+                                onSwitchStrategy = toggleStrategy,
+                                onOpenSettings = { page = Page.BrktBotSettings },
+                                onOpenResults = { tab = Tab.Results },
+                                onEnableOrSwitchMode = { mode, enabled ->
+                                    brktBotSettings.saveImmediately { it.copy(mode = mode, enabled = enabled) }
+                                },
+                                onTurnOffNow = brktBotSettings::turnOffNow,
+                                onClosePosition = { pos ->
+                                    app.database.sendBrktBotAction(
+                                        action = BotActionKind.CLOSE_POSITION,
+                                        mode = pos.mode,
+                                        statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                        symbol = pos.symbol,
+                                        tradeId = pos.tradeId,
+                                    )
+                                },
+                                onUnlock = {
+                                    app.database.sendBrktBotAction(
+                                        action = BotActionKind.UNLOCK,
+                                        mode = botValue.mode,
+                                        statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                        expectedLockAt = botStatus?.value?.lockAt,
+                                    )
+                                },
+                                onUnlockAndDisableHealthLock = {
+                                    brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
+                                    app.database.sendBrktBotAction(
+                                        action = BotActionKind.UNLOCK,
+                                        mode = botValue.mode,
+                                        statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                        expectedLockAt = botStatus?.value?.lockAt,
+                                    )
+                                },
+                                loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                             )
-                        },
-                        loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
-                    )
-                    Tab.Results -> when (strategy) {
-                        Strategy.V5 -> ResultsScreen(
-                            results = app.database.results.collectAsStateWithLifecycle(null).value,
-                            now = now,
-                            strategy = Strategy.V5,
-                            strategyActive = v5Value.enabled,
-                            onSwitchStrategy = toggleStrategy,
-                            settings = v5Value,
-                            timeDisplay = timeDisplay,
-                            backtestDelta = app.database.v5BacktestDelta.collectAsStateWithLifecycle(null).value?.value,
-                            loadSnapshotCandles = { sym, interval, start, end ->
-                                app.candles.loadRange(sym, interval, start, end)
-                            },
-                        )
-                        Strategy.BRKT -> {
-                            val brktDeltaFlow = remember(brktValue.capMode) {
-                                app.database.brktBacktestDelta(brktValue.capMode)
-                            }
-                            BrktResultsScreen(
-                                results = app.database.brktResults.collectAsStateWithLifecycle(null).value,
+                        }
+                        Tab.Results -> when (strategy) {
+                            Strategy.V5 -> ResultsScreen(
+                                results = v5Results,
+                                now = now,
+                                strategy = Strategy.V5,
+                                strategyActive = v5Value.enabled,
+                                onSwitchStrategy = toggleStrategy,
+                                settings = v5Value,
+                                timeDisplay = timeDisplay,
+                                backtestDelta = v5BacktestDelta,
+                                loadSnapshotCandles = { sym, interval, start, end ->
+                                    app.candles.loadRange(sym, interval, start, end)
+                                },
+                            )
+                            Strategy.BRKT -> BrktResultsScreen(
+                                results = brktResults,
                                 now = now,
                                 settings = brktValue,
-                                backtestDelta = brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value,
+                                backtestDelta = brktBacktestDelta,
                                 strategyActive = brktValue.enabled,
                                 onSwitchStrategy = toggleStrategy,
                                 botSettings = botValue,
@@ -295,155 +320,169 @@ private fun MainScreens(app: SignalApp) {
                                 loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                             )
                         }
-                    }
-                    Tab.Alerts -> when (strategy) {
-                        Strategy.V5 -> AlertsScreen(
-                            alerts = app.database.alerts.collectAsStateWithLifecycle(null).value,
-                            now = now,
-                            strategy = Strategy.V5,
-                            strategyActive = v5Value.enabled,
-                            onSwitchStrategy = toggleStrategy,
-                            timeDisplay = timeDisplay,
-                        )
-                        Strategy.BRKT -> BrktAlertsScreen(
-                            alerts = app.database.brktAlerts.collectAsStateWithLifecycle(null).value,
-                            now = now,
-                            minConfidence = brktValue.minConfidence,
-                            levelHints = brktLevelHints,
-                            strategyActive = brktValue.enabled,
-                            onSwitchStrategy = toggleStrategy,
-                            botAlerts = app.database.brktBotAlerts.collectAsStateWithLifecycle(emptyList()).value,
-                            timeDisplay = timeDisplay,
-                        )
-                    }
-                    Tab.Settings -> {
-                        val context = LocalContext.current
-                        DisposableEffect(Unit) { onDispose(app.updates::forgetUpToDate) }
-                        SettingsScreen(
-                            settings = settings.value,
-                            brktSettings = brktSettings.value,
-                            serverIsOn = serverIsOn,
-                            version = app.updates.version,
-                            update = app.updates.state,
-                            onV5 = { page = Page.V5Settings },
-                            onBrkt = { page = Page.BrktSettings },
-                            onNotifications = { page = Page.Notifications },
-                            onPhoneSetup = { page = Page.PhoneSetup },
-                            onUpdate = { context.nextUpdateStep(app.updates) },
-                            openDirection = openDirection,
-                            onOpenDirection = app::setOpenDirection,
-                            timeDisplay = timeDisplay,
-                            onTimeDisplay = app::setTimeDisplay,
-                            now = now,
-                            botSettings = brktBotSettings.value,
-                            botStatus = botStatus?.value,
-                            onBrktBot = { page = Page.BrktBotSettings },
-                        )
+                        Tab.Alerts -> when (strategy) {
+                            Strategy.V5 -> AlertsScreen(
+                                alerts = v5Alerts,
+                                now = now,
+                                strategy = Strategy.V5,
+                                strategyActive = v5Value.enabled,
+                                onSwitchStrategy = toggleStrategy,
+                                timeDisplay = timeDisplay,
+                            )
+                            Strategy.BRKT -> BrktAlertsScreen(
+                                alerts = brktAlerts,
+                                now = now,
+                                minConfidence = brktValue.minConfidence,
+                                levelHints = brktLevelHints,
+                                strategyActive = brktValue.enabled,
+                                onSwitchStrategy = toggleStrategy,
+                                botAlerts = brktBotAlerts,
+                                timeDisplay = timeDisplay,
+                            )
+                        }
+                        Tab.Settings -> {
+                            val context = LocalContext.current
+                            DisposableEffect(Unit) { onDispose(app.updates::forgetUpToDate) }
+                            SettingsScreen(
+                                settings = settings.value,
+                                brktSettings = brktSettings.value,
+                                serverIsOn = serverIsOn,
+                                version = app.updates.version,
+                                update = app.updates.state,
+                                onV5 = { page = Page.V5Settings },
+                                onBrkt = { page = Page.BrktSettings },
+                                onNotifications = { page = Page.Notifications },
+                                onPhoneSetup = { page = Page.PhoneSetup },
+                                onUpdate = { context.nextUpdateStep(app.updates) },
+                                openDirection = openDirection,
+                                onOpenDirection = app::setOpenDirection,
+                                timeDisplay = timeDisplay,
+                                onTimeDisplay = app::setTimeDisplay,
+                                now = now,
+                                botSettings = brktBotSettings.value,
+                                botStatus = botStatus?.value,
+                                onBrktBot = { page = Page.BrktBotSettings },
+                            )
+                        }
                     }
                 }
             }
             BottomBar(tab, botDotColor = botDotColor) { tab = it }
         }
         val closePage = {
-            timeFramesOpen = false
-            page = null
+            if (page != null) {
+                timeFramesOpen = false
+                page = null
+            }
         }
         if (page != null) {
             BackHandler {
                 if (timeFramesOpen) timeFramesOpen = false else closePage()
             }
         }
-        when (page) {
-            Page.AddCoin -> FullPage {
-                AddCoinPage(app, strategy, v5Value, brktValue, coins, brktCoins, closePage)
-            }
-            Page.Scan -> FullPage {
-                ScanTab(
-                    app = app,
-                    strategy = strategy,
-                    v5Settings = v5Value,
-                    brktSettings = brktValue,
-                    coins = coins,
-                    brktCoins = brktCoins,
-                    onAdd = { page = Page.AddCoin },
-                    strategyActive = currentActive,
-                    onSwitchStrategy = toggleStrategy,
-                    onBack = closePage,
-                )
-            }
-            Page.V5Settings -> FullPage {
-                V5SettingsPage(
-                    settings = v5Value,
-                    stopped = coins.live?.value?.stopped.takeIf { serverIsOn == true }.orEmpty(),
-                    onChange = settings::change,
-                    onBigger = { timeFramesOpen = true },
-                    onBack = closePage,
-                )
-                if (timeFramesOpen) {
-                    TimeFrameSheet(
-                        bigger = v5Value.bigger,
-                        onPick = { bigger -> settings.change { it.copy(bigger = bigger) } },
-                        onClose = { timeFramesOpen = false },
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                if (targetState != null) {
+                    (slideInHorizontally(tween(220, easing = BrktEase)) { it / 3 } + fadeIn(tween(190))) togetherWith
+                        fadeOut(tween(120))
+                } else {
+                    fadeIn(tween(120)) togetherWith
+                        (slideOutHorizontally(tween(180, easing = BrktEase)) { it / 3 } + fadeOut(tween(150)))
+                }
+            },
+            label = "subPage",
+        ) { shownPage ->
+            when (shownPage) {
+                Page.AddCoin -> FullPage {
+                    AddCoinPage(app, strategy, v5Value, brktValue, coins, brktCoins, closePage)
+                }
+                Page.Scan -> FullPage {
+                    ScanTab(
+                        app = app,
+                        strategy = strategy,
+                        v5Settings = v5Value,
+                        brktSettings = brktValue,
+                        coins = coins,
+                        brktCoins = brktCoins,
+                        onAdd = { page = Page.AddCoin },
+                        strategyActive = currentActive,
+                        onSwitchStrategy = toggleStrategy,
+                        onBack = closePage,
                     )
                 }
-            }
-            Page.BrktSettings -> FullPage {
-                val brktDeltaFlow = remember(brktValue.capMode) {
-                    app.database.brktBacktestDelta(brktValue.capMode)
-                }
-                BrktSettingsPage(
-                    settings = brktValue,
-                    stopped = brktCoins.live?.value?.stopped.takeIf { serverIsOn == true }.orEmpty(),
-                    onChange = brktSettings::change,
-                    onBack = closePage,
-                    levelHints = brktLevelHints,
-                    onLevelHints = app::setBrktLevelHints,
-                    rememberEnterNow = brktRememberEnterNow,
-                    onRememberEnterNow = app::setBrktRememberEnterNow,
-                    botSettings = brktBotSettings.value,
-                    backtestDelta = brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value,
-                )
-            }
-            Page.BrktBotSettings -> FullPage {
-                val botBacktestDelta = if (!botValue.syncStrategy) {
-                    val botCapMode = botValue.effectiveCapMode(brktValue)
-                    val botDeltaFlow = remember(botCapMode) {
-                        app.database.brktBacktestDelta(botCapMode)
-                    }
-                    botDeltaFlow.collectAsStateWithLifecycle(null).value?.value
-                } else {
-                    null
-                }
-                BrktBotSettingsPage(
-                    settings = botValue,
-                    appBrkt = brktValue,
-                    status = botStatus?.value,
-                    onChange = brktBotSettings::change,
-                    onResetDemoLedger = {
-                        brktBotSettings.flushNow()
-                        app.database.sendBrktBotAction(
-                            action = BotActionKind.RESET_DEMO,
-                            mode = BotMode.DEMO,
-                            statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                            expectedDemoEpoch = botStatus?.value?.demo?.demoEpoch,
+                Page.V5Settings -> FullPage {
+                    V5SettingsPage(
+                        settings = v5Value,
+                        stopped = coins.live?.value?.stopped.takeIf { serverIsOn == true }.orEmpty(),
+                        onChange = settings::change,
+                        onBigger = { timeFramesOpen = true },
+                        onBack = closePage,
+                    )
+                    if (timeFramesOpen) {
+                        TimeFrameSheet(
+                            bigger = v5Value.bigger,
+                            onPick = { bigger -> settings.change { it.copy(bigger = bigger) } },
+                            onClose = { timeFramesOpen = false },
                         )
-                    },
-                    onBack = closePage,
-                    backtestDelta = botBacktestDelta,
-                )
+                    }
+                }
+                Page.BrktSettings -> FullPage {
+                    BrktSettingsPage(
+                        settings = brktValue,
+                        stopped = brktCoins.live?.value?.stopped.takeIf { serverIsOn == true }.orEmpty(),
+                        onChange = brktSettings::change,
+                        onBack = closePage,
+                        levelHints = brktLevelHints,
+                        onLevelHints = app::setBrktLevelHints,
+                        rememberEnterNow = brktRememberEnterNow,
+                        onRememberEnterNow = app::setBrktRememberEnterNow,
+                        botSettings = brktBotSettings.value,
+                        backtestDelta = brktBacktestDelta,
+                    )
+                }
+                Page.BrktBotSettings -> FullPage {
+                    val botBacktestDelta = if (!botValue.syncStrategy) {
+                        val botCapMode = botValue.effectiveCapMode(brktValue)
+                        val botDeltaFlow = remember(botCapMode) {
+                            app.database.brktBacktestDelta(botCapMode)
+                        }
+                        botDeltaFlow.collectAsStateWithLifecycle(null).value?.value
+                    } else {
+                        null
+                    }
+                    BrktBotSettingsPage(
+                        settings = botValue,
+                        appBrkt = brktValue,
+                        status = botStatus?.value,
+                        onChange = brktBotSettings::change,
+                        onResetDemoLedger = {
+                            brktBotSettings.flushNow()
+                            app.database.sendBrktBotAction(
+                                action = BotActionKind.RESET_DEMO,
+                                mode = BotMode.DEMO,
+                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
+                                expectedDemoEpoch = botStatus?.value?.demo?.demoEpoch,
+                            )
+                        },
+                        onBack = closePage,
+                        backtestDelta = botBacktestDelta,
+                    )
+                }
+                Page.Notifications -> FullPage {
+                    NotificationsPage(
+                        app = app,
+                        state = settings,
+                        brktState = brktSettings,
+                        botState = brktBotSettings,
+                        botLocked = botStatus?.value?.locked == true,
+                        onBack = closePage,
+                    )
+                }
+                Page.PhoneSetup -> FullPage { PhoneSetupPage(app, strategy, closePage) }
+                null -> Unit
             }
-            Page.Notifications -> FullPage {
-                NotificationsPage(
-                    app = app,
-                    state = settings,
-                    brktState = brktSettings,
-                    botState = brktBotSettings,
-                    botLocked = botStatus?.value?.locked == true,
-                    onBack = closePage,
-                )
-            }
-            Page.PhoneSetup -> FullPage { PhoneSetupPage(app, strategy, closePage) }
-            null -> Unit
         }
         if (strategy == Strategy.BRKT) {
             BrktCoinPanelHost(

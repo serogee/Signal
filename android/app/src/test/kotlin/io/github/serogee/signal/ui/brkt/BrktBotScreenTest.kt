@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import io.github.serogee.signal.data.BotAccountSummary
 import io.github.serogee.signal.data.BotAlert
 import io.github.serogee.signal.data.BotAlertType
@@ -27,6 +29,7 @@ import io.github.serogee.signal.data.BotTpOrderType
 import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktConfidenceTier
 import io.github.serogee.signal.data.BrktSettings
+import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.Contract
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
@@ -91,6 +94,8 @@ class BrktBotScreenTest : Screenshots() {
                     },
                     onClosePosition = { events += "close:${it.symbol}" },
                     onUnlock = { events += "unlock" },
+                    onOpenBinance = { events += "binance:$it" },
+                    onCopy = { events += "copy:$it" },
                 )
             }
         }
@@ -99,10 +104,25 @@ class BrktBotScreenTest : Screenshots() {
         compose.onNodeWithText("ARCUSDT.P").assertIsDisplayed()
         compose.onNodeWithText("TAOUSDT.P").assertIsDisplayed()
 
-        // Close position requires confirmation sheet
-        compose.onNodeWithContentDescription("Close ARCUSDT").performClick()
+        // Tapping open position row opens the non-expandable pull-up sheet with slippage-adjusted SL/TP %
+        compose.onNodeWithContentDescription("Inspect ARCUSDT").performClick()
+        compose.onNodeWithText("Fill -0.10%").assertIsDisplayed()
+        compose.onNodeWithText("Stop 8.5%").assertIsDisplayed()
+        compose.onNodeWithText("Target 16.7%").assertIsDisplayed()
+        compose.onNodeWithText("Signal 0.04940").assertIsDisplayed()
+        compose.onNodeWithText("Risk \$1.04").assertIsDisplayed()
+        compose.onNodeWithText("Binance").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Open ARCUSDT on Binance").performClick()
+        assertTrue("binance:ARCUSDT" in events)
+
+        // Close position inside pull-up sheet transitions in-sheet to Close ARCUSDT.P? confirmation
+        compose.onNodeWithContentDescription("Close ARCUSDT position").performClick()
         compose.onNodeWithText("Close ARCUSDT.P?").assertIsDisplayed()
-        compose.onNodeWithText("Close position").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        // Cancel slides back to position details
+        compose.onNodeWithText("Signal 0.04940").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close ARCUSDT position").performClick()
+        compose.onNodeWithContentDescription("Confirm close ARCUSDT").performClick()
         assertTrue("close:ARCUSDT" in events)
 
         // Turning off calls emergency turn-off immediately
@@ -114,6 +134,70 @@ class BrktBotScreenTest : Screenshots() {
         compose.onNodeWithContentDescription("Toggle Demo Bot").performClick()
         compose.onNodeWithText("Turn Demo Bot On").performClick()
         assertTrue(botSettings.enabled)
+    }
+
+    @Test
+    fun `bot open position supports swipe left to close with confirmation`() {
+        val events = mutableListOf<String>()
+        show {
+            WithBar(Tab.Bot, Colors.Yellow) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = true, mode = BotMode.DEMO),
+                    appBrkt = BrktSettings(),
+                    status = Read(contractStatus),
+                    results = contractResults,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = { events += "close:${it.symbol}" },
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Inspect ARCUSDT").performTouchInput {
+            swipeLeft(startX = right - 10f, endX = left + 20f)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Close ARCUSDT").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Close ARCUSDT.P?").assertIsDisplayed()
+        assertEquals(emptyList(), events)
+        compose.onNodeWithContentDescription("Confirm close ARCUSDT").performClick()
+        assertEquals(listOf("close:ARCUSDT"), events)
+    }
+
+    @Test
+    fun `bot slippage and actual SL TP distance helpers handle Long, Short, and zero guards`() {
+        // Long filled higher = adverse (-0.32%), Stop widens to ~12.3%, Target narrows to ~23.6%
+        assertEquals(-0.0032, botSlippagePct(Side.LONG, 0.1250, 0.1254), 0.00005)
+        assertEquals(0.1228, botActualSlPct(0.1254, 0.1100, 0.12), 0.0005)
+        assertEquals(0.2360, botActualTpPct(0.1254, 0.1550, 0.24), 0.0005)
+        assertEquals("-0.32%" to Colors.Red, formatSlippageDisplay(-0.0032))
+
+        // Long filled lower = favorable (+0.24%)
+        assertEquals(0.0024, botSlippagePct(Side.LONG, 0.1250, 0.1247), 0.00005)
+        assertEquals("+0.24%" to Colors.Green, formatSlippageDisplay(0.0024))
+
+        // Short filled higher = favorable (+0.32%), Short filled lower = adverse (-0.32%)
+        assertEquals(0.0032, botSlippagePct(Side.SHORT, 0.1250, 0.1254), 0.00005)
+        assertEquals(-0.0032, botSlippagePct(Side.SHORT, 0.1250, 0.1246), 0.00005)
+
+        // Zero / orphan guards
+        assertEquals(0.0, botSlippagePct(Side.LONG, 0.0, 0.1250), 1e-9)
+        assertEquals(0.0, botSlippagePct(Side.LONG, 0.1250, 0.1250), 1e-9)
+        assertEquals("0.00%" to Colors.Muted, formatSlippageDisplay(0.0))
+        assertEquals(0.12, botActualSlPct(0.0, 0.1100, 0.12), 1e-9)
+        assertEquals(0.24, botActualTpPct(0.0, 0.1550, 0.24), 1e-9)
+
+        // Live mark patching updates last candle high/low/close cleanly
+        val c1 = Candle(openTime = 1000L, open = 0.12, high = 0.13, low = 0.115, close = 0.125)
+        val patched = patchLatestCandleWithMark(listOf(c1), 0.136)
+        assertEquals(0.136, patched.last().close, 1e-9)
+        assertEquals(0.136, patched.last().high, 1e-9)
+        assertEquals(0.115, patched.last().low, 1e-9)
     }
 
     @Test

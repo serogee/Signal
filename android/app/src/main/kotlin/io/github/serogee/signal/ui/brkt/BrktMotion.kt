@@ -37,12 +37,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.theme.Colors
@@ -194,8 +196,8 @@ internal fun BrktSlidingSwitch(
 }
 
 /**
- * Reusable spring-animated N-option sliding segmented switch for Brkt Results
- * (Curve | Bars | Heatmap, Month | Day, Low+ | Med+ | High).
+ * Reusable spring-animated N-option sliding segmented switch for Brkt Results and Bot spans
+ * (Curve | Bars | Heatmap, Month | Day, Low+ | Med+ | High, Day | Week | Month | All).
  */
 @Composable
 internal fun BrktSegmentSwitch(
@@ -205,6 +207,11 @@ internal fun BrktSegmentSwitch(
     thumbColor: Color,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    trackHeight: Dp? = null,
+    trackPad: Dp? = null,
+    textSize: Double? = null,
+    itemRole: Role? = null,
+    contentDescOf: ((String) -> String)? = { it },
     onSelect: (Int) -> Unit,
 ) {
     if (labels.isEmpty()) return
@@ -216,16 +223,16 @@ internal fun BrktSegmentSwitch(
     )
     val outerRadius = if (compact) 7.dp else 8.dp
     val thumbRadius = if (compact) 5.dp else 6.dp
-    val trackPad = if (compact) 2.5.dp else 3.dp
-    val trackHeight = if (compact) 26.dp else 30.dp
-    val textSize = if (compact) 11.0 else 12.0
+    val resolvedPad = trackPad ?: if (compact) 2.5.dp else 3.dp
+    val resolvedHeight = trackHeight ?: if (compact) 26.dp else 30.dp
+    val resolvedTextSize = textSize ?: if (compact) 11.0 else 12.0
 
     Row(
         modifier
-            .height(trackHeight)
+            .height(resolvedHeight)
             .background(trackColor, RoundedCornerShape(outerRadius))
             .drawBehind {
-                val pad = trackPad.toPx()
+                val pad = resolvedPad.toPx()
                 val slotW = (size.width - pad * 2f) / labels.size
                 val h = size.height - pad * 2f
                 if (slotW > 0f && h > 0f) {
@@ -251,11 +258,11 @@ internal fun BrktSegmentSwitch(
                     .weight(1f)
                     .fillMaxHeight()
                     .semantics { selected = on }
-                    .press(label) { onSelect(index) }
+                    .press(contentDescOf?.invoke(label), role = itemRole ?: Role.Button) { onSelect(index) }
                     .padding(horizontal = 4.dp),
                 Alignment.Center,
             ) {
-                Txt(label, size = textSize, color = textColor, weight = FontWeight.SemiBold)
+                Txt(label, size = resolvedTextSize, color = textColor, weight = FontWeight.SemiBold)
             }
         }
     }

@@ -104,7 +104,8 @@ import java.math.RoundingMode
 import kotlin.math.max
 import kotlin.math.min
 
-private val MIDDLE = 176.dp
+internal val BRKT_ORDER_BAR_WIDTH = 176.dp
+private val MIDDLE = BRKT_ORDER_BAR_WIDTH
 private val CURRENT = 62.dp
 private const val HOUR_MS = 3_600_000L
 internal const val BRKT_VIEW_FADE = 240
@@ -584,52 +585,74 @@ fun BrktRangeBar(coin: BrktCoin) = Column(Modifier.fillMaxWidth().padding(horizo
 /** SL/TP progress bar shown once a Brkt trade is in progress, matching V5 OrderBar and Open direction. */
 @Composable
 fun BrktOrderBar(coin: BrktCoin, openDirection: OpenDirection = OpenDirection.ENTRY) =
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
-        val shortPrice = openDirection == OpenDirection.PRICE && coin.side == Side.SHORT
-        val left = if (shortPrice) coin.takeProfit else coin.stopLoss
-        val right = if (shortPrice) coin.stopLoss else coin.takeProfit
-        val range = right - left
-        fun place(value: Double): Float = if (range == 0.0) 0f else ((value - left) / range).toFloat().coerceIn(0f, 1f)
-        val fill = profitColor(coin.profit)
-        Canvas(Modifier.fillMaxWidth().height(12.dp)) {
-            val entry = place(coin.entry) * size.width
-            val now = place(coin.price) * size.width
-            val thick = 4.dp.toPx()
-            val top = center.y - thick / 2
-            drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
-            drawRect(fill, Offset(min(entry, now), top), Size(max(entry, now) - min(entry, now), thick))
-            drawLevelDot(entry)
-            drawPriceBar(now, fill)
-        }
-        LimitText(1f) {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                val stop = price(coin.stopLoss, coin.decimals)
-                val target = price(coin.takeProfit, coin.decimals)
-                val size = if (stop.length + target.length > 18) 11.sp else 12.sp
-                val number = SpanStyle(Colors.Text, size, FontWeight.Medium)
-                val leftPrice = if (shortPrice) target else stop
-                val leftTag = if (shortPrice) " TP" else " SL"
-                val rightTag = if (shortPrice) "SL " else "TP "
-                val rightPrice = if (shortPrice) stop else target
-                Txt(
-                    buildAnnotatedString {
-                        withStyle(number) { append(leftPrice) }
-                        append(leftTag)
-                    },
-                    size = 11,
-                    color = Colors.Muted,
-                )
-                Txt(
-                    buildAnnotatedString {
-                        append(rightTag)
-                        withStyle(number) { append(rightPrice) }
-                    },
-                    size = 11,
-                    color = Colors.Muted,
-                )
-            }
+    BrktOrderProgressBar(
+        side = coin.side,
+        entry = coin.entry,
+        stopLoss = coin.stopLoss,
+        takeProfit = coin.takeProfit,
+        currentPrice = coin.price,
+        profit = coin.profit,
+        decimals = coin.decimals,
+        openDirection = openDirection,
+    )
+
+/** Shared 176dp SL/TP progress bar reused identically by Coins trade rows and Bot open positions. */
+@Composable
+internal fun BrktOrderProgressBar(
+    side: Side?,
+    entry: Double,
+    stopLoss: Double,
+    takeProfit: Double,
+    currentPrice: Double,
+    profit: Double,
+    decimals: Int,
+    openDirection: OpenDirection = OpenDirection.ENTRY,
+) = Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(6.dp)) {
+    val shortPrice = openDirection == OpenDirection.PRICE && side == Side.SHORT
+    val left = if (shortPrice) takeProfit else stopLoss
+    val right = if (shortPrice) stopLoss else takeProfit
+    val range = right - left
+    fun place(value: Double): Float = if (range == 0.0) 0f else ((value - left) / range).toFloat().coerceIn(0f, 1f)
+    val fill = profitColor(profit)
+    Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+        val entryX = place(entry) * size.width
+        val nowX = place(currentPrice) * size.width
+        val thick = 4.dp.toPx()
+        val top = center.y - thick / 2
+        drawRoundRect(Colors.Selected, Offset(0f, top), Size(size.width, thick), CornerRadius(thick / 2))
+        drawRect(fill, Offset(min(entryX, nowX), top), Size(max(entryX, nowX) - min(entryX, nowX), thick))
+        drawLevelDot(entryX)
+        drawPriceBar(nowX, fill)
+    }
+    LimitText(1f) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            val stop = price(stopLoss, decimals)
+            val target = price(takeProfit, decimals)
+            val size = if (stop.length + target.length > 18) 11.sp else 12.sp
+            val number = SpanStyle(Colors.Text, size, FontWeight.Medium)
+            val leftPrice = if (shortPrice) target else stop
+            val leftTag = if (shortPrice) " TP" else " SL"
+            val rightTag = if (shortPrice) "SL " else "TP "
+            val rightPrice = if (shortPrice) stop else target
+            Txt(
+                buildAnnotatedString {
+                    withStyle(number) { append(leftPrice) }
+                    append(leftTag)
+                },
+                size = 11,
+                color = Colors.Muted,
+            )
+            Txt(
+                buildAnnotatedString {
+                    append(rightTag)
+                    withStyle(number) { append(rightPrice) }
+                },
+                size = 11,
+                color = Colors.Muted,
+            )
         }
     }
+}
 
 @Composable
 private fun BrktPriceText(value: Double, decimals: Int, size: Int, color: Color, weight: FontWeight) = BasicText(
