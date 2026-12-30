@@ -7,11 +7,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import io.github.serogee.signal.data.BotClosedTrade
 import io.github.serogee.signal.data.BotExitReason
 import io.github.serogee.signal.data.BotMode
@@ -468,5 +471,25 @@ class BrktResultsBotUiTest : Screenshots() {
         compose.onAllNodesWithText("Live")[0].assertIsDisplayed()
         compose.onAllNodesWithText("Manual")[0].assertIsDisplayed()
         compare("brkt-results-live-manual")
+
+        // Switch to Paper filter -> preserves exact Paper stats, excludes still-open ENA, and tags Paper + Manual/Skipped
+        compose.onNodeWithContentDescription("Results source, Live Bot").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Filter results Paper").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("+1.0R")[0].assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("ARCUSDT.P"))
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Paper")[1].assertIsDisplayed()
+        compose.onNodeWithText("Manual").assertIsDisplayed()
+        compose.onNodeWithText("Skipped").assertIsDisplayed()
+        kotlin.test.assertEquals(0, compose.onAllNodesWithText("ENAUSDT.P").fetchSemanticsNodes().size)
+        compare("brkt-results-paper-manual-skipped")
+
+        // Tapping manual-tagged Paper row opens BotOverrideSnapshotCard cleanly
+        compose.onNodeWithText("ARCUSDT.P").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Manual close, Paper result shown").assertIsDisplayed()
+        compose.onNodeWithText("Closed manually at +0.62R (+0.62 USDT) after 3h").assertIsDisplayed()
     }
 }

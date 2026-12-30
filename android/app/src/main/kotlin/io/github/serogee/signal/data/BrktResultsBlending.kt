@@ -316,8 +316,10 @@ private fun bucketsFromPeriod(
  * Pure 4-way source resolver for Brkt3 Results:
  * - ALL: prioritizes non-manual Live > non-manual Demo > closed Paper for manual closes (with
  *   temporary Live > Demo manual fallback while Paper is open) > unclaimed Paper (annotated for skips).
- *   Preserves full server-side Paper aggregates when no Bot trades exist in the span.
- * - PAPER: pure Paper Brkt3 results (closed trades only, no origin or modifier pills).
+ *   Preserves full server-side Paper aggregates when no Bot trades exist in the span and always shows
+ *   origin badges for span-to-span consistency.
+ * - PAPER: pure Paper Brkt3 results (closed trades and exact server Paper aggregates unchanged),
+ *   annotated with Paper origin plus Manual/Skipped modifier pills and override notes when applicable.
  * - DEMO: pure Demo Bot results (origin pill + active blue Manual pill on manual closes).
  * - LIVE: pure Live Bot results (origin pill + active blue Manual pill on manual closes).
  */
@@ -338,9 +340,10 @@ fun blendBrktResults(
     val botPresetTag = botSettings?.let { compactPresetTag(it.custom.atrMult, it.custom.rr) }
     val paperPresetTag = compactPresetTag(appBrkt.atrMult, appBrkt.rr)
 
-    // Cross-span lookups (Live > Demo) strictly for tagging Paper rows in ALL across midnight boundaries.
+    // Cross-span lookups (Live > Demo) strictly for tagging Paper rows in ALL and PAPER across midnight boundaries.
+    val annotatePaper = source == BrktResultsSource.ALL || source == BrktResultsSource.PAPER
     val manualLookup = HashMap<String, BotClosedTrade>()
-    if (source == BrktResultsSource.ALL) {
+    if (annotatePaper) {
         for (tr in live?.recent.orEmpty() + liveAll?.recent.orEmpty()) {
             if (tr.exitReason == BotExitReason.MANUAL_CLOSE) {
                 manualLookup.putIfAbsent(botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt), tr)
@@ -354,7 +357,7 @@ fun blendBrktResults(
     }
 
     val skipLookup = HashMap<String, Pair<BotMode, BotSkippedEntry>>()
-    if (source == BrktResultsSource.ALL) {
+    if (annotatePaper) {
         for (sk in live?.skips.orEmpty() + liveAll?.skips.orEmpty()) {
             skipLookup.putIfAbsent(skipDedupeKey(sk.symbol, sk.side, sk.barOpenTime), BotMode.LIVE to sk)
         }
@@ -389,8 +392,7 @@ fun blendBrktResults(
         }
         val isAll = source == BrktResultsSource.ALL
         val rows = p.recent.mapIndexed { idx, tr ->
-            val base = tr.toBlended(idx, paperRisk)
-            if (isAll) annotatePaperRow(base) else base
+            annotatePaperRow(tr.toBlended(idx, paperRisk))
         }
         val (daily, usesServerUtc) = bucketsFromPeriod(
             p.daily,
@@ -401,8 +403,8 @@ fun blendBrktResults(
         val liveSkips = if (isAll) live?.skippedCount ?: 0 else 0
         val demoSkips = if (isAll) demo?.skippedCount ?: 0 else 0
         val anyTagged = isAll && rows.any { it.modifier != null }
-        val showBadges = isAll && (anyTagged || liveSkips > 0 || demoSkips > 0)
-        val subtitle = if (showBadges) {
+        val showSubtitle = isAll && (anyTagged || liveSkips > 0 || demoSkips > 0)
+        val subtitle = if (showSubtitle) {
             buildList {
                 if (liveSkips > 0) add("$liveSkips Live skip")
                 if (demoSkips > 0) add("$demoSkips Demo skip")
@@ -444,7 +446,7 @@ fun blendBrktResults(
             botPresetSummary = null,
             paperPresetSummary = null,
             sourceSubtitle = subtitle,
-            showOriginBadges = showBadges,
+            showOriginBadges = true,
             dailyUsesServerUtc = usesServerUtc,
         )
     }
