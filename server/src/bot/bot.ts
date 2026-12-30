@@ -104,7 +104,11 @@ export interface LiveBotExecutor {
   hasInFlightOrder(): boolean;
   hasPendingEntries?(): boolean;
   fetchBalance?(): Promise<{ walletUsdt: number; freeMarginUsdt: number }>;
-  startupRecover(savedOpen: readonly BotOpenPosition[], now: number): Promise<LiveReconcileOutput>;
+  startupRecover(
+    savedOpen: readonly BotOpenPosition[],
+    now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
+  ): Promise<LiveReconcileOutput>;
   openPosition(input: {
     candidate: BotSignalCandidate;
     qty: number;
@@ -121,6 +125,7 @@ export interface LiveBotExecutor {
     openPositions: readonly BotOpenPosition[],
     locked: boolean,
     now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
   ): Promise<LiveReconcileOutput>;
 }
 
@@ -460,7 +465,12 @@ export class BrktBot {
         const leased = await this.renewLiveLease(now);
         if (leased) {
           const openList = Object.values(this.liveLedger.open);
-          const rec = await this.liveExecutor.reconcile(openList, this.locks.LIVE.locked, now);
+          const rec = await this.liveExecutor.reconcile(
+            openList,
+            this.locks.LIVE.locked,
+            now,
+            this.knownClosedLiveIds(),
+          );
           this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
         }
       }
@@ -641,6 +651,10 @@ export class BrktBot {
     return switchedToLive || enabledLive;
   }
 
+  private knownClosedLiveIds(): ReadonlySet<string> {
+    return new Set(this.liveTrades.map((t) => t.tradeId));
+  }
+
   private async syncLiveBalanceIfNeeded(now: number, force: boolean): Promise<void> {
     if (!this.liveExecutor || !this.hasLiveKeys) return;
     if (!force && now - this.liveLedger.lastBalanceSyncAt <= LIVE_BALANCE_STALE_MS) return;
@@ -658,7 +672,12 @@ export class BrktBot {
       const leased = await this.renewLiveLease(now);
       if (!leased) return;
       const openList = Object.values(this.liveLedger.open);
-      const rec = await this.liveExecutor.reconcile(openList, this.locks.LIVE.locked, now);
+      const rec = await this.liveExecutor.reconcile(
+        openList,
+        this.locks.LIVE.locked,
+        now,
+        this.knownClosedLiveIds(),
+      );
       if (!rec.degradedOutage) {
         if (this.liveLedger.startingUsdt <= 0 && rec.walletUsdt > 0) {
           this.liveLedger.startingUsdt = rec.walletUsdt;
@@ -677,7 +696,11 @@ export class BrktBot {
     const leased = await this.renewLiveLease(now);
     if (!leased) return;
     try {
-      const rec = await this.liveExecutor.startupRecover(Object.values(this.liveLedger.open), now);
+      const rec = await this.liveExecutor.startupRecover(
+        Object.values(this.liveLedger.open),
+        now,
+        this.knownClosedLiveIds(),
+      );
       const alerts: BotAlertDocument[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
       this.applyLiveReconcile(rec, alerts, newLiveTrades, now);

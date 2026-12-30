@@ -21,6 +21,8 @@ const RECV_WINDOW = 5_000;
 const DAY_MS = 86_400_000;
 const SEVEN_DAYS_MS = 7 * DAY_MS;
 const ORPHAN_LOOKBACK_DAYS = 30;
+const ALL_ORDERS_PAGE_LIMIT = 500;
+const MAX_ALL_ORDERS_PAGES_PER_CHUNK = 10;
 const IDLE_BALANCE_INTERVAL_MS = 60_000;
 const LEVERAGE_BRACKET_TTL_MS = DAY_MS;
 const FUNDING_JITTER_MS = 30_000;
@@ -32,6 +34,11 @@ const round2 = (value: number): number => Math.round(value * 100) / 100;
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
 const formatQty = (qty: number, decimals: number): string => qty.toFixed(Math.max(0, decimals));
 const formatPrice = (price: number, decimals: number): string => price.toFixed(Math.max(0, decimals));
+const isTrueFlag = (value: boolean | string | undefined): boolean => value === true || value === 'true';
+
+function sortOrdersNewestFirst(orders: readonly RawOrderResp[]): RawOrderResp[] {
+  return [...orders].reverse().sort((a, b) => (b.updateTime ?? b.time ?? 0) - (a.updateTime ?? a.time ?? 0));
+}
 
 export class BinanceApiError extends Error {
   readonly status: number;
@@ -119,6 +126,8 @@ interface RawOrderResp {
   avgPrice?: string;
   origQty?: string;
   side?: string;
+  reduceOnly?: boolean | string;
+  closePosition?: boolean | string;
   updateTime?: number;
   time?: number;
 }
@@ -824,10 +833,14 @@ export class BinanceTrader implements LiveBotExecutor {
       }
       if (tpOutcome.kind === 'ARMED') {
         basePosition.tpArmed = true;
+        basePosition.tpOrderType = tpOutcome.effectiveTpOrderType;
         basePosition.tpOrderId = tpOutcome.orderId;
         basePosition.tpAlgoId = tpOutcome.algoId;
         meta.tpOrderId = tpOutcome.orderId;
         meta.tpAlgoId = tpOutcome.algoId;
+        if (tpOutcome.fallbackNote) {
+          this.log(`${symbol}: ${tpOutcome.fallbackNote}`);
+        }
         return { ok: true, position: basePosition };
       }
       // TP failed after retries: keep SL armed and retry TP on next reconcile!
@@ -888,7 +901,11 @@ export class BinanceTrader implements LiveBotExecutor {
    * - Arms missing SL/TP (checking markPrice first) or emergency-closes unrecoverable orphans
    * - Settles any saved positions closed while offline.
    */
-  async startupRecover(savedOpen: readonly BotOpenPosition[], now: number): Promise<LiveReconcileOutput> {
+  async startupRecover(
+    savedOpen: readonly BotOpenPosition[],
+    now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
+  ): Promise<LiveReconcileOutput> {
     const errors: LiveReconcileOutput['errors'] = [];
     const closedTrades: BotClosedTrade[] = [];
     let lockReason: string | null = null;
@@ -976,7 +993,7 @@ export class BinanceTrader implements LiveBotExecutor {
     // 2. Detect crash-orphaned bot positions (even >7d old!) on Binance not present in managed map.
     for (const [symbol, risk] of nonZeroBySymbol) {
       if (managed.has(symbol)) continue;
-      const detected = await this.detectOrphanBotPosition(symbol, risk, now);
+      const detected = await this.detectOrphanBotPosition(symbol, risk, now, knownClosedTradeIds);
       if (!detected) continue; // Unrelated manual position -> leave untouched!
 
       if (detected.stopLoss !== null && detected.takeProfit !== null) {
@@ -1084,10 +1101,11 @@ export class BinanceTrader implements LiveBotExecutor {
     openPositions: readonly BotOpenPosition[],
     _locked: boolean,
     now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
   ): Promise<LiveReconcileOutput> {
     if (!this.inFlight && this.hasPendingEntries()) {
       try {
-        const rec = await this.startupRecover(openPositions, now);
+        const rec = await this.startupRecover(openPositions, now, knownClosedTradeIds);
         this.lastIdleBalanceAt = now;
         return rec;
       } catch (error) {
@@ -1465,16 +1483,30 @@ export class BinanceTrader implements LiveBotExecutor {
     stepDecimals: number,
     now: number,
   ): Promise<
-    | { kind: 'ARMED'; orderId: string | null; algoId: string | null }
+    | {
+        kind: 'ARMED';
+        orderId: string | null;
+        algoId: string | null;
+        effectiveTpOrderType: BotTpOrderType;
+        fallbackNote?: string;
+      }
     | { kind: 'ALREADY_CLOSED'; reason: string; closedTrade: BotClosedTrade }
     | { kind: 'PENDING_RETRY'; warning: string }
   > {
-    const { symbol, takeProfit, decimals, qty, tpOrderType } = position;
+    const { symbol, takeProfit, decimals, qty } = position;
+    let activeTpOrderType: BotTpOrderType = position.tpOrderType;
+    let fellBackToMarket = false;
+    let fallbackCode: number | null = null;
     let lastError = 'Unknown TP error';
+
+    const fallbackNoteOf = (): string | undefined =>
+      fellBackToMarket
+        ? `LIMIT TP rejected (Binance ${fallbackCode}); armed TAKE_PROFIT_MARKET fallback`
+        : undefined;
 
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        if (tpOrderType === 'LIMIT') {
+        if (activeTpOrderType === 'LIMIT') {
           const resp = await this.client.signedRequest<RawOrderResp>(
             'POST',
             '/fapi/v1/order',
@@ -1505,6 +1537,7 @@ export class BinanceTrader implements LiveBotExecutor {
             kind: 'ARMED',
             orderId: resp.orderId !== undefined ? String(resp.orderId) : null,
             algoId: null,
+            effectiveTpOrderType: 'LIMIT',
           };
         }
 
@@ -1523,14 +1556,28 @@ export class BinanceTrader implements LiveBotExecutor {
           },
           SAFETY_TIMEOUT_MS,
         );
+        const fallbackNote = fallbackNoteOf();
         return {
           kind: 'ARMED',
           orderId: null,
           algoId: resp.algoId !== undefined ? String(resp.algoId) : null,
+          effectiveTpOrderType: 'MARKET',
+          ...(fallbackNote ? { fallbackNote } : {}),
         };
       } catch (error) {
         lastError = messageOf(error);
         if (error instanceof BinanceApiError) {
+          if (
+            activeTpOrderType === 'LIMIT' &&
+            !fellBackToMarket &&
+            (error.code === -4016 || error.code === -4024)
+          ) {
+            activeTpOrderType = 'MARKET';
+            fellBackToMarket = true;
+            fallbackCode = error.code;
+            attempt = -1;
+            continue;
+          }
           if (error.code === -2022) {
             const risk = await this.fetchSymbolPosition(symbol).catch(() => null);
             if (Math.abs(Number(risk?.positionAmt ?? 0)) <= 0) {
@@ -1544,22 +1591,26 @@ export class BinanceTrader implements LiveBotExecutor {
             }
           }
           if (error.isTimeout || error.code === -4116) {
-            if (tpOrderType === 'LIMIT') {
+            if (activeTpOrderType === 'LIMIT') {
               const found = await this.findOpenOrder(symbol, tpClientId);
               if (found) {
                 return {
                   kind: 'ARMED',
                   orderId: found.orderId !== undefined ? String(found.orderId) : null,
                   algoId: null,
+                  effectiveTpOrderType: 'LIMIT',
                 };
               }
             } else {
               const found = await this.findOpenAlgoOrder(symbol, tpClientId);
               if (found) {
+                const fallbackNote = fallbackNoteOf();
                 return {
                   kind: 'ARMED',
                   orderId: null,
                   algoId: found.algoId !== undefined ? String(found.algoId) : null,
+                  effectiveTpOrderType: 'MARKET',
+                  ...(fallbackNote ? { fallbackNote } : {}),
                 };
               }
             }
@@ -1571,7 +1622,7 @@ export class BinanceTrader implements LiveBotExecutor {
 
     return {
       kind: 'PENDING_RETRY',
-      warning: `SL is armed, but ${tpOrderType} TP failed (${lastError}); will retry on reconcile`,
+      warning: `SL is armed, but ${activeTpOrderType} TP failed (${lastError}); will retry on reconcile`,
     };
   }
 
@@ -1617,12 +1668,24 @@ export class BinanceTrader implements LiveBotExecutor {
     const hasSl = openAlgos.some(
       (a) => (a.orderType ?? a.type) === 'STOP_MARKET' || a.clientAlgoId === slClientId,
     );
+    const existingTpLimit = openOrders.find((o) => o.clientOrderId === tpClientId || o.side === exitSide);
+    const existingTpAlgo = openAlgos.find(
+      (a) => (a.orderType ?? a.type) === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId,
+    );
     const hasTp =
-      pos.tpOrderType === 'LIMIT'
-        ? openOrders.some((o) => o.clientOrderId === tpClientId || o.side === exitSide)
-        : openAlgos.some(
-            (a) => (a.orderType ?? a.type) === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId,
-          );
+      pos.tpOrderType === 'LIMIT' ? Boolean(existingTpLimit || existingTpAlgo) : Boolean(existingTpAlgo);
+
+    if (existingTpAlgo && !existingTpLimit) {
+      updated.tpOrderType = 'MARKET';
+      updated.tpOrderId = null;
+      updated.tpAlgoId =
+        existingTpAlgo.algoId !== undefined ? String(existingTpAlgo.algoId) : updated.tpAlgoId;
+      const meta = this.orderMeta.get(symbol);
+      if (meta) {
+        meta.tpOrderId = null;
+        meta.tpAlgoId = updated.tpAlgoId ?? null;
+      }
+    }
 
     updated.slArmed = hasSl;
     updated.tpArmed = hasTp;
@@ -1700,8 +1763,17 @@ export class BinanceTrader implements LiveBotExecutor {
       }
       if (tpRes.kind === 'ARMED') {
         updated.tpArmed = true;
+        updated.tpOrderType = tpRes.effectiveTpOrderType;
         updated.tpOrderId = tpRes.orderId;
         updated.tpAlgoId = tpRes.algoId;
+        const meta = this.orderMeta.get(symbol);
+        if (meta) {
+          meta.tpOrderId = tpRes.orderId;
+          meta.tpAlgoId = tpRes.algoId;
+        }
+        if (tpRes.fallbackNote) {
+          this.log(`${symbol}: ${tpRes.fallbackNote}`);
+        }
       } else {
         return {
           position: updated,
@@ -1718,40 +1790,137 @@ export class BinanceTrader implements LiveBotExecutor {
     return { position: updated };
   }
 
+  private async fetchWindowOrders(
+    symbol: string,
+    startTime: number,
+    endTime: number,
+  ): Promise<RawOrderResp[]> {
+    const collected: RawOrderResp[] = [];
+    const seenIds = new Set<string>();
+    let cursorStart = startTime;
+
+    for (let page = 0; page < MAX_ALL_ORDERS_PAGES_PER_CHUNK; page++) {
+      const batch = await this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/allOrders', {
+        symbol,
+        startTime: cursorStart,
+        endTime,
+        limit: ALL_ORDERS_PAGE_LIMIT,
+      });
+      if (!Array.isArray(batch) || batch.length === 0) break;
+
+      let maxTime = -1;
+      for (const o of batch) {
+        const idKey = o.orderId !== undefined ? String(o.orderId) : null;
+        if (idKey !== null) {
+          if (seenIds.has(idKey)) continue;
+          seenIds.add(idKey);
+        }
+        collected.push(o);
+        const createdAt = o.time ?? o.updateTime;
+        if (typeof createdAt === 'number' && Number.isFinite(createdAt) && createdAt > maxTime) {
+          maxTime = createdAt;
+        }
+      }
+
+      if (batch.length < ALL_ORDERS_PAGE_LIMIT) break;
+      if (maxTime < cursorStart) break;
+      const nextStart = maxTime + 1;
+      if (nextStart > endTime) break;
+      cursorStart = nextStart;
+    }
+
+    return collected;
+  }
+
   private async detectOrphanBotPosition(
     symbol: string,
     risk: RawPositionRisk,
     now: number,
+    knownClosedTradeIds?: ReadonlySet<string>,
   ): Promise<{ position: BotOpenPosition; stopLoss: number | null; takeProfit: number | null } | null> {
+    const rawAmt = Number(risk.positionAmt);
+    const side: Side = rawAmt >= 0 ? 'LONG' : 'SHORT';
+    const entrySide: 'BUY' | 'SELL' = side === 'LONG' ? 'BUY' : 'SELL';
+    const exitSide: 'BUY' | 'SELL' = side === 'LONG' ? 'SELL' : 'BUY';
+
     const [openAlgos, openOrders] = await Promise.all([
       this.client.signedRequest<RawAlgoOrderResp[]>('GET', '/fapi/v1/openAlgoOrders', { symbol }),
       this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/openOrders', { symbol }),
     ]);
 
-    const botSl = openAlgos.find((a) => isBotClientId(a.clientAlgoId, 's'));
-    const botTpAlgo = openAlgos.find((a) => isBotClientId(a.clientAlgoId, 't'));
-    const botTpLimit = openOrders.find((o) => isBotClientId(o.clientOrderId, 't'));
+    const sideMatchesExit = (orderSide?: string): boolean => !orderSide || orderSide === exitSide;
+    const isNotClosedBotId = (clientId?: string): boolean => {
+      if (!clientId) return false;
+      const parsedBarSec = parseBarOpenSecFromClientId(clientId);
+      return parsedBarSec === null || !knownClosedTradeIds?.has(`live_${symbol}_${parsedBarSec}`);
+    };
+    const isFilledOpeningOrder = (o: RawOrderResp): boolean =>
+      Number(o.executedQty ?? 0) > 0 &&
+      (o.side === undefined || o.side === entrySide) &&
+      !isTrueFlag(o.reduceOnly) &&
+      !isTrueFlag(o.closePosition);
+
+    const botSl = openAlgos.find(
+      (a) =>
+        isBotClientId(a.clientAlgoId, 's') && sideMatchesExit(a.side) && isNotClosedBotId(a.clientAlgoId),
+    );
+    const botTpAlgo = openAlgos.find(
+      (a) =>
+        isBotClientId(a.clientAlgoId, 't') && sideMatchesExit(a.side) && isNotClosedBotId(a.clientAlgoId),
+    );
+    const botTpLimit = openOrders.find(
+      (o) =>
+        isBotClientId(o.clientOrderId, 't') && sideMatchesExit(o.side) && isNotClosedBotId(o.clientOrderId),
+    );
 
     let matchedId = botSl?.clientAlgoId ?? botTpAlgo?.clientAlgoId ?? botTpLimit?.clientOrderId ?? null;
 
-    // If no open bot SL/TP orders exist, paginate allOrders backwards in 7-day chunks up to 30 days for b3e_*.
-    if (!matchedId) {
+    if (matchedId) {
+      // Cross-check the latest 7-day window so an offline close + manual reopen under a stray b3s_/b3t_ is ignored.
+      const parsedBarSec = parseBarOpenSecFromClientId(matchedId);
+      if (parsedBarSec !== null) {
+        const recentOrders = await this.fetchWindowOrders(symbol, Math.max(0, now - SEVEN_DAYS_MS), now);
+        const latestOpening = sortOrdersNewestFirst(recentOrders).find(isFilledOpeningOrder);
+        if (latestOpening && !isBotClientId(latestOpening.clientOrderId, 'e')) {
+          const openTs = latestOpening.updateTime ?? latestOpening.time ?? 0;
+          if (openTs === 0 || openTs > parsedBarSec * 1000 + 3_600_000) {
+            return null;
+          }
+        }
+      }
+    } else {
+      // No open bot SL/TP orders: walk 7-day chunks newest-first up to 30 days and accumulate newer closing fills.
+      let newerExitQty = 0;
       for (let chunk = 0; chunk < Math.ceil(ORPHAN_LOOKBACK_DAYS / 7); chunk++) {
         const endTime = now - chunk * SEVEN_DAYS_MS;
         const startTime = Math.max(0, endTime - SEVEN_DAYS_MS);
-        const orders = await this.client.signedRequest<RawOrderResp[]>('GET', '/fapi/v1/allOrders', {
-          symbol,
-          startTime,
-          endTime,
-          limit: 500,
-        });
-        const entry = [...orders]
-          .reverse()
-          .find((o) => isBotClientId(o.clientOrderId, 'e') && Number(o.executedQty ?? 0) > 0);
-        if (entry?.clientOrderId) {
-          matchedId = entry.clientOrderId;
+        const orders = await this.fetchWindowOrders(symbol, startTime, endTime);
+        const newestFirst = sortOrdersNewestFirst(orders);
+
+        let foundOpening = false;
+        for (const o of newestFirst) {
+          const execQty = Number(o.executedQty ?? 0);
+          if (execQty <= 0) continue;
+          if (o.side === exitSide) {
+            newerExitQty += execQty;
+            continue;
+          }
+          if (!isFilledOpeningOrder(o)) continue;
+
+          foundOpening = true;
+          if (!isBotClientId(o.clientOrderId, 'e') || !o.clientOrderId) {
+            return null;
+          }
+          if (!isNotClosedBotId(o.clientOrderId)) {
+            return null;
+          }
+          if (newerExitQty >= execQty - 1e-8) {
+            return null;
+          }
+          matchedId = o.clientOrderId;
           break;
         }
+        if (foundOpening) break;
       }
     }
 
@@ -1759,8 +1928,6 @@ export class BinanceTrader implements LiveBotExecutor {
 
     const barOpenSec = parseBarOpenSecFromClientId(matchedId) ?? Math.floor(now / 1000);
     const barOpenTime = barOpenSec * 1000;
-    const rawAmt = Number(risk.positionAmt);
-    const side: Side = rawAmt >= 0 ? 'LONG' : 'SHORT';
     const qty = Math.abs(rawAmt);
     const fillPrice = Number(risk.entryPrice) || Number(risk.markPrice) || 0;
     const markPrice = Number(risk.markPrice) || fillPrice;
