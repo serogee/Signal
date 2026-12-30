@@ -26,6 +26,7 @@ export function sampleBrktBotDocuments(): SampleBrktBotDocuments {
     lockReason: null,
     lockAt: null,
     hasLiveKeys: false,
+    startupRecovered: false,
     serverMaxRiskUsd: 10,
     healthStatus: 'NORMAL',
     strategySummary: '3x/2R, Med+, 3L+3S, 1.0%, Limit TP',

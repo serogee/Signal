@@ -6,6 +6,8 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +51,7 @@ import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.isLiveBotRecovering
 import io.github.serogee.signal.ui.alerts.AlertsScreen
 import io.github.serogee.signal.ui.brkt.BrktAlertsScreen
 import io.github.serogee.signal.ui.brkt.BrktBotScreen
@@ -176,9 +179,16 @@ private fun MainScreens(app: SignalApp) {
     val brktValue = brktSettings.value ?: BrktSettings()
     val botValue = brktBotSettings.value ?: BrktBotSettings()
     val currentActive = if (strategy == Strategy.BRKT) brktValue.enabled else v5Value.enabled
+    val botRecovering = isLiveBotRecovering(
+        mode = botValue.mode,
+        enabled = botValue.enabled,
+        locked = botStatus?.value?.locked == true,
+        status = botStatus?.value,
+    )
     val botDotColor = when {
         strategy != Strategy.BRKT -> null
         botStatus?.value?.locked == true -> Colors.Red
+        botRecovering -> Colors.Yellow
         botValue.enabled && botValue.mode == BotMode.LIVE -> Colors.Green
         botValue.enabled && botValue.mode == BotMode.DEMO -> Colors.Yellow
         else -> null
@@ -488,11 +498,16 @@ fun BottomBar(current: Tab, botDotColor: Color? = null, onSelect: (Tab) -> Unit)
                     Box {
                         IconView(tab.icon, 20, color, if (on) 2.2 else 1.7)
                         if (tab == Tab.Bot && botDotColor != null) {
+                            val animatedDot by animateColorAsState(
+                                targetValue = botDotColor,
+                                animationSpec = tween(220),
+                                label = "bottomBotDot",
+                            )
                             Box(
                                 Modifier
                                     .align(Alignment.TopEnd)
                                     .size(6.dp)
-                                    .background(botDotColor, CircleShape),
+                                    .background(animatedDot, CircleShape),
                             )
                         }
                     }

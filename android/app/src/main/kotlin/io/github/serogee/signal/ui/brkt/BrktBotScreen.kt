@@ -1,6 +1,8 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +60,7 @@ import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.BrktTradeModifier
 import io.github.serogee.signal.data.Candle
+import io.github.serogee.signal.data.isLiveBotRecovering
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Strategy
@@ -213,6 +216,7 @@ fun BrktBotScreen(
     val activeMode = botSettings.mode
     val isEnabled = botSettings.enabled
     val isLocked = liveStatus?.locked == true
+    val isRecovering = isLiveBotRecovering(activeMode, isEnabled, isLocked, liveStatus)
     val account = when (activeMode) {
         BotMode.DEMO -> liveStatus?.demo ?: BotAccountSummary(
             walletUsdt = botSettings.demoStartingUsdt,
@@ -255,6 +259,7 @@ fun BrktBotScreen(
                 mode = activeMode,
                 enabled = isEnabled,
                 locked = isLocked,
+                recovering = isRecovering,
                 strategy = Strategy.BRKT,
                 strategyActive = appBrkt.enabled,
                 onPickMode = { picked ->
@@ -409,6 +414,7 @@ fun BrktBotScreen(
                                     on = isEnabled,
                                     mode = activeMode,
                                     locked = isLocked,
+                                    recovering = isRecovering,
                                     onToggle = { wantOn ->
                                         if (!wantOn) {
                                             onTurnOffNow()
@@ -426,16 +432,23 @@ fun BrktBotScreen(
                                 )
                                 val statusText = when {
                                     isLocked -> "Locked"
+                                    isRecovering -> "Recovering..."
                                     isEnabled && activeMode == BotMode.DEMO -> "Demo On"
                                     isEnabled && activeMode == BotMode.LIVE -> "Live On"
                                     else -> "Paused"
                                 }
-                                val statusColor = when {
+                                val targetStatusColor = when {
                                     isLocked -> Colors.Red
+                                    isRecovering -> Colors.Yellow
                                     isEnabled && activeMode == BotMode.DEMO -> Colors.Yellow
                                     isEnabled && activeMode == BotMode.LIVE -> Colors.Green
                                     else -> Colors.Muted
                                 }
+                                val statusColor by animateColorAsState(
+                                    targetValue = targetStatusColor,
+                                    animationSpec = tween(220),
+                                    label = "botStatusColor",
+                                )
                                 Txt(statusText, size = 11.5, color = statusColor, weight = FontWeight.Medium)
                             }
                         }
@@ -869,6 +882,7 @@ private fun BotHeaderBar(
     mode: BotMode,
     enabled: Boolean,
     locked: Boolean,
+    recovering: Boolean = false,
     strategy: Strategy,
     strategyActive: Boolean = true,
     onPickMode: ((BotMode) -> Unit)?,
@@ -876,11 +890,17 @@ private fun BotHeaderBar(
     onOpenSettings: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val dotColor = when {
+    val targetDotColor = when {
         locked -> Colors.Red
+        recovering -> Colors.Yellow
         mode == BotMode.LIVE -> Colors.Green
         else -> Colors.Orange
     }
+    val dotColor by animateColorAsState(
+        targetValue = targetDotColor,
+        animationSpec = tween(220),
+        label = "botHeaderDot",
+    )
     val modeColor = if (mode == BotMode.LIVE) Colors.Green else Colors.Orange
     val modeBg = if (mode == BotMode.LIVE) Colors.GreenBack else Colors.OrangeBack
     val modeShort = if (mode == BotMode.LIVE) "Live" else "Demo"
@@ -1012,14 +1032,21 @@ private fun BotModeSwitch(
     on: Boolean,
     mode: BotMode,
     locked: Boolean,
+    recovering: Boolean = false,
     onToggle: (Boolean) -> Unit,
 ) {
     val place by animateFloatAsState(if (on) 1f else 0f, label = "botSwitch")
-    val activeColor = when {
+    val targetActiveColor = when {
         locked -> Colors.Red
+        recovering -> Colors.Yellow
         mode == BotMode.DEMO -> Colors.Yellow
         else -> Colors.Green
     }
+    val activeColor by animateColorAsState(
+        targetValue = targetActiveColor,
+        animationSpec = tween(220),
+        label = "botSwitchColor",
+    )
     val thumbOnColor = if (locked) Colors.OnRed else Colors.OnGreen
     Box(
         Modifier

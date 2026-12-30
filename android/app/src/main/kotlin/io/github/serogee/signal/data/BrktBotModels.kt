@@ -52,6 +52,7 @@ enum class BotHealthStatus(val label: String) {
 enum class BotAlertType {
     CRITICAL,
     ERROR,
+    RECOVERED,
     FILLED,
     TAKE_PROFIT,
     STOP_LOSS,
@@ -286,6 +287,7 @@ data class BotStatus(
     val lockReason: String? = null,
     val lockAt: Long? = null,
     val hasLiveKeys: Boolean = false,
+    val startupRecovered: Boolean = true,
     val serverMaxRiskUsd: Double = 10.0,
     val healthStatus: BotHealthStatus = BotHealthStatus.TOO_EARLY,
     val strategySummary: String = "3x / 2R, Med+ flat, 3+0, 3L+3S",
@@ -297,6 +299,13 @@ data class BotStatus(
 ) {
     val activeAccount: BotAccountSummary get() = if (mode == BotMode.LIVE) live else demo
 }
+
+fun isLiveBotRecovering(
+    mode: BotMode,
+    enabled: Boolean,
+    locked: Boolean,
+    status: BotStatus?,
+): Boolean = mode == BotMode.LIVE && enabled && !locked && status != null && status.hasLiveKeys && !status.startupRecovered
 
 data class BotClosedTrade(
     val tradeId: String,

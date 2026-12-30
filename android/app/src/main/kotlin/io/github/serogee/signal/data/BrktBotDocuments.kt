@@ -60,6 +60,7 @@ fun Fields.toBotStatus() = BotStatus(
     lockReason = stringOrNull("lockReason"),
     lockAt = longOrNull("lockAt"),
     hasLiveKeys = boolean("hasLiveKeys"),
+    startupRecovered = booleanOrNull("startupRecovered") ?: true,
     serverMaxRiskUsd = doubleOrNull("serverMaxRiskUsd") ?: 10.0,
     healthStatus = runCatching { enum<BotHealthStatus>("healthStatus") }.getOrDefault(BotHealthStatus.TOO_EARLY),
     strategySummary = stringOrNull("strategySummary") ?: "3x / 2R, Med+ flat, 3+0, 3L+3S",
