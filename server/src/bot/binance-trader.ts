@@ -833,10 +833,14 @@ export class BinanceTrader implements LiveBotExecutor {
       }
       if (tpOutcome.kind === 'ARMED') {
         basePosition.tpArmed = true;
+        basePosition.tpOrderType = tpOutcome.effectiveTpOrderType;
         basePosition.tpOrderId = tpOutcome.orderId;
         basePosition.tpAlgoId = tpOutcome.algoId;
         meta.tpOrderId = tpOutcome.orderId;
         meta.tpAlgoId = tpOutcome.algoId;
+        if (tpOutcome.fallbackNote) {
+          this.log(`${symbol}: ${tpOutcome.fallbackNote}`);
+        }
         return { ok: true, position: basePosition };
       }
       // TP failed after retries: keep SL armed and retry TP on next reconcile!
@@ -1479,16 +1483,30 @@ export class BinanceTrader implements LiveBotExecutor {
     stepDecimals: number,
     now: number,
   ): Promise<
-    | { kind: 'ARMED'; orderId: string | null; algoId: string | null }
+    | {
+        kind: 'ARMED';
+        orderId: string | null;
+        algoId: string | null;
+        effectiveTpOrderType: BotTpOrderType;
+        fallbackNote?: string;
+      }
     | { kind: 'ALREADY_CLOSED'; reason: string; closedTrade: BotClosedTrade }
     | { kind: 'PENDING_RETRY'; warning: string }
   > {
-    const { symbol, takeProfit, decimals, qty, tpOrderType } = position;
+    const { symbol, takeProfit, decimals, qty } = position;
+    let activeTpOrderType: BotTpOrderType = position.tpOrderType;
+    let fellBackToMarket = false;
+    let fallbackCode: number | null = null;
     let lastError = 'Unknown TP error';
+
+    const fallbackNoteOf = (): string | undefined =>
+      fellBackToMarket
+        ? `LIMIT TP rejected (Binance ${fallbackCode}); armed TAKE_PROFIT_MARKET fallback`
+        : undefined;
 
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        if (tpOrderType === 'LIMIT') {
+        if (activeTpOrderType === 'LIMIT') {
           const resp = await this.client.signedRequest<RawOrderResp>(
             'POST',
             '/fapi/v1/order',
@@ -1519,6 +1537,7 @@ export class BinanceTrader implements LiveBotExecutor {
             kind: 'ARMED',
             orderId: resp.orderId !== undefined ? String(resp.orderId) : null,
             algoId: null,
+            effectiveTpOrderType: 'LIMIT',
           };
         }
 
@@ -1537,14 +1556,28 @@ export class BinanceTrader implements LiveBotExecutor {
           },
           SAFETY_TIMEOUT_MS,
         );
+        const fallbackNote = fallbackNoteOf();
         return {
           kind: 'ARMED',
           orderId: null,
           algoId: resp.algoId !== undefined ? String(resp.algoId) : null,
+          effectiveTpOrderType: 'MARKET',
+          ...(fallbackNote ? { fallbackNote } : {}),
         };
       } catch (error) {
         lastError = messageOf(error);
         if (error instanceof BinanceApiError) {
+          if (
+            activeTpOrderType === 'LIMIT' &&
+            !fellBackToMarket &&
+            (error.code === -4016 || error.code === -4024)
+          ) {
+            activeTpOrderType = 'MARKET';
+            fellBackToMarket = true;
+            fallbackCode = error.code;
+            attempt = -1;
+            continue;
+          }
           if (error.code === -2022) {
             const risk = await this.fetchSymbolPosition(symbol).catch(() => null);
             if (Math.abs(Number(risk?.positionAmt ?? 0)) <= 0) {
@@ -1558,22 +1591,26 @@ export class BinanceTrader implements LiveBotExecutor {
             }
           }
           if (error.isTimeout || error.code === -4116) {
-            if (tpOrderType === 'LIMIT') {
+            if (activeTpOrderType === 'LIMIT') {
               const found = await this.findOpenOrder(symbol, tpClientId);
               if (found) {
                 return {
                   kind: 'ARMED',
                   orderId: found.orderId !== undefined ? String(found.orderId) : null,
                   algoId: null,
+                  effectiveTpOrderType: 'LIMIT',
                 };
               }
             } else {
               const found = await this.findOpenAlgoOrder(symbol, tpClientId);
               if (found) {
+                const fallbackNote = fallbackNoteOf();
                 return {
                   kind: 'ARMED',
                   orderId: null,
                   algoId: found.algoId !== undefined ? String(found.algoId) : null,
+                  effectiveTpOrderType: 'MARKET',
+                  ...(fallbackNote ? { fallbackNote } : {}),
                 };
               }
             }
@@ -1585,7 +1622,7 @@ export class BinanceTrader implements LiveBotExecutor {
 
     return {
       kind: 'PENDING_RETRY',
-      warning: `SL is armed, but ${tpOrderType} TP failed (${lastError}); will retry on reconcile`,
+      warning: `SL is armed, but ${activeTpOrderType} TP failed (${lastError}); will retry on reconcile`,
     };
   }
 
@@ -1631,12 +1668,24 @@ export class BinanceTrader implements LiveBotExecutor {
     const hasSl = openAlgos.some(
       (a) => (a.orderType ?? a.type) === 'STOP_MARKET' || a.clientAlgoId === slClientId,
     );
+    const existingTpLimit = openOrders.find((o) => o.clientOrderId === tpClientId || o.side === exitSide);
+    const existingTpAlgo = openAlgos.find(
+      (a) => (a.orderType ?? a.type) === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId,
+    );
     const hasTp =
-      pos.tpOrderType === 'LIMIT'
-        ? openOrders.some((o) => o.clientOrderId === tpClientId || o.side === exitSide)
-        : openAlgos.some(
-            (a) => (a.orderType ?? a.type) === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId,
-          );
+      pos.tpOrderType === 'LIMIT' ? Boolean(existingTpLimit || existingTpAlgo) : Boolean(existingTpAlgo);
+
+    if (existingTpAlgo && !existingTpLimit) {
+      updated.tpOrderType = 'MARKET';
+      updated.tpOrderId = null;
+      updated.tpAlgoId =
+        existingTpAlgo.algoId !== undefined ? String(existingTpAlgo.algoId) : updated.tpAlgoId;
+      const meta = this.orderMeta.get(symbol);
+      if (meta) {
+        meta.tpOrderId = null;
+        meta.tpAlgoId = updated.tpAlgoId ?? null;
+      }
+    }
 
     updated.slArmed = hasSl;
     updated.tpArmed = hasTp;
@@ -1714,8 +1763,17 @@ export class BinanceTrader implements LiveBotExecutor {
       }
       if (tpRes.kind === 'ARMED') {
         updated.tpArmed = true;
+        updated.tpOrderType = tpRes.effectiveTpOrderType;
         updated.tpOrderId = tpRes.orderId;
         updated.tpAlgoId = tpRes.algoId;
+        const meta = this.orderMeta.get(symbol);
+        if (meta) {
+          meta.tpOrderId = tpRes.orderId;
+          meta.tpAlgoId = tpRes.algoId;
+        }
+        if (tpRes.fallbackNote) {
+          this.log(`${symbol}: ${tpRes.fallbackNote}`);
+        }
       } else {
         return {
           position: updated,
