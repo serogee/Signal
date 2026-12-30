@@ -206,7 +206,7 @@ class BrktResultsBlendingTest {
         assertEquals(45.2, blended.r, 0.001)
         assertEquals(0.65, blended.riskHint)
         assertTrue(blended.hasKindSplits)
-        assertFalse(blended.showOriginBadges)
+        assertTrue(blended.showOriginBadges)
         assertNull(blended.sourceSubtitle)
     }
 
@@ -331,12 +331,21 @@ class BrktResultsBlendingTest {
         assertTrue(liveOnly.recent.all { it.modifier == BrktTradeModifier.MANUAL_ACTIVE })
         assertEquals(1.10, liveOnly.r, 0.001)
 
-        // PAPER filter shows closed Paper only (never open ENA), without origin or modifier pills
+        // PAPER filter keeps closed Paper stats unchanged (never open ENA), with Paper + Manual pill and override note
         val paperOnly = blendBrktResults(BrktResultsSource.PAPER, paper, demo, live, BrktSettings(), BrktBotSettings())
         assertEquals(1, paperOnly.trades)
-        assertFalse(paperOnly.showOriginBadges)
-        assertNull(paperOnly.recent.first().modifier)
-        assertNull(paperOnly.recent.first().overrideNote)
+        assertEquals(1, paperOnly.won)
+        assertEquals(1.98, paperOnly.r, 0.001)
+        assertEquals(1.29, paperOnly.dollars, 0.001)
+        assertEquals(0.65, paperOnly.riskHint)
+        assertTrue(paperOnly.hasKindSplits)
+        assertTrue(paperOnly.showOriginBadges)
+        assertEquals(BrktTradeOrigin.PAPER, paperOnly.recent.first().origin)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, paperOnly.recent.first().modifier)
+        assertNull(paperOnly.recent.first().botExecution)
+        val paperArcNote = assertNotNull(paperOnly.recent.first().overrideNote)
+        assertEquals(BotMode.LIVE, paperArcNote.botMode)
+        assertEquals(BotOverrideKind.MANUAL_CLOSE, paperArcNote.kind)
         assertNull(paperOnly.sourceSubtitle)
     }
 
@@ -378,11 +387,21 @@ class BrktResultsBlendingTest {
         assertEquals("Price drifted 1.45% (max 1.00%)", wif.overrideNote?.detail)
         assertNull(all.recent.first { it.symbol == "ARCUSDT" }.modifier)
 
-        // PAPER filter stays clean with no pills or skip subtitle
+        // PAPER filter preserves exact Paper aggregates with Paper + Skipped pill and no Bot skip subtitle
         val paperOnly = blendBrktResults(BrktResultsSource.PAPER, paper, null, live, BrktSettings(), BrktBotSettings())
-        assertFalse(paperOnly.showOriginBadges)
+        assertEquals(250, paperOnly.trades)
+        assertEquals(110, paperOnly.won)
+        assertEquals(88.5, paperOnly.r, 0.001)
+        assertEquals(57.53, paperOnly.dollars, 0.001)
+        assertTrue(paperOnly.hasKindSplits)
+        assertTrue(paperOnly.showOriginBadges)
         assertNull(paperOnly.sourceSubtitle)
-        assertNull(paperOnly.recent.first { it.symbol == "WIFUSDT" }.modifier)
+        assertEquals(0, paperOnly.skippedCount)
+        val paperWif = paperOnly.recent.first { it.symbol == "WIFUSDT" }
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, paperWif.modifier)
+        assertEquals(BotOverrideKind.SKIPPED, paperWif.overrideNote?.kind)
+        assertEquals("Price drifted 1.45% (max 1.00%)", paperWif.overrideNote?.detail)
+        assertNull(paperOnly.recent.first { it.symbol == "ARCUSDT" }.modifier)
     }
 
     @Test
@@ -438,6 +457,25 @@ class BrktResultsBlendingTest {
         val arc = dayView.recent.first { it.symbol == "ARCUSDT" }
         assertEquals(BrktTradeOrigin.PAPER, arc.origin)
         assertNull(arc.modifier)
+
+        // PAPER filter also tags cross-span skips and manual closes across midnight without altering Paper totals
+        val paperDayView = blendBrktResults(
+            source = BrktResultsSource.PAPER,
+            paper = paperDay,
+            demo = null,
+            live = liveDay,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+            liveAll = liveAll,
+            demoAll = null,
+        )
+        assertEquals(3, paperDayView.trades)
+        assertEquals(2.95, paperDayView.r, 0.001)
+        assertTrue(paperDayView.showOriginBadges)
+        assertNull(paperDayView.sourceSubtitle)
+        assertEquals(BrktTradeModifier.SKIPPED_PAPER, paperDayView.recent.first { it.symbol == "WIFUSDT" }.modifier)
+        assertEquals(BrktTradeModifier.MANUAL_PAPER, paperDayView.recent.first { it.symbol == "TAOUSDT" }.modifier)
+        assertNull(paperDayView.recent.first { it.symbol == "ARCUSDT" }.modifier)
     }
 
     @Test
