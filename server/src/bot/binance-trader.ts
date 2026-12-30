@@ -69,6 +69,8 @@ export interface PendingBotEntry {
   takeProfit: number;
   slPct: number;
   tpPct: number;
+  atrMult?: number;
+  rr?: number;
   leverage: BotLeverage;
   tpOrderType: BotTpOrderType;
   plannedRiskUsdt: number;
@@ -612,6 +614,8 @@ export class BinanceTrader implements LiveBotExecutor {
         takeProfit: candidate.takeProfit,
         slPct: candidate.slPct,
         tpPct: candidate.tpPct,
+        atrMult: candidate.atrMult,
+        rr: candidate.rr,
         leverage: effectiveLev,
         tpOrderType,
         plannedRiskUsdt,
@@ -766,6 +770,8 @@ export class BinanceTrader implements LiveBotExecutor {
         takeProfit: candidate.takeProfit,
         slPct: candidate.slPct,
         tpPct: candidate.tpPct,
+        atrMult: candidate.atrMult,
+        rr: candidate.rr,
         leverage: effectiveLev,
         plannedRiskUsdt: round4(plannedRiskUsdt),
         actualRiskUsdt: round4(actualRiskUsdt),
@@ -817,6 +823,7 @@ export class BinanceTrader implements LiveBotExecutor {
       basePosition.slAlgoId = slOutcome.algoId;
       const meta = this.orderMeta.get(symbol)!;
       meta.slAlgoId = slOutcome.algoId;
+      meta.slClientId = slOutcome.clientId;
 
       // Step 6: Take Profit (LIMIT reduceOnly=true default, or TAKE_PROFIT_MARKET).
       const tpOutcome = await this.armTakeProfit(basePosition, tpClientId, exitSide, stepDecimals, now);
@@ -838,6 +845,7 @@ export class BinanceTrader implements LiveBotExecutor {
         basePosition.tpAlgoId = tpOutcome.algoId;
         meta.tpOrderId = tpOutcome.orderId;
         meta.tpAlgoId = tpOutcome.algoId;
+        meta.tpClientId = tpOutcome.clientId;
         if (tpOutcome.fallbackNote) {
           this.log(`${symbol}: ${tpOutcome.fallbackNote}`);
         }
@@ -933,8 +941,95 @@ export class BinanceTrader implements LiveBotExecutor {
         pendingToRemove.push(pending.symbol);
         continue;
       }
+      if (knownClosedTradeIds?.has(pending.tradeId)) {
+        pendingToRemove.push(pending.symbol);
+        continue;
+      }
       const risk = nonZeroBySymbol.get(pending.symbol);
       if (!risk) {
+        let entryOrder: RawOrderResp | null = null;
+        try {
+          entryOrder = await this.client.signedRequest<RawOrderResp>(
+            'GET',
+            '/fapi/v1/order',
+            { symbol: pending.symbol, origClientOrderId: pending.entryClientId },
+            SAFETY_TIMEOUT_MS,
+          );
+        } catch (error) {
+          if (error instanceof BinanceApiError && error.code === -2013) {
+            pendingToRemove.push(pending.symbol);
+          }
+          continue;
+        }
+        const filledQty = Number(entryOrder?.executedQty ?? 0);
+        if (filledQty > 0) {
+          const fillPrice = Number(entryOrder?.avgPrice ?? 0) || pending.entrySignal;
+          const entryOrderId = entryOrder?.orderId !== undefined ? String(entryOrder.orderId) : null;
+          const actualRisk = Math.max(1e-9, filledQty * Math.abs(fillPrice - pending.stopLoss));
+          const cancelRes = await this.cancelAllSymbolOrders(pending.symbol);
+          if (!cancelRes.ok) {
+            errors.push({
+              key: `cancel:${pending.symbol}:${pending.barOpenTime}`,
+              symbol: pending.symbol,
+              title: 'Orphan order cancel failed',
+              detail: cancelRes.error ?? `Failed to cancel remaining orders on ${pending.symbol}`,
+            });
+          }
+          const pendingPos: BotOpenPosition = {
+            tradeId: pending.tradeId,
+            mode: 'LIVE',
+            symbol: pending.symbol,
+            side: pending.side,
+            openedAt: pending.createdAt,
+            barOpenTime: pending.barOpenTime,
+            qty: filledQty,
+            initialQty: filledQty,
+            stepDecimals: pending.stepDecimals,
+            entryOrderId,
+            slAlgoId: null,
+            tpOrderId: null,
+            tpAlgoId: null,
+            entrySignal: pending.entrySignal,
+            fillPrice,
+            markPrice: fillPrice,
+            stopLoss: pending.stopLoss,
+            takeProfit: pending.takeProfit,
+            slPct: pending.slPct,
+            tpPct: pending.tpPct,
+            ...(pending.atrMult !== undefined ? { atrMult: pending.atrMult } : {}),
+            ...(pending.rr !== undefined ? { rr: pending.rr } : {}),
+            leverage: pending.leverage,
+            plannedRiskUsdt: round4(pending.plannedRiskUsdt),
+            actualRiskUsdt: round4(actualRisk),
+            marginUsdt: round4((filledQty * fillPrice) / pending.leverage),
+            unrealizedPnlUsdt: 0,
+            unrealizedR: 0,
+            slArmed: false,
+            tpArmed: false,
+            tpOrderType: pending.tpOrderType,
+            decimals: pending.decimals,
+            confidenceScore: pending.confidenceScore,
+            confidenceTier: pending.confidenceTier,
+            checks: pending.checks ?? null,
+            oiChange12h: pending.oiChange12h ?? null,
+            takerBuyRatio: pending.takerBuyRatio ?? null,
+          };
+          this.orderMeta.set(pending.symbol, {
+            entryOrderId,
+            slClientId: pending.slClientId,
+            slAlgoId: null,
+            tpClientId: pending.tpClientId,
+            tpOrderId: null,
+            tpAlgoId: null,
+            stepDecimals: pending.stepDecimals,
+          });
+          try {
+            const closed = await this.reconcileClosedTrade(pendingPos, null, null, now);
+            closedTrades.push(closed);
+          } finally {
+            this.orderMeta.delete(pending.symbol);
+          }
+        }
         pendingToRemove.push(pending.symbol);
         continue;
       }
@@ -962,6 +1057,8 @@ export class BinanceTrader implements LiveBotExecutor {
         takeProfit: pending.takeProfit,
         slPct: pending.slPct,
         tpPct: pending.tpPct,
+        ...(pending.atrMult !== undefined ? { atrMult: pending.atrMult } : {}),
+        ...(pending.rr !== undefined ? { rr: pending.rr } : {}),
         leverage: pending.leverage,
         plannedRiskUsdt: round4(pending.plannedRiskUsdt),
         actualRiskUsdt: round4(actualRisk),
@@ -1379,8 +1476,12 @@ export class BinanceTrader implements LiveBotExecutor {
     exitSide: 'BUY' | 'SELL',
     stepDecimals: number,
     now: number,
-  ): Promise<{ ok: true; algoId: string | null } | { ok: false; failure: LiveEntryFailure }> {
+  ): Promise<
+    { ok: true; algoId: string | null; clientId: string } | { ok: false; failure: LiveEntryFailure }
+  > {
     const { symbol, stopLoss, decimals, side, qty } = position;
+    const barOpenSec = Math.floor(position.barOpenTime / 1000);
+    let currentSlClientId = slClientId;
     let lastError = 'Unknown SL placement error';
 
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -1397,19 +1498,35 @@ export class BinanceTrader implements LiveBotExecutor {
             closePosition: 'true',
             workingType: 'MARK_PRICE',
             priceProtect: 'FALSE',
-            clientAlgoId: slClientId,
+            clientAlgoId: currentSlClientId,
           },
           SAFETY_TIMEOUT_MS,
         );
-        return { ok: true, algoId: resp.algoId !== undefined ? String(resp.algoId) : null };
+        return {
+          ok: true,
+          algoId: resp.algoId !== undefined ? String(resp.algoId) : null,
+          clientId: currentSlClientId,
+        };
       } catch (error) {
         lastError = messageOf(error);
         if (error instanceof BinanceApiError) {
           // Timeout or -4116 duplicate clientAlgoId: verify openAlgoOrders before retrying or failing!
           if (error.isTimeout || error.code === -4116) {
-            const existing = await this.findOpenAlgoOrder(symbol, slClientId);
+            const existing = await this.findOpenAlgoOrder(symbol, currentSlClientId);
             if (existing) {
-              return { ok: true, algoId: existing.algoId !== undefined ? String(existing.algoId) : null };
+              return {
+                ok: true,
+                algoId: existing.algoId !== undefined ? String(existing.algoId) : null,
+                clientId: currentSlClientId,
+              };
+            }
+            if (error.code === -4116) {
+              currentSlClientId = buildCompactClientId(
+                's',
+                symbol,
+                barOpenSec,
+                Math.floor(now / 1000) + attempt,
+              );
             }
           }
           // Immediate-trigger -2021: verify markPrice actually breached stopLoss!
@@ -1487,6 +1604,7 @@ export class BinanceTrader implements LiveBotExecutor {
         kind: 'ARMED';
         orderId: string | null;
         algoId: string | null;
+        clientId: string;
         effectiveTpOrderType: BotTpOrderType;
         fallbackNote?: string;
       }
@@ -1494,6 +1612,8 @@ export class BinanceTrader implements LiveBotExecutor {
     | { kind: 'PENDING_RETRY'; warning: string }
   > {
     const { symbol, takeProfit, decimals, qty } = position;
+    const barOpenSec = Math.floor(position.barOpenTime / 1000);
+    let currentTpClientId = tpClientId;
     let activeTpOrderType: BotTpOrderType = position.tpOrderType;
     let fellBackToMarket = false;
     let fallbackCode: number | null = null;
@@ -1518,7 +1638,7 @@ export class BinanceTrader implements LiveBotExecutor {
               price: formatPrice(takeProfit, decimals),
               quantity: formatQty(qty, stepDecimals),
               reduceOnly: 'true',
-              newClientOrderId: tpClientId,
+              newClientOrderId: currentTpClientId,
               newOrderRespType: 'RESULT',
             },
             SAFETY_TIMEOUT_MS,
@@ -1537,6 +1657,7 @@ export class BinanceTrader implements LiveBotExecutor {
             kind: 'ARMED',
             orderId: resp.orderId !== undefined ? String(resp.orderId) : null,
             algoId: null,
+            clientId: currentTpClientId,
             effectiveTpOrderType: 'LIMIT',
           };
         }
@@ -1552,7 +1673,7 @@ export class BinanceTrader implements LiveBotExecutor {
             triggerPrice: formatPrice(takeProfit, decimals),
             closePosition: 'true',
             workingType: 'CONTRACT_PRICE',
-            clientAlgoId: tpClientId,
+            clientAlgoId: currentTpClientId,
           },
           SAFETY_TIMEOUT_MS,
         );
@@ -1561,6 +1682,7 @@ export class BinanceTrader implements LiveBotExecutor {
           kind: 'ARMED',
           orderId: null,
           algoId: resp.algoId !== undefined ? String(resp.algoId) : null,
+          clientId: currentTpClientId,
           effectiveTpOrderType: 'MARKET',
           ...(fallbackNote ? { fallbackNote } : {}),
         };
@@ -1578,6 +1700,37 @@ export class BinanceTrader implements LiveBotExecutor {
             attempt = -1;
             continue;
           }
+          if (activeTpOrderType === 'MARKET' && error.code === -2021) {
+            const livePrice = (await this.fetchSymbolPrice(symbol)) ?? (await this.fetchMarkPrice(symbol));
+            const breached =
+              livePrice !== null &&
+              (position.side === 'LONG' ? livePrice >= takeProfit : livePrice <= takeProfit);
+            if (!breached) {
+              return {
+                kind: 'PENDING_RETRY',
+                warning: `TAKE_PROFIT_MARKET rejected (-2021) without price breach (price=${livePrice}, TP=${takeProfit})`,
+              };
+            }
+            const emClose = await this.emergencyMarketClose(symbol, exitSide, qty, stepDecimals);
+            if (!emClose.closed) {
+              return {
+                kind: 'PENDING_RETRY',
+                warning: `TP breached (${livePrice}) with -2021, but immediate market close failed; will retry on reconcile`,
+              };
+            }
+            await this.cancelAllSymbolOrders(symbol);
+            const closedTrade = await this.reconcileClosedTrade(
+              position,
+              emClose.orderId ? 'TAKE_PROFIT' : null,
+              emClose.orderId,
+              now,
+            );
+            return {
+              kind: 'ALREADY_CLOSED',
+              reason: `Price ${livePrice} crossed TP ${takeProfit} immediately (-2021)`,
+              closedTrade,
+            };
+          }
           if (error.code === -2022) {
             const risk = await this.fetchSymbolPosition(symbol).catch(() => null);
             if (Math.abs(Number(risk?.positionAmt ?? 0)) <= 0) {
@@ -1592,27 +1745,37 @@ export class BinanceTrader implements LiveBotExecutor {
           }
           if (error.isTimeout || error.code === -4116) {
             if (activeTpOrderType === 'LIMIT') {
-              const found = await this.findOpenOrder(symbol, tpClientId);
+              const found = await this.findOpenOrder(symbol, currentTpClientId);
               if (found) {
                 return {
                   kind: 'ARMED',
                   orderId: found.orderId !== undefined ? String(found.orderId) : null,
                   algoId: null,
+                  clientId: currentTpClientId,
                   effectiveTpOrderType: 'LIMIT',
                 };
               }
             } else {
-              const found = await this.findOpenAlgoOrder(symbol, tpClientId);
+              const found = await this.findOpenAlgoOrder(symbol, currentTpClientId);
               if (found) {
                 const fallbackNote = fallbackNoteOf();
                 return {
                   kind: 'ARMED',
                   orderId: null,
                   algoId: found.algoId !== undefined ? String(found.algoId) : null,
+                  clientId: currentTpClientId,
                   effectiveTpOrderType: 'MARKET',
                   ...(fallbackNote ? { fallbackNote } : {}),
                 };
               }
+            }
+            if (error.code === -4116) {
+              currentTpClientId = buildCompactClientId(
+                't',
+                symbol,
+                barOpenSec,
+                Math.floor(now / 1000) + attempt,
+              );
             }
           }
         }
@@ -1665,15 +1828,38 @@ export class BinanceTrader implements LiveBotExecutor {
     updated.stepDecimals = stepDecimals;
     const exitSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
 
-    const hasSl = openAlgos.some(
+    const existingSl = openAlgos.find(
       (a) => (a.orderType ?? a.type) === 'STOP_MARKET' || a.clientAlgoId === slClientId,
     );
+    const hasSl = Boolean(existingSl);
     const existingTpLimit = openOrders.find((o) => o.clientOrderId === tpClientId || o.side === exitSide);
     const existingTpAlgo = openAlgos.find(
       (a) => (a.orderType ?? a.type) === 'TAKE_PROFIT_MARKET' || a.clientAlgoId === tpClientId,
     );
     const hasTp =
       pos.tpOrderType === 'LIMIT' ? Boolean(existingTpLimit || existingTpAlgo) : Boolean(existingTpAlgo);
+
+    if (existingSl) {
+      if (existingSl.algoId !== undefined && !updated.slAlgoId) {
+        updated.slAlgoId = String(existingSl.algoId);
+      }
+      const meta = this.orderMeta.get(symbol);
+      if (meta) {
+        if (existingSl.algoId !== undefined) meta.slAlgoId = String(existingSl.algoId);
+        if (existingSl.clientAlgoId) meta.slClientId = existingSl.clientAlgoId;
+      }
+    }
+
+    if (existingTpLimit) {
+      if (existingTpLimit.orderId !== undefined && !updated.tpOrderId) {
+        updated.tpOrderId = String(existingTpLimit.orderId);
+      }
+      const meta = this.orderMeta.get(symbol);
+      if (meta) {
+        if (existingTpLimit.orderId !== undefined) meta.tpOrderId = String(existingTpLimit.orderId);
+        if (existingTpLimit.clientOrderId) meta.tpClientId = existingTpLimit.clientOrderId;
+      }
+    }
 
     if (existingTpAlgo && !existingTpLimit) {
       updated.tpOrderType = 'MARKET';
@@ -1684,6 +1870,7 @@ export class BinanceTrader implements LiveBotExecutor {
       if (meta) {
         meta.tpOrderId = null;
         meta.tpAlgoId = updated.tpAlgoId ?? null;
+        if (existingTpAlgo.clientAlgoId) meta.tpClientId = existingTpAlgo.clientAlgoId;
       }
     }
 
@@ -1727,6 +1914,21 @@ export class BinanceTrader implements LiveBotExecutor {
       if (armed.ok) {
         updated.slArmed = true;
         updated.slAlgoId = armed.algoId;
+        const meta = this.orderMeta.get(symbol);
+        if (meta) {
+          meta.slAlgoId = armed.algoId;
+          meta.slClientId = armed.clientId;
+        } else {
+          this.orderMeta.set(symbol, {
+            entryOrderId: updated.entryOrderId ?? null,
+            slClientId: armed.clientId,
+            slAlgoId: armed.algoId,
+            tpClientId,
+            tpOrderId: updated.tpOrderId ?? null,
+            tpAlgoId: updated.tpAlgoId ?? null,
+            stepDecimals,
+          });
+        }
       } else {
         let cancelErr: LiveReconcileOutput['errors'][number] | undefined;
         if (armed.failure.closedTrade) {
@@ -1770,6 +1972,17 @@ export class BinanceTrader implements LiveBotExecutor {
         if (meta) {
           meta.tpOrderId = tpRes.orderId;
           meta.tpAlgoId = tpRes.algoId;
+          meta.tpClientId = tpRes.clientId;
+        } else {
+          this.orderMeta.set(symbol, {
+            entryOrderId: updated.entryOrderId ?? null,
+            slClientId,
+            slAlgoId: updated.slAlgoId ?? null,
+            tpClientId: tpRes.clientId,
+            tpOrderId: tpRes.orderId,
+            tpAlgoId: tpRes.algoId,
+            stepDecimals,
+          });
         }
         if (tpRes.fallbackNote) {
           this.log(`${symbol}: ${tpRes.fallbackNote}`);
@@ -2062,27 +2275,21 @@ export class BinanceTrader implements LiveBotExecutor {
 
     const trades = await this.fetchPaginatedUserTrades(pos.symbol, pos.openedAt - 60_000, now);
     const exitSide = pos.side === 'LONG' ? 'SELL' : 'BUY';
+    const targetQty = pos.initialQty ?? pos.qty;
 
-    const knownExitIds = new Set(
-      [knownCloseOrderId, slChildOrderId, tpChildOrderId].filter((id): id is string => Boolean(id)),
-    );
-    const matchedClosingFills = trades.filter(
-      (t) =>
-        t.side === exitSide &&
-        t.time >= pos.openedAt - 5_000 &&
-        (knownExitIds.size === 0 || knownExitIds.has(String(t.orderId))),
-    );
-    const closingFills =
-      matchedClosingFills.length > 0
-        ? matchedClosingFills
-        : trades.filter((t) => t.side === exitSide && t.time >= pos.openedAt - 5_000);
+    const entryCandidates = trades.filter((t) => t.side !== exitSide && t.time >= pos.openedAt - 60_000);
+    const entryFills = entryOrderId
+      ? entryCandidates.filter((t) => String(t.orderId) === entryOrderId)
+      : collectFillsToQty(entryCandidates, targetQty);
+    const earliestEntryTime =
+      entryFills.length > 0
+        ? entryFills.reduce((min, f) => Math.min(min, f.time), Infinity)
+        : pos.openedAt - 5_000;
 
-    const entryFills = trades.filter(
-      (t) =>
-        t.side !== exitSide &&
-        t.time >= pos.openedAt - 60_000 &&
-        (entryOrderId ? String(t.orderId) === entryOrderId : true),
-    );
+    // Accumulate exit fills chronologically up to initialQty so partial TP + SL/manual/liquidation fills
+    // are all captured without absorbing exit fills from a later manual trade after an outage.
+    const exitCandidates = trades.filter((t) => t.side === exitSide && t.time >= earliestEntryTime);
+    const closingFills = collectFillsToQty(exitCandidates, targetQty);
 
     // Use actual latest closing fill timestamp (never overwrite with later reconcile wall-clock now).
     const closedAt =
@@ -2096,7 +2303,7 @@ export class BinanceTrader implements LiveBotExecutor {
     const fundingUsdt = incomeRows
       .filter((row) => row.incomeType === 'FUNDING_FEE')
       .filter((row) => {
-        const boundary = Math.floor(row.time / 3_600_000) * 3_600_000;
+        const boundary = Math.round(row.time / 3_600_000) * 3_600_000;
         return boundary > pos.openedAt && boundary <= closedAt;
       })
       .reduce((sum, row) => sum + Number(row.income), 0);
@@ -2216,6 +2423,8 @@ export class BinanceTrader implements LiveBotExecutor {
       fundingR: round4(fundingR),
       slPct: pos.slPct,
       tpPct: pos.tpPct,
+      ...(pos.atrMult !== undefined ? { atrMult: pos.atrMult } : {}),
+      ...(pos.rr !== undefined ? { rr: pos.rr } : {}),
       openedAt: pos.openedAt,
       time: closedAt,
       barOpenTime: pos.barOpenTime,
@@ -2538,6 +2747,27 @@ function inferQtyDecimals(qty: number): number {
   if (text.includes('e-')) return Number(text.split('e-')[1]);
   const dot = text.indexOf('.');
   return dot === -1 ? 0 : text.length - dot - 1;
+}
+
+function collectFillsToQty(candidates: readonly RawUserTrade[], targetQty: number): RawUserTrade[] {
+  const sorted = [...candidates].sort((a, b) => a.time - b.time || a.id - b.id);
+  if (targetQty <= 0) return sorted;
+  const out: RawUserTrade[] = [];
+  let cumQty = 0;
+  let closingOrderId: string | null = null;
+  for (const fill of sorted) {
+    const fillOrderId = String(fill.orderId);
+    if (closingOrderId !== null) {
+      if (fillOrderId === closingOrderId) out.push(fill);
+      continue;
+    }
+    out.push(fill);
+    cumQty += Math.abs(Number(fill.qty) || 0);
+    if (cumQty >= targetQty - 1e-8) {
+      closingOrderId = fillOrderId;
+    }
+  }
+  return out;
 }
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));

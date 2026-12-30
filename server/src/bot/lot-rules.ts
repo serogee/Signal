@@ -49,6 +49,13 @@ export class LotRulesCache {
     this.fetcher = fetcher;
   }
 
+  /** Returns true when lot rules have never loaded or will expire within leadMs. */
+  isStale(now = Date.now(), leadMs = 10 * 60_000): boolean {
+    if (this.loadedAt === 0 || this.rules.size === 0) return true;
+    const ttl = Math.max(0, LOT_CACHE_TTL - Math.max(0, leadMs));
+    return Math.abs(now - this.loadedAt) >= ttl;
+  }
+
   /** Returns live exchange lot rules, or null (fail-closed) if the symbol is absent from exchangeInfo. */
   async get(symbol: string, now = Date.now()): Promise<DualLotRules | null> {
     if (this.loadedAt === 0 || Math.abs(now - this.loadedAt) >= LOT_CACHE_TTL || !this.rules.has(symbol)) {

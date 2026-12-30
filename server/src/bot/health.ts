@@ -347,6 +347,8 @@ export function evaluateBotHealthLock(input: {
   baseline: BotHealthBaseline;
   dismissedBotTrades?: number;
   dismissedPaperTrades?: number;
+  dismissedBotClosedAt?: number;
+  dismissedPaperClosedAt?: number;
 }): DualHealthLockResult {
   const botEval = evaluateHealthStream(input.botTrades, input.baseline);
   const paperEval = input.syncStrategy
@@ -362,7 +364,13 @@ export function evaluateBotHealthLock(input: {
     return { shouldLock: false, status, triggerSource: null, reason: null, botEval, paperEval };
   }
 
-  const botFresh = input.botTrades.length > (input.dismissedBotTrades ?? 0);
+  const latestClosedAt = (trades: readonly HealthTradeSample[]): number =>
+    trades.reduce((max, t) => Math.max(max, t.closedAt), 0);
+
+  const botFresh =
+    input.dismissedBotClosedAt !== undefined
+      ? latestClosedAt(input.botTrades) > input.dismissedBotClosedAt
+      : input.botTrades.length > (input.dismissedBotTrades ?? 0);
   if (botEval.status === 'FAILING' && botFresh) {
     return {
       shouldLock: true,
@@ -374,7 +382,10 @@ export function evaluateBotHealthLock(input: {
     };
   }
 
-  const paperFresh = input.paperForwardTrades.length > (input.dismissedPaperTrades ?? 0);
+  const paperFresh =
+    input.dismissedPaperClosedAt !== undefined
+      ? latestClosedAt(input.paperForwardTrades) > input.dismissedPaperClosedAt
+      : input.paperForwardTrades.length > (input.dismissedPaperTrades ?? 0);
   if (paperEval && paperEval.status === 'FAILING' && paperFresh) {
     return {
       shouldLock: true,
