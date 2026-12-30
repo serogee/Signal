@@ -6,7 +6,7 @@ import {
   fetchLongShortForSignalBars,
   fetchSymbols,
   pool,
-  waitForRoom,
+  waitForBackgroundRoom,
   type BrktSignalMetrics,
   type FundingRate,
 } from '../binance/client.ts';
@@ -173,15 +173,15 @@ export interface BacktestDataSource {
 
 const DEFAULT_SOURCE: BacktestDataSource = {
   async fetchDaily(symbol, limit) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchCandles({ symbol, interval: '1d', limit });
   },
   async fetchHourly(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchRange(symbol, '1h', startTime, endTime);
   },
   async fetchFunding(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchFundingRates(symbol, startTime, endTime);
   },
   async fetchMetrics(symbol, barOpenTimes, now) {
@@ -191,7 +191,7 @@ const DEFAULT_SOURCE: BacktestDataSource = {
     return fetchLongShortForSignalBars(symbol, barOpenTimes, now);
   },
   async fetchAllSymbols() {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchSymbols();
   },
 };

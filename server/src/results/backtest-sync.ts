@@ -1,5 +1,11 @@
 import { fetchRange } from '../binance/candle-cache.ts';
-import { fetchCandles, fetchFundingRates, pool, waitForRoom, type FundingRate } from '../binance/client.ts';
+import {
+  fetchCandles,
+  fetchFundingRates,
+  pool,
+  waitForBackgroundRoom,
+  type FundingRate,
+} from '../binance/client.ts';
 import {
   ALTCOINS,
   blockReason,
@@ -106,19 +112,19 @@ export interface V5BacktestDataSource {
 
 const DEFAULT_SOURCE: V5BacktestDataSource = {
   async fetchDaily(symbol, limit) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchCandles({ symbol, interval: '1d', limit });
   },
   async fetch1m(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchRange(symbol, '1m', startTime, endTime);
   },
   async fetch15m(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchRange(symbol, '15m', startTime, endTime);
   },
   async fetchFunding(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchFundingRates(symbol, startTime, endTime);
   },
 };

@@ -1,5 +1,10 @@
 import { fetchRange } from '../binance/candle-cache.ts';
-import { fetchBrktMetricsForSignalBars, fetchCandles, pool, waitForRoom } from '../binance/client.ts';
+import {
+  fetchBrktMetricsForSignalBars,
+  fetchCandles,
+  pool,
+  waitForBackgroundRoom,
+} from '../binance/client.ts';
 import type { PriceRules } from '../price.ts';
 import { ALTCOINS, MARKET_DAYS, readMarket, type Market } from '../scan/market.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
@@ -704,14 +709,14 @@ function documentOf(
 export function binanceBrktReplay(): ReplayBrktCoin {
   let dailyMarket: { day: number; btc: Candle[]; alts: Candle[][] } | null = null;
   const closedDays = async (symbol: string, now: number) => {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return splitLive(await fetchCandles({ symbol, interval: '1d', limit: 400 }), now).closed;
   };
   return async (symbol, settings, rules, now) => {
     const from = now - YEAR;
-    await waitForRoom();
+    await waitForBackgroundRoom();
     const h1 = splitLive(await fetchRange(symbol, '1h', from - WARMUP_HOURS, now), now).closed;
-    await waitForRoom();
+    await waitForBackgroundRoom();
     const daily = await closedDays(symbol, now);
     if (dailyMarket?.day !== startOfDay(now)) {
       const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 3, (s) => closedDays(s, now));

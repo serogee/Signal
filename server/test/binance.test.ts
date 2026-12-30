@@ -10,7 +10,10 @@ import {
   fetchTime,
   fetchVisionDailyMetricsAll,
   pool,
+  quietWindowRemainingMs,
   resetLimits,
+  setBackgroundQuietWindow,
+  waitForBackgroundRoom,
   waitForRoom,
 } from '../src/binance/client.ts';
 import type { RawCandle } from '../src/strategy/candles.ts';
@@ -382,4 +385,52 @@ test('fetchVisionDailyMetricsAll avoids poisoning cache on transient errors or r
   assert.equal(free, false, 'used.weight stayed above SCAN_LIMIT despite headerless response');
   t.mock.timers.tick(62_000);
   await waiting;
+});
+
+test('waitForBackgroundRoom reserves headroom above 1500, yields during :58:30-:00:15 only when hooked, and wakes on unregister', async (t) => {
+  t.after(() => setBackgroundQuietWindow(null));
+
+  // Verify exact quiet-window boundary calculation.
+  assert.equal(quietWindowRemainingMs(Date.UTC(2026, 11, 20, 6, 58, 29)), 0);
+  assert.equal(quietWindowRemainingMs(Date.UTC(2026, 11, 20, 6, 58, 30)), 105_000);
+  assert.equal(quietWindowRemainingMs(Date.UTC(2026, 11, 20, 7, 0, 5)), 10_000);
+  assert.equal(quietWindowRemainingMs(Date.UTC(2026, 11, 20, 7, 0, 15)), 0);
+
+  // Without a registered hook, waitForBackgroundRoom never blocks even inside :58:30-:00:15.
+  await waitForBackgroundRoom();
+
+  // Lowered SCAN_LIMIT (1500): weight 1600 triggers waitForRoom().
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 20, 6, 30, 0) });
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ serverTime: 5 }, { headers: { 'x-mbx-used-weight-1m': '1600' } }),
+  );
+  await fetchTime();
+  let weightFree = false;
+  const weightWait = waitForRoom().then(() => (weightFree = true));
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(weightFree, false, 'weight 1600 waits under lowered 1500 SCAN_LIMIT');
+  t.mock.timers.tick(62_000);
+  await weightWait;
+  resetLimits();
+
+  // Hooked + active inside :58:30-:00:15 -> waitForBackgroundRoom yields while waitForRoom does NOT!
+  let simNow = Date.UTC(2026, 11, 20, 6, 59, 50);
+  setBackgroundQuietWindow({ now: () => simNow, isActive: () => true });
+  await waitForRoom(); // must resolve immediately!
+  let bgDone = false;
+  const bgWait = waitForBackgroundRoom().then(() => (bgDone = true));
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(bgDone, false, 'background job yields during :58:30-:00:15 quiet window');
+
+  // Unregistering the hook wakes the waiting caller immediately (no lingering timer on shutdown!).
+  setBackgroundQuietWindow(null);
+  await bgWait;
+  assert.equal(bgDone, true, 'unregistering hook wakes waiting background job immediately');
+
+  // Active hook outside quiet window (or inactive hook inside quiet window) resolves immediately.
+  setBackgroundQuietWindow({ now: () => Date.UTC(2026, 11, 20, 6, 59, 50), isActive: () => false });
+  await waitForBackgroundRoom();
+  simNow = Date.UTC(2026, 11, 20, 7, 0, 15);
+  setBackgroundQuietWindow({ now: () => simNow, isActive: () => true });
+  await waitForBackgroundRoom();
 });
