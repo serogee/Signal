@@ -1,7 +1,7 @@
 # Brkt3 (`BRKT3_G_NOBR_CTOI`) Production Design and Implementation Specification
 
 > **Status:** Frozen production specification
-> **Strategy ID:** `BRKT3` (`BRKT3_G_NOBR_CTOI`, `BRKT_STRATEGY_VERSION = 3`, `BACKTEST_SEED_VERSION = 5`)
+> **Strategy ID:** `BRKT3` (`BRKT3_G_NOBR_CTOI`, `BRKT_STRATEGY_VERSION = 3`, `BACKTEST_SEED_VERSION = 8`)
 > **Static Backtest Window:** `2022-01-01` through `2026-12-24` UTC (`3_2 MED+`: `N = 964`, `429` wins, `44.50%` WR, `+304.51R` NetR, `15.47R` MaxDD, `47/60` green months, `5/5` green years; `2022-01-01..2026-12-20` clean-room parity reference: `N = 961`, `44.54%` WR, `+304.68R`, `CompCal 5.58`, `DaySh 2.83`, `FlatDD 15.47R`).
 > **Scope:** Upgrades the isolated `brkt` vertical (`server/src/brkt/`, `server/src/binance/`, `server/src/strategy/candles.ts`, `contract/brkt-*.json`, `android/.../brkt/`, `android/.../settings/BrktSettingsPage.kt`) in place, plus bundles fixes for five `v0.5.0` client and sync bugs. Leaves V5 untouched.
 
@@ -89,10 +89,19 @@ Rule `C` (`meetsBrkt3Confidence`):
 
 ## 3. Verified Static Backtest Reference (`2022-01-01` to `2026-12-24`)
 
-All three static binaries (`android/app/src/main/res/raw/brkt_backtest_{3_2,3_175,35_15}.bin`) apply `V50_SKIP + R24 + CTOI12M5 + Taker52` across `LOW+`, `MED+` (Rule `C`), and `HIGH`:
+All six static binaries (`android/app/src/main/res/raw/brkt_backtest_{3_3,3_25,3_225,3_2,3_175,35_15}.bin`) apply `V50_SKIP + R24 + CTOI12M5 + Taker52` across `LOW+`, `MED+` (Rule `C`), and `HIGH` for all four cap modes (`cap5`, `cap0`, `cap3`, `cap3s`). Table below shows `cap5` reference totals alongside the active `3L+3S` (`cap3s`) `MED+` defaults:
 
 | Preset                | Tier       |  Trades |    Wins |        WR% |        NetR |     MaxDD | Green Months | Green Years |
 | :-------------------- | :--------- | ------: | ------: | ---------: | ----------: | --------: | -----------: | ----------: |
+| `3_3` (3x / 3R)       | `LOW+`     |   1,100 |     355 |     32.27% |     +282.66 |     32.83 |      40 / 60 |       5 / 5 |
+| `3_3` (3x / 3R)       | **`MED+`** | **862** | **315** | **36.54%** | **+380.55** | **19.82** |  **46 / 60** |   **5 / 5** |
+| `3_3` (3x / 3R)       | `HIGH`     |     507 |     181 |     35.70% |     +203.12 |     15.35 |      39 / 60 |       5 / 5 |
+| `3_25` (3x / 2.5R)    | `LOW+`     |   1,207 |     441 |     36.54% |     +298.71 |     33.48 |      46 / 60 |       5 / 5 |
+| `3_25` (3x / 2.5R)    | **`MED+`** | **912** | **364** | **39.91%** | **+342.47** | **16.76** |  **48 / 60** |   **5 / 5** |
+| `3_25` (3x / 2.5R)    | `HIGH`     |     524 |     210 |     40.08% |     +196.45 |     16.76 |      43 / 60 |       5 / 5 |
+| `3_225` (3x / 2.25R)  | `LOW+`     |   1,256 |     488 |     38.85% |     +289.63 |     21.20 |      46 / 60 |       5 / 5 |
+| `3_225` (3x / 2.25R)  | **`MED+`** | **943** | **400** | **42.42%** | **+337.17** | **15.47** |  **47 / 60** |   **5 / 5** |
+| `3_225` (3x / 2.25R)  | `HIGH`     |     536 |     227 |     42.35% |     +186.76 |     14.36 |      44 / 60 |       5 / 5 |
 | `3_2` (3x / 2R)       | `LOW+`     |   1,297 |     537 |     41.40% |     +276.82 |     20.54 |      47 / 60 |       5 / 5 |
 | `3_2` (3x / 2R)       | **`MED+`** | **964** | **429** | **44.50%** | **+304.51** | **15.47** |  **47 / 60** |   **5 / 5** |
 | `3_2` (3x / 2R)       | `HIGH`     |     545 |     242 |     44.40% |     +166.54 |     12.34 |      43 / 60 |       5 / 5 |
@@ -103,13 +112,15 @@ All three static binaries (`android/app/src/main/res/raw/brkt_backtest_{3_2,3_17
 | `35_15` (3.5x / 1.5R) | **`MED+`** | **988** | **504** | **51.01%** | **+255.44** | **11.94** |  **49 / 60** |   **5 / 5** |
 | `35_15` (3.5x / 1.5R) | `HIGH`     |     485 |     249 |     51.34% |     +124.69 |     13.54 |      45 / 60 |       4 / 5 |
 
+Default `3L+3S` (`cap3s`) `MED+` 5-year reference: `3_3` (`280/779`, `35.94%`, `+326.13R`, `16.42R` MaxDD), `3_25` (`338/844`, `40.05%`, `+322.82R`, `16.35R` MaxDD), `3_225` (`377/879`, `42.89%`, `+328.41R`, `16.37R` MaxDD), `3_2` (`408/906`, `45.03%`, `+301.22R`, `14.46R` MaxDD), `3_175` (`448/954`, `46.96%`, `+259.25R`, `13.72R` MaxDD), `35_15` (`483/946`, `51.06%`, `+245.67R`, `12.63R` MaxDD).
+
 ---
 
 ## 4. Settings Invariants and Migration
 
 - `config/brktSettings` preserves its 18-key Firestore document schema while silently coercing `maxSl = 12%`, `altFilter = true`, `btcFilter = true`, and `btcRiseFilter = false` on read and write across server and Android.
 - `BrktSettingsPage.kt` removes the `Filters` group and `Max stop loss` selector, keeps the 4-mode `Max open cap` selector (`Off`, `3 L/S`, `5 L/S`, `3L+3S` default) and `Coins a day` (default `3+0`), and renders a read-only `Brkt3 rules` summary.
-- Static `BK3` binaries (`android/app/src/main/res/raw/brkt_backtest_{3_2,3_175,35_15}.bin`) bundle all 4 cap modes across all 3 presets and 3 tiers through `2026-12-24`, paired with per-cap daily Firestore sync (`brktResults/backtestDelta*`).
+- Static `BK3` binaries (`android/app/src/main/res/raw/brkt_backtest_{3_3,3_25,3_225,3_2,3_175,35_15}.bin`) bundle all 4 cap modes across all 6 presets and 3 tiers through `2026-12-24`, paired with per-cap daily Firestore sync (`brktResults/backtestDelta*`).
 - Live Firestore cutover uses `scripts/reset-brkt3.ts` (`--dry-run` default; `--apply` archives legacy `Brkt2` and per-cap state to `.local/brkt2-archive-YYYYMMDD.json` before resetting `brkt*` collections and checkpoints without touching V5).
 
 ---

@@ -1,5 +1,10 @@
 package io.github.serogee.signal.data
 
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import io.github.serogee.signal.ui.AdaptiveDropdownPositionProvider
 import java.io.File
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -142,6 +147,110 @@ class BrktBacktestDataTest {
         val p3515Side3 = loadBundled(BrktPreset.ATR35_RR15, BrktCapMode.SIDE_3)
         assertEquals(946, p3515Side3.med.trades)
         assertEquals(245.67, p3515Side3.med.totalR, 0.05)
+
+        val p225Cap5 = loadBundled(BrktPreset.ATR3_RR225, BrktCapMode.CAP_5)
+        assertEquals(943, p225Cap5.med.trades)
+        assertEquals(400, p225Cap5.med.wins)
+        assertEquals(337.17, p225Cap5.med.totalR, 0.05)
+        assertEquals(15.47, p225Cap5.med.maxDd, 0.02)
+        val p225Side3 = loadBundled(BrktPreset.ATR3_RR225, BrktCapMode.SIDE_3)
+        assertEquals(1162, p225Side3.low.trades)
+        assertEquals(450, p225Side3.low.wins)
+        assertEquals(879, p225Side3.med.trades)
+        assertEquals(377, p225Side3.med.wins)
+        assertEquals(328.41, p225Side3.med.totalR, 0.05)
+        assertEquals(16.37, p225Side3.med.maxDd, 0.02)
+        assertEquals(505, p225Side3.high.trades)
+        assertEquals(214, p225Side3.high.wins)
+
+        val p25Cap5 = loadBundled(BrktPreset.ATR3_RR25, BrktCapMode.CAP_5)
+        assertEquals(912, p25Cap5.med.trades)
+        assertEquals(364, p25Cap5.med.wins)
+        assertEquals(342.47, p25Cap5.med.totalR, 0.05)
+        val p25Side3 = loadBundled(BrktPreset.ATR3_RR25, BrktCapMode.SIDE_3)
+        assertEquals(1118, p25Side3.low.trades)
+        assertEquals(404, p25Side3.low.wins)
+        assertEquals(844, p25Side3.med.trades)
+        assertEquals(338, p25Side3.med.wins)
+        assertEquals(322.82, p25Side3.med.totalR, 0.05)
+        assertEquals(16.35, p25Side3.med.maxDd, 0.02)
+        assertEquals(491, p25Side3.high.trades)
+        assertEquals(199, p25Side3.high.wins)
+
+        val p3Cap5 = loadBundled(BrktPreset.ATR3_RR3, BrktCapMode.CAP_5)
+        assertEquals(862, p3Cap5.med.trades)
+        assertEquals(315, p3Cap5.med.wins)
+        assertEquals(380.55, p3Cap5.med.totalR, 0.05)
+        val p3Side3 = loadBundled(BrktPreset.ATR3_RR3, BrktCapMode.SIDE_3)
+        assertEquals(1001, p3Side3.low.trades)
+        assertEquals(323, p3Side3.low.wins)
+        assertEquals(779, p3Side3.med.trades)
+        assertEquals(280, p3Side3.med.wins)
+        assertEquals(326.13, p3Side3.med.totalR, 0.05)
+        assertEquals(16.42, p3Side3.med.maxDd, 0.02)
+        assertEquals(461, p3Side3.high.trades)
+        assertEquals(163, p3Side3.high.wins)
+
+        // Every preset's exact breakEven formula matches server trades.ts and staticWrPct matches standalone 3L+3S books.
+        assertEquals(0.254491, BrktPreset.ATR3_RR3.breakEven, 1e-5)
+        assertEquals(0.290764, BrktPreset.ATR3_RR25.breakEven, 1e-5)
+        assertEquals(0.313076, BrktPreset.ATR3_RR225.breakEven, 1e-5)
+        assertEquals(0.339096, BrktPreset.ATR3_RR2.breakEven, 1e-5)
+        assertEquals(0.369833, BrktPreset.ATR3_RR175.breakEven, 1e-5)
+        assertEquals(0.406699, BrktPreset.ATR35_RR15.breakEven, 1e-5)
+        assertEquals(43, brktWholeWrPct(0.425))
+        assertEquals(42, brktWholeWrPct(0.4249))
+        for (preset in BrktPreset.entries) {
+            val side3 = loadBundled(preset, BrktCapMode.SIDE_3)
+            for (tier in BrktConfidenceTier.entries) {
+                assertEquals(
+                    brktWholeWrPct(side3.of(tier).winRate),
+                    preset.staticWrPct(tier),
+                    "${preset.key} ${tier.name} staticWrPct mismatch",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `AdaptiveDropdownPositionProvider preserves downward offset, flips above near bottom, and clamps horizontally`() {
+        val provider = AdaptiveDropdownPositionProvider(
+            alignment = Alignment.TopEnd,
+            yOffsetPx = 36,
+            edgeMarginPx = 8,
+            minGapPx = 4,
+        )
+        val window = IntSize(width = 360, height = 780)
+        val popup = IntSize(width = 256, height = 300)
+
+        // Top anchor: keeps exact downward placement anchorBounds.top + yOffsetPx.
+        val topPos = provider.calculatePosition(
+            anchorBounds = IntRect(left = 260, top = 80, right = 344, bottom = 110),
+            windowSize = window,
+            layoutDirection = LayoutDirection.Ltr,
+            popupContentSize = popup,
+        )
+        assertEquals(344 - 256, topPos.x)
+        assertEquals(80 + 36, topPos.y)
+
+        // Near-bottom anchor: flips cleanly above anchor using gap = (36 - 30) = 6px.
+        val bottomPos = provider.calculatePosition(
+            anchorBounds = IntRect(left = 260, top = 620, right = 344, bottom = 650),
+            windowSize = window,
+            layoutDirection = LayoutDirection.Ltr,
+            popupContentSize = popup,
+        )
+        assertEquals(344 - 256, bottomPos.x)
+        assertEquals(620 - 6 - 300, bottomPos.y)
+
+        // Narrow left anchor with TopEnd alignment clamps safely to edgeMarginPx (8px).
+        val leftClamped = provider.calculatePosition(
+            anchorBounds = IntRect(left = 100, top = 80, right = 180, bottom = 110),
+            windowSize = window,
+            layoutDirection = LayoutDirection.Ltr,
+            popupContentSize = popup,
+        )
+        assertEquals(8, leftClamped.x)
     }
 
     @Test

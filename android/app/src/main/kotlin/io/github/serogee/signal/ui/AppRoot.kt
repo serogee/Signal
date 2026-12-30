@@ -378,6 +378,9 @@ private fun MainScreens(app: SignalApp) {
                 }
             }
             Page.BrktSettings -> FullPage {
+                val brktDeltaFlow = remember(brktValue.capMode) {
+                    app.database.brktBacktestDelta(brktValue.capMode)
+                }
                 BrktSettingsPage(
                     settings = brktValue,
                     stopped = brktCoins.live?.value?.stopped.takeIf { serverIsOn == true }.orEmpty(),
@@ -388,9 +391,19 @@ private fun MainScreens(app: SignalApp) {
                     rememberEnterNow = brktRememberEnterNow,
                     onRememberEnterNow = app::setBrktRememberEnterNow,
                     botSettings = brktBotSettings.value,
+                    backtestDelta = brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value,
                 )
             }
             Page.BrktBotSettings -> FullPage {
+                val botBacktestDelta = if (!botValue.syncStrategy) {
+                    val botCapMode = botValue.effectiveCapMode(brktValue)
+                    val botDeltaFlow = remember(botCapMode) {
+                        app.database.brktBacktestDelta(botCapMode)
+                    }
+                    botDeltaFlow.collectAsStateWithLifecycle(null).value?.value
+                } else {
+                    null
+                }
                 BrktBotSettingsPage(
                     settings = botValue,
                     appBrkt = brktValue,
@@ -406,6 +419,7 @@ private fun MainScreens(app: SignalApp) {
                         )
                     },
                     onBack = closePage,
+                    backtestDelta = botBacktestDelta,
                 )
             }
             Page.Notifications -> FullPage {
