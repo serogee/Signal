@@ -553,7 +553,7 @@ export class Server {
       const result = await this.brktBacktestSync.sync(symbols, now);
       if (!result) return;
       await brktStore.saveBacktest(result.memories, result.deltas);
-      this.brktLog(`Backtest synced through ${result.delta.throughDate}`);
+      this.brktLog(`Backtest synced through ${result.deltas.cap3s.throughDate}`);
     } catch (error) {
       this.brktBacktestSync.restore(snapshot);
       this.brktBacktestRetryAt = now + 10 * MINUTE;
