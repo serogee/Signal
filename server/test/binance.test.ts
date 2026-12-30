@@ -5,8 +5,10 @@ import { CandleStream } from '../src/binance/candle-stream.ts';
 import {
   clearLiveFundingCache,
   fetchCandles,
+  fetchGlobalLongShortRatio,
   fetchLiveFundingMap,
   fetchTime,
+  fetchVisionDailyMetricsAll,
   pool,
   resetLimits,
   waitForRoom,
@@ -303,4 +305,81 @@ test('CandleStream.onCandleClose fires strictly on k.x === true, unsubscribes, a
   offGood();
   socket.push('BTCUSDT', '1h', bar, true);
   assert.equal(seen.length, 1, 'unsubscribed listeners stop receiving events');
+});
+
+test('CandleStream reference-counts shared subscriptions, prevents reconnect timer leaks, and honors silentMs', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: NOW });
+  const sockets: FakeSocket[] = [];
+  const stream = new CandleStream(() => sockets[sockets.push(new FakeSocket()) - 1] as unknown as WebSocket, {
+    silentMs: 90_000,
+  });
+  t.after(() => stream.close());
+
+  // Refcount: two adds -> single SUBSCRIBE; first remove -> no UNSUBSCRIBE; second remove -> UNSUBSCRIBE.
+  stream.add('ARCUSDT', '1h');
+  stream.add('ARCUSDT', '1h');
+  sockets[0].connect();
+  assert.deepEqual(sockets[0].sent, [{ method: 'SUBSCRIBE', params: ['arcusdt@kline_1h'], id: 1 }]);
+  stream.remove('ARCUSDT', '1h');
+  assert.equal(sockets[0].sent.length, 1, 'refcount 2 -> 1 keeps stream subscribed');
+  stream.remove('ARCUSDT', '1h');
+  assert.deepEqual(sockets[0].sent[1], { method: 'UNSUBSCRIBE', params: ['arcusdt@kline_1h'], id: 2 });
+
+  // Reconnect timer leak guard: disconnect + add() during backoff cancels old reconnect timer (only 1 new socket!).
+  stream.add('AUSDT', '1h');
+  sockets[0].onclose(); // schedules 1s reconnect timer
+  stream.add('BUSDT', '1h'); // triggers immediate connect() -> sockets[1]
+  assert.equal(sockets.length, 2);
+  t.mock.timers.tick(5_000);
+  assert.equal(sockets.length, 2, 'cancelled backoff timer does not spawn a duplicate socket');
+
+  // Configurable silentMs (90s): 40s silence does NOT reconnect, 100s silence DOES reconnect.
+  sockets[1].connect();
+  t.mock.timers.tick(40_000);
+  assert.equal(sockets.length, 2, 'quiet 1h stream stays open past 30s when silentMs=90s');
+  t.mock.timers.tick(60_000);
+  assert.equal(sockets.length, 3, 'reconnects once silence exceeds configured silentMs');
+});
+
+test('fetchVisionDailyMetricsAll avoids poisoning cache on transient errors or recent 404s, and missing weight header preserves used.weight', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 20, 12, 0, 0) });
+
+  // 1. Transient 500 and recent yesterday 404 are NOT cached; >2d old 404 IS cached.
+  let visionCalls = 0;
+  let statusToReturn = 500;
+  t.mock.method(globalThis, 'fetch', async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.includes('data.binance.vision')) {
+      visionCalls++;
+      return new Response('', { status: statusToReturn });
+    }
+    if (u.includes('/fapi/v1/time')) {
+      return Response.json({ serverTime: 5 }, { headers: { 'x-mbx-used-weight-1m': '2000' } });
+    }
+    // /futures/data/* response omits x-mbx-used-weight-1m header.
+    return Response.json([]);
+  });
+
+  await fetchVisionDailyMetricsAll('ARCUSDT', '2026-12-10');
+  await fetchVisionDailyMetricsAll('ARCUSDT', '2026-12-10');
+  assert.equal(visionCalls, 2, '500 response is never cached');
+
+  statusToReturn = 404;
+  await fetchVisionDailyMetricsAll('ARCUSDT', '2026-12-19');
+  await fetchVisionDailyMetricsAll('ARCUSDT', '2026-12-19');
+  assert.equal(visionCalls, 4, 'recent yesterday 404 is not cached');
+
+  await fetchVisionDailyMetricsAll('ARCUSDT', '2026-12-10');
+  await fetchVisionDailyMetricsAll('ARCUSDT', '2026-12-10');
+  assert.equal(visionCalls, 5, '404 strictly older than 2 UTC days is cached');
+
+  // 2. Missing x-mbx-used-weight-1m header on /futures/data/* does NOT wipe used.weight back to 0.
+  await fetchTime(); // sets weight = 2000
+  await fetchGlobalLongShortRatio('ARCUSDT'); // omits header -> must keep weight = 2000
+  let free = false;
+  const waiting = waitForRoom().then(() => (free = true));
+  await new Promise((done) => setTimeout(done, 50));
+  assert.equal(free, false, 'used.weight stayed above SCAN_LIMIT despite headerless response');
+  t.mock.timers.tick(62_000);
+  await waiting;
 });
