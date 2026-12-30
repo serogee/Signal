@@ -171,15 +171,17 @@ private fun formatSignedValue(value: Double, decimals: Int = 2): String {
 }
 
 private fun formatHoldBrief(ms: Long): String {
-    val mins = (ms / 60_000L).coerceAtLeast(1L)
-    val hours = mins / 60L
-    val remMins = mins % 60L
-    return when {
-        hours >= 24L -> "${hours / 24L}d ${hours % 24L}h"
-        hours > 0L && remMins > 0L -> "${hours}h ${remMins}m"
-        hours > 0L -> "${hours}h"
-        else -> "${mins}m"
+    val minutes = ms / 60_000L
+    if (minutes < 1L) return "<1m"
+    if (minutes < 60L) return "${minutes}m"
+    val hours = minutes / 60L
+    if (hours < 24L) {
+        val remMins = minutes % 60L
+        return if (remMins == 0L) "${hours}h" else "${hours}h ${remMins}m"
     }
+    val days = hours / 24L
+    val remHours = hours % 24L
+    return if (remHours == 0L) "${days}d" else "${days}d ${remHours}h"
 }
 
 private fun manualOverrideNote(tr: BotClosedTrade): BotOverrideNote {

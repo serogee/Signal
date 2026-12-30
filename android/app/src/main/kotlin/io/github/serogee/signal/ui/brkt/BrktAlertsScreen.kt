@@ -48,6 +48,7 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.timeOf
+import java.time.Instant
 import java.time.ZoneId
 
 private sealed interface UnifiedBrktAlert {
@@ -87,7 +88,8 @@ fun BrktAlertsScreen(
     }
     if (combined.isEmpty()) return@Column Message("No Brkt3 alerts yet")
     val zone = timeDisplay.zoneId()
-    val days = remember(combined, dayOf(now, now, zone), zone) { combined.groupBy { dayOf(it.time, now, zone) } }
+    val todayKey = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val days = remember(combined, todayKey, zone) { combined.groupBy { dayOf(it.time, now, zone) } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp)) {
         for ((day, list) in days) {
             item(day) {

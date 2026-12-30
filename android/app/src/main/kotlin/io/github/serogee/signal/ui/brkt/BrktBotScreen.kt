@@ -637,7 +637,7 @@ fun BrktBotScreen(
                                         confidenceTier = tr.confidenceTier,
                                         confidenceScore = tr.confidenceScore,
                                         slPct = tr.slPct,
-                                        timestampText = brktRowTimestamp(tr.time, now, useUtc = useUtc, compact = isManual),
+                                        timestampText = brktRowTimestamp(tr.time, now, useUtc = useUtc),
                                         r = tr.r,
                                         durationText = duration((tr.time - tr.openedAt).coerceAtLeast(0L)),
                                         showDivider = entry.showDivider,

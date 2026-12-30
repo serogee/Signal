@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performTextReplacement
 import io.github.serogee.signal.data.BotAccountSummary
 import io.github.serogee.signal.data.BotAlert
 import io.github.serogee.signal.data.BotAlertType
+import io.github.serogee.signal.data.BotExitReason
 import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.BotRiskMode
 import io.github.serogee.signal.data.BotStatus
@@ -555,5 +556,69 @@ class BrktBotScreenTest : Screenshots() {
         compose.onNodeWithText("Add coin").performClick()
         compose.onNodeWithContentDescription("Daily scan").performClick()
         assertEquals(listOf("add", "scan"), pressed)
+    }
+
+    @Test
+    fun `bot closed trades show Manual pill with uniform today date format and alerts re-group across midnight`() {
+        val baseTrade = contractResults.month.recent.first()
+        val manualTrade = baseTrade.copy(
+            tradeId = "ARCUSDT-manual-today",
+            symbol = "ARCUSDT",
+            time = now - 3_600_000L,
+            openedAt = now - 4 * 3_600_000L,
+            r = 0.65,
+            netUsdt = 0.65,
+            exitReason = BotExitReason.MANUAL_CLOSE,
+        )
+        val mixedResults = contractResults.copy(
+            month = contractResults.month.copy(
+                trades = 2,
+                recent = listOf(manualTrade, baseTrade),
+            ),
+        )
+        show {
+            WithBar(Tab.Bot, Colors.Yellow) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = true, mode = BotMode.DEMO),
+                    appBrkt = BrktSettings(),
+                    status = Read(contractStatus),
+                    results = mixedResults,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Manual").assertIsDisplayed()
+        // Both today's manual close and TP trade render uniform "Today, ..." local timestamps
+        compose.onNodeWithText("9.6% SL, Today, 1:30 PM").assertIsDisplayed()
+        compose.onNodeWithText("9.6% SL, Today, 12:30 PM").assertIsDisplayed()
+    }
+
+    @Test
+    fun `alerts screen flips Today header to Yesterday when clock crosses midnight`() {
+        var currentNow by mutableStateOf(now)
+        val alert = contractAlerts.first().copy(time = now - 30 * 60_000L)
+        show {
+            WithBar(Tab.Alerts, Colors.Yellow) {
+                BrktAlertsScreen(
+                    alerts = emptyList(),
+                    now = currentNow,
+                    onSwitchStrategy = {},
+                    botAlerts = listOf(alert),
+                )
+            }
+        }
+        compose.onNodeWithText("Today").assertIsDisplayed()
+        // Advance 24h across midnight without mutating alerts list -> header flips to Yesterday
+        compose.runOnIdle { currentNow = now + 86_400_000L }
+        compose.waitForIdle()
+        compose.onNodeWithText("Yesterday").assertIsDisplayed()
     }
 }

@@ -520,4 +520,42 @@ class BrktResultsBlendingTest {
             TimeZone.setDefault(savedTz)
         }
     }
+
+    @Test
+    fun `manual override hold duration matches Format duration for sub-minute and exact 24h holds`() {
+        val bar1 = t0
+        val bar2 = t0 + 2 * hour
+        val bar3 = t0 + 4 * hour
+        val live = BotResultsPeriod(
+            from = t0,
+            won = 3,
+            trades = 3,
+            r = 1.5,
+            usdt = 1.5,
+            recent = listOf(
+                // <1m hold (30s)
+                botTrade("sub-min", BotMode.LIVE, "ARCUSDT", Side.SHORT, bar1, bar1 + hour + 33_000L, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+                // Exact 24h hold
+                botTrade("exact-1d", BotMode.LIVE, "TAOUSDT", Side.LONG, bar2, bar2 + 25 * hour + 3_000L, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+                // 30h hold (1d 6h)
+                botTrade("day-plus", BotMode.LIVE, "WIFUSDT", Side.SHORT, bar3, bar3 + 31 * hour + 3_000L, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val paper = paperPeriod(
+            from = t0,
+            won = 3,
+            trades = 3,
+            r = 6.0,
+            dollars = 3.9,
+            recent = listOf(
+                paperTrade("ARCUSDT", Side.SHORT, bar1 + hour, bar1 + 5 * hour, 2.0),
+                paperTrade("TAOUSDT", Side.LONG, bar2 + hour, bar2 + 28 * hour, 2.0),
+                paperTrade("WIFUSDT", Side.SHORT, bar3 + hour, bar3 + 34 * hour, 2.0),
+            ),
+        )
+        val blended = blendBrktResults(BrktResultsSource.ALL, paper, null, live, BrktSettings(), BrktBotSettings())
+        assertTrue(blended.recent.first { it.symbol == "ARCUSDT" }.overrideNote!!.detail.endsWith("after <1m"))
+        assertTrue(blended.recent.first { it.symbol == "TAOUSDT" }.overrideNote!!.detail.endsWith("after 1d"))
+        assertTrue(blended.recent.first { it.symbol == "WIFUSDT" }.overrideNote!!.detail.endsWith("after 1d 6h"))
+    }
 }
