@@ -1,9 +1,15 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -275,44 +281,58 @@ fun BrktResultsScreen(
             )
         }
     }
-    if (showBacktest) {
-        BrktBacktestResultsSection(
-            titleBar = titleBar,
-            activePreset = preset,
-            viewPreset = viewPreset,
-            onSelectViewPreset = { viewPreset = it },
-            settings = settings,
-            backtestDelta = backtestDelta,
-            defaultTier = value?.minConfidence ?: settings.minConfidence,
-            customRef = value != null && value.backtest == null,
-            now = now,
-            loadSnapshotCandles = loadSnapshotCandles,
-        )
-        return
-    }
     val hasAnySourceData = value != null || botDemoResults != null || botLiveResults != null
-    if (!hasAnySourceData) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            if (results != null) Message("No Brkt3 results yet", "Start the server")
+    Box(Modifier.fillMaxSize()) {
+        titleBar()
+        AnimatedContent(
+            targetState = showBacktest,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val forward = targetState
+                val enter = slideInHorizontally(tween(220, easing = BrktEase)) { w ->
+                    if (forward) w / 14 else -w / 14
+                } + fadeIn(tween(180))
+                val exit = slideOutHorizontally(tween(180, easing = BrktEase)) { w ->
+                    if (forward) -w / 14 else w / 14
+                } + fadeOut(tween(140))
+                enter togetherWith exit
+            },
+            label = "brktResultsMode",
+        ) { backtest ->
+            if (backtest) {
+                BrktBacktestResultsSection(
+                    activePreset = preset,
+                    viewPreset = viewPreset,
+                    onSelectViewPreset = { viewPreset = it },
+                    settings = settings,
+                    backtestDelta = backtestDelta,
+                    defaultTier = value?.minConfidence ?: settings.minConfidence,
+                    customRef = value != null && value.backtest == null,
+                    now = now,
+                    loadSnapshotCandles = loadSnapshotCandles,
+                )
+            } else if (!hasAnySourceData) {
+                Box(Modifier.fillMaxSize().padding(top = 52.dp)) {
+                    if (results != null) Message("No Brkt3 results yet", "Start the server")
+                }
+            } else {
+                BrktLiveResultsSection(
+                    value = value,
+                    source = source,
+                    botSettings = botSettings,
+                    botDemoResults = botDemoResults,
+                    botLiveResults = botLiveResults,
+                    settings = settings,
+                    now = now,
+                    start = start,
+                    timeDisplay = timeDisplay,
+                    onPickSource = { source = it },
+                    onOpenBacktest = { showBacktest = true },
+                    loadSnapshotCandles = loadSnapshotCandles,
+                )
+            }
         }
-        return
     }
-    BrktLiveResultsSection(
-        titleBar = titleBar,
-        value = value,
-        source = source,
-        botSettings = botSettings,
-        botDemoResults = botDemoResults,
-        botLiveResults = botLiveResults,
-        settings = settings,
-        now = now,
-        start = start,
-        timeDisplay = timeDisplay,
-        onPickSource = { source = it },
-        onOpenBacktest = { showBacktest = true },
-        loadSnapshotCandles = loadSnapshotCandles,
-    )
 }
 
 @Composable
@@ -466,7 +486,6 @@ private fun BrktResultsSourceSwitch(
 
 @Composable
 private fun BrktLiveResultsSection(
-    titleBar: @Composable () -> Unit,
     value: BrktResults?,
     source: BrktResultsSource,
     botSettings: BrktBotSettings?,
@@ -550,10 +569,11 @@ private fun BrktLiveResultsSection(
     val isExpanded = expanded && blended.trades > 0
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
-                item { BrktSpanPicker(span) { span = it; expanded = false } }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = 52.dp),
+            contentPadding = PaddingValues(14.dp, 8.dp),
+        ) {
+            item { BrktSpanPicker(span) { span = it; expanded = false } }
                 if (blended.trades == 0) {
                     item {
                         Column(Modifier.padding(top = 18.dp, bottom = 14.dp), Arrangement.spacedBy(18.dp)) {
@@ -710,7 +730,6 @@ private fun BrktLiveResultsSection(
                     )
                 }
             }
-        }
 
         BrktUnifiedExpandedOverlay(
             visible = isExpanded,
@@ -785,7 +804,6 @@ private fun BrktLiveResultsSection(
 
 @Composable
 private fun BrktBacktestResultsSection(
-    titleBar: @Composable () -> Unit,
     activePreset: BrktPreset,
     viewPreset: BrktPreset,
     onSelectViewPreset: (BrktPreset) -> Unit,
@@ -916,11 +934,12 @@ private fun BrktBacktestResultsSection(
     val isExpanded = expanded && stats.trades > 0
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
-                item {
-                    BrktBacktestHeaderBar(
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = 52.dp),
+            contentPadding = PaddingValues(14.dp, 8.dp),
+        ) {
+            item {
+                BrktBacktestHeaderBar(
                         range = range,
                         latestDate = latestDate,
                         selectedPreset = viewPreset,
@@ -1124,7 +1143,6 @@ private fun BrktBacktestResultsSection(
                     )
                 }
             }
-        }
 
         BrktUnifiedExpandedOverlay(
             visible = isExpanded,
@@ -2043,20 +2061,19 @@ private fun LazyListScope.brktGroupedBacktestTradeItems(
 
 @Composable
 private fun BrktSpanPicker(current: BrktSpan, onPick: (BrktSpan) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Colors.Surface, RoundedCornerShape(8.dp))) {
-        for (span in BrktSpan.entries) {
-            val on = span == current
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .semantics { selected = on }
-                    .press(role = Role.Tab) { onPick(span) }
-                    .padding(4.dp)
-                    .background(if (on) Colors.Selected else Color.Transparent, RoundedCornerShape(6.dp)),
-                Alignment.Center,
-            ) { Txt(span.name, size = 13, color = if (on) Colors.Text else Colors.Muted, weight = FontWeight.SemiBold) }
-        }
+    BrktSegmentSwitch(
+        labels = BrktSpan.entries.map { it.name },
+        selectedIndex = BrktSpan.entries.indexOf(current),
+        trackColor = Colors.Surface,
+        thumbColor = Colors.Selected,
+        modifier = Modifier.fillMaxWidth(),
+        trackHeight = 44.dp,
+        trackPad = 4.dp,
+        textSize = 13.0,
+        itemRole = Role.Tab,
+        contentDescOf = null,
+    ) { idx ->
+        onPick(BrktSpan.entries[idx])
     }
 }
 

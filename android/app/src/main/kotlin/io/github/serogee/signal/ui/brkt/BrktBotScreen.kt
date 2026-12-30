@@ -1,9 +1,14 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
@@ -321,9 +326,13 @@ fun BrktBotScreen(
                     }
                 }
 
-                // Locked banner
-                if (isLocked) {
-                    item("locked-banner") {
+                // Locked banner with smooth expand/collapse animation
+                item("locked-banner") {
+                    AnimatedVisibility(
+                        visible = isLocked,
+                        enter = expandVertically(tween(220, easing = BrktEase)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180, easing = BrktEase)) + fadeOut(tween(140)),
+                    ) {
                         Column(
                             Modifier
                                 .padding(start = 16.dp, top = 12.dp, end = 16.dp)
@@ -350,7 +359,7 @@ fun BrktBotScreen(
                                 }
                             }
                             Txt(
-                                liveStatus.lockReason ?: "Safety lock engaged. New entries halted; existing SL/TP stays armed.",
+                                liveStatus?.lockReason ?: "Safety lock engaged. New entries halted; existing SL/TP stays armed.",
                                 size = 12,
                                 color = Colors.Red,
                                 maxLines = 3,
@@ -639,32 +648,18 @@ fun BrktBotScreen(
                                 )
                             }
                         }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Colors.Surface)
-                                .padding(3.dp),
-                        ) {
-                            for (sp in BotHistorySpan.entries) {
-                                val selected = sp == historySpan
-                                Box(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(28.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (selected) Colors.Selected else Color.Transparent)
-                                        .press("Bot history ${sp.label}") { historySpan = sp },
-                                    Alignment.Center,
-                                ) {
-                                    Txt(
-                                        sp.label,
-                                        size = 12,
-                                        color = if (selected) Colors.Text else Colors.Muted,
-                                        weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    )
-                                }
-                            }
+                        BrktSegmentSwitch(
+                            labels = BotHistorySpan.entries.map { it.label },
+                            selectedIndex = BotHistorySpan.entries.indexOf(historySpan),
+                            trackColor = Colors.Surface,
+                            thumbColor = Colors.Selected,
+                            modifier = Modifier.fillMaxWidth(),
+                            trackHeight = 34.dp,
+                            trackPad = 3.dp,
+                            textSize = 12.0,
+                            contentDescOf = { "Bot history $it" },
+                        ) { idx ->
+                            historySpan = BotHistorySpan.entries[idx]
                         }
                     }
                 }
