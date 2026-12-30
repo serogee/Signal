@@ -2196,7 +2196,7 @@ class BrktScreensTest : Screenshots() {
     }
 
     @Test
-    fun `brkt live heatmap filters UTC daily buckets accurately across timezone offsets`() {
+    fun `brkt live heatmap filters daily buckets in both Local and UTC time display modes`() {
         // Asia/Manila (UTC+8): 2026-12-18 02:00 local == 2026-12-17 18:00 UTC.
         val closedMs = at(2026, 12, 18, 2, 0)
         val trade = BrktClosedTrade(
@@ -2218,7 +2218,8 @@ class BrktScreensTest : Screenshots() {
             decimals = 5,
             checks = highConf.checks,
         )
-        assertTrue(trade.toSnapshot().useUtcTime)
+        assertFalse(trade.toSnapshot().useUtcTime)
+        assertTrue(trade.toSnapshot(useUtcTime = true).useUtcTime)
         val period = BrktPeriod(
             from = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli(),
             won = 1,
@@ -2250,12 +2251,28 @@ class BrktScreensTest : Screenshots() {
             minConfidence = BrktConfidenceTier.MED,
             allByTier = BrktTierBreakdown(high = BrktTierStat(1, 1, 1.98, 1.98)),
         )
+        var mode by mutableStateOf(io.github.serogee.signal.data.TimeDisplay.LOCAL)
         show {
-            BrktResultsScreen(Read(results), now = at(2026, 12, 18, 9, 14), start = BrktSpan.All, onSwitchStrategy = {})
+            BrktResultsScreen(
+                results = Read(results),
+                now = at(2026, 12, 18, 9, 14),
+                start = BrktSpan.All,
+                onSwitchStrategy = {},
+                timeDisplay = mode,
+            )
         }
         compose.onNodeWithContentDescription("Heatmap").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Expand visuals").performClick()
+        compose.waitForIdle()
+        // Local (Asia/Manila): re-bucketed into 2026-12-18!
+        compose.onAllNodesWithContentDescription("2026-12-18").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("ARCUSDT.P").let { it[it.fetchSemanticsNodes().lastIndex] }.assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("No recent trades in 2026-12-18").fetchSemanticsNodes().size)
+
+        // Switching to UTC re-buckets into 2026-12-17 and clears the stale 2026-12-18 selection!
+        mode = io.github.serogee.signal.data.TimeDisplay.UTC
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription("2026-12-17").let { it[it.fetchSemanticsNodes().lastIndex] }.performClick()
         compose.waitForIdle()

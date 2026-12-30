@@ -114,6 +114,7 @@ import io.github.serogee.signal.data.FundingTone
 import io.github.serogee.signal.data.LiveFunding
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.mergeBrktBacktest
 import io.github.serogee.signal.data.toDisplay
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
@@ -165,6 +166,7 @@ data class BrktCoinView(
     val openDirection: OpenDirection = OpenDirection.ENTRY,
     val levelHints: BrktLevelHints = BrktLevelHints(),
     val botPosition: BotOpenPosition? = null,
+    val timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
 ) {
     /** Client-side Enter now plan (Signal TP/SL + Chase TP/SL + drift classification), or null when locked. */
     val enterNowPlan: BrktEnterNowPlan?
@@ -379,6 +381,7 @@ fun BrktCoinPanel(
                 }
             }
             if (shown.yesterday == null && (full || panel.progress > 0.01f)) {
+                val useUtc = shown.timeDisplay == TimeDisplay.UTC
                 brktHistorySection(
                     coin = shown.coin,
                     settings = shown.settings,
@@ -387,12 +390,14 @@ fun BrktCoinPanel(
                     read = shown.history,
                     palette = palette,
                     now = shown.now,
+                    useUtc = useUtc,
                     onSelectSignal = { signal ->
                         activeSnapshot = signal.toSnapshot(
                             symbol = shown.coin.symbol,
                             decimals = shown.coin.decimals,
                             maxSl = shown.settings.maxSl,
                             rr = shown.settings.rr,
+                            useUtcTime = useUtc,
                         )
                     },
                     modifier = Modifier.fade { panel.late },
@@ -743,7 +748,11 @@ private fun BrktPriceBlock(view: BrktCoinView) {
                     color = Colors.Muted,
                 )
             }
-            else -> Txt("Next 1h close ${timeOf(nextHourCloseTime(view.now))}", size = 12, color = Colors.Muted)
+            else -> Txt(
+                "Next 1h close ${timeOf(nextHourCloseTime(view.now), view.timeDisplay.zoneId())}",
+                size = 12,
+                color = Colors.Muted,
+            )
         }
     }
 }
@@ -1605,6 +1614,7 @@ private fun LazyListScope.brktHistorySection(
     read: Read<BrktHistory>?,
     palette: BrktPanelPalette,
     now: Long,
+    useUtc: Boolean,
     onSelectSignal: (BrktPastSignal) -> Unit,
     modifier: Modifier,
 ) {
@@ -1623,7 +1633,7 @@ private fun LazyListScope.brktHistorySection(
     }
     val grouped = groupByBrktMonth(
         items = read?.value?.signals.orEmpty(),
-        yearMonthOf = { brktYearMonthOf(it.time) },
+        yearMonthOf = { brktYearMonthOf(it.time, useUtc = useUtc) },
         keyOf = { idx, s -> "sig-${s.time}-$idx" },
     )
     items(grouped, key = { it.key }) { entry ->
@@ -1642,7 +1652,7 @@ private fun LazyListScope.brktHistorySection(
                     confidenceTier = signal.confidenceTier,
                     confidenceScore = signal.confidenceScore,
                     slPct = signal.slPct,
-                    timestampText = brktRowTimestamp(signal.time, now),
+                    timestampText = brktRowTimestamp(signal.time, now, useUtc = useUtc),
                     r = signal.r,
                     durationText = signal.closedAt?.let { duration((it - signal.time).coerceAtLeast(0L)) },
                     modifier = modifier.padding(horizontal = 16.dp),

@@ -39,6 +39,7 @@ import io.github.serogee.signal.data.Live
 import io.github.serogee.signal.data.MAX_WATCHED
 import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Read
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.followPrices
 import io.github.serogee.signal.data.with
 import io.github.serogee.signal.ui.isOffline
@@ -184,7 +185,7 @@ fun CoinsTab(
 
 /** Loads the open coin, or the one under a finger, and shows it in the panel. */
 @Composable
-fun CoinPanelHost(state: CoinsState, now: Long) {
+fun CoinPanelHost(state: CoinsState, now: Long, timeDisplay: TimeDisplay = TimeDisplay.LOCAL) {
     val density = LocalDensity.current.density
     var height by remember { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize().onSizeChanged { height = it.height / density })
@@ -192,11 +193,18 @@ fun CoinPanelHost(state: CoinsState, now: Long) {
     LaunchedEffect(Unit) { if (state.opened != null) state.panel.go(Place.PREVIEW) }
     val symbol = state.opened ?: state.touched ?: return
     val live = state.live?.value ?: return
-    key(symbol) { OpenCoin(state, symbol, live, now, height) }
+    key(symbol) { OpenCoin(state, symbol, live, now, height, timeDisplay) }
 }
 
 @Composable
-private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, height: Float) {
+private fun OpenCoin(
+    state: CoinsState,
+    symbol: String,
+    live: Live,
+    now: Long,
+    height: Float,
+    timeDisplay: TimeDisplay,
+) {
     val context = LocalContext.current
     val panel = state.panel
     val yesterday = state.yesterday.takeIf { state.opened != null }
@@ -210,6 +218,7 @@ private fun OpenCoin(state: CoinsState, symbol: String, live: Live, now: Long, h
             followed = yesterday == null || found != null || yesterday.picked,
             settings = state.settings.value,
             isFresh = found != null && !isOffline(live.checkedAt, now),
+            timeDisplay = timeDisplay,
         )
     if (state.opened == null || height == 0f) return
     SideEffect { panel.resize(height, view.previewHeight) }

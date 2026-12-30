@@ -79,6 +79,7 @@ import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Side
 import io.github.serogee.signal.data.Stopped
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.ui.LimitText
 import io.github.serogee.signal.ui.LiveDot
 import io.github.serogee.signal.ui.Message
@@ -146,6 +147,7 @@ fun BrktCoinsScreen(
     onView: () -> Unit = {},
     openDirection: OpenDirection = OpenDirection.ENTRY,
     levelHints: BrktLevelHints = BrktLevelHints(),
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
     strategyActive: Boolean = true,
     onSwitchStrategy: (() -> Unit)? = null,
 ) = Column(Modifier.fillMaxSize()) {
@@ -157,7 +159,7 @@ fun BrktCoinsScreen(
     }
     val offline = isOffline(data.checkedAt, now)
     val old = if (offline) Modifier.gray() else Modifier
-    if (offline) BrktOfflineBox(data.checkedAt) else BrktMarketBar(data, now)
+    if (offline) BrktOfflineBox(data.checkedAt) else BrktMarketBar(data, now, timeDisplay)
     LazyColumn(Modifier.fillMaxSize()) {
         val row: @Composable (BrktCoin) -> Unit = {
             BrktCoinRow(it, it.symbol in muted, view, openDirection, levelHints, old, onTouch, onOpen)
@@ -265,7 +267,7 @@ private fun BrktViewButton(view: BrktRowView, onView: () -> Unit) {
 }
 
 @Composable
-private fun BrktMarketBar(live: BrktLive, now: Long) {
+private fun BrktMarketBar(live: BrktLive, now: Long, timeDisplay: TimeDisplay) {
     LimitText(1.08f) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
             @Composable
@@ -279,7 +281,7 @@ private fun BrktMarketBar(live: BrktLive, now: Long) {
             if (live.btcRiseFilter) {
                 Metric("BTC 30d", percent(live.btc30), live.stopped[MarketChange.Btc30].color, modifier = Modifier.weight(1f))
             } else {
-                Metric("1h close", timeOf(nextHourCloseTime(now)), Colors.Muted, modifier = Modifier.weight(1f))
+                Metric("1h close", timeOf(nextHourCloseTime(now), timeDisplay.zoneId()), Colors.Muted, modifier = Modifier.weight(1f))
             }
             Column(Modifier.width(112.dp), horizontalAlignment = Alignment.End) {
                 val (sides, color) = when {

@@ -1,6 +1,35 @@
 package io.github.serogee.signal.data
 
 import java.io.Serializable
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Locale
+import kotlin.math.abs
+
+/** Clock display preference across live results, bot history, past signals, alerts, and 1h close times. */
+enum class TimeDisplay(val key: String, val label: String) {
+    LOCAL("local", "Local"),
+    UTC("utc", "UTC");
+
+    fun zoneId(): ZoneId = if (this == UTC) ZoneOffset.UTC else ZoneId.systemDefault()
+
+    fun summary(now: Long): String {
+        if (this == UTC) return "Exchange UTC clock"
+        val offset = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(now))
+        val totalSeconds = offset.totalSeconds
+        val sign = if (totalSeconds < 0) "-" else "+"
+        val absSeconds = abs(totalSeconds)
+        val hours = absSeconds / 3600
+        val minutes = (absSeconds % 3600) / 60
+        val tag = if (minutes == 0) "UTC$sign$hours" else String.format(Locale.US, "UTC%s%d:%02d", sign, hours, minutes)
+        return "Your timezone ($tag)"
+    }
+
+    companion object {
+        fun of(key: String?) = entries.find { it.key == key } ?: LOCAL
+    }
+}
 
 enum class Side { LONG, SHORT }
 

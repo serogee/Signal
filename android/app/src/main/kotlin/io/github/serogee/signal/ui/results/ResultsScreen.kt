@@ -46,6 +46,7 @@ import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Results
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Strategy
+import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.V5BacktestData
 import io.github.serogee.signal.data.V5BacktestDelta
 import io.github.serogee.signal.data.V5BacktestList
@@ -145,15 +146,34 @@ private fun formatCount(value: Int) = String.format(Locale.US, "%,d", value)
 private fun money(value: Double, plus: Boolean = true): String =
     signed(value, 2, plus).let { if (it[0].isDigit()) "$$it" else "${it[0]}$${it.drop(1)}" }
 
-private fun localDateOf(timeMillis: Long): LocalDate =
-    Instant.ofEpochMilli(timeMillis).atZone(ZoneId.systemDefault()).toLocalDate()
+private fun dateInZone(timeMillis: Long, zone: ZoneId): LocalDate =
+    Instant.ofEpochMilli(timeMillis).atZone(zone).toLocalDate()
 
-/** Uses server daily buckets when available, or derives them from recent closed trades for older summaries. */
-private fun liveBucketsOf(period: Period): List<BrktDayBucket> {
-    if (period.daily.isNotEmpty()) return brktLiveDayBuckets(period.daily)
-    if (period.recent.isEmpty()) return emptyList()
-    return period.recent
-        .groupBy { localDateOf(it.time) }
+/**
+ * Derives daily buckets from [period.recent] in [zone] whenever [period.recent] covers all trades in the period
+ * (<= 200 trades), ensuring chart taps match the displayed timezone. Falls back to V5 server-local [period.daily]
+ * only when [period.trades] exceeds the recent window.
+ */
+private fun liveBucketsOf(period: Period, zone: ZoneId): Pair<List<BrktDayBucket>, Boolean> {
+    if (period.recent.isNotEmpty() && period.recent.size == period.trades) {
+        val buckets = period.recent
+            .groupBy { dateInZone(it.time, zone) }
+            .entries
+            .sortedBy { it.key }
+            .map { (date, list) ->
+                BrktDayBucket(
+                    date = date,
+                    r = list.sumOf { it.r },
+                    won = list.count { it.won },
+                    lost = list.count { !it.won },
+                )
+            }
+        return buckets to false
+    }
+    if (period.daily.isNotEmpty()) return brktLiveDayBuckets(period.daily) to true
+    if (period.recent.isEmpty()) return emptyList<BrktDayBucket>() to false
+    val buckets = period.recent
+        .groupBy { dateInZone(it.time, zone) }
         .entries
         .sortedBy { it.key }
         .map { (date, list) ->
@@ -164,6 +184,7 @@ private fun liveBucketsOf(period: Period): List<BrktDayBucket> {
                 lost = list.count { !it.won },
             )
         }
+    return buckets to false
 }
 
 private fun barsOf(
@@ -214,6 +235,7 @@ fun ResultsScreen(
     settings: Settings = Settings(),
     initialBacktest: Boolean = false,
     backtestDelta: V5BacktestDelta? = null,
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
     loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle> =
         { _, _, _, _ -> emptyList() },
 ) {
@@ -257,6 +279,7 @@ fun ResultsScreen(
         settings = settings,
         now = now,
         start = start,
+        timeDisplay = timeDisplay,
         onOpenBacktest = { showBacktest = true },
         loadSnapshotCandles = loadSnapshotCandles,
     )
@@ -269,6 +292,7 @@ private fun V5LiveResultsSection(
     settings: Settings,
     now: Long,
     start: Span,
+    timeDisplay: TimeDisplay,
     onOpenBacktest: () -> Unit,
     loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle>,
 ) {
@@ -277,27 +301,31 @@ private fun V5LiveResultsSection(
     var gran by rememberSaveable { mutableStateOf(VisualGranularity.Day) }
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    var selectedPeriod by remember(span, chartMode, gran) { mutableStateOf<BrktVisualSelection?>(null) }
+    var selectedPeriod by remember(span, chartMode, gran, timeDisplay) { mutableStateOf<BrktVisualSelection?>(null) }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
+    val zone = timeDisplay.zoneId()
+    val useUtc = timeDisplay == TimeDisplay.UTC
     val period = span.of(value)
-    val liveDays = remember(period) { liveBucketsOf(period) }
+    val (liveDays, usedServerDaily) = remember(period, zone) { liveBucketsOf(period, zone) }
+    // V5 server daily buckets are host-local, not UTC, so keep localDate matching on >200-trade fallback.
+    val bucketZone = if (usedServerDaily) ZoneId.systemDefault() else zone
     val (greenMo, totalMo) = remember(liveDays) { brktGreenMonths(liveDays) }
     val liveBars = remember(liveDays, gran) { barsOf(liveDays, gran, fillMonthGaps = false) }
     val monthBlocks = remember(liveDays) { brktGroupByYearQuarters(liveDays, includeEmptyQuarters = false) }
-    val today = remember(now) { localDateOf(now) }
+    val today = remember(now, bucketZone) { dateInZone(now, bucketZone) }
     val dayBlocks = remember(liveDays, today) {
         val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
         brktGroupBySundayCalendar(liveDays, maxDate = cap)
     }
-    val filteredRecent = remember(period.recent, selectedPeriod) {
+    val filteredRecent = remember(period.recent, selectedPeriod, bucketZone) {
         val sel = selectedPeriod ?: return@remember period.recent
-        period.recent.filter { sel.matches(localDateOf(it.time)) }
+        period.recent.filter { sel.matches(dateInZone(it.time, bucketZone)) }
     }
-    val groupedRecent = remember(filteredRecent) {
+    val groupedRecent = remember(filteredRecent, useUtc) {
         groupByBrktMonth(
             items = filteredRecent,
-            yearMonthOf = { brktYearMonthOf(it.time, useUtc = false) },
+            yearMonthOf = { brktYearMonthOf(it.time, useUtc = useUtc) },
             keyOf = { idx, tr -> "v5-live-${tr.symbol}-${tr.time}-$idx" },
         )
     }
@@ -308,7 +336,7 @@ private fun V5LiveResultsSection(
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
     }
 
-    val curveFromLabel = if (span == Span.Day) shortTime(period.from) else dayOf(period.from, now)
+    val curveFromLabel = if (span == Span.Day) shortTime(period.from, zone) else dayOf(period.from, now, zone)
     val curveToLabel = if (span == Span.Day) "Now" else "Today"
     val isExpanded = expanded && period.trades > 0
 
@@ -407,8 +435,9 @@ private fun V5LiveResultsSection(
                     v5GroupedLiveTradeItems(
                         grouped = groupedRecent,
                         now = now,
+                        useUtc = useUtc,
                         defaultSlPct = defaultSl,
-                        onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot(defaultSl, defaultTp) },
+                        onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot(defaultSl, defaultTp, useUtcTime = useUtc) },
                     )
                 }
             }
@@ -466,11 +495,11 @@ private fun V5LiveResultsSection(
                                 confidenceTier = null,
                                 confidenceScore = null,
                                 slPct = sl,
-                                timestampText = brktRowTimestamp(trade.time, now, useUtc = false),
+                                timestampText = brktRowTimestamp(trade.time, now, useUtc = useUtc),
                                 r = trade.r,
                                 durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                                 showDivider = idx < filteredRecent.lastIndex,
-                                onClick = { activeSnapshot = trade.toSnapshot(defaultSl, defaultTp) },
+                                onClick = { activeSnapshot = trade.toSnapshot(defaultSl, defaultTp, useUtcTime = useUtc) },
                             )
                         }
                     }
@@ -1081,6 +1110,7 @@ private fun buildV5BacktestKpiTiles(stats: V5BacktestStats): List<BrktKpiTile> {
 private fun LazyListScope.v5GroupedLiveTradeItems(
     grouped: List<BrktGroupedItem<ClosedTrade>>,
     now: Long,
+    useUtc: Boolean,
     defaultSlPct: Double,
     onSelectTrade: (ClosedTrade) -> Unit,
 ) {
@@ -1101,7 +1131,7 @@ private fun LazyListScope.v5GroupedLiveTradeItems(
                     confidenceTier = null,
                     confidenceScore = null,
                     slPct = sl,
-                    timestampText = brktRowTimestamp(trade.time, now, useUtc = false),
+                    timestampText = brktRowTimestamp(trade.time, now, useUtc = useUtc),
                     r = trade.r,
                     durationText = trade.openedAt?.let { duration((trade.time - it).coerceAtLeast(0L)) },
                     showDivider = entry.showDivider,

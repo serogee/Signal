@@ -1,5 +1,8 @@
 package io.github.serogee.signal.data
 
+import java.time.Instant
+import java.time.LocalDate
+import java.util.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -435,5 +438,86 @@ class BrktResultsBlendingTest {
         val arc = dayView.recent.first { it.symbol == "ARCUSDT" }
         assertEquals(BrktTradeOrigin.PAPER, arc.origin)
         assertNull(arc.modifier)
+    }
+
+    @Test
+    fun `blendBrktResults re-buckets daily stats in chosen timezone up to 200 trades and flags server UTC fallback above 200`() {
+        val savedTz = TimeZone.getDefault()
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Manila"))
+            // 2026-12-17 18:00 UTC == 2026-12-18 02:00 Asia/Manila
+            val closedMs = Instant.parse("2026-12-17T18:00:00Z").toEpochMilli()
+            val single = paperPeriod(
+                from = Instant.parse("2026-12-01T00:00:00Z").toEpochMilli(),
+                won = 1,
+                trades = 1,
+                r = 1.98,
+                dollars = 1.29,
+                recent = listOf(paperTrade("ARCUSDT", Side.SHORT, closedMs - 4 * hour, closedMs, 1.98)),
+            ).copy(daily = listOf(BrktDailyStat("2026-12-17", 1.98, 1, 0)))
+
+            val localView = blendBrktResults(
+                source = BrktResultsSource.ALL,
+                paper = single,
+                demo = null,
+                live = null,
+                appBrkt = BrktSettings(),
+                botSettings = null,
+                timeDisplay = TimeDisplay.LOCAL,
+            )
+            assertFalse(localView.dailyUsesServerUtc)
+            assertEquals(listOf(LocalDate.of(2026, 12, 18)), localView.daily.map { it.date })
+
+            val utcView = blendBrktResults(
+                source = BrktResultsSource.ALL,
+                paper = single,
+                demo = null,
+                live = null,
+                appBrkt = BrktSettings(),
+                botSettings = null,
+                timeDisplay = TimeDisplay.UTC,
+            )
+            assertFalse(utcView.dailyUsesServerUtc)
+            assertEquals(listOf(LocalDate.of(2026, 12, 17)), utcView.daily.map { it.date })
+
+            // >200 trades (trades > recent.size): falls back to server UTC daily and marks dailyUsesServerUtc = true.
+            val truncated = single.copy(trades = 250)
+            val fallbackView = blendBrktResults(
+                source = BrktResultsSource.ALL,
+                paper = truncated,
+                demo = null,
+                live = null,
+                appBrkt = BrktSettings(),
+                botSettings = null,
+                timeDisplay = TimeDisplay.LOCAL,
+            )
+            assertTrue(fallbackView.dailyUsesServerUtc)
+            assertEquals(listOf(LocalDate.of(2026, 12, 17)), fallbackView.daily.map { it.date })
+        } finally {
+            TimeZone.setDefault(savedTz)
+        }
+    }
+
+    @Test
+    fun `TimeDisplay summary formats positive, zero, negative, and half-hour offsets cleanly`() {
+        val savedTz = TimeZone.getDefault()
+        val winterMs = Instant.parse("2026-12-16T12:00:00Z").toEpochMilli()
+        try {
+            assertEquals("Exchange UTC clock", TimeDisplay.UTC.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Manila"))
+            assertEquals("Your timezone (UTC+8)", TimeDisplay.LOCAL.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            assertEquals("Your timezone (UTC+0)", TimeDisplay.LOCAL.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+            assertEquals("Your timezone (UTC+5:30)", TimeDisplay.LOCAL.summary(winterMs))
+
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
+            assertEquals("Your timezone (UTC-5)", TimeDisplay.LOCAL.summary(winterMs))
+        } finally {
+            TimeZone.setDefault(savedTz)
+        }
     }
 }

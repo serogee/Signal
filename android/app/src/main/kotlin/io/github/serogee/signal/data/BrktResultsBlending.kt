@@ -2,7 +2,7 @@ package io.github.serogee.signal.data
 
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
@@ -136,10 +136,11 @@ data class BlendedResultsView(
     val paperPresetSummary: String?,
     val sourceSubtitle: String?,
     val showOriginBadges: Boolean,
+    val dailyUsesServerUtc: Boolean = false,
 )
 
-private fun utcDay(ms: Long): LocalDate =
-    Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+private fun dayInZone(ms: Long, zone: ZoneId): LocalDate =
+    Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
 
 /**
  * Aligns both Bot trades (which store 1h candle barOpenTime, e.g. 13:00) and Paper trades
@@ -266,11 +267,36 @@ private fun compactPresetTag(atrMult: Double, rr: Double): String {
     return "${a}x/${r}R"
 }
 
-private fun bucketsFromPeriod(daily: List<BrktDailyStat>, recentTimesAndR: List<Triple<Long, Double, Boolean>>): List<BrktDayBucket> {
-    if (daily.isNotEmpty()) return brktLiveDayBuckets(daily)
-    if (recentTimesAndR.isEmpty()) return emptyList()
-    return recentTimesAndR
-        .groupBy { utcDay(it.first) }
+/**
+ * Derives daily buckets from [recentTimesAndR] in [zone] whenever [recentTimesAndR] covers all trades in the period
+ * (<= 200 trades) so chart taps align with row timestamps. Falls back to server UTC [daily] when [totalTrades]
+ * exceeds the recent window.
+ */
+private fun bucketsFromPeriod(
+    daily: List<BrktDailyStat>,
+    totalTrades: Int,
+    recentTimesAndR: List<Triple<Long, Double, Boolean>>,
+    zone: ZoneId,
+): Pair<List<BrktDayBucket>, Boolean> {
+    if (recentTimesAndR.isNotEmpty() && recentTimesAndR.size == totalTrades) {
+        val buckets = recentTimesAndR
+            .groupBy { dayInZone(it.first, zone) }
+            .entries
+            .sortedBy { it.key }
+            .map { (date, list) ->
+                BrktDayBucket(
+                    date = date,
+                    r = list.sumOf { it.second },
+                    won = list.count { it.third },
+                    lost = list.count { !it.third },
+                )
+            }
+        return buckets to false
+    }
+    if (daily.isNotEmpty()) return brktLiveDayBuckets(daily) to true
+    if (recentTimesAndR.isEmpty()) return emptyList<BrktDayBucket>() to false
+    val buckets = recentTimesAndR
+        .groupBy { dayInZone(it.first, zone) }
         .entries
         .sortedBy { it.key }
         .map { (date, list) ->
@@ -281,6 +307,7 @@ private fun bucketsFromPeriod(daily: List<BrktDailyStat>, recentTimesAndR: List<
                 lost = list.count { !it.third },
             )
         }
+    return buckets to false
 }
 
 /**
@@ -301,7 +328,9 @@ fun blendBrktResults(
     botSettings: BrktBotSettings?,
     liveAll: BotResultsPeriod? = live,
     demoAll: BotResultsPeriod? = demo,
+    timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
 ): BlendedResultsView {
+    val zone = timeDisplay.zoneId()
     val paperRisk = paper?.risk ?: appBrkt.risk
     val mixed = isMixedPresets(appBrkt, botSettings)
     val botPresetTag = botSettings?.let { compactPresetTag(it.custom.atrMult, it.custom.rr) }
@@ -361,7 +390,12 @@ fun blendBrktResults(
             val base = tr.toBlended(idx, paperRisk)
             if (isAll) annotatePaperRow(base) else base
         }
-        val daily = bucketsFromPeriod(p.daily, p.recent.map { Triple(it.time, it.r, it.won) })
+        val (daily, usesServerUtc) = bucketsFromPeriod(
+            p.daily,
+            p.trades,
+            p.recent.map { Triple(it.time, it.r, it.won) },
+            zone,
+        )
         val liveSkips = if (isAll) live?.skippedCount ?: 0 else 0
         val demoSkips = if (isAll) demo?.skippedCount ?: 0 else 0
         val anyTagged = isAll && rows.any { it.modifier != null }
@@ -409,6 +443,7 @@ fun blendBrktResults(
             paperPresetSummary = null,
             sourceSubtitle = subtitle,
             showOriginBadges = showBadges,
+            dailyUsesServerUtc = usesServerUtc,
         )
     }
 
@@ -417,7 +452,12 @@ fun blendBrktResults(
             return emptyBlendedView(source, skippedCount = period?.skippedCount ?: 0)
         }
         val rows = period.recent.map { it.toBlended(origin) }
-        val daily = bucketsFromPeriod(period.daily, period.recent.map { Triple(it.time, it.r, it.won) })
+        val (daily, usesServerUtc) = bucketsFromPeriod(
+            period.daily,
+            period.trades,
+            period.recent.map { Triple(it.time, it.r, it.won) },
+            zone,
+        )
         val shorts = Count(rows.count { it.side == Side.SHORT && it.won }, rows.count { it.side == Side.SHORT })
         val longs = Count(rows.count { it.side == Side.LONG && it.won }, rows.count { it.side == Side.LONG })
         val label = if (origin == BrktTradeOrigin.LIVE) "Live Bot" else "Demo Bot"
@@ -456,6 +496,7 @@ fun blendBrktResults(
             paperPresetSummary = null,
             sourceSubtitle = "${period.trades} $label$skipText",
             showOriginBadges = true,
+            dailyUsesServerUtc = usesServerUtc,
         )
     }
 
@@ -568,7 +609,7 @@ fun blendBrktResults(
             val holds = oldestFirst.mapNotNull { tr -> tr.openedAt?.let { (tr.time - it).coerceAtLeast(0L) } }
             val avgHoldMs = if (holds.isNotEmpty()) holds.average().toLong() else null
             val daily = oldestFirst
-                .groupBy { utcDay(it.time) }
+                .groupBy { dayInZone(it.time, zone) }
                 .entries
                 .sortedBy { it.key }
                 .map { (date, list) ->
