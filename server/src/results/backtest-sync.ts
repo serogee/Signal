@@ -1,5 +1,11 @@
 import { fetchRange } from '../binance/candle-cache.ts';
-import { fetchCandles, fetchFundingRates, pool, waitForRoom, type FundingRate } from '../binance/client.ts';
+import {
+  fetchCandles,
+  fetchFundingRates,
+  pool,
+  waitForBackgroundRoom,
+  type FundingRate,
+} from '../binance/client.ts';
 import {
   ALTCOINS,
   blockReason,
@@ -106,19 +112,19 @@ export interface V5BacktestDataSource {
 
 const DEFAULT_SOURCE: V5BacktestDataSource = {
   async fetchDaily(symbol, limit) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchCandles({ symbol, interval: '1d', limit });
   },
   async fetch1m(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchRange(symbol, '1m', startTime, endTime);
   },
   async fetch15m(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchRange(symbol, '15m', startTime, endTime);
   },
   async fetchFunding(symbol, startTime, endTime) {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return fetchFundingRates(symbol, startTime, endTime);
   },
 };
@@ -269,6 +275,16 @@ export class V5BacktestSync {
     return this.memory.lastDay;
   }
 
+  /** Returns a deep copy of current memory so callers can roll back on persistence errors. */
+  snapshot(): V5BacktestMemory {
+    return cloneMemory(this.memory);
+  }
+
+  /** Restores previously captured memory after a failed persistence attempt. */
+  restore(memory: V5BacktestMemory): void {
+    this.memory = cloneMemory(memory);
+  }
+
   /** Returns the latest completed UTC day eligible to step at [now]. */
   static targetDayFor(now: number): number {
     const today = startOfDay(now);
@@ -330,14 +346,19 @@ export class V5BacktestSync {
   private async buildDailyPlans(symbols: string[], days: number[], spanDays: number): Promise<DayPlan[]> {
     const marketLimit = Math.min(1000, MARKET_DAYS + spanDays + 5);
     const coinLimit = Math.min(1000, COIN_DAYS + spanDays + 5);
-    const marketSet = new Set(['BTCUSDT', ...ALTCOINS]);
-    const allSymbols = [...new Set([...symbols, ...marketSet])];
+    const marketSymbols = ['BTCUSDT', ...ALTCOINS];
+    const marketSet = new Set(marketSymbols);
+    const coinSymbols = [...new Set(symbols.filter((s) => !marketSet.has(s)))];
 
     const dailyBySymbol = new Map<string, Candle[]>();
-    await pool(allSymbols, 8, async (symbol) => {
+    // Macro filter series (BTC + ALTCOINS) must succeed so a transient error never fakes neutral market filters.
+    await pool(marketSymbols, 8, async (symbol) => {
+      const candles = await this.source.fetchDaily(symbol, marketLimit);
+      if (candles.length > 0) dailyBySymbol.set(symbol, candles);
+    });
+    await pool(coinSymbols, 8, async (symbol) => {
       try {
-        const limit = marketSet.has(symbol) ? marketLimit : coinLimit;
-        const candles = await this.source.fetchDaily(symbol, limit);
+        const candles = await this.source.fetchDaily(symbol, coinLimit);
         if (candles.length > 0) dailyBySymbol.set(symbol, candles);
       } catch {
         // Ignore a single missing or delisted symbol during daily scan.
@@ -631,10 +652,12 @@ export class V5BacktestSync {
     closedAt: number,
     cache: Map<string, Promise<FundingRate[]>>,
   ): Promise<number> {
-    const key = `${symbol}:${startOfDay(openedAt)}:${startOfDay(closedAt)}`;
+    const dayStart = startOfDay(openedAt);
+    const dayEnd = startOfDay(closedAt) + DAY;
+    const key = `${symbol}:${dayStart}:${dayEnd}`;
     let promise = cache.get(key);
     if (!promise) {
-      promise = this.source.fetchFunding(symbol, openedAt, closedAt + MINUTE).catch(() => []);
+      promise = this.source.fetchFunding(symbol, dayStart, dayEnd).catch(() => []);
       cache.set(key, promise);
     }
     const rates = await promise;

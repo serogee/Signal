@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { Archive } from '../binance/archive.ts';
 import { fetchRange } from '../binance/candle-cache.ts';
-import { fetchCandles, pool, waitForRoom } from '../binance/client.ts';
+import { fetchCandles, pool, waitForBackgroundRoom } from '../binance/client.ts';
 import { roundPrice, type PriceRules } from '../price.ts';
 import type { PastTrade, Replay, ReplaySettings } from '../results/replay.ts';
 import type { ReplayJob } from '../results/replay-worker.ts';
@@ -187,7 +187,7 @@ export function archiveReplay(folder: string): ReplayCoin {
   const archive = new Archive(folder);
   let daily: { day: number; btc: Candle[]; alts: Candle[][] } | null = null;
   const closedDays = async (symbol: string, now: number) => {
-    await waitForRoom();
+    await waitForBackgroundRoom();
     return splitLive(await fetchCandles({ symbol, interval: '1d', limit: 400 }), now).closed;
   };
   return async (symbol, settings, now) => {
@@ -195,7 +195,7 @@ export function archiveReplay(folder: string): ReplayCoin {
     const files = await archive.files(symbol, from - SETTLE, now);
     // A coin without any file was listed in the last days.
     const until = files.length > 0 ? Math.max(...files.map((f) => f.until)) : now - 5 * DAY;
-    await waitForRoom();
+    await waitForBackgroundRoom();
     const recent = splitLive(await fetchRange(symbol, '1m', until, now), now).closed;
     if (daily?.day !== startOfDay(now)) {
       const [btc, ...alts] = await pool(['BTCUSDT', ...ALTCOINS], 3, (s) => closedDays(s, now));

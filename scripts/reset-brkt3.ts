@@ -14,6 +14,7 @@ import {
 import { summarizeBrkt } from '../server/src/brkt/summary.ts';
 import type { BrktMemory } from '../server/src/brkt/watcher.ts';
 import { connect, isEmulator } from '../server/src/firebase/connect.ts';
+import { isRunning } from '../server/src/run/single.ts';
 import { LOCAL, main, makeLocalFolder, step, Stopped } from './common.ts';
 
 const CLEAR_COLLECTIONS = ['brktTrades', 'brktAlerts', 'brktHistory', 'brktCharts'] as const;
@@ -103,6 +104,12 @@ await main(async () => {
   if (opts.help) {
     printHelp();
     return;
+  }
+
+  if (opts.apply && (await isRunning())) {
+    throw new Stopped(
+      'A server instance is running. Stop it first (npm run server:stop) before using --apply.',
+    );
   }
 
   const now = new Date();

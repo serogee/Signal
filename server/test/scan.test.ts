@@ -98,6 +98,10 @@ test('a coin needs 8 whole days in a row and $20M yesterday', () => {
   assert.equal(scanCoin('A', zeroYest, NOW), null, 'zero yesterday close');
   const zeroPrev = daily((c) => c.map((x, i) => (i === c.length - 3 ? { ...x, close: 0 } : x)));
   assert.equal(scanCoin('A', zeroPrev, NOW), null, 'zero prior close');
+  const zeroPriorVol = daily((c) =>
+    c.map((x, i) => (i === c.length - 2 ? { ...x, quoteVolume: 3e7 } : { ...x, quoteVolume: 0 })),
+  );
+  assert.equal(scanCoin('A', zeroPriorVol, NOW), null, 'zero 7-day average volume avoids Infinity');
 });
 
 test('a coin records its 7-day range and the volume of 20 days, which need 21 whole days', () => {

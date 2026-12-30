@@ -284,6 +284,11 @@ export class BrktWatcher {
     return alerts;
   }
 
+  /** All tracked Paper Brkt3 trades (kept in sync with BrktBot even when Bot is OFF). */
+  allTrades(): readonly BrktTradeRecord[] {
+    return this.trades;
+  }
+
   stop(): void {
     for (const coin of this.coins.values()) coin.h1.close();
     for (const coin of this.botExtraCoins.values()) coin.h1.close();
@@ -636,7 +641,7 @@ export class BrktWatcher {
           live1h: data.live,
           prevHigh: liveR24?.high ?? coin.prevHigh,
           prevLow: liveR24?.low ?? coin.prevLow,
-          yestVolume: coin.yestVolume,
+          yestVolume: yestVol,
           daily: coin.d1.filter((c) => c.closeTime < coin.d1FetchedAt),
           scanDay: scan.day,
           marketForDay: (day: number) => this.marketFor(day, scan),
@@ -813,6 +818,7 @@ export class BrktWatcher {
       if (idx < BRKT3_MIN_BARS - 1) continue;
 
       const barDay = startOfDay(data.closed[idx].openTime);
+      if (barDay !== scan.day) continue;
       const levels = this.dailyLevelsFor(coin, barDay, scan.day);
       if (!levels || levels.yestVolume < BRKT3_MIN_VOLUME_USD) continue;
 

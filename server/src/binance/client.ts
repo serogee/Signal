@@ -11,9 +11,45 @@ const TRIES = 3;
 /** No request is sent before this time, because asking again makes a ban longer. */
 let pausedUntil = 0;
 
-// Binance allows 2400 a minute for each address. A VPN shares its address, so others can use most of it.
-const SCAN_LIMIT = 1900;
+// Binance allows 2400 a minute for each address. A VPN shares its address, so reserve 900 headroom for live checks.
+const SCAN_LIMIT = 1500;
+const QUIET_WINDOW_START_MS = 58 * 60_000 + 30_000;
+const QUIET_WINDOW_END_MS = 15_000;
 let used = { weight: 0, until: 0 };
+
+export interface BackgroundQuietWindowHook {
+  now(): number;
+  isActive(): boolean;
+}
+
+let backgroundQuietHook: BackgroundQuietWindowHook | null = null;
+let backgroundQuietAbort: AbortController | null = null;
+
+/** Registers or clears the top-of-hour (:58:30-:00:15) quiet-window hook for background REST jobs. */
+export function setBackgroundQuietWindow(hook: BackgroundQuietWindowHook | null): void {
+  backgroundQuietHook = hook;
+  if (!hook && backgroundQuietAbort) {
+    backgroundQuietAbort.abort();
+    backgroundQuietAbort = null;
+  }
+}
+
+/** Clears the quiet-window hook only if [hook] is the currently registered one (safe for multi-instance tests). */
+export function clearBackgroundQuietWindow(hook: BackgroundQuietWindowHook): void {
+  if (backgroundQuietHook === hook) setBackgroundQuietWindow(null);
+}
+
+/** Remaining milliseconds inside the :58:30-:00:15 UTC top-of-hour quiet window, or 0 outside it. */
+export function quietWindowRemainingMs(now: number): number {
+  const msOfHour = ((now % HOUR) + HOUR) % HOUR;
+  if (msOfHour >= QUIET_WINDOW_START_MS) {
+    return HOUR - msOfHour + QUIET_WINDOW_END_MS;
+  }
+  if (msOfHour < QUIET_WINDOW_END_MS) {
+    return QUIET_WINDOW_END_MS - msOfHour;
+  }
+  return 0;
+}
 
 /** When Binance starts to count from 0 again. Its own clock counts, because the one here can be ahead. */
 function nextMinute(response: Response): number {
@@ -39,10 +75,16 @@ async function get<T>(path: string): Promise<T> {
     let failure: string;
     try {
       const response = await fetch(API + path, { signal: AbortSignal.timeout(10_000) });
-      used = {
-        weight: Number(response.headers.get('x-mbx-used-weight-1m')),
-        until: nextMinute(response),
-      };
+      const rawWeight = response.headers.get('x-mbx-used-weight-1m');
+      if (rawWeight !== null && rawWeight.trim() !== '') {
+        const parsedWeight = Number(rawWeight);
+        if (Number.isFinite(parsedWeight)) {
+          used = {
+            weight: parsedWeight,
+            until: nextMinute(response),
+          };
+        }
+      }
       if (response.ok) return (await response.json()) as T;
       const { status } = response;
       failure = `Binance answered ${status}${MEANING[status] ? `: ${MEANING[status]}` : ''}`;
@@ -64,10 +106,31 @@ export async function waitForRoom(): Promise<void> {
   while (used.weight > SCAN_LIMIT && Date.now() < used.until) await wait(1000);
 }
 
+/**
+ * Yields background REST jobs (coin history replays, backtest syncs) during the top-of-hour (:58:30-:00:15)
+ * quiet window when hooked and active, then checks Binance REST weight headroom. Unregistering the hook
+ * immediately wakes any waiting caller so shutdown and tests never hang.
+ */
+export async function waitForBackgroundRoom(): Promise<void> {
+  while (backgroundQuietHook?.isActive()) {
+    const remaining = quietWindowRemainingMs(backgroundQuietHook.now());
+    if (remaining <= 0) break;
+    const controller = (backgroundQuietAbort ??= new AbortController());
+    try {
+      await wait(Math.min(remaining, 1_000), undefined, { signal: controller.signal });
+    } catch {
+      break;
+    }
+  }
+  await waitForRoom();
+}
+
 /** For tests. */
 export function resetLimits(): void {
   pausedUntil = 0;
   used = { weight: 0, until: 0 };
+  visionMetricsCache.clear();
+  setBackgroundQuietWindow(null);
 }
 
 export interface CandleRequest {
@@ -257,21 +320,30 @@ export async function fetchVisionDailyMetricsAll(
   const cached = visionMetricsCache.get(key);
   if (cached) return cached;
   const url = `${VISION_METRICS}/${symbol}/${symbol}-metrics-${dayStr}.zip`;
+  const dayMs = Date.parse(`${dayStr}T00:00:00Z`);
+  const todayStart = Math.floor(Date.now() / DAY_MS) * DAY_MS;
+  const isOlderThanTwoDays = Number.isFinite(dayMs) && todayStart - dayMs > 2 * DAY_MS;
+  let shouldCache = false;
   let map = new Map<number, VisionHourlyMetrics>();
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
     if (response.ok) {
       const bytes = Buffer.from(await response.arrayBuffer());
       map = parseVisionDailyMetricsAll(unzip(bytes));
+      shouldCache = true;
+    } else if (response.status === 404 && isOlderThanTwoDays) {
+      shouldCache = true;
     }
   } catch {
-    // Missing or unreachable Vision day fails closed to an empty map.
+    // Missing or unreachable Vision day fails closed to an empty map without poisoning the cache.
   }
-  if (visionMetricsCache.size >= VISION_CACHE_MAX) {
-    const oldest = visionMetricsCache.keys().next().value;
-    if (oldest !== undefined) visionMetricsCache.delete(oldest);
+  if (shouldCache) {
+    if (visionMetricsCache.size >= VISION_CACHE_MAX) {
+      const oldest = visionMetricsCache.keys().next().value;
+      if (oldest !== undefined) visionMetricsCache.delete(oldest);
+    }
+    visionMetricsCache.set(key, map);
   }
-  visionMetricsCache.set(key, map);
   return map;
 }
 
@@ -343,7 +415,7 @@ export async function fetchLongShortForSignalBars(
   if (recent.length > 0) {
     for (const win of restWindows(recent)) {
       try {
-        await waitForRoom();
+        await waitForBackgroundRoom();
         const rows = await restFetcher(symbol, win.start, win.end, 500);
         for (const row of rows) out.set(row.timestamp, row.longShortRatio);
       } catch {
@@ -419,7 +491,7 @@ export async function fetchBrktMetricsForSignalBars(
 
   for (const win of restWindows(recentLs)) {
     try {
-      await waitForRoom();
+      await waitForBackgroundRoom();
       const rows = await restLsFetcher(symbol, win.start, win.end, 500);
       for (const row of rows) ls.set(row.timestamp, row.longShortRatio);
     } catch {
@@ -434,7 +506,7 @@ export async function fetchBrktMetricsForSignalBars(
 
   for (const win of restWindows(recentOi)) {
     try {
-      await waitForRoom();
+      await waitForBackgroundRoom();
       const rows = await restOiFetcher(symbol, win.start, win.end, 500);
       for (const row of rows) oi.set(row.timestamp, row.sumOpenInterest);
     } catch {

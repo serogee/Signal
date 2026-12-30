@@ -44,7 +44,7 @@ import { DEFAULT_SETTINGS, readSettings, type Settings } from '../settings.ts';
 import { tagLog, type LogTag } from '../run/log.ts';
 import type { ScanProgress } from '../run/scan-progress.ts';
 import type { BrktStore, LiveInputs, Log, Store } from '../run/server.ts';
-import { KEEP_TRADES, type Changes, type Saved } from '../run/watcher.ts';
+import { KEEP_TRADES, type Changes, type Saved, type SavedScan } from '../run/watcher.ts';
 
 const DAY = 86_400_000;
 /** Firestore tries for minutes when it is offline, which would hold up the next checks. */
@@ -100,17 +100,24 @@ export class FirestoreStore implements Store {
 
   async load(now: number): Promise<Saved> {
     const trades = this.db.collection('trades');
-    const [[server, scan, orders], open, closed] = await Promise.all([
-      this.db.getAll(...['server', 'scan', 'orders'].map((id) => this.db.doc(`memory/${id}`))),
-      trades.where('closedAt', '==', null).get(),
-      trades.where('closedAt', '>', now - KEEP_TRADES).get(),
-    ]);
+    const [[server, scan, orders], open, closed] = await this.timed(
+      Promise.all([
+        this.db.getAll(...['server', 'scan', 'orders'].map((id) => this.db.doc(`memory/${id}`))),
+        trades.where('closedAt', '==', null).get(),
+        trades.where('closedAt', '>', now - KEEP_TRADES).get(),
+      ]),
+    );
     return {
       memory: read(server) ?? null,
       scan: read(scan) ?? null,
       orders: read(orders) ?? [],
       trades: [...open.docs, ...closed.docs].map((d) => d.data() as TradeRecord),
     };
+  }
+
+  async loadScan(): Promise<SavedScan | null> {
+    const scan = await this.timed(this.db.doc('memory/scan').get());
+    return (read(scan) as SavedScan | null) ?? null;
   }
 
   async save(changes: Changes): Promise<void> {
@@ -196,12 +203,14 @@ export class FirestoreStore implements Store {
   readonly brkt: BrktStore = {
     load: async (now: number): Promise<BrktSaved> => {
       const trades = this.db.collection('brktTrades');
-      const [settingsDoc, memory, open, closed] = await Promise.all([
-        this.db.doc('config/brktSettings').get(),
-        this.db.doc('memory/brkt').get(),
-        trades.where('closedAt', '==', null).get(),
-        trades.where('closedAt', '>', now - BRKT_KEEP_TRADES).get(),
-      ]);
+      const [settingsDoc, memory, open, closed] = await this.timed(
+        Promise.all([
+          this.db.doc('config/brktSettings').get(),
+          this.db.doc('memory/brkt').get(),
+          trades.where('closedAt', '==', null).get(),
+          trades.where('closedAt', '>', now - BRKT_KEEP_TRADES).get(),
+        ]),
+      );
       let settings: BrktSettings | null = null;
       if (settingsDoc.exists) {
         try {

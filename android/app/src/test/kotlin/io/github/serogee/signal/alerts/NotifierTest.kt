@@ -322,6 +322,25 @@ class NotifierTest {
 
         // Expired bot alert is dropped
         assertFalse(notifier.showBot(silentDemo.copy(number = silentDemo.number + 1), silentDemo.keepUntil + 1L))
+
+        // RECOVERED closure alert routes through BotErrors channel with green check look
+        val recovered = BotAlert(
+            id = "rec-1",
+            number = 10,
+            mode = BotMode.LIVE,
+            type = BotAlertType.RECOVERED,
+            time = now,
+            keepUntil = now + 86_400_000L,
+            symbol = null,
+            side = null,
+            title = "Live Bot: Live startup recovery complete",
+            body = "Binance positions synced, Live entries resumed",
+            silent = false,
+        )
+        assertTrue(notifier.showBot(recovered, now + 1_000L))
+        val recNotif = assertNotNull(shown("bot:RECOVERED"))
+        assertEquals(AlertChannel.BotErrors.id, recNotif.channelId)
+        assertEquals("Live Bot: Live startup recovery complete", recNotif.title())
     }
 
     @Test

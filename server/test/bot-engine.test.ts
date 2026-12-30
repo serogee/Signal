@@ -13,6 +13,7 @@ import type {
   BotOpenPosition,
 } from '../src/bot/types.ts';
 import { DEFAULT_BRKT_SETTINGS } from '../src/brkt/settings.ts';
+import { BRKT_STRATEGY_VERSION, type BrktTradeRecord } from '../src/brkt/trades.ts';
 import { BrktWatcher } from '../src/brkt/watcher.ts';
 import type { SavedScan } from '../src/run/watcher.ts';
 import type { Candle } from '../src/strategy/candles.ts';
@@ -1462,4 +1463,820 @@ test('BrktBot passes knownClosedTradeIds to startupRecover, reconcile, and syncL
   assert.deepEqual(reconcileSets.at(-1), ['live_SKYAIUSDT_1798516800']);
 
   await bot.stop();
+});
+
+test('BrktBot gates Live entries and reconcile on startupRecovered without starving Demo/midnight housekeeping', async () => {
+  const store = new FakeBotStore();
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  let recoverShouldFail = true;
+  let openCalls = 0;
+  let reconcileCalls = 0;
+  const executor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => {
+      if (recoverShouldFail) throw new Error('Binance 503');
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+    openPosition: async () => {
+      openCalls++;
+      return { ok: false, kind: 'SKIP', reason: 'test' };
+    },
+    closePositionManual: async () => null,
+    reconcile: async () => {
+      reconcileCalls++;
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  let now = BASE + 3_000;
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
+  // While startupRecover is failing, :00 candidate must NOT invoke openPosition.
+  await bot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT' })],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(openCalls, 0);
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
+  assert.ok(bot.currentStatus()?.recentEvents.some((e) => e.title.includes('startup recovery')));
+
+  // Reconcile past UTC midnight skips liveExecutor.reconcile while still persisting housekeeping.
+  const writesBefore = store.writes.length;
+  now = Date.UTC(2026, 11, 21, 0, 0, 30);
+  await bot.reconcile(now);
+  assert.equal(reconcileCalls, 0);
+  assert.ok(store.writes.length > writesBefore, 'reconcile still completes persistence while recovery fails');
+
+  // Once startupRecover succeeds, reconcile and new entries resume cleanly and closure alert fires.
+  recoverShouldFail = false;
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(reconcileCalls, 1);
+  assert.equal(bot.currentStatus()?.startupRecovered, true);
+  const recoveredAlert = store.writes.flatMap((w) => w.alerts).find((a) => a.type === 'RECOVERED');
+  assert.ok(recoveredAlert, 'healing after an incomplete warning must emit a RECOVERED closure alert');
+  assert.equal(recoveredAlert.title, 'Live Bot: Live startup recovery complete');
+  assert.equal(recoveredAlert.body, 'Binance positions synced, Live entries resumed');
+  assert.ok(!recoveredAlert.title.includes('\u00b7') && !recoveredAlert.title.includes('\u2014'));
+  assert.ok(!recoveredAlert.body.includes('\u00b7') && !recoveredAlert.body.includes('\u2014'));
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ENAUSDT',
+        barOpenTime: now - HOUR,
+        barCloseTime: now - 3_000,
+        openedAt: now - 2_999,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(openCalls, 1);
+  await bot.stop();
+});
+
+test('BrktBot suppresses startup recovery alert during 120s idle grace and alerts only once stalled past 120s', async () => {
+  const store = new FakeBotStore();
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  let recoverShouldFail = true;
+  const executor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => {
+      if (recoverShouldFail) throw new Error('lease held');
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'test' }),
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  // Case 1: Clean restart heals within 60s while idle -> neither incomplete nor complete alert fires.
+  let now = BASE + 3_000;
+  const cleanBot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+  const allAlerts = (s: FakeBotStore) => s.writes.flatMap((w) => w.alerts);
+  await cleanBot.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(cleanBot.currentStatus()?.startupRecovered, false);
+  now += 60_000;
+  await cleanBot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now });
+  assert.equal(allAlerts(store).length, 0, 'idle tick inside 120s grace must not emit incomplete alert');
+  recoverShouldFail = false;
+  now += 30_000;
+  await cleanBot.reconcile(now);
+  assert.equal(cleanBot.currentStatus()?.startupRecovered, true);
+  assert.equal(allAlerts(store).length, 0, 'clean heal without prior incomplete warning must stay silent');
+  await cleanBot.stop();
+
+  // Case 2: Stall past 120s while idle -> emits incomplete alert, then emits RECOVERED once healed.
+  const store2 = new FakeBotStore();
+  store2.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  recoverShouldFail = true;
+  let now2 = BASE + 3_000;
+  const stalledBot = new BrktBot({
+    store: store2,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now2,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+  await stalledBot.start(DEFAULT_BRKT_SETTINGS);
+  now2 += 125_000;
+  await stalledBot.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now: now2 });
+  assert.ok(allAlerts(store2).some((a) => a.type === 'ERROR' && a.title.includes('incomplete')));
+  recoverShouldFail = false;
+  now2 += 30_000;
+  await stalledBot.reconcile(now2);
+  assert.equal(stalledBot.currentStatus()?.startupRecovered, true);
+  assert.equal(allAlerts(store2).filter((a) => a.type === 'RECOVERED').length, 1);
+  // Subsequent reconciles must not re-emit RECOVERED.
+  now2 += 30_000;
+  await stalledBot.reconcile(now2);
+  assert.equal(allAlerts(store2).filter((a) => a.type === 'RECOVERED').length, 1);
+  await stalledBot.stop();
+});
+
+test('BrktBot.beginStopping blocks new entries without consuming entry keys, and onBarSignals enforces live nowFn()', async () => {
+  const store = new FakeBotStore();
+  let now = BASE - 60_000;
+  const bot = new BrktBot({
+    store,
+    env: DEMO_ENV,
+    now: () => now,
+    lotRules: seededLots(),
+    fetchFunding: async () => [],
+    reconcileIntervalMs: 0,
+  });
+
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  store.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: true });
+  await bot.enqueue(async () => {});
+
+  // Advance live clock past 120s bar age gate while passing an older input.now -> live nowFn() must catch stale bar.
+  now = BASE + 150_000;
+  await bot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT' })],
+    barUpdates: [],
+    paperTrades: [],
+    now: BASE + 3_000,
+  });
+  assert.equal(bot.currentStatus()?.openPositions.length, 0);
+  assert.ok(bot.currentStatus()?.recentEvents.some((e) => e.type === 'SKIPPED' && e.symbol === 'ARCUSDT'));
+
+  // beginStopping() aborts entries before recording handledEntryKeys.
+  now = BASE + HOUR + 3_000;
+  bot.beginStopping();
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ENAUSDT',
+        barOpenTime: BASE,
+        barCloseTime: BASE + HOUR - 1,
+        openedAt: BASE + HOUR,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(bot.currentStatus()?.openPositions.length, 0);
+  assert.equal(
+    store.saved.memory?.handledEntryKeys.some((k) => k.includes('ENAUSDT')),
+    false,
+  );
+  await bot.stop();
+});
+
+test('Live CLOSE_POSITION enforces lease, refreshes balance on success, and reconciles without deadlock on error', async () => {
+  const store = new FakeBotStore();
+  let now = BASE + 10_000;
+  const openPos: BotOpenPosition = {
+    tradeId: 'live_ARCUSDT_1',
+    mode: 'LIVE',
+    symbol: 'ARCUSDT',
+    side: 'LONG',
+    openedAt: BASE,
+    barOpenTime: BASE - HOUR,
+    qty: 10,
+    initialQty: 10,
+    stepDecimals: 0,
+    entrySignal: 1.0,
+    fillPrice: 1.0,
+    markPrice: 1.05,
+    stopLoss: 0.9,
+    takeProfit: 1.2,
+    slPct: 0.1,
+    tpPct: 0.2,
+    leverage: 4,
+    plannedRiskUsdt: 1.0,
+    actualRiskUsdt: 1.0,
+    marginUsdt: 2.5,
+    unrealizedPnlUsdt: 0.5,
+    unrealizedR: 0.5,
+    slArmed: true,
+    tpArmed: true,
+    tpOrderType: 'LIMIT',
+    decimals: 4,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+  };
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  store.saved.memory = {
+    alertNumber: 0,
+    eventNumber: 0,
+    demo: {
+      epoch: 1,
+      startingUsdt: 25,
+      realizedBalance: 25,
+      open: {},
+    },
+    live: {
+      walletUsdt: 100,
+      freeMarginUsdt: 97.5,
+      lockedMarginUsdt: 2.5,
+      unrealizedPnlUsdt: 0.5,
+      startingUsdt: 100,
+      open: { ARCUSDT: openPos },
+      lastBalanceSyncAt: now,
+    },
+    locks: {
+      DEMO: {
+        locked: false,
+        reason: null,
+        at: null,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+      LIVE: {
+        locked: false,
+        reason: null,
+        at: null,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+    },
+    handledActionIds: [],
+    handledEntryKeys: [],
+    skips: [],
+    recentEvents: [],
+    unsentAlerts: [],
+    notifiedIncidents: [],
+  };
+
+  let closeShouldThrow = true;
+  let closeCalls = 0;
+  let reconcileCalls = 0;
+  let balanceCalls = 0;
+  const alertsSent: BotAlertDocument[] = [];
+
+  const executor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => {
+      balanceCalls++;
+      return { walletUsdt: 101.5, freeMarginUsdt: 101.5 };
+    },
+    startupRecover: async (open) => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 97.5,
+      lockedMarginUsdt: 2.5,
+      unrealizedPnlUsdt: 0.5,
+      openPositions: [...open],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'unused' }),
+    closePositionManual: async () => {
+      closeCalls++;
+      if (closeShouldThrow) throw new Error('Market close timeout');
+      return {
+        tradeId: openPos.tradeId,
+        mode: 'LIVE',
+        symbol: 'ARCUSDT',
+        side: 'LONG',
+        won: true,
+        exitWon: true,
+        r: 1.5,
+        priceR: 1.5,
+        fundingR: 0,
+        slPct: 0.1,
+        tpPct: 0.2,
+        atrMult: 3,
+        rr: 2,
+        openedAt: openPos.openedAt,
+        time: now,
+        barOpenTime: openPos.barOpenTime,
+        entry: 1.0,
+        fillPrice: 1.0,
+        exitPrice: 1.15,
+        slippagePct: 0,
+        stopLoss: 0.9,
+        takeProfit: 1.2,
+        qty: 10,
+        leverage: 4,
+        plannedRiskUsdt: 1.0,
+        actualRiskUsdt: 1.0,
+        feeUsdt: 0.01,
+        fundingUsdt: 0,
+        netUsdt: 1.5,
+        tpOrderType: 'LIMIT',
+        exitReason: 'MANUAL_CLOSE',
+        orderId: 'mc-1',
+        decimals: 4,
+        confidenceScore: 4,
+        confidenceTier: 'HIGH',
+        checks: null,
+        oiChange12h: null,
+        takerBuyRatio: null,
+      };
+    },
+    reconcile: async (open) => {
+      reconcileCalls++;
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 97.5,
+        lockedMarginUsdt: 2.5,
+        unrealizedPnlUsdt: 0.5,
+        openPositions: open.map((p) => ({ ...p, slArmed: true })),
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    sendAlerts: async (a) => void alertsSent.push(...a),
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+
+  // 1. Lease held by another host -> blocks closePositionManual and emits an error incident.
+  store.leaseOwner = 'other-host';
+  store.leaseUntil = now + 60_000;
+  const leasedDenied = await bot.handleAction(
+    {
+      requestId: 'close-lease-denied',
+      action: 'CLOSE_POSITION',
+      mode: 'LIVE',
+      at: now,
+      statusObservedAt: now,
+      symbol: 'ARCUSDT',
+      tradeId: 'live_ARCUSDT_1',
+    },
+    now,
+  );
+  assert.equal(leasedDenied, false);
+  assert.equal(closeCalls, 0);
+  assert.ok(alertsSent.some((a) => a.type === 'ERROR' && a.title.includes('Live lease unavailable')));
+
+  // 2. Lease available, closePositionManual throws -> emits error alert + directly calls liveExecutor.reconcile (no deadlock!).
+  store.leaseOwner = bot.ownerId;
+  store.leaseUntil = now + 60_000;
+  const failedRes = await bot.handleAction(
+    {
+      requestId: 'close-throws',
+      action: 'CLOSE_POSITION',
+      mode: 'LIVE',
+      at: now,
+      statusObservedAt: now,
+      symbol: 'ARCUSDT',
+      tradeId: 'live_ARCUSDT_1',
+    },
+    now,
+  );
+  assert.equal(failedRes, false);
+  assert.equal(closeCalls, 1);
+  assert.equal(reconcileCalls, 1, 'directly reconciled SL without deadlocking on botQueue');
+  assert.ok(alertsSent.some((a) => a.type === 'ERROR' && a.title.includes('Manual close failed')));
+
+  // 3. Retry succeeds -> recomputes margin to 0 and immediately refreshes balance.
+  closeShouldThrow = false;
+  const balanceBefore = balanceCalls;
+  const closedRes = await bot.handleAction(
+    {
+      requestId: 'close-ok',
+      action: 'CLOSE_POSITION',
+      mode: 'LIVE',
+      at: now,
+      statusObservedAt: now,
+      symbol: 'ARCUSDT',
+      tradeId: 'live_ARCUSDT_1',
+    },
+    now,
+  );
+  assert.equal(closedRes, true);
+  assert.equal(balanceCalls, balanceBefore + 1);
+  assert.equal(bot.currentStatus()?.live.walletUsdt, 101.5);
+  assert.equal(bot.currentStatus()?.live.freeMarginUsdt, 101.5);
+  assert.equal(bot.currentStatus()?.live.lockedMarginUsdt, 0);
+  await bot.stop();
+});
+
+test('BrktBot clamps leverage via getSymbolMaxLeverage before sizing and pre-warms stale LotRulesCache only when active', async () => {
+  const store = new FakeBotStore();
+  let now = BASE + 3_000;
+  let passedLeverage = 0;
+  let exchangeInfoCalls = 0;
+  const lots = new LotRulesCache(async () => {
+    exchangeInfoCalls++;
+    return [
+      {
+        symbol: 'ARCUSDT',
+        contractType: 'PERPETUAL',
+        quoteAsset: 'USDT',
+        status: 'TRADING',
+        filters: [
+          { filterType: 'LOT_SIZE', stepSize: '0.1', minQty: '0.1', maxQty: '100000' },
+          { filterType: 'MARKET_LOT_SIZE', stepSize: '0.1', minQty: '0.1', maxQty: '100000' },
+          { filterType: 'MIN_NOTIONAL', notional: '5' },
+        ],
+      },
+    ];
+  });
+
+  store.saved.settings = {
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'LIVE',
+    enabled: false,
+    leverage: 5,
+    riskMode: 'FIXED',
+    fixedRiskUsdt: 1.0,
+  };
+
+  const executor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 25, freeMarginUsdt: 25 }),
+    getSymbolMaxLeverage: async () => 2,
+    startupRecover: async () => ({
+      walletUsdt: 25,
+      freeMarginUsdt: 25,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async (input) => {
+      passedLeverage = input.leverage;
+      return { ok: false, kind: 'SKIP', reason: 'captured' };
+    },
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 25,
+      freeMarginUsdt: 25,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now,
+    lotRules: lots,
+    liveExecutor: executor,
+    reconcileIntervalMs: 0,
+  });
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+
+  // Bot is OFF -> prewarmLotRules is a no-op.
+  await bot.prewarmLotRules(now);
+  assert.equal(exchangeInfoCalls, 0);
+
+  // Enable Bot -> prewarmLotRules refreshes stale cache once, then skips while fresh.
+  store.onSettings({ ...store.saved.settings, enabled: true });
+  await bot.enqueue(async () => {});
+  await bot.prewarmLotRules(now);
+  assert.equal(exchangeInfoCalls, 1);
+  await bot.prewarmLotRules(now + 60_000);
+  assert.equal(exchangeInfoCalls, 1);
+  // Within 10m of 6h TTL -> becomes stale and refreshes proactively.
+  await bot.prewarmLotRules(now + 6 * HOUR - 5 * 60_000);
+  assert.equal(exchangeInfoCalls, 2);
+
+  // Leverage clamped from 5x -> 2x before sizing and openPosition.
+  await bot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT' })],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(passedLeverage, 2);
+  await bot.stop();
+});
+
+test('BrktBot seeds paperTrades for UNLOCK, excludes Brkt2, isolates health by preset, clears pendingDemoTrades on reset, and persists cleared unsentAlerts', async () => {
+  const now = BASE + 24 * HOUR;
+  const makePaper = (
+    id: string,
+    closedAt: number,
+    won: boolean,
+    strategyVersion: number,
+    symbol = 'ARCUSDT',
+    candle = BASE - HOUR,
+  ): BrktTradeRecord => ({
+    id,
+    strategyVersion,
+    symbol,
+    side: 'LONG',
+    pick: { kind: 'volatile', rank: 1 },
+    candle,
+    openedAt: candle + HOUR,
+    closedAt,
+    won,
+    entry: 1,
+    stopLoss: 0.9,
+    takeProfit: 1.2,
+    slPct: 0.1,
+    tpPct: 0.2,
+    atrMult: 3,
+    rr: 2,
+    risk: 1,
+    r: won ? 2 : -1,
+    fundingR: 0,
+    decimals: 4,
+  });
+
+  // 22 Brkt2 losses should be ignored completely by Brkt3 forward health!
+  const brkt2Losses = Array.from({ length: 22 }, (_, i) => makePaper(`v2-${i}`, BASE + i * HOUR, false, 2));
+  // 22 Brkt3 losses trigger Paper health FAILING.
+  const brkt3Losses = Array.from({ length: 22 }, (_, i) =>
+    makePaper(`v3-${i}`, BASE + i * HOUR, false, BRKT_STRATEGY_VERSION),
+  );
+
+  // 1. Brkt2 trades alone do NOT trip health lock.
+  const botV2 = new BrktBot({
+    store: new FakeBotStore(),
+    env: DEMO_ENV,
+    now: () => now,
+    lotRules: seededLots(),
+    reconcileIntervalMs: 0,
+  });
+  await botV2.start(DEFAULT_BRKT_SETTINGS, brkt2Losses);
+  await botV2.reconcile(now);
+  assert.equal(botV2.currentStatus()?.locked, false);
+  await botV2.stop();
+
+  // 2. Seeded Brkt3 losses lock the bot; UNLOCK immediately after boot records watermark so reconcile does NOT re-lock.
+  const lockStore = new FakeBotStore();
+  lockStore.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: false };
+  const sent: BotAlertDocument[] = [];
+  const bot = new BrktBot({
+    store: lockStore,
+    env: DEMO_ENV,
+    sendAlerts: async (alerts) => void sent.push(...alerts),
+    now: () => now,
+    lotRules: seededLots(),
+    reconcileIntervalMs: 0,
+  });
+  await bot.start(DEFAULT_BRKT_SETTINGS, brkt3Losses);
+  await bot.reconcile(now);
+  assert.equal(bot.currentStatus()?.locked, true);
+  assert.ok(sent.length >= 1, 'CRITICAL lock alert was sent');
+  // Post-flush save persisted unsentAlerts: [] immediately so restarting does NOT re-send the alert!
+  assert.equal(lockStore.saved.memory?.unsentAlerts.length, 0);
+
+  const sentCountBeforeRestart = sent.length;
+  const restarted = new BrktBot({
+    store: lockStore,
+    env: DEMO_ENV,
+    sendAlerts: async (alerts) => void sent.push(...alerts),
+    now: () => now + 5_000,
+    lotRules: seededLots(),
+    reconcileIntervalMs: 0,
+  });
+  await restarted.start(DEFAULT_BRKT_SETTINGS, brkt3Losses);
+  assert.equal(sent.length, sentCountBeforeRestart, 'restarting must not re-send already delivered alerts');
+
+  // UNLOCK uses seeded paperTrades (even while Bot is OFF) and does not re-lock on next reconcile.
+  const unlocked = await restarted.handleAction(
+    {
+      requestId: 'unlock-after-boot',
+      action: 'UNLOCK',
+      mode: 'DEMO',
+      at: now + 6_000,
+      statusObservedAt: now + 6_000,
+    },
+    now + 6_000,
+  );
+  assert.equal(unlocked, true);
+  await restarted.reconcile(now + 36_000);
+  assert.equal(restarted.currentStatus()?.locked, false);
+
+  // 3. Preset isolation: 22 old 2R Bot losses do NOT trip FAILING when active preset is switched to 3R.
+  const presetStore = new FakeBotStore();
+  presetStore.saved.settings = {
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'DEMO',
+    enabled: true,
+    syncStrategy: false,
+    custom: { ...DEFAULT_BRKT_BOT_SETTINGS.custom, atrMult: 3, rr: 3 },
+  };
+  presetStore.saved.demoTrades = Array.from({ length: 22 }, (_, i) => ({
+    tradeId: `old-2r-${i}`,
+    mode: 'DEMO',
+    symbol: 'ARCUSDT',
+    side: 'LONG',
+    won: false,
+    exitWon: false,
+    r: -1,
+    priceR: -1,
+    fundingR: 0,
+    slPct: 0.1,
+    tpPct: 0.2,
+    atrMult: 3,
+    rr: 2,
+    openedAt: BASE - 30 * DAY + i * HOUR,
+    time: BASE - 30 * DAY + (i + 1) * HOUR,
+    barOpenTime: BASE - 30 * DAY + (i - 1) * HOUR,
+    entry: 1,
+    fillPrice: 1,
+    exitPrice: 0.9,
+    slippagePct: 0,
+    stopLoss: 0.9,
+    takeProfit: 1.2,
+    qty: 10,
+    leverage: 4,
+    plannedRiskUsdt: 1,
+    actualRiskUsdt: 1,
+    feeUsdt: 0.01,
+    fundingUsdt: 0,
+    netUsdt: -1,
+    tpOrderType: 'LIMIT',
+    exitReason: 'STOP_LOSS',
+    orderId: null,
+    decimals: 4,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+    checks: null,
+    oiChange12h: null,
+    takerBuyRatio: null,
+  }));
+  const presetBot = new BrktBot({
+    store: presetStore,
+    env: DEMO_ENV,
+    now: () => now,
+    lotRules: seededLots(),
+    reconcileIntervalMs: 0,
+  });
+  await presetBot.start(DEFAULT_BRKT_SETTINGS);
+  await presetBot.reconcile(now);
+  assert.equal(presetBot.currentStatus()?.locked, false, 'old 2R trades do not falsely lock 3R preset');
+
+  // 4. Matching new closed Paper trade marks demoResults dirty and updates vsPaperR; repeated unchanged poll does 0 saves.
+  const matchCandle = BASE - 30 * DAY - HOUR;
+  const writesBeforePaper = presetStore.writes.length;
+  await presetBot.updatePaperTrades(
+    [makePaper('match-1', now - 10_000, true, BRKT_STRATEGY_VERSION, 'ARCUSDT', matchCandle)],
+    now,
+  );
+  assert.ok(presetStore.writes.length > writesBeforePaper);
+  assert.notEqual(presetStore.writes.at(-1)?.demoResults?.all.vsPaperR, null);
+  const writesAfterPaper = presetStore.writes.length;
+  await presetBot.updatePaperTrades(
+    [makePaper('match-1', now - 10_000, true, BRKT_STRATEGY_VERSION, 'ARCUSDT', matchCandle)],
+    now + 60_000,
+  );
+  assert.equal(
+    presetStore.writes.length,
+    writesAfterPaper,
+    'unchanged paperTrades produces zero extra writes',
+  );
+
+  // 5. RESET_DEMO clears buffered pendingDemoTrades after a failed save.
+  let failSave = false;
+  const resetStore = new FakeBotStore();
+  const origSave = resetStore.save.bind(resetStore);
+  resetStore.save = async (changes) => {
+    if (failSave) throw new Error('transient firestore error');
+    await origSave(changes);
+  };
+  const resetBot = new BrktBot({
+    store: resetStore,
+    env: DEMO_ENV,
+    now: () => now,
+    lotRules: seededLots(),
+    fetchFunding: async () => [],
+    reconcileIntervalMs: 0,
+  });
+  await resetBot.start(DEFAULT_BRKT_SETTINGS);
+  resetStore.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: true });
+  await resetBot.enqueue(async () => {});
+  await resetBot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT', barOpenTime: now - HOUR, barCloseTime: now - 3_000 })],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  failSave = true;
+  await resetBot.handleAction(
+    {
+      requestId: 'close-buffered',
+      action: 'CLOSE_POSITION',
+      mode: 'DEMO',
+      at: now + 1_000,
+      statusObservedAt: now + 1_000,
+      symbol: 'ARCUSDT',
+      tradeId: resetBot.currentStatus()!.openPositions[0].tradeId,
+    },
+    now + 1_000,
+  );
+  failSave = false;
+  await resetBot.handleAction(
+    {
+      requestId: 'reset-after-buffer',
+      action: 'RESET_DEMO',
+      mode: 'DEMO',
+      at: now + 2_000,
+      statusObservedAt: now + 2_000,
+    },
+    now + 2_000,
+  );
+  assert.equal(resetStore.saved.demoTrades.length, 0, 'RESET_DEMO dropped buffered prior-epoch trades');
+
+  await bot.stop();
+  await restarted.stop();
+  await presetBot.stop();
+  await resetBot.stop();
 });

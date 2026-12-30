@@ -339,12 +339,18 @@ export function sizeBotOrder(input: {
 export type BotClientIdKind = 'e' | 's' | 't';
 
 /** Builds a deterministic 19-to-22 char Binance client ID (strictly <= 28 chars, [a-zA-Z0-9_]). */
-export function buildCompactClientId(kind: BotClientIdKind, symbol: string, barOpenSec: number): string {
+export function buildCompactClientId(
+  kind: BotClientIdKind,
+  symbol: string,
+  barOpenSec: number,
+  nonce?: number,
+): string {
   const cleanSym = symbol.toUpperCase().replace(/[^A-Z0-9]/g, '');
   const bar36 = Math.max(0, Math.floor(barOpenSec)).toString(36);
   const sym6 = cleanSym.slice(0, 6);
+  const suffix = nonce !== undefined ? `:${Math.floor(nonce)}` : '';
   const hash4 = createHash('sha256')
-    .update(`${kind}:${cleanSym}:${Math.floor(barOpenSec)}`)
+    .update(`${kind}:${cleanSym}:${Math.floor(barOpenSec)}${suffix}`)
     .digest('hex')
     .slice(0, 4);
   return `b3${kind}_${bar36}_${sym6}_${hash4}`;

@@ -237,9 +237,9 @@ export function checkFormingBreakout(
 
   const all = [...closed, live];
   const atrValue = smaAtr(all, settings.atrLen).at(-1) ?? NaN;
+  if (!Number.isFinite(atrValue) || atrValue <= 0 || live.close <= 0) return null;
   const level = side === 'LONG' ? r24.high : r24.low;
-  const rawSlPct =
-    Number.isFinite(atrValue) && live.close > 0 ? (settings.atrMult * atrValue) / live.close : settings.maxSl;
+  const rawSlPct = (settings.atrMult * atrValue) / live.close;
   const slPct = adaptiveSlPct(atrValue, live.close, settings);
   const tpPct = slPct * settings.rr;
   const prices = roundOrder(side, live.close, { stopLoss: slPct, takeProfit: tpPct }, rules);

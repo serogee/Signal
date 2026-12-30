@@ -102,7 +102,9 @@ export async function runServer(): Promise<void> {
     liveExecutor,
   });
   botRef = bot;
-  const server = new Server(store, send, log, new CandleStream(), history, sendBrkt, brktHistory, bot);
+  const v5Stream = new CandleStream();
+  const brktStream = new CandleStream(undefined, { silentMs: 90_000 });
+  const server = new Server(store, send, log, v5Stream, history, sendBrkt, brktHistory, bot, brktStream);
   syncedNowRef = () => server.syncedNow();
   syncClockRef = () => server.readClock(true);
 
@@ -111,9 +113,10 @@ export async function runServer(): Promise<void> {
     if (stopping) return;
     stopping = true;
     serverLog('Stopping');
+    server.beginStopping();
     store.stop();
-    // Extend shutdown drain to 20s when a bot order is in-flight so entry + SL + persistence finish cleanly.
-    const drainMs = server.hasInFlightBotOrder() ? 20_000 : 5_000;
+    // Extend shutdown drain to 20s when a bot order is in-flight or a check is running so entry + SL finish cleanly.
+    const drainMs = server.hasInFlightBotOrder() || server.isCheckingBrkt() ? 20_000 : 5_000;
     await Promise.race([server.stop(), wait(drainMs)]);
     process.exit(0);
   };

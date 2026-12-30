@@ -114,7 +114,7 @@ private fun BrktBotAlertRow(alert: BotAlert, zone: ZoneId) {
         BotAlertType.TAKE_PROFIT -> Icon.ArrowUpRight to Colors.Green
         BotAlertType.STOP_LOSS -> Icon.ArrowDownRight to Colors.Red
         BotAlertType.SKIPPED, BotAlertType.WATCH -> Icon.Clock to Colors.Yellow
-        BotAlertType.TEST -> Icon.Check to Colors.Green
+        BotAlertType.RECOVERED, BotAlertType.TEST -> Icon.Check to Colors.Green
     }
     val (tagLabel, tagColor, tagBg) = when (alert.type) {
         BotAlertType.CRITICAL -> Triple("Locked", Colors.Red, Colors.RedBack)

@@ -35,28 +35,42 @@ function makeSender<T extends { keepUntil: number }>(
       return;
     }
     const gone = new Set<string>();
-    for (const alert of alerts) {
-      const left = phones.filter((phone) => !gone.has(phone.id));
-      if (left.length === 0) break;
-      const { responses } = await multicast({
-        tokens: left.map((phone) => phone.data().token as string),
-        data: { [field]: JSON.stringify(alert) },
-        android: { priority: 'high', ttl: Math.max(0, alert.keepUntil - Date.now()) },
-      });
-      const failed = responses.filter((r) => !r.success);
-      for (const [i, { error }] of responses.entries()) {
-        if (!error) continue;
-        if (GONE.includes(error.code)) gone.add(left[i].id);
-        else scopedLog(`An alert was not accepted: ${error.message}`);
+    let sentCount = 0;
+    try {
+      for (const alert of alerts) {
+        const left = phones.filter((phone) => !gone.has(phone.id));
+        if (left.length === 0) break;
+        const { responses } = await multicast({
+          tokens: left.map((phone) => phone.data().token as string),
+          data: { [field]: JSON.stringify(alert) },
+          android: { priority: 'high', ttl: Math.max(0, alert.keepUntil - Date.now()) },
+        });
+        const failed = responses.filter((r) => !r.success);
+        for (const [i, { error }] of responses.entries()) {
+          if (!error) continue;
+          if (GONE.includes(error.code)) gone.add(left[i].id);
+          else scopedLog(`An alert was not accepted: ${error.message}`);
+        }
+        // All of them failed, and not because the phone is gone, so it is worth another try.
+        if (failed.length === left.length && failed.some((r) => !GONE.includes(r.error!.code))) {
+          throw new Error(failed[0].error!.message);
+        }
+        sentCount++;
       }
-      // All of them failed, and not because the phone is gone, so it is worth another try.
-      if (failed.length === left.length && failed.some((r) => !GONE.includes(r.error!.code))) {
-        throw new Error(failed[0].error!.message);
+    } catch (error) {
+      if (sentCount > 0) alerts.splice(0, sentCount);
+      throw error;
+    } finally {
+      for (const id of gone) {
+        serverLog('A phone that no longer has the app was removed');
+        try {
+          await resolveDb(dbSource).doc(`devices/${id}`).delete();
+        } catch (error) {
+          serverLog(
+            `Could not remove gone device: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
       }
-    }
-    for (const id of gone) {
-      serverLog('A phone that no longer has the app was removed');
-      await resolveDb(dbSource).doc(`devices/${id}`).delete();
     }
   };
 }

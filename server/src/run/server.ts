@@ -1,5 +1,10 @@
 import type { CandleStream } from '../binance/candle-stream.ts';
-import { fetchTime } from '../binance/client.ts';
+import {
+  clearBackgroundQuietWindow,
+  fetchTime,
+  setBackgroundQuietWindow,
+  type BackgroundQuietWindowHook,
+} from '../binance/client.ts';
 import type { BrktBot } from '../bot/bot.ts';
 import type { BrktAlert } from '../brkt/alerts.ts';
 import {
@@ -11,6 +16,7 @@ import {
 } from '../brkt/backtest-sync.ts';
 import type { BrktCoinHistory } from '../brkt/history.ts';
 import type { BrktSettings } from '../brkt/settings.ts';
+import type { BrktTradeRecord } from '../brkt/trades.ts';
 import {
   BrktWatcher,
   joinBrktChanges,
@@ -26,12 +32,13 @@ import {
   type V5BacktestMemory,
 } from '../results/backtest-sync.ts';
 import { startOfDay } from '../scan/pick-coins.ts';
+import { fetchRules, scanMarket, type DayCache } from '../scan/scan.ts';
 import type { Alert } from './alerts.ts';
 import type { CoinHistory } from './coin-history.ts';
 import { tagLog } from './log.ts';
 import { ProgressWriter, type ScanProgress } from './scan-progress.ts';
 import { joinChanges, Watcher } from './watcher.ts';
-import type { Changes, Inputs, Saved } from './watcher.ts';
+import type { Changes, Inputs, Saved, SavedScan } from './watcher.ts';
 
 const MINUTE = 60_000;
 const HOUR = 3_600_000;
@@ -40,6 +47,7 @@ const SLEEP_JUMP_THRESHOLD = 2 * MINUTE;
 /** Binance needs a moment to finish a candle. */
 const AFTER_CLOSE = 3000;
 const SCAN_AT = 30_000;
+const V5_TOP_OF_HOUR_YIELD_MS = 5_000;
 
 export interface LiveInputs extends Inputs {
   /** When Scan again was last pressed, or 0. */
@@ -65,6 +73,8 @@ export interface BrktStore {
 /** Where everything is saved. Firestore in real use, and memory in tests. */
 export interface Store {
   load(now: number): Promise<Saved>;
+  /** Optional fallback read of memory/scan so Brkt3 can boot safely if V5 load() fails. */
+  loadScan?(): Promise<SavedScan | null>;
   /** Calls [changed] with the inputs at the start, and after each change in the app. */
   watch(changed: (inputs: LiveInputs) => void): void;
   save(changes: Changes): Promise<void>;
@@ -106,10 +116,14 @@ export class Server {
   private readonly v5Log: Log;
   private readonly brktLog: Log;
   private readonly stream: CandleStream | null;
+  private readonly brktStream: CandleStream | null;
   private readonly history: CoinHistory | null;
   private readonly brktHistory: BrktCoinHistory | null;
   private readonly bot: BrktBot | null;
   private watcher: Watcher | null = null;
+  private sharedScan: SavedScan | null = null;
+  private standaloneScanRunning: Promise<SavedScan | null> | null = null;
+  private readonly standaloneDayCache: DayCache = new Map();
   private v5BacktestSync: V5BacktestSync | null = null;
   private brktWatcher: BrktWatcher | null = null;
   private brktBacktestSync: BrktBacktestSync | null = null;
@@ -122,12 +136,16 @@ export class Server {
   private timer: NodeJS.Timeout | null = null;
   private fastBrktTimer: NodeJS.Timeout | null = null;
   private unsubCandleClose: (() => void) | null = null;
+  private quietWindowHook: BackgroundQuietWindowHook | null = null;
   private readonly closed1hByHour = new Map<number, Set<string>>();
   private brktFastHourAttempted = 0;
   private brktFastHourSkipPending = 0;
   private pendingFastBrktHour: number | null = null;
-  private running: Promise<void> | null = null;
-  private again = false;
+  private brktRunning: Promise<void> | null = null;
+  private brktAgain = false;
+  private v5Running: Promise<void> | null = null;
+  private v5Again = false;
+  private backtestRunning: Promise<void> | null = null;
   private stopped = false;
   private unsaved: Changes | null = null;
   private brktUnsaved: BrktChanges | null = null;
@@ -139,6 +157,7 @@ export class Server {
   /** How far Binance's clock is ahead of ours. */
   private offset = 0;
   private clockReadAt = 0;
+  private clockReading: Promise<void> | null = null;
   private lastTickWallMs = 0;
   private offlineSince: number | null = null;
 
@@ -151,6 +170,7 @@ export class Server {
     sendBrkt: SendBrkt | null = null,
     brktHistory: BrktCoinHistory | null = null,
     bot: BrktBot | null = null,
+    brktStream: CandleStream | null = stream,
   ) {
     this.store = store;
     this.send = send;
@@ -159,6 +179,7 @@ export class Server {
     this.v5Log = tagLog(log, 'V5');
     this.brktLog = tagLog(log, 'Brkt3');
     this.stream = stream;
+    this.brktStream = brktStream;
     this.history = history;
     this.brktHistory = brktHistory;
     this.bot = bot;
@@ -173,79 +194,140 @@ export class Server {
 
   private now = (): number => this.syncedNow();
 
+  /** Combined view of all active execution lanes (used by tests awaiting idle state). */
+  get running(): Promise<void> | null {
+    const active = [this.brktRunning, this.v5Running, this.backtestRunning].filter(
+      (p): p is Promise<void> => p !== null,
+    );
+    if (active.length === 0) return null;
+    return Promise.all(active).then(() => undefined);
+  }
+
   hasInFlightBotOrder(): boolean {
     return Boolean(this.bot?.hasInFlightOrder());
   }
 
-  async start(): Promise<void> {
-    const saved = await this.store.load(this.now());
-    this.watcher = new Watcher(saved, this.stream, this.serverLog, this.history);
-    this.waiting = this.watcher.takeUnsent(this.now());
-    this.scannedFor = saved.scan?.scan.time ?? 0;
+  isCheckingBrkt(): boolean {
+    return this.brktRunning !== null;
+  }
 
-    if (this.store.loadV5Backtest && this.store.saveV5Backtest) {
-      const v5BtMemory = await this.store.loadV5Backtest().catch((error) => {
-        this.v5Log(`Backtest memory could not be loaded: ${messageOf(error)}`);
-        return null;
-      });
-      this.v5BacktestSync = new V5BacktestSync(v5BtMemory);
+  beginStopping(): void {
+    this.bot?.beginStopping?.();
+  }
+
+  private activeScan(): SavedScan | null {
+    return this.watcher?.currentScan ?? this.sharedScan;
+  }
+
+  async start(): Promise<void> {
+    const startNow = this.now();
+    const [v5Load, brktLoad] = await Promise.allSettled([
+      this.store.load(startNow),
+      this.store.brkt ? this.store.brkt.load(startNow) : Promise.resolve(null),
+    ]);
+
+    if (v5Load.status === 'fulfilled') {
+      const saved = v5Load.value;
+      this.watcher = new Watcher(saved, this.stream, this.serverLog, this.history);
+      this.sharedScan = saved.scan;
+      this.waiting = this.watcher.takeUnsent(this.now());
+      this.scannedFor = saved.scan?.scan.time ?? 0;
+
+      if (this.store.loadV5Backtest && this.store.saveV5Backtest) {
+        const v5BtMemory = await this.store.loadV5Backtest().catch((error) => {
+          this.v5Log(`Backtest memory could not be loaded: ${messageOf(error)}`);
+          return null;
+        });
+        this.v5BacktestSync = new V5BacktestSync(v5BtMemory);
+      }
+    } else {
+      if (!this.store.brkt) throw v5Load.reason;
+      // Never instantiate a blank V5 Watcher on transient load failure (would overwrite memory/server).
+      this.watcher = null;
+      this.v5Log(`Could not start: ${messageOf(v5Load.reason)}. Brkt3 keeps running`);
+      this.sharedScan = (await this.store.loadScan?.().catch(() => null)) ?? null;
     }
 
     let loadedBrktSettings: BrktSettings | undefined;
+    let loadedBrktTrades: readonly BrktTradeRecord[] = [];
     if (this.store.brkt) {
-      try {
-        const brktSaved = await this.store.brkt.load(this.now());
-        loadedBrktSettings = brktSaved.settings ?? undefined;
-        if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
-          brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
-        }
-        this.brktWatcher = new BrktWatcher(brktSaved, this.stream, this.brktLog, this.brktHistory);
-        this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
-        if (this.store.brkt.loadBacktest && this.store.brkt.saveBacktest) {
-          const btMemory = await this.store.brkt.loadBacktest().catch((error) => {
-            this.brktLog(`Backtest memory could not be loaded: ${messageOf(error)}`);
-            return null;
+      if (brktLoad.status === 'fulfilled' && brktLoad.value !== null) {
+        try {
+          const brktSaved = brktLoad.value;
+          loadedBrktSettings = brktSaved.settings ?? undefined;
+          loadedBrktTrades = brktSaved.trades;
+          if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
+            brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
+          }
+          this.brktWatcher = new BrktWatcher(brktSaved, this.brktStream, this.brktLog, this.brktHistory);
+          this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
+          if (this.store.brkt.loadBacktest && this.store.brkt.saveBacktest) {
+            const btMemory = await this.store.brkt.loadBacktest().catch((error) => {
+              this.brktLog(`Backtest memory could not be loaded: ${messageOf(error)}`);
+              return null;
+            });
+            this.brktBacktestSync = new BrktBacktestSync(btMemory);
+          }
+          this.store.brkt.watch((inputs) => {
+            this.brktInputs = inputs;
+            this.brktFastHourSkipPending = 0;
+            this.bot?.updateAppBrktSettings(inputs.settings);
+            this.checkBrktNow();
           });
-          this.brktBacktestSync = new BrktBacktestSync(btMemory);
+        } catch (error) {
+          this.brktLog(`Could not start: ${messageOf(error)}. V5 keeps running`);
         }
-        this.store.brkt.watch((inputs) => {
-          this.brktInputs = inputs;
-          this.brktFastHourSkipPending = 0;
-          this.bot?.updateAppBrktSettings(inputs.settings);
-          this.checkNow();
-        });
-      } catch (error) {
-        this.brktLog(`Could not start: ${messageOf(error)}. V5 keeps running`);
+      } else if (brktLoad.status === 'rejected') {
+        this.brktLog(`Could not start: ${messageOf(brktLoad.reason)}. V5 keeps running`);
       }
+    }
+
+    if (!this.watcher && !this.brktWatcher && v5Load.status === 'rejected') {
+      throw v5Load.reason;
     }
 
     if (this.bot) {
       try {
         await this.readClock(true);
-        await this.bot.start(this.brktInputs?.settings ?? loadedBrktSettings);
+        await this.bot.start(this.brktInputs?.settings ?? loadedBrktSettings, loadedBrktTrades);
       } catch (error) {
         this.brktLog(`Bot could not start: ${messageOf(error)}. Brkt3 and V5 keep running`);
       }
     }
 
-    if (this.stream && this.brktWatcher) {
-      this.unsubCandleClose = this.stream.onCandleClose((symbol, interval, openTime) => {
+    if (this.brktWatcher || this.bot) {
+      this.quietWindowHook = {
+        now: () => this.syncedNow(),
+        isActive: () => this.bot?.isActive() === true,
+      };
+      setBackgroundQuietWindow(this.quietWindowHook);
+    }
+
+    if (this.brktStream && this.brktWatcher) {
+      this.unsubCandleClose = this.brktStream.onCandleClose((symbol, interval, openTime) => {
         this.onCandleClose(symbol, interval, openTime);
       });
     }
 
-    this.store.watch((inputs) => {
-      const asked = inputs.rescanAt > Math.max(this.scannedFor, this.inputs?.rescanAt ?? 0);
-      this.inputs = inputs;
-      // The app hears this at once, even when another check has to end first.
-      if (asked) this.report(inputs.rescanAt, 'SCANNING');
-      this.checkNow();
-    });
+    if (this.watcher) {
+      this.store.watch((inputs) => {
+        const asked = inputs.rescanAt > Math.max(this.scannedFor, this.inputs?.rescanAt ?? 0);
+        this.inputs = inputs;
+        // The app hears this at once, even when another check has to end first.
+        if (asked) this.report(inputs.rescanAt, 'SCANNING');
+        this.checkV5Now();
+      });
+    }
     this.plan();
   }
 
   async stop(): Promise<void> {
     this.stopped = true;
+    if (this.quietWindowHook) {
+      clearBackgroundQuietWindow(this.quietWindowHook);
+      this.quietWindowHook = null;
+    }
+    this.bot?.beginStopping?.();
     this.pendingFastBrktHour = null;
     if (this.timer) clearTimeout(this.timer);
     if (this.fastBrktTimer) {
@@ -254,14 +336,19 @@ export class Server {
     }
     this.unsubCandleClose?.();
     this.unsubCandleClose = null;
-    await this.running;
+    // Drain Brkt3 + Bot lease + WebSockets immediately without waiting behind slow V5 or backtest lanes.
+    await this.brktRunning;
     await this.bot?.stop();
     this.brktWatcher?.stop();
-    this.stream?.close();
+    this.brktStream?.close();
+    if (this.stream && this.stream !== this.brktStream) {
+      this.stream.close();
+    }
+    await Promise.allSettled([this.v5Running, this.backtestRunning]);
   }
 
-  private drainQueue(): void {
-    this.running = null;
+  private drainBrktQueue(): void {
+    this.brktRunning = null;
     if (this.stopped) return;
     if (this.pendingFastBrktHour !== null) {
       const hourStart = this.pendingFastBrktHour;
@@ -271,18 +358,40 @@ export class Server {
         return;
       }
     }
-    if (!this.again) return;
-    this.again = false;
-    this.checkNow();
+    if (!this.brktAgain) return;
+    this.brktAgain = false;
+    this.checkBrktNow();
   }
 
-  /** Checks at once, or right after the check that is running now. */
+  private drainV5Queue(): void {
+    this.v5Running = null;
+    if (this.stopped || !this.v5Again) return;
+    this.v5Again = false;
+    this.checkV5Now();
+  }
+
+  /** Checks Brkt3 and V5 on their independent lanes (Brkt3 starts first so :00 priority holds). */
   checkNow(): void {
-    if (this.running) {
-      this.again = true;
+    this.checkBrktNow();
+    this.checkV5Now();
+  }
+
+  private checkBrktNow(): void {
+    if (this.stopped || !this.brktWatcher || !this.brktInputs) return;
+    if (this.brktRunning) {
+      this.brktAgain = true;
       return;
     }
-    this.running = this.run().finally(() => this.drainQueue());
+    this.brktRunning = this.runBrktLane().finally(() => this.drainBrktQueue());
+  }
+
+  private checkV5Now(): void {
+    if (this.stopped || !this.watcher || !this.inputs) return;
+    if (this.v5Running) {
+      this.v5Again = true;
+      return;
+    }
+    this.v5Running = this.runV5Lane().finally(() => this.drainV5Queue());
   }
 
   private onCandleClose(symbol: string, interval: string, openTime: number): void {
@@ -334,7 +443,7 @@ export class Server {
 
   private triggerFastBrkt(hourStart: number): void {
     if (this.stopped) return;
-    if (this.running) {
+    if (this.brktRunning) {
       this.pendingFastBrktHour = hourStart;
       return;
     }
@@ -342,18 +451,118 @@ export class Server {
   }
 
   private startFastBrkt(hourStart: number): void {
-    this.running = this.runBrktOnly(hourStart).finally(() => this.drainQueue());
+    this.brktRunning = this.runBrktOnly(hourStart).finally(() => this.drainBrktQueue());
   }
 
   private async runBrktOnly(hourStart: number): Promise<void> {
-    if (!this.inputs || !this.watcher?.currentScan || !this.brktWatcher || !this.brktInputs) return;
+    if (!this.activeScan() || !this.brktWatcher || !this.brktInputs) return;
     await this.readClock(false, true);
     if (this.now() < hourStart) return;
-    const { ok, hadProblems } = await this.runBrkt(false);
+    const { ok, hadProblems } = await this.runBrkt();
     if (ok && !hadProblems) {
       this.brktFastHourSkipPending = hourStart;
     }
     if (ok) this.markConnected();
+  }
+
+  private async runBrktLane(): Promise<void> {
+    if (!this.brktWatcher || !this.brktInputs) return;
+    const deferClock = new Date(this.now()).getUTCMinutes() === 0 && this.activeScan() !== null;
+    await this.readClock(false, deferClock);
+    const tickNow = this.now();
+    const tickMinute = new Date(tickNow).getUTCMinutes();
+    const hourStart = Math.floor(tickNow / HOUR) * HOUR;
+    if (tickMinute === 0) {
+      const skipDuplicateBrkt =
+        this.brktFastHourSkipPending === hourStart && tickNow < hourStart + AFTER_CLOSE + 5_000;
+      if (this.brktFastHourSkipPending === hourStart) this.brktFastHourSkipPending = 0;
+      if (skipDuplicateBrkt) return;
+    }
+    const { ok } = await this.runBrkt();
+    if (ok) this.markConnected();
+    this.maybeStartBacktestSync();
+  }
+
+  private async waitBrktYield(maxMs: number): Promise<void> {
+    const active = this.brktRunning;
+    if (!active) return;
+    let timer: NodeJS.Timeout | null = null;
+    await Promise.race([
+      active,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, maxMs);
+        timer.unref();
+      }),
+    ]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
+  }
+
+  private isBacktestSyncWindow(now: number): boolean {
+    const minute = new Date(now).getUTCMinutes();
+    return minute >= 1 && minute < 55;
+  }
+
+  private maybeStartBacktestSync(): void {
+    if (this.stopped || this.backtestRunning) return;
+    const scan = this.activeScan();
+    if (!scan) return;
+    const now = this.now();
+    if (!this.isBacktestSyncWindow(now)) return;
+    const needsBrkt =
+      Boolean(this.store.brkt?.saveBacktest && this.brktBacktestSync) &&
+      now >= this.brktBacktestRetryAt &&
+      BrktBacktestSync.targetDayFor(now) > this.brktBacktestSync!.lastDay;
+    const needsV5 =
+      Boolean(this.store.saveV5Backtest && this.v5BacktestSync) &&
+      now >= this.v5BacktestRetryAt &&
+      V5BacktestSync.targetDayFor(now) > this.v5BacktestSync!.lastDay;
+    if (!needsBrkt && !needsV5) return;
+    const symbols = [...scan.scan.symbols];
+    this.backtestRunning = this.runBacktestLane(symbols).finally(() => {
+      this.backtestRunning = null;
+    });
+  }
+
+  private async runBacktestLane(symbols: string[]): Promise<void> {
+    if (this.stopped) return;
+    await this.runBrktBacktestSync(symbols);
+    if (this.stopped) return;
+    if (!this.isBacktestSyncWindow(this.now())) return;
+    await this.runV5BacktestSync(symbols);
+  }
+
+  /**
+   * When V5 failed to boot (watcher === null), maintains sharedScan on boot and across UTC midnight
+   * using a single in-flight scan promise so Brkt3/Bot never freeze on a stale scan.day.
+   */
+  private async ensureStandaloneScan(now: number): Promise<SavedScan | null> {
+    if (this.watcher) return this.watcher.currentScan;
+    const today = startOfDay(now);
+    const needsInitial = this.sharedScan === null;
+    const needsRollover =
+      this.sharedScan !== null && today > this.sharedScan.scan.day && now - today >= SCAN_AT;
+    if (!needsInitial && !needsRollover) return this.sharedScan;
+    const minute = new Date(now).getUTCMinutes();
+    if (!needsInitial && this.bot?.isEnabled() === true && (minute === 58 || minute === 59)) {
+      return this.sharedScan;
+    }
+    if (!this.standaloneScanRunning) {
+      this.standaloneScanRunning = (async () => {
+        try {
+          const rulesMap = await fetchRules();
+          const scan = await scanMarket([...rulesMap.keys()], this.now(), this.standaloneDayCache);
+          this.sharedScan = { scan, rules: Object.fromEntries(rulesMap) };
+          return this.sharedScan;
+        } catch (error) {
+          this.brktLog(`Standalone market scan failed: ${messageOf(error)}`);
+          return this.sharedScan;
+        } finally {
+          this.standaloneScanRunning = null;
+        }
+      })();
+    }
+    return this.standaloneScanRunning;
   }
 
   private plan(minBase = 0): void {
@@ -386,35 +595,30 @@ export class Server {
     this.serverLog(`Connection restored (offline for ${duration})`);
   }
 
-  private async run(): Promise<void> {
+  private async runV5Lane(): Promise<void> {
     if (!this.inputs || !this.watcher) return;
     let failed = false;
     const { rescanAt } = this.inputs;
-    const deferClock =
-      new Date(this.now()).getUTCMinutes() === 0 &&
-      this.brktWatcher !== null &&
-      this.watcher.currentScan !== null;
-    await this.readClock(false, deferClock);
-    const tickNow = this.now();
-    const tickMinute = new Date(tickNow).getUTCMinutes();
     const hasScan = this.watcher.currentScan !== null;
-    const isTopOfHourPriority = hasScan && this.brktWatcher !== null && tickMinute === 0;
-    // Defer manual rescans within 60s of :00 until after the :00 Brkt check finishes when Brkt/Bot is active.
-    const deferRescan =
-      hasScan && this.brktWatcher !== null && this.bot?.isEnabled() === true && tickMinute === 59;
-    const rescan = rescanAt > this.scannedFor && !deferRescan;
-
-    // On :00 UTC ticks (once a scan exists), run BrktWatcher + BrktBot FIRST so V5 never delays :00:03 entries.
-    if (isTopOfHourPriority) {
-      const hourStart = Math.floor(tickNow / HOUR) * HOUR;
-      const skipDuplicateBrkt =
-        this.brktFastHourSkipPending === hourStart && tickNow < hourStart + AFTER_CLOSE + 5_000;
-      if (this.brktFastHourSkipPending === hourStart) this.brktFastHourSkipPending = 0;
-      if (!skipDuplicateBrkt) {
-        if (!(await this.runBrkt(false)).ok) failed = true;
-      }
+    const isTopOfHour = hasScan && this.brktWatcher !== null && new Date(this.now()).getUTCMinutes() === 0;
+    // On :00 ticks, yield briefly while Brkt3 + Bot finish so V5 never competes for CPU or network.
+    if (isTopOfHour && this.brktRunning) {
+      await this.waitBrktYield(V5_TOP_OF_HOUR_YIELD_MS);
+      if (this.stopped) return;
     }
 
+    await this.readClock(false, isTopOfHour);
+    const tickNow = this.now();
+    const tickMinute = new Date(tickNow).getUTCMinutes();
+    // Defer manual rescans during :58-:59 when Bot is enabled so a 300-coin scan cannot spill into :00.
+    const deferRescan =
+      hasScan &&
+      this.brktWatcher !== null &&
+      this.bot?.isEnabled() === true &&
+      (tickMinute === 58 || tickMinute === 59);
+    const rescan = rescanAt > this.scannedFor && !deferRescan;
+
+    let updatedScan = false;
     try {
       const changes = await this.watcher.check(this.inputs, this.now(), rescan, (done, total) => {
         if (rescan) this.report(rescanAt, 'SCANNING', done, total);
@@ -423,6 +627,10 @@ export class Server {
         this.scannedFor = rescanAt;
         if (changes.scan) this.unanswered = rescanAt;
         else this.report(rescanAt, 'FAILED');
+      }
+      if (changes.scan) {
+        this.sharedScan = this.watcher.currentScan;
+        updatedScan = true;
       }
       for (const problem of changes.problems) this.v5Log(`Problem: ${problem}`);
       for (const alert of changes.alerts) this.v5Log(describe(alert));
@@ -433,17 +641,13 @@ export class Server {
       this.v5Log(`The check failed: ${messageOf(error)}`);
       this.markDisconnected();
     }
-    if (!(await this.saveAndSend())) failed = true;
-    const scan = this.watcher.currentScan;
-    // Defer heavy daily backtest syncs past :01 UTC so :00 entries never stall.
-    const allowBacktestSync = new Date(this.now()).getUTCMinutes() !== 0;
-    if (scan && allowBacktestSync) await this.runV5BacktestSync(scan.scan.symbols);
-    if (!isTopOfHourPriority) {
-      if (!(await this.runBrkt(allowBacktestSync)).ok) failed = true;
-    } else if (scan && allowBacktestSync) {
-      await this.runBrktBacktestSync(scan.scan.symbols);
+    // Notify Brkt3 immediately when an initial, daily, or manual scan updates sharedScan.
+    if (updatedScan && this.brktWatcher && this.brktInputs) {
+      this.checkBrktNow();
     }
+    if (!(await this.saveAndSend())) failed = true;
     if (!failed) this.markConnected();
+    this.maybeStartBacktestSync();
   }
 
   /** Steps the 2 shadow V5 backtest books (2+2 and 2+1) once per completed UTC day, isolated from live checks. */
@@ -452,22 +656,27 @@ export class Server {
     const now = this.now();
     if (now < this.v5BacktestRetryAt) return;
     if (V5BacktestSync.targetDayFor(now) <= this.v5BacktestSync.lastDay) return;
+    const snapshot = this.v5BacktestSync.snapshot();
     try {
       const result = await this.v5BacktestSync.sync(symbols, now);
       if (!result) return;
       await this.store.saveV5Backtest(result.memory, result.delta);
       this.v5Log(`Backtest synced through ${result.delta.throughDate}`);
     } catch (error) {
+      this.v5BacktestSync.restore(snapshot);
       this.v5BacktestRetryAt = now + 10 * MINUTE;
       this.v5Log(`Backtest sync failed: ${messageOf(error)}`);
     }
   }
 
   /** Runs Brkt in complete isolation so any Brkt error can never interrupt V5 checks, saves, or alerts. */
-  private async runBrkt(runBacktestSync = true): Promise<{ ok: boolean; hadProblems: boolean }> {
+  private async runBrkt(): Promise<{ ok: boolean; hadProblems: boolean }> {
     const brktStore = this.store.brkt;
-    const scan = this.watcher?.currentScan;
-    if (!brktStore || !this.brktWatcher || !this.brktInputs || !scan) {
+    if (!brktStore || !this.brktWatcher || !this.brktInputs) {
+      return { ok: true, hadProblems: false };
+    }
+    const scan = this.watcher ? this.watcher.currentScan : await this.ensureStandaloneScan(this.now());
+    if (!scan) {
       return { ok: true, hadProblems: false };
     }
     let ok = true;
@@ -524,6 +733,9 @@ export class Server {
       this.markDisconnected();
     }
     if (checkOk) {
+      if (bot !== null && botOverlay === null) {
+        await bot.updatePaperTrades?.(this.brktWatcher.allTrades(), this.now());
+      }
       const prewarmNow = this.now();
       const prewarmDate = new Date(prewarmNow);
       const prewarmMinute = prewarmDate.getUTCMinutes();
@@ -535,9 +747,9 @@ export class Server {
         } catch (error) {
           this.brktLog(`Metric pre-warm failed: ${messageOf(error)}`);
         }
+        await this.bot?.prewarmLotRules?.(prewarmNow);
       }
     }
-    if (runBacktestSync) await this.runBrktBacktestSync(scan.scan.symbols);
     return { ok, hadProblems };
   }
 
@@ -587,6 +799,10 @@ export class Server {
 
   /** Syncs shared Binance clock offset on startup, every 15m, on -1021, and after host sleep/wake jumps (> 2m). */
   async readClock(force = false, deferPeriodic = false): Promise<void> {
+    if (this.clockReading) {
+      await this.clockReading;
+      if (!force) return;
+    }
     const wall = Date.now();
     const slept = this.lastTickWallMs > 0 && Math.abs(wall - this.lastTickWallMs) > SLEEP_JUMP_THRESHOLD;
     this.lastTickWallMs = wall;
@@ -599,18 +815,26 @@ export class Server {
       return;
     }
     this.clockReadAt = wall;
-    try {
-      const before = Date.now();
-      const time = await fetchTime();
-      // Rounded, because Binance refuses a time with a part of a millisecond.
-      this.offset = Math.round(time - (before + Date.now()) / 2);
-      if (Math.abs(this.offset) > 2000) {
-        this.serverLog(
-          `The clock of this computer is ${Math.round(-this.offset / 1000)} seconds off. Using Binance's`,
-        );
+    const reading = (async () => {
+      try {
+        const before = Date.now();
+        const time = await fetchTime();
+        // Rounded, because Binance refuses a time with a part of a millisecond.
+        this.offset = Math.round(time - (before + Date.now()) / 2);
+        if (Math.abs(this.offset) > 2000) {
+          this.serverLog(
+            `The clock of this computer is ${Math.round(-this.offset / 1000)} seconds off. Using Binance's`,
+          );
+        }
+      } catch (error) {
+        this.serverLog(`Binance's clock could not be read: ${messageOf(error)}`);
       }
-    } catch (error) {
-      this.serverLog(`Binance's clock could not be read: ${messageOf(error)}`);
+    })();
+    this.clockReading = reading;
+    try {
+      await reading;
+    } finally {
+      if (this.clockReading === reading) this.clockReading = null;
     }
   }
 }
