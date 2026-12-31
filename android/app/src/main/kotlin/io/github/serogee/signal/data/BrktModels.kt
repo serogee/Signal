@@ -591,6 +591,7 @@ data class BrktPeriod(
     val byTier: BrktTierBreakdown = BrktTierBreakdown(),
     val daily: List<BrktDailyStat> = emptyList(),
     val avgHoldMs: Long? = null,
+    val curvePoints: List<CurvePoint> = emptyList(),
 )
 
 /** 95% Wilson score interval for a live win rate, clamped to [0, 1]. */

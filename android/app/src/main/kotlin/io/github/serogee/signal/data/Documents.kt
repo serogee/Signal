@@ -142,49 +142,53 @@ fun Fields.toResults(): Results {
     )
 }
 
-private fun Fields.toPeriod() = Period(
-    from = long("from"),
-    won = int("won"),
-    trades = int("trades"),
-    r = double("r"),
-    dollars = double("dollars"),
-    risk = doubleOrNull("risk"),
-    orders = int("orders"),
-    triggered = int("triggered"),
-    losingStreak = int("losingStreak"),
-    deepestDrop = double("deepestDrop"),
-    curve = maps("curve").map { it.double("r").toFloat() },
-    shorts = map("shorts").toCount(),
-    longs = map("longs").toCount(),
-    volatile = map("volatile").toCount(),
-    spike = map("spike").toCount(),
-    watched = map("watched").toCount(),
-    recent = maps("recent").map {
-        ClosedTrade(
-            symbol = it.string("symbol"),
-            side = it.enum("side"),
-            won = it.boolean("won"),
-            r = it.double("r"),
-            time = it.long("time"),
-            openedAt = it.longOrNull("openedAt"),
-            entry = it.doubleOrNull("entry"),
-            stopLoss = it.doubleOrNull("stopLoss"),
-            takeProfit = it.doubleOrNull("takeProfit"),
-            priceR = it.doubleOrNull("priceR"),
-            fundingR = it.doubleOrNull("fundingR"),
-            decimals = it.longOrNull("decimals")?.toInt(),
-        )
-    },
-    daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
-        BrktDailyStat(
-            day = it.string("day"),
-            r = it.double("r"),
-            won = it.int("won"),
-            lost = it.int("lost"),
-        )
-    },
-    avgHoldMs = longOrNull("avgHoldMs"),
-)
+private fun Fields.toPeriod(): Period {
+    val curvePoints = maps("curve").map { CurvePoint(time = it.long("time"), r = it.double("r")) }
+    return Period(
+        from = long("from"),
+        won = int("won"),
+        trades = int("trades"),
+        r = double("r"),
+        dollars = double("dollars"),
+        risk = doubleOrNull("risk"),
+        orders = int("orders"),
+        triggered = int("triggered"),
+        losingStreak = int("losingStreak"),
+        deepestDrop = double("deepestDrop"),
+        curve = curvePoints.map { it.r.toFloat() },
+        shorts = map("shorts").toCount(),
+        longs = map("longs").toCount(),
+        volatile = map("volatile").toCount(),
+        spike = map("spike").toCount(),
+        watched = map("watched").toCount(),
+        recent = maps("recent").map {
+            ClosedTrade(
+                symbol = it.string("symbol"),
+                side = it.enum("side"),
+                won = it.boolean("won"),
+                r = it.double("r"),
+                time = it.long("time"),
+                openedAt = it.longOrNull("openedAt"),
+                entry = it.doubleOrNull("entry"),
+                stopLoss = it.doubleOrNull("stopLoss"),
+                takeProfit = it.doubleOrNull("takeProfit"),
+                priceR = it.doubleOrNull("priceR"),
+                fundingR = it.doubleOrNull("fundingR"),
+                decimals = it.longOrNull("decimals")?.toInt(),
+            )
+        },
+        daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
+            BrktDailyStat(
+                day = it.string("day"),
+                r = it.double("r"),
+                won = it.int("won"),
+                lost = it.int("lost"),
+            )
+        },
+        avgHoldMs = longOrNull("avgHoldMs"),
+        curvePoints = curvePoints,
+    )
+}
 
 fun Fields.toV5BacktestDelta(): V5BacktestDelta {
     val lists = map("lists")

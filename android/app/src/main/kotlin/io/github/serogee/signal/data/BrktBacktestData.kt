@@ -122,6 +122,7 @@ data class BrktBacktestStats(
     val startDate: LocalDate = BRKT_BACKTEST_START,
     val closedTrades: List<BrktBacktestTrade> = emptyList(),
     val curve: List<Float> = emptyList(),
+    val curvePoints: List<CurvePoint> = emptyList(),
     val shorts: Count = Count(0, 0),
     val longs: Count = Count(0, 0),
     val avgStopPct: Double? = null,
@@ -268,6 +269,7 @@ private fun buildBacktestStatsFromTrades(
     data class DayAcc(var r: Double = 0.0, var won: Int = 0, var lost: Int = 0)
     val byDay = linkedMapOf<LocalDate, DayAcc>()
     val curve = ArrayList<Float>(trades.size)
+    val curvePoints = ArrayList<CurvePoint>(trades.size)
 
     var wins = 0
     var totalR = 0.0
@@ -301,6 +303,7 @@ private fun buildBacktestStatsFromTrades(
         holdSum += tr.holdMs
         totalR += tr.netR
         curve += totalR.toFloat()
+        curvePoints += CurvePoint(time = tr.closedAt, r = totalR, won = tr.won)
         if (totalR > peak) peak = totalR
         val dd = peak - totalR
         if (dd > maxDd) maxDd = dd
@@ -334,6 +337,7 @@ private fun buildBacktestStatsFromTrades(
         startDate = startDate,
         closedTrades = trades,
         curve = curve,
+        curvePoints = curvePoints,
         shorts = Count(shortWon, shortTotal),
         longs = Count(longWon, longTotal),
         avgStopPct = if (trades.isEmpty()) null else stopSum / trades.size,
