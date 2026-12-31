@@ -596,4 +596,53 @@ class BrktResultsBlendingTest {
         assertTrue(blended.recent.first { it.symbol == "TAOUSDT" }.overrideNote!!.detail.endsWith("after 1d"))
         assertTrue(blended.recent.first { it.symbol == "WIFUSDT" }.overrideNote!!.detail.endsWith("after 1d 6h"))
     }
+
+    @Test
+    fun `PAPER ignores Demo manual close and skip annotations on bars where Live executed normally`() {
+        val bar1 = t0
+        val bar2 = t0 + 2 * hour
+        val live = BotResultsPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 3.80,
+            usdt = 3.80,
+            recent = listOf(
+                botTrade("live-arc", BotMode.LIVE, "ARCUSDT", Side.SHORT, bar1, bar1 + 4 * hour, 1.90, 1.90, exitReason = BotExitReason.TAKE_PROFIT),
+                botTrade("live-tao", BotMode.LIVE, "TAOUSDT", Side.LONG, bar2, bar2 + 4 * hour, 1.90, 1.90, exitReason = BotExitReason.STOP_LOSS),
+            ),
+        )
+        val demo = BotResultsPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 0.40,
+            usdt = 0.40,
+            skippedCount = 1,
+            recent = listOf(
+                botTrade("demo-arc", BotMode.DEMO, "ARCUSDT", Side.SHORT, bar1, bar1 + 2 * hour, 0.40, 0.40, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+            skips = listOf(
+                BotSkippedEntry(symbol = "TAOUSDT", side = Side.LONG, barOpenTime = bar2, time = bar2 + hour + 5_000L, reason = "Insufficient free margin"),
+            ),
+        )
+        val paper = paperPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 3.96,
+            dollars = 2.57,
+            recent = listOf(
+                paperTrade("ARCUSDT", Side.SHORT, bar1 + hour, bar1 + 4 * hour, 1.98),
+                paperTrade("TAOUSDT", Side.LONG, bar2 + hour, bar2 + 4 * hour, 1.98),
+            ),
+        )
+
+        val paperView = blendBrktResults(BrktResultsSource.PAPER, paper, demo, live, BrktSettings(), BrktBotSettings())
+        assertEquals(2, paperView.recent.size)
+        assertEquals(null, paperView.recent.first { it.symbol == "ARCUSDT" }.modifier)
+        assertEquals(null, paperView.recent.first { it.symbol == "TAOUSDT" }.modifier)
+        assertEquals(null, paperView.recent.first { it.symbol == "ARCUSDT" }.overrideNote)
+        assertEquals(null, paperView.recent.first { it.symbol == "TAOUSDT" }.overrideNote)
+    }
 }

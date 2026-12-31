@@ -404,14 +404,17 @@ fun BrktSettingsPage(
             }
         }
 
-        pendingLiveEdit?.let { (desc, transform) ->
-            DragDismissSheet(
-                visible = true,
-                onDismiss = { pendingLiveEdit = null },
-                scrimLabel = "Cancel change",
-                paneTitleText = "Update live strategy",
-                sheetBackground = Colors.Sheet,
-            ) {
+        var renderedLiveEdit by remember { mutableStateOf(pendingLiveEdit) }
+        if (pendingLiveEdit != null) renderedLiveEdit = pendingLiveEdit
+        val shownLiveEdit = renderedLiveEdit
+        DragDismissSheet(
+            visible = pendingLiveEdit != null && shownLiveEdit != null,
+            onDismiss = { pendingLiveEdit = null },
+            scrimLabel = "Cancel change",
+            paneTitleText = "Update live strategy",
+            sheetBackground = Colors.Sheet,
+        ) {
+            shownLiveEdit?.let { (desc, _) ->
                 Column(
                     Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
                     Arrangement.spacedBy(12.dp),
@@ -429,9 +432,9 @@ fun BrktSettingsPage(
                         }
                         Box(Modifier.weight(1f)) {
                             WideButton("Apply", {
-                                val run = transform
+                                val active = pendingLiveEdit ?: return@WideButton
                                 pendingLiveEdit = null
-                                onChange(run)
+                                onChange(active.second)
                             })
                         }
                     }

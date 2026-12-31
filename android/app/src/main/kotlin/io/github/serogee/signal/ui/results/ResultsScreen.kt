@@ -1,5 +1,12 @@
 package io.github.serogee.signal.ui.results
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +81,7 @@ import io.github.serogee.signal.ui.brkt.BigText
 import io.github.serogee.signal.ui.brkt.BrktBacktestRange
 import io.github.serogee.signal.ui.brkt.BrktBarItem
 import io.github.serogee.signal.ui.brkt.BrktClosedTradesHeader
+import io.github.serogee.signal.ui.brkt.BrktEase
 import io.github.serogee.signal.ui.brkt.BrktGroupedItem
 import io.github.serogee.signal.ui.brkt.BrktKpiGrid
 import io.github.serogee.signal.ui.brkt.BrktKpiTile
@@ -81,6 +89,7 @@ import io.github.serogee.signal.ui.brkt.BrktMonthSeparator
 import io.github.serogee.signal.ui.brkt.BrktPerfMode
 import io.github.serogee.signal.ui.brkt.BrktPerformanceCard
 import io.github.serogee.signal.ui.brkt.BrktRangePreset
+import io.github.serogee.signal.ui.brkt.BrktSegmentSwitch
 import io.github.serogee.signal.ui.brkt.BrktSlidingSwitch
 import io.github.serogee.signal.ui.brkt.BrktSplit
 import io.github.serogee.signal.ui.brkt.BrktTradeSnapshot
@@ -89,6 +98,7 @@ import io.github.serogee.signal.ui.brkt.BrktUnifiedExpandedOverlay
 import io.github.serogee.signal.ui.brkt.BrktUnifiedTradeRow
 import io.github.serogee.signal.ui.brkt.BrktVisualSelection
 import io.github.serogee.signal.ui.brkt.BrktWinRangeSection
+import io.github.serogee.signal.ui.brkt.CurveInteractionState
 import io.github.serogee.signal.ui.brkt.HeaderChip
 import io.github.serogee.signal.ui.brkt.RESULTS_FEW_TRADES
 import io.github.serogee.signal.ui.brkt.StrategyHealthCard
@@ -97,6 +107,7 @@ import io.github.serogee.signal.ui.brkt.brktPanelPalette
 import io.github.serogee.signal.ui.brkt.brktRowTimestamp
 import io.github.serogee.signal.ui.brkt.brktWinVerdictOf
 import io.github.serogee.signal.ui.brkt.brktYearMonthOf
+import io.github.serogee.signal.ui.brkt.buildCurveSeries
 import io.github.serogee.signal.ui.brkt.formatRangeEndpoint
 import io.github.serogee.signal.ui.brkt.groupByBrktMonth
 import io.github.serogee.signal.ui.brkt.monthShort
@@ -117,6 +128,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.abs
 
@@ -255,39 +267,52 @@ fun ResultsScreen(
             )
         }
     }
-    if (showBacktest) {
-        V5BacktestResultsSection(
-            titleBar = titleBar,
-            defaultList = V5BacktestList.forSpikeCoins(settings.spikeCoins),
-            backtestDelta = backtestDelta,
-            customRef = value != null && value.backtest == null,
-            now = now,
-            loadSnapshotCandles = loadSnapshotCandles,
-        )
-        return
-    }
-    if (value == null) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            if (results != null) Message("No results yet", "Start the server")
+    Box(Modifier.fillMaxSize()) {
+        titleBar()
+        AnimatedContent(
+            targetState = showBacktest,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val forward = targetState
+                val enter = slideInHorizontally(tween(220, easing = BrktEase)) { w ->
+                    if (forward) w / 14 else -w / 14
+                } + fadeIn(tween(180))
+                val exit = slideOutHorizontally(tween(180, easing = BrktEase)) { w ->
+                    if (forward) -w / 14 else w / 14
+                } + fadeOut(tween(140))
+                enter togetherWith exit
+            },
+            label = "v5ResultsMode",
+        ) { backtest ->
+            if (backtest) {
+                V5BacktestResultsSection(
+                    defaultList = V5BacktestList.forSpikeCoins(settings.spikeCoins),
+                    backtestDelta = backtestDelta,
+                    customRef = value != null && value.backtest == null,
+                    now = now,
+                    loadSnapshotCandles = loadSnapshotCandles,
+                )
+            } else if (value == null) {
+                Box(Modifier.fillMaxSize().padding(top = 52.dp)) {
+                    if (results != null) Message("No results yet", "Start the server")
+                }
+            } else {
+                V5LiveResultsSection(
+                    value = value,
+                    settings = settings,
+                    now = now,
+                    start = start,
+                    timeDisplay = timeDisplay,
+                    onOpenBacktest = { showBacktest = true },
+                    loadSnapshotCandles = loadSnapshotCandles,
+                )
+            }
         }
-        return
     }
-    V5LiveResultsSection(
-        titleBar = titleBar,
-        value = value,
-        settings = settings,
-        now = now,
-        start = start,
-        timeDisplay = timeDisplay,
-        onOpenBacktest = { showBacktest = true },
-        loadSnapshotCandles = loadSnapshotCandles,
-    )
 }
 
 @Composable
 private fun V5LiveResultsSection(
-    titleBar: @Composable () -> Unit,
     value: Results,
     settings: Settings,
     now: Long,
@@ -302,6 +327,7 @@ private fun V5LiveResultsSection(
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var selectedPeriod by remember(span, chartMode, gran, timeDisplay) { mutableStateOf<BrktVisualSelection?>(null) }
+    val curveState = remember(span, chartMode, timeDisplay) { CurveInteractionState() }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val zone = timeDisplay.zoneId()
@@ -320,7 +346,7 @@ private fun V5LiveResultsSection(
     }
     val filteredRecent = remember(period.recent, selectedPeriod, bucketZone) {
         val sel = selectedPeriod ?: return@remember period.recent
-        period.recent.filter { sel.matches(dateInZone(it.time, bucketZone)) }
+        period.recent.filter { sel.matchesTrade(it.time, dateInZone(it.time, bucketZone)) }
     }
     val groupedRecent = remember(filteredRecent, useUtc) {
         groupByBrktMonth(
@@ -335,6 +361,31 @@ private fun V5LiveResultsSection(
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
     }
+    val clearSelection = {
+        selectedPeriod = null
+        curveState.clearSelection()
+    }
+    val curveSeries = remember(period.curvePoints, period.curve, period.recent, period.from, now) {
+        val enriched = if (period.curvePoints.isNotEmpty() && period.recent.isNotEmpty()) {
+            val recentOldest = period.recent.asReversed()
+            val offset = period.curvePoints.size - recentOldest.size
+            if (offset >= 0) {
+                period.curvePoints.mapIndexed { idx, pt ->
+                    val rIdx = idx - offset
+                    if (rIdx >= 0 && abs(pt.time - recentOldest[rIdx].time) <= 1_000L) {
+                        pt.copy(won = recentOldest[rIdx].won)
+                    } else {
+                        pt
+                    }
+                }
+            } else {
+                period.curvePoints
+            }
+        } else {
+            period.curvePoints
+        }
+        buildCurveSeries(enriched, period.curve, period.from, now)
+    }
 
     val curveFromLabel = if (span == Span.Day) shortTime(period.from, zone) else dayOf(period.from, now, zone)
     val curveToLabel = if (span == Span.Day) "Now" else "Today"
@@ -345,10 +396,11 @@ private fun V5LiveResultsSection(
     val defaultTp = settings.takeProfit / 100.0
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
-                item { SpanPicker(span) { span = it; expanded = false } }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = 52.dp),
+            contentPadding = PaddingValues(14.dp, 8.dp),
+        ) {
+            item { SpanPicker(span) { span = it; expanded = false } }
                 if (period.trades == 0) {
                     item {
                         Column(
@@ -395,7 +447,10 @@ private fun V5LiveResultsSection(
                             mode = chartMode,
                             gran = gran,
                             zoom = zoom,
-                            curve = period.curve,
+                            curveSeries = curveSeries,
+                            curveState = curveState,
+                            curveZone = zone,
+                            curveSameDay = span == Span.Day,
                             totalR = period.r,
                             curveFromLabel = curveFromLabel,
                             curveToLabel = curveToLabel,
@@ -409,11 +464,12 @@ private fun V5LiveResultsSection(
                             totalTrades = period.trades,
                             selection = selectedPeriod,
                             barSource = liveBarSource,
-                            onMode = { chartMode = it; zoom = 1.0f },
+                            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
                             onSelect = toggleSelect,
-                            onClear = { selectedPeriod = null },
+                            onSelectRange = { selectedPeriod = it },
+                            onClear = clearSelection,
                             onExpand = { expanded = true },
                         )
                         Column {
@@ -441,7 +497,6 @@ private fun V5LiveResultsSection(
                         onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot(defaultSl, defaultTp, useUtcTime = useUtc) },
                     )
                 }
-            }
         }
 
         BrktUnifiedExpandedOverlay(
@@ -451,7 +506,10 @@ private fun V5LiveResultsSection(
             mode = chartMode,
             gran = gran,
             zoom = zoom,
-            curve = period.curve,
+            curveSeries = curveSeries,
+            curveState = curveState,
+            curveZone = zone,
+            curveSameDay = span == Span.Day,
             totalR = period.r,
             curveFromLabel = curveFromLabel,
             curveToLabel = curveToLabel,
@@ -465,11 +523,12 @@ private fun V5LiveResultsSection(
             totalTrades = period.trades,
             selection = selectedPeriod,
             barSource = liveBarSource,
-            onMode = { chartMode = it; zoom = 1.0f },
+            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
             onSelect = toggleSelect,
-            onClear = { selectedPeriod = null },
+            onSelectRange = { selectedPeriod = it },
+            onClear = clearSelection,
             onClose = { expanded = false },
             lazyTradeTray = selectedPeriod?.let { sel ->
                 {
@@ -518,7 +577,6 @@ private fun V5LiveResultsSection(
 
 @Composable
 private fun V5BacktestResultsSection(
-    titleBar: @Composable () -> Unit,
     defaultList: V5BacktestList,
     backtestDelta: V5BacktestDelta?,
     customRef: Boolean,
@@ -582,6 +640,9 @@ private fun V5BacktestResultsSection(
     var selectedPeriod by remember(listChoice, latestDate, chartMode, gran, effFrom, effTo) {
         mutableStateOf<BrktVisualSelection?>(null)
     }
+    val curveState = remember(listChoice, latestDate, chartMode, effFrom, effTo) {
+        CurveInteractionState()
+    }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val activeYears = remember(stats.startDate, stats.endDate) {
@@ -615,7 +676,7 @@ private fun V5BacktestResultsSection(
     val filteredTrades = remember(stats.closedTrades, selectedPeriod) {
         val newestFirst = stats.closedTrades.asReversed()
         val sel = selectedPeriod ?: return@remember newestFirst
-        newestFirst.filter { sel.matches(it.closedDate) }
+        newestFirst.filter { sel.matchesTrade(it.closedAt, it.closedDate) }
     }
     val groupedTrades = remember(filteredTrades) {
         groupByBrktMonth(
@@ -634,15 +695,25 @@ private fun V5BacktestResultsSection(
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
     }
+    val clearSelection = {
+        selectedPeriod = null
+        curveState.clearSelection()
+    }
+    val curveSeries = remember(stats.curvePoints, stats.curve, stats.startDate, stats.endDate) {
+        val startMs = stats.startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val endMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        buildCurveSeries(stats.curvePoints, stats.curve, startMs, endMs)
+    }
 
     val isExpanded = expanded && stats.trades > 0
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
-                item {
-                    V5BacktestHeaderBar(
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = 52.dp),
+            contentPadding = PaddingValues(14.dp, 8.dp),
+        ) {
+            item {
+                V5BacktestHeaderBar(
                         range = range,
                         latestDate = latestDate,
                         selectedList = listChoice,
@@ -758,7 +829,10 @@ private fun V5BacktestResultsSection(
                             mode = chartMode,
                             gran = gran,
                             zoom = zoom,
-                            curve = stats.curve,
+                            curveSeries = curveSeries,
+                            curveState = curveState,
+                            curveZone = ZoneOffset.UTC,
+                            curveSameDay = false,
                             totalR = stats.totalR,
                             curveFromLabel = curveFromLabel,
                             curveToLabel = curveToLabel,
@@ -772,11 +846,12 @@ private fun V5BacktestResultsSection(
                             totalTrades = stats.trades,
                             selection = selectedPeriod,
                             barSource = "Binance 1m replay",
-                            onMode = { chartMode = it; zoom = 1.0f },
+                            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
                             onSelect = toggleSelect,
-                            onClear = { selectedPeriod = null },
+                            onSelectRange = { selectedPeriod = it },
+                            onClear = clearSelection,
                             onExpand = { expanded = true },
                         )
                         Column {
@@ -801,7 +876,6 @@ private fun V5BacktestResultsSection(
                         onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot() },
                     )
                 }
-            }
         }
 
         BrktUnifiedExpandedOverlay(
@@ -812,7 +886,10 @@ private fun V5BacktestResultsSection(
             mode = chartMode,
             gran = gran,
             zoom = zoom,
-            curve = stats.curve,
+            curveSeries = curveSeries,
+            curveState = curveState,
+            curveZone = ZoneOffset.UTC,
+            curveSameDay = false,
             totalR = stats.totalR,
             curveFromLabel = curveFromLabel,
             curveToLabel = curveToLabel,
@@ -826,11 +903,12 @@ private fun V5BacktestResultsSection(
             totalTrades = stats.trades,
             selection = selectedPeriod,
             barSource = "Binance 1m replay",
-            onMode = { chartMode = it; zoom = 1.0f },
+            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
             onSelect = toggleSelect,
-            onClear = { selectedPeriod = null },
+            onSelectRange = { selectedPeriod = it },
+            onClear = clearSelection,
             onClose = { expanded = false },
             lazyTradeTray = selectedPeriod?.let { sel ->
                 {
@@ -1179,20 +1257,19 @@ private fun orders(period: Period) = when (period.orders) {
 
 @Composable
 private fun SpanPicker(current: Span, onPick: (Span) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Colors.Surface, RoundedCornerShape(8.dp))) {
-        for (span in Span.entries) {
-            val on = span == current
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .semantics { selected = on }
-                    .press(role = Role.Tab) { onPick(span) }
-                    .padding(4.dp)
-                    .background(if (on) Colors.Selected else Color.Transparent, RoundedCornerShape(6.dp)),
-                Alignment.Center,
-            ) { Txt(span.name, size = 13, color = if (on) Colors.Text else Colors.Muted, weight = FontWeight.SemiBold) }
-        }
+    BrktSegmentSwitch(
+        labels = Span.entries.map { it.name },
+        selectedIndex = Span.entries.indexOf(current),
+        trackColor = Colors.Surface,
+        thumbColor = Colors.Selected,
+        modifier = Modifier.fillMaxWidth(),
+        trackHeight = 44.dp,
+        trackPad = 4.dp,
+        textSize = 13.0,
+        itemRole = Role.Tab,
+        contentDescOf = null,
+    ) { idx ->
+        onPick(Span.entries[idx])
     }
 }
 

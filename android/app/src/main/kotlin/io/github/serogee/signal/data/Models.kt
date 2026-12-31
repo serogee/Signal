@@ -170,6 +170,14 @@ data class Scan(
 
 data class Count(val won: Int, val trades: Int)
 
+/** One chronological trade step on an equity curve (cumulative R after that trade). */
+data class CurvePoint(
+    val time: Long,
+    val r: Double,
+    val won: Boolean? = null,
+    val usdt: Double? = null,
+)
+
 data class Period(
     val from: Long,
     val won: Int,
@@ -192,6 +200,7 @@ data class Period(
     val recent: List<ClosedTrade>,
     val daily: List<BrktDailyStat> = emptyList(),
     val avgHoldMs: Long? = null,
+    val curvePoints: List<CurvePoint> = emptyList(),
 )
 
 data class ClosedTrade(

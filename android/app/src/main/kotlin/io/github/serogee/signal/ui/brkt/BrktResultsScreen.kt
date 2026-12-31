@@ -51,10 +51,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -62,9 +58,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -126,7 +120,6 @@ import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
-import io.github.serogee.signal.ui.theme.textStyle
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -150,8 +143,6 @@ internal enum class BrktPerfMode(val label: String) {
 
 internal enum class VisualGranularity { Month, Day }
 
-private const val CURVE_ROOM = 0.375f
-private const val MAX_CURVE_POINTS = 360
 private const val DAY_MS = 86_400_000.0
 private const val DAYS_PER_MONTH = 30.4375
 private val CHIP_BORDER = Color(0xFF222834)
@@ -211,33 +202,6 @@ private fun barsOf(
             )
         }
     }
-
-/** Downsamples long equity curves while keeping local peaks, troughs, and the exact terminal value. */
-private fun sampleCurve(raw: List<Float>): List<Float> {
-    if (raw.size <= MAX_CURVE_POINTS) return raw
-    val buckets = MAX_CURVE_POINTS / 2
-    val out = ArrayList<Float>(MAX_CURVE_POINTS + 2)
-    for (b in 0 until buckets) {
-        val start = b * raw.size / buckets
-        val end = ((b + 1) * raw.size / buckets).coerceAtMost(raw.size)
-        if (start >= end) continue
-        var minIdx = start
-        var maxIdx = start
-        for (i in start until end) {
-            if (raw[i] < raw[minIdx]) minIdx = i
-            if (raw[i] > raw[maxIdx]) maxIdx = i
-        }
-        if (minIdx <= maxIdx) {
-            out += raw[minIdx]
-            if (maxIdx != minIdx) out += raw[maxIdx]
-        } else {
-            out += raw[maxIdx]
-            out += raw[minIdx]
-        }
-    }
-    if (out.lastOrNull() != raw.last()) out += raw.last()
-    return out
-}
 
 /**
  * Unified Brkt Results screen sharing identical scrollable anatomy across Live and Backtest:
@@ -448,7 +412,7 @@ private fun BrktResultsSourceSwitch(
                     val dotColor = when (option) {
                         BrktResultsSource.ALL -> Colors.Blue
                         BrktResultsSource.PAPER -> Colors.Muted
-                        BrktResultsSource.DEMO -> Colors.Yellow
+                        BrktResultsSource.DEMO -> Colors.Orange
                         BrktResultsSource.LIVE -> Colors.Green
                     }
                     Row(
@@ -505,6 +469,7 @@ private fun BrktLiveResultsSection(
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var selectedPeriod by remember(span, source, chartMode, gran, timeDisplay) { mutableStateOf<BrktVisualSelection?>(null) }
+    val curveState = remember(span, source, chartMode, timeDisplay) { CurveInteractionState() }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val zone = timeDisplay.zoneId()
@@ -545,7 +510,7 @@ private fun BrktLiveResultsSection(
     }
     val filteredRecent = remember(blended.recent, selectedPeriod, bucketZone) {
         val sel = selectedPeriod ?: return@remember blended.recent
-        blended.recent.filter { sel.matches(dateInZone(it.time, bucketZone)) }
+        blended.recent.filter { sel.matchesTrade(it.time, dateInZone(it.time, bucketZone)) }
     }
     val groupedRecent = remember(filteredRecent, useUtc) {
         groupByBrktMonth(
@@ -561,6 +526,13 @@ private fun BrktLiveResultsSection(
         (source == BrktResultsSource.PAPER || source == BrktResultsSource.ALL)
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
+    }
+    val clearSelection = {
+        selectedPeriod = null
+        curveState.clearSelection()
+    }
+    val curveSeries = remember(blended.curvePoints, blended.curve, blended.from, now) {
+        buildCurveSeries(blended.curvePoints, blended.curve, blended.from, now)
     }
 
     val curveFromLabel = if (span == BrktSpan.Day) shortTime(blended.from, zone) else dayOf(blended.from, now, zone)
@@ -672,7 +644,10 @@ private fun BrktLiveResultsSection(
                             mode = chartMode,
                             gran = gran,
                             zoom = zoom,
-                            curve = blended.curve,
+                            curveSeries = curveSeries,
+                            curveState = curveState,
+                            curveZone = zone,
+                            curveSameDay = span == BrktSpan.Day,
                             totalR = blended.r,
                             curveFromLabel = curveFromLabel,
                             curveToLabel = curveToLabel,
@@ -686,11 +661,12 @@ private fun BrktLiveResultsSection(
                             totalTrades = blended.trades,
                             selection = selectedPeriod,
                             barSource = liveBarSource,
-                            onMode = { chartMode = it; zoom = 1.0f },
+                            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
                             onSelect = toggleSelect,
-                            onClear = { selectedPeriod = null },
+                            onSelectRange = { selectedPeriod = it },
+                            onClear = clearSelection,
                             onExpand = { expanded = true },
                         )
                         if (hasLiveTiers && value != null) {
@@ -738,7 +714,10 @@ private fun BrktLiveResultsSection(
             mode = chartMode,
             gran = gran,
             zoom = zoom,
-            curve = blended.curve,
+            curveSeries = curveSeries,
+            curveState = curveState,
+            curveZone = zone,
+            curveSameDay = span == BrktSpan.Day,
             totalR = blended.r,
             curveFromLabel = curveFromLabel,
             curveToLabel = curveToLabel,
@@ -752,11 +731,12 @@ private fun BrktLiveResultsSection(
             totalTrades = blended.trades,
             selection = selectedPeriod,
             barSource = liveBarSource,
-            onMode = { chartMode = it; zoom = 1.0f },
+            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
             onSelect = toggleSelect,
-            onClear = { selectedPeriod = null },
+            onSelectRange = { selectedPeriod = it },
+            onClear = clearSelection,
             onClose = { expanded = false },
             lazyTradeTray = selectedPeriod?.let { sel ->
                 {
@@ -877,6 +857,9 @@ private fun BrktBacktestResultsSection(
     var selectedPeriod by remember(viewPreset, capMode, latestDate, tier, chartMode, gran, effFrom, effTo) {
         mutableStateOf<BrktVisualSelection?>(null)
     }
+    val curveState = remember(viewPreset, capMode, latestDate, tier, chartMode, effFrom, effTo) {
+        CurveInteractionState()
+    }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val activeYears = remember(stats.startDate, stats.endDate) {
@@ -911,7 +894,7 @@ private fun BrktBacktestResultsSection(
     val filteredTrades = remember(stats.closedTrades, selectedPeriod) {
         val newestFirst = stats.closedTrades.asReversed()
         val sel = selectedPeriod ?: return@remember newestFirst
-        newestFirst.filter { sel.matches(it.closedDate) }
+        newestFirst.filter { sel.matchesTrade(it.closedAt, it.closedDate) }
     }
     val groupedTrades = remember(filteredTrades) {
         groupByBrktMonth(
@@ -929,6 +912,15 @@ private fun BrktBacktestResultsSection(
     }
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
+    }
+    val clearSelection = {
+        selectedPeriod = null
+        curveState.clearSelection()
+    }
+    val curveSeries = remember(stats.curvePoints, stats.curve, stats.startDate, stats.endDate) {
+        val startMs = stats.startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val endMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        buildCurveSeries(stats.curvePoints, stats.curve, startMs, endMs)
     }
 
     val isExpanded = expanded && stats.trades > 0
@@ -1096,7 +1088,10 @@ private fun BrktBacktestResultsSection(
                             mode = chartMode,
                             gran = gran,
                             zoom = zoom,
-                            curve = stats.curve,
+                            curveSeries = curveSeries,
+                            curveState = curveState,
+                            curveZone = ZoneOffset.UTC,
+                            curveSameDay = false,
                             totalR = stats.totalR,
                             curveFromLabel = curveFromLabel,
                             curveToLabel = curveToLabel,
@@ -1110,11 +1105,12 @@ private fun BrktBacktestResultsSection(
                             totalTrades = stats.trades,
                             selection = selectedPeriod,
                             barSource = "Binance FULL",
-                            onMode = { chartMode = it; zoom = 1.0f },
+                            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
                             onSelect = toggleSelect,
-                            onClear = { selectedPeriod = null },
+                            onSelectRange = { selectedPeriod = it },
+                            onClear = clearSelection,
                             onExpand = { expanded = true },
                         )
                         Column {
@@ -1153,7 +1149,10 @@ private fun BrktBacktestResultsSection(
             mode = chartMode,
             gran = gran,
             zoom = zoom,
-            curve = stats.curve,
+            curveSeries = curveSeries,
+            curveState = curveState,
+            curveZone = ZoneOffset.UTC,
+            curveSameDay = false,
             totalR = stats.totalR,
             curveFromLabel = curveFromLabel,
             curveToLabel = curveToLabel,
@@ -1167,11 +1166,12 @@ private fun BrktBacktestResultsSection(
             totalTrades = stats.trades,
             selection = selectedPeriod,
             barSource = "Binance FULL",
-            onMode = { chartMode = it; zoom = 1.0f },
+            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
             onSelect = toggleSelect,
-            onClear = { selectedPeriod = null },
+            onSelectRange = { selectedPeriod = it },
+            onClear = clearSelection,
             onClose = { expanded = false },
             lazyTradeTray = selectedPeriod?.let { sel ->
                 {
@@ -1557,7 +1557,10 @@ internal fun BrktPerformanceCard(
     mode: BrktPerfMode,
     gran: VisualGranularity,
     zoom: Float,
-    curve: List<Float>,
+    curveSeries: CurveSeries,
+    curveState: CurveInteractionState,
+    curveZone: ZoneId,
+    curveSameDay: Boolean,
     totalR: Double,
     curveFromLabel: String,
     curveToLabel: String,
@@ -1575,6 +1578,7 @@ internal fun BrktPerformanceCard(
     onGran: (VisualGranularity) -> Unit,
     onZoom: (Float) -> Unit,
     onSelect: (BrktVisualSelection) -> Unit,
+    onSelectRange: (BrktVisualSelection.Range?) -> Unit,
     onClear: () -> Unit,
     onExpand: () -> Unit,
 ) {
@@ -1602,11 +1606,44 @@ internal fun BrktPerformanceCard(
         }
         when (mode) {
             BrktPerfMode.Curve -> {
-                BrktEquityCurve(
-                    curve = curve,
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    Txt(
+                        "${inR(totalR, 1)} across ${formatCount(totalTrades)} tr",
+                        size = 11,
+                        color = signColor(totalR),
+                        weight = FontWeight.SemiBold,
+                    )
+                    BrktZoomControls(
+                        zoom = curveState.zoom,
+                        steps = CURVE_ZOOM_STEPS,
+                        enabled = curveSeries.points.size > 2,
+                        onZoomChange = { curveState.zoomTo(it, curveSeries.points.size) },
+                    )
+                }
+                BrktInteractiveCurveCanvas(
+                    series = curveSeries,
                     totalR = totalR,
+                    state = curveState,
+                    zone = curveZone,
                     fromLabel = curveFromLabel,
                     toLabel = curveToLabel,
+                    sameDay = curveSameDay,
+                    onSelectRange = onSelectRange,
+                    modifier = Modifier.fillMaxWidth().height(184.dp),
+                )
+                BrktCurveReadoutCard(
+                    series = curveSeries,
+                    state = curveState,
+                    zone = curveZone,
+                    fromLabel = curveFromLabel,
+                    toLabel = curveToLabel,
+                    sameDay = curveSameDay,
+                    onClear = onClear,
+                )
+                BrktHeatmapFooter(
+                    hint = "Tap 2 points for range, drag handles, pinch zoom",
+                    isHeatmap = false,
+                    barSource = barSource,
                 )
             }
             BrktPerfMode.Bars -> {
@@ -1711,7 +1748,10 @@ internal fun BrktUnifiedExpandedOverlay(
     mode: BrktPerfMode,
     gran: VisualGranularity,
     zoom: Float,
-    curve: List<Float>,
+    curveSeries: CurveSeries,
+    curveState: CurveInteractionState,
+    curveZone: ZoneId,
+    curveSameDay: Boolean,
     totalR: Double,
     curveFromLabel: String,
     curveToLabel: String,
@@ -1729,6 +1769,7 @@ internal fun BrktUnifiedExpandedOverlay(
     onGran: (VisualGranularity) -> Unit,
     onZoom: (Float) -> Unit,
     onSelect: (BrktVisualSelection) -> Unit,
+    onSelectRange: (BrktVisualSelection.Range?) -> Unit,
     onClear: () -> Unit,
     onClose: () -> Unit,
     lazyTradeTray: (LazyListScope.() -> Unit)?,
@@ -1752,7 +1793,7 @@ internal fun BrktUnifiedExpandedOverlay(
         BrktPerfMode.Heatmap -> if (gran == VisualGranularity.Month) "$greenMo / $totalMo green" else "$greenDays / ${activeDays.size} green"
     }
     val metaRight = when (mode) {
-        BrktPerfMode.Curve -> "$curveFromLabel to $curveToLabel"
+        BrktPerfMode.Curve -> null
         BrktPerfMode.Bars -> null
         BrktPerfMode.Heatmap -> if (gran == VisualGranularity.Month) "Q4 to Q1, newest first" else "Latest week on top + Wk"
     }
@@ -1773,7 +1814,22 @@ internal fun BrktUnifiedExpandedOverlay(
         onSelectMode = { onMode(BrktPerfMode.entries[it]) },
         showGranularity = mode != BrktPerfMode.Curve,
         showReadout = mode != BrktPerfMode.Curve,
-        showFooter = mode != BrktPerfMode.Curve,
+        customReadout = if (mode == BrktPerfMode.Curve) {
+            {
+                BrktCurveReadoutCard(
+                    series = curveSeries,
+                    state = curveState,
+                    zone = curveZone,
+                    fromLabel = curveFromLabel,
+                    toLabel = curveToLabel,
+                    sameDay = curveSameDay,
+                    onClear = onClear,
+                )
+            }
+        } else {
+            null
+        },
+        showFooter = true,
         useClearIcon = true,
         metaRow = {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -1785,6 +1841,13 @@ internal fun BrktUnifiedExpandedOverlay(
                 )
                 if (metaRight != null) {
                     Txt(metaRight, size = 10.5, color = Colors.Muted)
+                } else if (mode == BrktPerfMode.Curve) {
+                    BrktZoomControls(
+                        zoom = curveState.zoom,
+                        steps = CURVE_ZOOM_STEPS,
+                        enabled = curveSeries.points.size > 2,
+                        onZoomChange = { curveState.zoomTo(it, curveSeries.points.size) },
+                    )
                 } else {
                     BrktZoomControls(zoom = zoom, onZoomChange = onZoom)
                 }
@@ -1800,30 +1863,27 @@ internal fun BrktUnifiedExpandedOverlay(
         showClearFilter = selection != null,
         onClearFilter = onClear,
         footerHint = when {
+            mode == BrktPerfMode.Curve -> "Tap 2 points for range, drag handles, pinch zoom"
             mode == BrktPerfMode.Bars -> "Scroll sideways or pinch zoom"
             gran == VisualGranularity.Month -> "Q4 to Q1 newest first, tap month or Qtr"
             else -> "Latest week on top, tap day or Wk"
         },
         barSource = barSource,
-        lazyTradeTray = if (mode != BrktPerfMode.Curve) lazyTradeTray else null,
+        lazyTradeTray = lazyTradeTray,
     ) { viewportModifier ->
         when (mode) {
             BrktPerfMode.Curve -> {
-                Box(
-                    viewportModifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(VizViewport)
-                        .padding(horizontal = 10.dp, vertical = 14.dp),
-                ) {
-                    BrktEquityCurve(
-                        curve = curve,
-                        totalR = totalR,
-                        fromLabel = curveFromLabel,
-                        toLabel = curveToLabel,
-                        modifier = Modifier.fillMaxSize(),
-                        expandChart = true,
-                    )
-                }
+                BrktInteractiveCurveCanvas(
+                    series = curveSeries,
+                    totalR = totalR,
+                    state = curveState,
+                    zone = curveZone,
+                    fromLabel = curveFromLabel,
+                    toLabel = curveToLabel,
+                    sameDay = curveSameDay,
+                    onSelectRange = onSelectRange,
+                    modifier = viewportModifier,
+                )
             }
             BrktPerfMode.Bars -> {
                 BrktZoomableBarChart(
@@ -2154,70 +2214,6 @@ private fun BrktBacktestHeroTotals(
 @Composable
 internal fun BigText(text: String, color: Color) =
     Txt(text, Modifier.height(30.dp).wrapContentHeight(unbounded = true), 25, color, FontWeight.SemiBold)
-
-@Composable
-private fun BrktEquityCurve(
-    curve: List<Float>,
-    totalR: Double,
-    fromLabel: String,
-    toLabel: String,
-    modifier: Modifier = Modifier,
-    expandChart: Boolean = false,
-) {
-    val measurer = rememberTextMeasurer()
-    val total = inR(totalR)
-    val color = signColor(totalR)
-    val sampled = remember(curve) { sampleCurve(curve) }
-    Column(modifier) {
-        val plotMod = if (expandChart) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth().height(122.dp)
-        Box(
-            plotMod
-                .semantics { contentDescription = "Running total, ending at $total" }
-                .drawBehind {
-                    val values = listOf(0f) + sampled
-                    val high = values.max() + CURVE_ROOM
-                    val low = values.min() - CURVE_ROOM
-                    val span = (high - low).coerceAtLeast(0.01f)
-                    val right = size.width - 48.dp.toPx()
-                    val steps = (values.size - 1).coerceAtLeast(1)
-                    fun y(value: Float) = (high - value) / span * size.height
-                    val line = Path()
-                    values.forEachIndexed { i, value ->
-                        val x = right * i / steps
-                        if (i == 0) line.moveTo(x, y(value)) else line.lineTo(x, y(value))
-                    }
-                    val area = Path().apply {
-                        addPath(line)
-                        lineTo(right, y(0f))
-                        lineTo(0f, y(0f))
-                        close()
-                    }
-                    drawPath(area, color, alpha = 0.12f)
-                    val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-                    drawLine(Color(0xFF3A404C), Offset(0f, y(0f)), Offset(right, y(0f)), 1.dp.toPx(), pathEffect = dashes)
-                    drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
-                    val end = y(values.last())
-                    drawCircle(color, 3.5.dp.toPx(), Offset(right, end))
-                    fun label(text: String, y: Float, labelColor: Color, weight: FontWeight) {
-                        val layout = measurer.measure(text, textStyle(11, labelColor, weight))
-                        drawText(
-                            layout,
-                            topLeft = Offset(
-                                size.width - layout.size.width,
-                                (y - layout.size.height / 2f).coerceIn(0f, size.height - layout.size.height),
-                            ),
-                        )
-                    }
-                    label("0R", y(0f), Colors.Muted, FontWeight.Normal)
-                    if (abs(end - y(0f)) > 14.dp.toPx()) label(total, end, color, FontWeight.SemiBold)
-                },
-        )
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp, end = 48.dp), Arrangement.SpaceBetween) {
-            Txt(fromLabel, size = 11, color = Colors.Muted)
-            Txt(toLabel, size = 11, color = Colors.Muted)
-        }
-    }
-}
 
 @Composable
 private fun BrktTile(

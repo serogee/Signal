@@ -139,7 +139,7 @@ private fun heatForeground(r: Double, scale: Double): Color {
     }
 }
 
-/** Selected tile, bar, week total, or quarter total shared by Live (filtering) and Backtest (readout). */
+/** Selected tile, bar, week total, quarter total, or curve range shared by Live and Backtest. */
 internal sealed interface BrktVisualSelection {
     val key: String
     val label: String
@@ -149,6 +149,8 @@ internal sealed interface BrktVisualSelection {
     val trades: Int get() = won + lost
 
     fun matches(date: LocalDate): Boolean
+
+    fun matchesTrade(timeMs: Long, date: LocalDate): Boolean = matches(date)
 
     data class Day(val bucket: BrktDayBucket) : BrktVisualSelection {
         override val key: String = bucket.date.toString()
@@ -195,6 +197,28 @@ internal sealed interface BrktVisualSelection {
         override val lost: Int = row.lost
         private val monthSet: Set<YearMonth> = (0..2).map { YearMonth.of(row.year, (row.quarter - 1) * 3 + 1 + it) }.toSet()
         override fun matches(date: LocalDate): Boolean = YearMonth.from(date) in monthSet
+    }
+
+    data class Range(
+        override val key: String,
+        override val label: String,
+        override val r: Double,
+        override val won: Int,
+        override val lost: Int,
+        val startIdx: Int,
+        val endIdx: Int,
+        val firstTradeTimeMs: Long,
+        val lastTradeTimeMs: Long,
+        val startDate: LocalDate,
+        val endDate: LocalDate,
+        val hasExactTimestamps: Boolean,
+        val maxDd: Double,
+        val netUsdt: Double?,
+    ) : BrktVisualSelection {
+        override fun matches(date: LocalDate): Boolean = !date.isBefore(startDate) && !date.isAfter(endDate)
+
+        override fun matchesTrade(timeMs: Long, date: LocalDate): Boolean =
+            if (hasExactTimestamps) timeMs in firstTradeTimeMs..lastTradeTimeMs else matches(date)
     }
 }
 
@@ -673,9 +697,13 @@ internal fun BrktZoomableBarChart(
 internal fun BrktZoomControls(
     zoom: Float,
     onZoomChange: (Float) -> Unit,
+    steps: List<Float> = BRKT_ZOOM_STEPS,
+    enabled: Boolean = true,
 ) {
-    val canOut = zoom > BRKT_ZOOM_STEPS.first() + 0.01f
-    val canIn = zoom < BRKT_ZOOM_STEPS.last() - 0.01f
+    val minStep = steps.firstOrNull() ?: 1.0f
+    val maxStep = steps.lastOrNull() ?: 1.0f
+    val canOut = enabled && zoom > minStep + 0.01f
+    val canIn = enabled && zoom < maxStep - 0.01f
     Row(
         Modifier.background(VizSurface2, RoundedCornerShape(7.dp)).padding(2.dp),
         Arrangement.spacedBy(2.dp),
@@ -686,7 +714,7 @@ internal fun BrktZoomControls(
                 .size(22.dp)
                 .clip(RoundedCornerShape(5.dp))
                 .press("Zoom out", enabled = canOut) {
-                    val prev = BRKT_ZOOM_STEPS.lastOrNull { it < zoom - 0.01f } ?: BRKT_ZOOM_STEPS.first()
+                    val prev = steps.lastOrNull { it < zoom - 0.01f } ?: minStep
                     onZoomChange(prev)
                 },
             Alignment.Center,
@@ -695,7 +723,7 @@ internal fun BrktZoomControls(
             Modifier
                 .width(34.dp)
                 .height(22.dp)
-                .press("Reset zoom") { onZoomChange(1.0f) },
+                .press("Reset zoom", enabled = enabled) { onZoomChange(1.0f) },
             Alignment.Center,
         ) { Txt("${(zoom * 100f).roundToInt()}%", size = 10, color = Colors.Muted, weight = FontWeight.SemiBold) }
         Box(
@@ -703,7 +731,7 @@ internal fun BrktZoomControls(
                 .size(22.dp)
                 .clip(RoundedCornerShape(5.dp))
                 .press("Zoom in", enabled = canIn) {
-                    val next = BRKT_ZOOM_STEPS.firstOrNull { it > zoom + 0.01f } ?: BRKT_ZOOM_STEPS.last()
+                    val next = steps.firstOrNull { it > zoom + 0.01f } ?: maxStep
                     onZoomChange(next)
                 },
             Alignment.Center,
@@ -1008,6 +1036,7 @@ internal fun BrktExpandedVisualsOverlay(
     onSelectMode: ((Int) -> Unit)? = null,
     showGranularity: Boolean = true,
     showReadout: Boolean = true,
+    customReadout: (@Composable () -> Unit)? = null,
     showFooter: Boolean = true,
     useClearIcon: Boolean = false,
     lazyTradeTray: (LazyListScope.() -> Unit)? = null,
@@ -1128,7 +1157,9 @@ internal fun BrktExpandedVisualsOverlay(
                     }
                 }
                 viewportContent(Modifier.weight(1f).fillMaxWidth())
-                if (showReadout) {
+                if (customReadout != null) {
+                    customReadout()
+                } else if (showReadout) {
                     BrktReadoutBar(
                         selection = selection,
                         emptyLabel = emptyReadoutLabel,

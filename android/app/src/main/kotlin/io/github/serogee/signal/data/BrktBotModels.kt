@@ -373,6 +373,7 @@ data class BotResultsPeriod(
     val byTier: BrktTierBreakdown = BrktTierBreakdown(),
     val recent: List<BotClosedTrade> = emptyList(),
     val skips: List<BotSkippedEntry> = emptyList(),
+    val curvePoints: List<CurvePoint> = emptyList(),
 )
 
 data class BotResults(

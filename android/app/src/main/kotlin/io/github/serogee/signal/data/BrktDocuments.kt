@@ -136,56 +136,60 @@ fun Fields.toBrktResults(): BrktResults {
     )
 }
 
-private fun Fields.toBrktPeriod() = BrktPeriod(
-    from = long("from"),
-    won = int("won"),
-    trades = int("trades"),
-    r = double("r"),
-    dollars = double("dollars"),
-    risk = doubleOrNull("risk"),
-    avgStopPct = doubleOrNull("avgStopPct"),
-    losingStreak = int("losingStreak"),
-    deepestDrop = double("deepestDrop"),
-    curve = maps("curve").map { it.double("r").toFloat() },
-    shorts = map("shorts").toBrktCount(),
-    longs = map("longs").toBrktCount(),
-    volatile = map("volatile").toBrktCount(),
-    spike = map("spike").toBrktCount(),
-    watched = map("watched").toBrktCount(),
-    recent = maps("recent").map {
-        BrktClosedTrade(
-            symbol = it.string("symbol"),
-            side = it.enum("side"),
-            won = it.boolean("won"),
-            r = it.double("r"),
-            slPct = it.double("slPct"),
-            time = it.long("time"),
-            confidenceScore = it.doubleOrNull("confidenceScore")?.toInt(),
-            confidenceTier = it.enumOrNull<BrktConfidenceTier>("confidenceTier"),
-            openedAt = it.longOrNull("openedAt"),
-            entry = it.doubleOrNull("entry"),
-            stopLoss = it.doubleOrNull("stopLoss"),
-            takeProfit = it.doubleOrNull("takeProfit"),
-            tpPct = it.doubleOrNull("tpPct"),
-            priceR = it.doubleOrNull("priceR"),
-            fundingR = it.doubleOrNull("fundingR"),
-            decimals = it.doubleOrNull("decimals")?.toInt(),
-            checks = it.mapOrNull("checks")?.toBrktConfidenceChecks(),
-            oiChange12h = it.doubleOrNull("oiChange12h"),
-            takerBuyRatio = it.doubleOrNull("takerBuyRatio"),
-        )
-    },
-    byTier = mapOrNull("byTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
-    daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
-        BrktDailyStat(
-            day = it.string("day"),
-            r = it.double("r"),
-            won = it.int("won"),
-            lost = it.int("lost"),
-        )
-    },
-    avgHoldMs = doubleOrNull("avgHoldMs")?.toLong(),
-)
+private fun Fields.toBrktPeriod(): BrktPeriod {
+    val curvePoints = maps("curve").map { CurvePoint(time = it.long("time"), r = it.double("r")) }
+    return BrktPeriod(
+        from = long("from"),
+        won = int("won"),
+        trades = int("trades"),
+        r = double("r"),
+        dollars = double("dollars"),
+        risk = doubleOrNull("risk"),
+        avgStopPct = doubleOrNull("avgStopPct"),
+        losingStreak = int("losingStreak"),
+        deepestDrop = double("deepestDrop"),
+        curve = curvePoints.map { it.r.toFloat() },
+        shorts = map("shorts").toBrktCount(),
+        longs = map("longs").toBrktCount(),
+        volatile = map("volatile").toBrktCount(),
+        spike = map("spike").toBrktCount(),
+        watched = map("watched").toBrktCount(),
+        recent = maps("recent").map {
+            BrktClosedTrade(
+                symbol = it.string("symbol"),
+                side = it.enum("side"),
+                won = it.boolean("won"),
+                r = it.double("r"),
+                slPct = it.double("slPct"),
+                time = it.long("time"),
+                confidenceScore = it.doubleOrNull("confidenceScore")?.toInt(),
+                confidenceTier = it.enumOrNull<BrktConfidenceTier>("confidenceTier"),
+                openedAt = it.longOrNull("openedAt"),
+                entry = it.doubleOrNull("entry"),
+                stopLoss = it.doubleOrNull("stopLoss"),
+                takeProfit = it.doubleOrNull("takeProfit"),
+                tpPct = it.doubleOrNull("tpPct"),
+                priceR = it.doubleOrNull("priceR"),
+                fundingR = it.doubleOrNull("fundingR"),
+                decimals = it.doubleOrNull("decimals")?.toInt(),
+                checks = it.mapOrNull("checks")?.toBrktConfidenceChecks(),
+                oiChange12h = it.doubleOrNull("oiChange12h"),
+                takerBuyRatio = it.doubleOrNull("takerBuyRatio"),
+            )
+        },
+        byTier = mapOrNull("byTier")?.toBrktTierBreakdown() ?: BrktTierBreakdown(),
+        daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
+            BrktDailyStat(
+                day = it.string("day"),
+                r = it.double("r"),
+                won = it.int("won"),
+                lost = it.int("lost"),
+            )
+        },
+        avgHoldMs = doubleOrNull("avgHoldMs")?.toLong(),
+        curvePoints = curvePoints,
+    )
+}
 
 private fun Fields.toBrktTierBreakdown() = BrktTierBreakdown(
     high = mapOrNull("high")?.toBrktTierStat() ?: BrktTierStat(),

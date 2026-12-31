@@ -1656,6 +1656,184 @@ test('BrktBot suppresses startup recovery alert during 120s idle grace and alert
   await stalledBot.stop();
 });
 
+test('BrktBot heals immediately on Live switch, suppresses incomplete warning when locked, and adjusts RECOVERED text when paused', async () => {
+  const allAlerts = (s: FakeBotStore) => s.writes.flatMap((w) => w.alerts);
+  const makeExecutor = (opts: {
+    shouldFail: () => boolean;
+    onFetchBalance?: () => void;
+  }): LiveBotExecutor => ({
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => {
+      opts.onFetchBalance?.();
+      return { walletUsdt: 150, freeMarginUsdt: 150 };
+    },
+    startupRecover: async () => {
+      if (opts.shouldFail()) throw new Error('lease held');
+      return {
+        walletUsdt: 150,
+        freeMarginUsdt: 140,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'test' }),
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 150,
+      freeMarginUsdt: 140,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+  });
+
+  // Case 1: Boot recovery fails in Demo mode, then switching to Live heals immediately without extra fetchBalance().
+  const store1 = new FakeBotStore();
+  store1.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: false };
+  let fail1 = true;
+  let fetchBalCalls = 0;
+  let now1 = BASE + 3_000;
+  const bot1 = new BrktBot({
+    store: store1,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now1,
+    lotRules: seededLots(),
+    liveExecutor: makeExecutor({ shouldFail: () => fail1, onFetchBalance: () => fetchBalCalls++ }),
+    reconcileIntervalMs: 0,
+  });
+  await bot1.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(bot1.currentStatus()?.startupRecovered, false);
+  assert.equal(fetchBalCalls, 0);
+
+  fail1 = false;
+  now1 += 10_000;
+  store1.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true });
+  await bot1.enqueue(async () => {});
+  assert.equal(bot1.currentStatus()?.startupRecovered, true, 'switching to Live must recover immediately');
+  assert.equal(bot1.currentStatus()?.live.walletUsdt, 150);
+  assert.equal(fetchBalCalls, 0, 'successful immediate recovery should not call fetchBalance redundantly');
+
+  // Subsequent toggle to Live while already recovered (even with fixed clock) still refreshes balance.
+  store1.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'DEMO', enabled: false });
+  await bot1.enqueue(async () => {});
+  store1.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: false });
+  await bot1.enqueue(async () => {});
+  assert.equal(fetchBalCalls, 1);
+  await bot1.stop();
+
+  // Case 2: Locked Live Bot with incomplete recovery still blocks entries without emitting incomplete warning.
+  const store2 = new FakeBotStore();
+  store2.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  store2.saved.memory = {
+    demo: {
+      epoch: 1,
+      startingUsdt: 100,
+      realizedBalance: 100,
+      open: {},
+    },
+    live: {
+      startingUsdt: 100,
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      lastBalanceSyncAt: 0,
+      open: {},
+    },
+    locks: {
+      DEMO: {
+        locked: false,
+        reason: null,
+        at: null,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+      LIVE: {
+        locked: true,
+        reason: 'Manual lock',
+        at: BASE,
+        healthDismissedBotTrades: 0,
+        healthDismissedPaperTrades: 0,
+        blowupDismissedAt: 0,
+        consecutiveExecErrors: 0,
+        recentAttempts: [],
+      },
+    },
+    alertNumber: 0,
+    eventNumber: 0,
+    recentEvents: [],
+    skips: [],
+    handledActionIds: [],
+    handledEntryKeys: [],
+    unsentAlerts: [],
+    notifiedIncidents: [],
+  };
+  let now2 = BASE + 3_000;
+  const bot2 = new BrktBot({
+    store: store2,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now2,
+    lotRules: seededLots(),
+    liveExecutor: makeExecutor({ shouldFail: () => true }),
+    reconcileIntervalMs: 0,
+  });
+  await bot2.start(DEFAULT_BRKT_SETTINGS);
+  now2 += 130_000;
+  await bot2.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT', barOpenTime: now2 - HOUR, barCloseTime: now2 - 3_000 })],
+    barUpdates: [],
+    paperTrades: [],
+    now: now2,
+  });
+  assert.equal(
+    allAlerts(store2).length,
+    0,
+    'locked Live Bot should not emit startup recovery incomplete alert',
+  );
+  await bot2.stop();
+
+  // Case 3: Pausing Live after incomplete warning fired emits RECOVERED without "Live entries resumed".
+  const store3 = new FakeBotStore();
+  store3.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  let fail3 = true;
+  let now3 = BASE + 3_000;
+  const bot3 = new BrktBot({
+    store: store3,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now3,
+    lotRules: seededLots(),
+    liveExecutor: makeExecutor({ shouldFail: () => fail3 }),
+    reconcileIntervalMs: 0,
+  });
+  await bot3.start(DEFAULT_BRKT_SETTINGS);
+  now3 += 125_000;
+  await bot3.onBarSignals({ candidates: [], barUpdates: [], paperTrades: [], now: now3 });
+  assert.ok(allAlerts(store3).some((a) => a.type === 'ERROR' && a.title.includes('incomplete')));
+
+  // User turns Live off while recovery heals on reconcile.
+  store3.onSettings({ ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: false });
+  await bot3.enqueue(async () => {});
+  fail3 = false;
+  now3 += 30_000;
+  await bot3.reconcile(now3);
+  const recAlert = allAlerts(store3).find((a) => a.type === 'RECOVERED');
+  assert.ok(recAlert, 'RECOVERED closure alert should still fire');
+  assert.equal(recAlert.body, 'Binance positions synced');
+  await bot3.stop();
+});
+
 test('BrktBot.beginStopping blocks new entries without consuming entry keys, and onBarSignals enforces live nowFn()', async () => {
   const store = new FakeBotStore();
   let now = BASE - 60_000;

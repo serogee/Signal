@@ -143,43 +143,49 @@ fun Fields.toBotResults(): BotResults {
     )
 }
 
-private fun Fields.toBotResultsPeriod() = BotResultsPeriod(
-    from = long("from"),
-    won = int("won"),
-    trades = int("trades"),
-    r = double("r"),
-    usdt = double("usdt"),
-    feesUsdt = double("feesUsdt"),
-    fundingUsdt = double("fundingUsdt"),
-    vsPaperR = doubleOrNull("vsPaperR"),
-    skippedCount = int("skippedCount"),
-    avgStopPct = doubleOrNull("avgStopPct"),
-    avgHoldMs = doubleOrNull("avgHoldMs")?.toLong(),
-    losingStreak = int("losingStreak"),
-    deepestDrop = double("deepestDrop"),
-    curve = runCatching { maps("curve") }.getOrDefault(emptyList()).map { it.double("r").toFloat() },
-    daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
-        BrktDailyStat(
-            day = it.string("day"),
-            r = it.double("r"),
-            won = it.int("won"),
-            lost = it.int("lost"),
-        )
-    },
-    byTier = mapOrNull("byTier")?.toBotTierBreakdown() ?: BrktTierBreakdown(),
-    recent = runCatching { maps("recent") }.getOrDefault(emptyList()).map { it.toBotClosedTrade() },
-    skips = runCatching { maps("skips") }.getOrDefault(emptyList()).mapNotNull { entry ->
-        runCatching {
-            BotSkippedEntry(
-                symbol = entry.string("symbol"),
-                side = entry.enum("side"),
-                barOpenTime = entry.long("barOpenTime"),
-                time = entry.long("time"),
-                reason = entry.string("reason"),
+private fun Fields.toBotResultsPeriod(): BotResultsPeriod {
+    val curvePoints = runCatching { maps("curve") }.getOrDefault(emptyList()).map {
+        CurvePoint(time = it.long("time"), r = it.double("r"))
+    }
+    return BotResultsPeriod(
+        from = long("from"),
+        won = int("won"),
+        trades = int("trades"),
+        r = double("r"),
+        usdt = double("usdt"),
+        feesUsdt = double("feesUsdt"),
+        fundingUsdt = double("fundingUsdt"),
+        vsPaperR = doubleOrNull("vsPaperR"),
+        skippedCount = int("skippedCount"),
+        avgStopPct = doubleOrNull("avgStopPct"),
+        avgHoldMs = doubleOrNull("avgHoldMs")?.toLong(),
+        losingStreak = int("losingStreak"),
+        deepestDrop = double("deepestDrop"),
+        curve = curvePoints.map { it.r.toFloat() },
+        daily = runCatching { maps("daily") }.getOrDefault(emptyList()).map {
+            BrktDailyStat(
+                day = it.string("day"),
+                r = it.double("r"),
+                won = it.int("won"),
+                lost = it.int("lost"),
             )
-        }.getOrNull()
-    },
-)
+        },
+        byTier = mapOrNull("byTier")?.toBotTierBreakdown() ?: BrktTierBreakdown(),
+        recent = runCatching { maps("recent") }.getOrDefault(emptyList()).map { it.toBotClosedTrade() },
+        skips = runCatching { maps("skips") }.getOrDefault(emptyList()).mapNotNull { entry ->
+            runCatching {
+                BotSkippedEntry(
+                    symbol = entry.string("symbol"),
+                    side = entry.enum("side"),
+                    barOpenTime = entry.long("barOpenTime"),
+                    time = entry.long("time"),
+                    reason = entry.string("reason"),
+                )
+            }.getOrNull()
+        },
+        curvePoints = curvePoints,
+    )
+}
 
 private fun Fields.toBotTierBreakdown() = BrktTierBreakdown(
     high = mapOrNull("high")?.toBotTierStat() ?: BrktTierStat(),

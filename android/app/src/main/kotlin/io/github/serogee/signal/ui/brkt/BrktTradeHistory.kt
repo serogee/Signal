@@ -183,7 +183,7 @@ internal fun BrktUnifiedTradeRow(
                             if (originTag != null) {
                                 val (tagFg, tagBg) = when (originTag) {
                                     BrktTradeOrigin.LIVE -> Colors.Green to Colors.GreenBack
-                                    BrktTradeOrigin.DEMO -> Colors.Yellow to Colors.YellowBack
+                                    BrktTradeOrigin.DEMO -> Colors.Orange to Colors.OrangeBack
                                     BrktTradeOrigin.PAPER -> Colors.Muted to Colors.Raised
                                 }
                                 BrktRowBadge(originTag.badge, tagFg, tagBg)

@@ -86,6 +86,7 @@ data class V5BacktestStats(
     val endDate: LocalDate = V5_BACKTEST_END,
     val closedTrades: List<V5BacktestTrade> = emptyList(),
     val curve: List<Float> = emptyList(),
+    val curvePoints: List<CurvePoint> = emptyList(),
     val shorts: Count = Count(0, 0),
     val longs: Count = Count(0, 0),
     val volatile: Count = Count(0, 0),
@@ -167,6 +168,7 @@ internal fun buildV5BacktestStatsFromTrades(
     for (y in startDate.year..endDate.year) byYear[y] = 0.0
 
     val curve = ArrayList<Float>(trades.size)
+    val curvePoints = ArrayList<CurvePoint>(trades.size)
     var eq = 0.0
     var peak = 0.0
     var maxDd = 0.0
@@ -189,6 +191,7 @@ internal fun buildV5BacktestStatsFromTrades(
         val dd = peak - eq
         if (dd > maxDd) maxDd = dd
         curve += eq.toFloat()
+        curvePoints += CurvePoint(time = tr.closedAt, r = eq, won = tr.won)
 
         if (tr.won) {
             wins++
@@ -244,6 +247,7 @@ internal fun buildV5BacktestStatsFromTrades(
         endDate = endDate,
         closedTrades = trades,
         curve = curve,
+        curvePoints = curvePoints,
         shorts = Count(shortWon, shortTotal),
         longs = Count(longWon, longTotal),
         volatile = Count(volWon, volTotal),
