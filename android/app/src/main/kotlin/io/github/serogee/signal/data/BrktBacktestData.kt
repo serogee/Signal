@@ -665,6 +665,14 @@ fun brktGreenMonths(days: List<BrktDayBucket>): Pair<Int, Int> {
     return byMonth.count { it.r > GREEN_EPS } to byMonth.size
 }
 
+/** Returns (green active calendar years, total active calendar years) for the given daily buckets. */
+fun brktGreenYears(days: List<BrktDayBucket>): Pair<Int, Int> {
+    val byYear = days.filter { it.trades > 0 }.groupBy { it.date.year }
+    if (byYear.isEmpty()) return 0 to 0
+    val green = byYear.values.count { list -> list.sumOf { it.r } > GREEN_EPS }
+    return green to byYear.size
+}
+
 /** Aggregates daily buckets into chronological monthly buckets for dense R bar charts. */
 fun brktGroupByMonthBars(days: List<BrktDayBucket>, fillGaps: Boolean = false): List<BrktMonthBucket> {
     if (days.isEmpty()) return emptyList()

@@ -202,13 +202,17 @@ class BrktResultsBotUiTest : Screenshots() {
         compose.onNodeWithText("1 Live (1 skip), 1 Demo, 1 Paper").assertIsDisplayed()
         compose.onNodeWithText("Mixed presets: Bot (3.5x/1.5R) + Paper (3x/2R)").assertIsDisplayed()
 
-        // Tap "Bot only" shortcut -> switches cleanly to Demo Bot view with vs Paper + Fees + fund KPIs
+        // Tap "Bot only" shortcut -> switches cleanly to Demo Bot view with vs Paper + Fees + fund inside More stats
         compose.onNodeWithContentDescription("Switch to Bot only").performClick()
         compose.waitForIdle()
         compare("brkt-results-bot-demo")
         compose.onNodeWithText("1 Demo Bot").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("vs Paper").assertIsDisplayed()
         compose.onNodeWithText("Fees + fund").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Less stats").performClick()
+        compose.waitForIdle()
 
         // Open source dropdown -> switch to Live Bot and back to Paper
         compose.onNodeWithContentDescription("Results source, Demo Bot").performClick()

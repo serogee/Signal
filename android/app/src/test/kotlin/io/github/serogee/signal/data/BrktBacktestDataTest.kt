@@ -316,6 +316,15 @@ class BrktBacktestDataTest {
             ),
         )
         assertEquals(2 to 3, brktGreenMonths(buckets))
+        assertEquals(1 to 1, brktGreenYears(buckets))
+        assertEquals(0 to 0, brktGreenYears(emptyList()))
+        val multiYear = brktLiveDayBuckets(
+            listOf(
+                BrktDailyStat("2025-11-01", -1.02, 0, 1),
+                BrktDailyStat("2026-02-10", 1.98, 1, 0),
+            ),
+        )
+        assertEquals(1 to 2, brktGreenYears(multiYear))
         val blocks = brktGroupByYearQuarters(buckets, includeEmptyQuarters = false)
         assertEquals(1, blocks.size)
         assertEquals(1, blocks.single().quarters.size)

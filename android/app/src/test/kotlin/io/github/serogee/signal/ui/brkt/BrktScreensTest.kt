@@ -819,9 +819,14 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Settling").assertIsDisplayed()
         compose.onNodeWithText("Still crosses 34%").assertIsDisplayed()
         compose.onNodeWithText("Performance").assertIsDisplayed()
+        compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
+        compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Avg / month").assertIsDisplayed()
         compose.onNodeWithText("Calmar").assertIsDisplayed()
-        compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Less stats").performClick()
+        compose.waitForIdle()
         // Forward Health is strictly Backtest-only and never rendered on Live Results.
         assertEquals(0, compose.onAllNodesWithText("Forward health").fetchSemanticsNodes().size)
 
@@ -832,14 +837,18 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Close expanded view").performClick()
         compose.waitForIdle()
 
-        // All tab (72 of 175 = 41%, Wilson 95% 34% to 49%) confirms above 34% and shows Green months fraction.
+        // All tab (72 of 175 = 41%, Wilson 95% 34% to 49%) confirms above 34% and shows Green months inside More stats.
         compose.onNodeWithText("All").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("Above 34%").assertIsDisplayed()
         compose.onNodeWithText("True range (95%) 34% to 49%").assertIsDisplayed()
+        compare("brkt-results-all")
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Green months").assertIsDisplayed()
         compose.onNodeWithText("3 / 4").assertIsDisplayed()
-        compare("brkt-results-all")
+        compose.onNodeWithContentDescription("Less stats").performClick()
+        compose.waitForIdle()
         assertNoForbiddenPunctuation()
 
         // Switch Live Performance card to Heatmap (Sunday-start Day + Wk, latest week on top) and test tap-to-filter closed trades.
@@ -893,10 +902,15 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
         compose.onNodeWithText("Avg hold").assertIsDisplayed()
 
-        // Switching to Day (0 active trades) shows View 5y Backtest CTA and keeps 365d By confidence visible.
+        // Switching to Day (0 active trades) shows top empty banner, full layout, and keeps 365d By confidence reachable.
         compose.onAllNodesWithText("Day")[0].performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("No active trades yet").assertIsDisplayed()
         compose.onNodeWithText("View 5y Backtest").assertIsDisplayed()
+        compose.onRoot().performTouchInput {
+            swipe(Offset(centerX, bottom * 0.78f), Offset(centerX, bottom * 0.18f), durationMillis = 600)
+        }
+        compose.waitForIdle()
         compose.onNodeWithText("By confidence").assertIsDisplayed()
     }
 
@@ -950,9 +964,6 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Range YTD").assertIsDisplayed()
         compose.onNodeWithContentDescription("Custom date range").assertIsDisplayed()
         compose.onNodeWithContentDescription("Tier filter, Med+").assertIsDisplayed()
-        compose.onNodeWithText("Green months").assertIsDisplayed()
-        compose.onNodeWithText("46 / 60").assertIsDisplayed()
-        compose.onNodeWithText("5 / 5").assertIsDisplayed()
         compose.onNodeWithText("Forward health").assertIsDisplayed()
         compose.onNodeWithText("Dot: actual, Band: 95% expected").assertIsDisplayed()
         // Auto-defaults to Last 100 on Day 1 (< 30 forward trades); user can switch to Since cutoff and back.
@@ -963,6 +974,13 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compare("brkt-results-backtest-month")
         assertNoForbiddenPunctuation()
+
+        // Expand More stats to verify Green months / Green years across tiers and YTD.
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Green months").assertIsDisplayed()
+        compose.onNodeWithText("46 / 60").assertIsDisplayed()
+        compose.onNodeWithText("5 / 5").assertIsDisplayed()
 
         // Switch Backtest tier via floating dropdown (Current badge marks configured Med+ tier).
         compose.onNodeWithContentDescription("Tier filter, Med+").performClick()
@@ -986,6 +1004,8 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithText("1 / 1").assertIsDisplayed()
         compose.onNodeWithContentDescription("Range All").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Less stats").performClick()
         compose.waitForIdle()
 
         // Scroll past Forward Health (slow drag, no fling) so BrktPerformanceCard fills the viewport cleanly.
@@ -1395,6 +1415,8 @@ class BrktScreensTest : Screenshots() {
         }
         compose.onNodeWithText("Binance 2022 to 2026, 3+0, 3L+3S, 3x / 1.75R").assertIsDisplayed()
         compose.onNodeWithText("Above 37%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("47 / 60").assertIsDisplayed()
         assertNoForbiddenPunctuation()
 

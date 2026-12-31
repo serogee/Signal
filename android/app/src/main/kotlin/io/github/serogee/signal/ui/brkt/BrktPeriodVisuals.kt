@@ -2,21 +2,29 @@ package io.github.serogee.signal.ui.brkt
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,9 +47,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -50,9 +66,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -74,6 +93,7 @@ import io.github.serogee.signal.data.BrktWinRange
 import io.github.serogee.signal.data.BrktYearQuarterBlock
 import io.github.serogee.signal.data.Count
 import io.github.serogee.signal.data.wilson95
+import io.github.serogee.signal.ui.animatedChevronRotation
 import io.github.serogee.signal.ui.lineBelow
 import io.github.serogee.signal.ui.percent
 import io.github.serogee.signal.ui.press
@@ -83,10 +103,13 @@ import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.theme.textStyle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -255,6 +278,101 @@ internal data class BrktBarItem(
     val trades get() = won + lost
 }
 
+/** Hoisted vertical Y-zoom state for Bars charts, shared between Preview and Expanded views. */
+internal class BarYZoomState {
+    var yAuto by mutableStateOf(true)
+    var yZoom by mutableFloatStateOf(1.0f)
+    var yCenter by mutableDoubleStateOf(0.0)
+    var yBaseRPerPx by mutableDoubleStateOf(0.0)
+    var dispYMin by mutableDoubleStateOf(Double.NaN)
+    var dispYMax by mutableDoubleStateOf(Double.NaN)
+    var yStep by mutableDoubleStateOf(0.0)
+    var prevYStep by mutableDoubleStateOf(0.0)
+    var yStepBlend by mutableFloatStateOf(1.0f)
+    var yAxisDragging by mutableStateOf(false)
+    var activeZoomTarget by mutableStateOf<Float?>(null)
+    internal var zoomAnimJob: Job? = null
+
+    fun cancelZoomAnimation() {
+        zoomAnimJob?.cancel()
+        zoomAnimJob = null
+        activeZoomTarget = null
+    }
+
+    fun resetYAuto() {
+        yAuto = true
+        yZoom = 1.0f
+        yBaseRPerPx = 0.0
+    }
+
+    fun resetAll() {
+        cancelZoomAnimation()
+        yAuto = true
+        yZoom = 1.0f
+        yCenter = 0.0
+        yBaseRPerPx = 0.0
+        dispYMin = Double.NaN
+        dispYMax = Double.NaN
+        yStep = 0.0
+        prevYStep = 0.0
+        yStepBlend = 1.0f
+        yAxisDragging = false
+    }
+}
+
+/** Pure shared Bars Y bounds computation used by both the sticky 44dp Y-axis and scrolled bars canvas. */
+internal fun computeBarAutoYBounds(bars: List<BrktBarItem>): Pair<Double, Double> {
+    if (bars.isEmpty()) return -1.0 to 1.0
+    val maxPos = max(1.0, bars.maxOfOrNull { it.r } ?: 1.0)
+    val maxNeg = min(-0.5, bars.minOfOrNull { it.r } ?: -0.5)
+    return maxNeg to maxPos
+}
+
+/** Smoothly animates Bars horizontal zoom over 220ms using [BrktEase], supporting rapid multi-tap stepping. */
+@Composable
+internal fun rememberBarZoomAnimator(
+    currentZoom: Float,
+    yZoomState: BarYZoomState,
+    onZoomChange: (Float) -> Unit,
+): (Float) -> Unit {
+    val scope = rememberCoroutineScope()
+    val latestZoom by rememberUpdatedState(currentZoom)
+    val latestOnZoom by rememberUpdatedState(onZoomChange)
+    return remember(yZoomState) {
+        { rawTarget ->
+            val target = rawTarget.coerceIn(0.5f, 3.0f)
+            yZoomState.cancelZoomAnimation()
+            if (abs(target - latestZoom) < 0.005f) {
+                latestOnZoom(target)
+            } else {
+                yZoomState.activeZoomTarget = target
+                val startZoom = latestZoom
+                yZoomState.zoomAnimJob = scope.launch {
+                    try {
+                        var startNs = 0L
+                        while (true) {
+                            val done = withFrameNanos { frameNs ->
+                                if (startNs == 0L) startNs = frameNs
+                                val elapsedMs = (frameNs - startNs) / 1_000_000f
+                                val rawT = (elapsedMs / 220f).coerceIn(0f, 1f)
+                                val eased = BrktEase.transform(rawT)
+                                latestOnZoom(startZoom + (target - startZoom) * eased)
+                                rawT >= 1f
+                            }
+                            if (done) break
+                        }
+                        latestOnZoom(target)
+                    } finally {
+                        if (yZoomState.activeZoomTarget == target) {
+                            yZoomState.activeZoomTarget = null
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * Vertical Year-Month heatmap grouped in Quarterly rows (Q4 Oct-Dec down to Q1 Jan-Mar)
  * with clean unboxed right-aligned Q1-Q4 totals and zero dividing lines.
@@ -269,6 +387,12 @@ internal fun BrktQuarterlyMonthHeatmap(
 ) {
     val scroll = rememberScrollState()
     Box(modifier.clip(RoundedCornerShape(7.dp)).background(VizViewport)) {
+        if (blocks.isEmpty()) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Txt("No closed trades yet", size = 11.5, color = Colors.Muted, weight = FontWeight.Medium)
+            }
+            return@Box
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -291,7 +415,11 @@ internal fun BrktQuarterlyMonthHeatmap(
                         Txt(
                             formatSignedR(block.r, 1),
                             size = 11.5,
-                            color = if (block.r < 0) Colors.Red else Colors.Green,
+                            color = when {
+                                block.activeMonths == 0 || abs(block.r) < 1e-6 -> Colors.Muted
+                                block.r < 0 -> Colors.Red
+                                else -> Colors.Green
+                            },
                             weight = FontWeight.Bold,
                         )
                     }
@@ -422,6 +550,12 @@ internal fun BrktSundayDayHeatmap(
             )
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
+        if (blocks.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+                Txt("No closed trades yet", size = 11.5, color = Colors.Muted, weight = FontWeight.Medium)
+            }
+            return@Column
+        }
         LazyColumn(
             Modifier
                 .weight(1f)
@@ -448,7 +582,11 @@ internal fun BrktSundayDayHeatmap(
                         Txt(
                             formatSignedR(block.r, 1),
                             size = 11,
-                            color = if (block.r < 0) Colors.Red else Colors.Green,
+                            color = when {
+                                block.activeDays == 0 || abs(block.r) < 1e-6 -> Colors.Muted
+                                block.r < 0 -> Colors.Red
+                                else -> Colors.Green
+                            },
                             weight = FontWeight.Bold,
                         )
                     }
@@ -529,8 +667,8 @@ internal fun BrktSundayDayHeatmap(
 }
 
 /**
- * Dense horizontally scrollable and zoomable R bar histogram with a pinned left R Y-axis.
- * Auto-scrolls to the newest bars on dataset change and supports both tap-to-select and pinch zoom.
+ * Dense horizontally scrollable and zoomable R bar histogram with a pinned 44dp left R Y-axis
+ * supporting Binance-style vertical Y-zoom, world-anchored nice ticks, clipping, and 0-trade empty state.
  */
 @Composable
 internal fun BrktZoomableBarChart(
@@ -541,14 +679,77 @@ internal fun BrktZoomableBarChart(
     selectedKey: String?,
     onSelect: (BrktVisualSelection) -> Unit,
     modifier: Modifier = Modifier,
+    yZoomState: BarYZoomState? = null,
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
     val scroll = rememberScrollState()
+    val yState = yZoomState ?: remember { BarYZoomState() }
+    val edgeFadePx = with(density) { 10.dp.toPx() }
+    val doubleTapSlopPx = with(density) { 24.dp.toPx() }
 
-    val maxPos = max(1.0, bars.maxOfOrNull { it.r } ?: 1.0)
-    val maxNeg = min(-0.5, bars.minOfOrNull { it.r } ?: -0.5)
-    val range = (maxPos - maxNeg).coerceAtLeast(1.0)
+    val autoBounds = remember(bars) { computeBarAutoYBounds(bars) }
+    if (yState.dispYMin.isNaN() || yState.dispYMax.isNaN()) {
+        yState.dispYMin = autoBounds.first
+        yState.dispYMax = autoBounds.second
+    }
+
+    LaunchedEffect(yState.yAuto, autoBounds.first, autoBounds.second) {
+        if (!yState.yAuto) return@LaunchedEffect
+        val targetMin = autoBounds.first
+        val targetMax = autoBounds.second
+        if (yState.dispYMin.isNaN() || yState.dispYMax.isNaN() ||
+            (abs(targetMin - yState.dispYMin) <= 0.008 && abs(targetMax - yState.dispYMax) <= 0.008)
+        ) {
+            yState.dispYMin = targetMin
+            yState.dispYMax = targetMax
+            return@LaunchedEffect
+        }
+        var lastNs = 0L
+        while (yState.yAuto) {
+            val done = withFrameNanos { frameNs ->
+                if (lastNs == 0L) {
+                    lastNs = frameNs
+                    false
+                } else {
+                    val dtMs = ((frameNs - lastNs) / 1_000_000.0).coerceIn(1.0, 48.0)
+                    lastNs = frameNs
+                    val alpha = 1.0 - exp(-dtMs / 85.0)
+                    yState.dispYMin += (targetMin - yState.dispYMin) * alpha
+                    yState.dispYMax += (targetMax - yState.dispYMax) * alpha
+                    if (abs(targetMin - yState.dispYMin) <= 0.008 && abs(targetMax - yState.dispYMax) <= 0.008) {
+                        yState.dispYMin = targetMin
+                        yState.dispYMax = targetMax
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            if (done) break
+        }
+    }
+
+    LaunchedEffect(yState.yStep) {
+        if (yState.yStep <= 0.0 || yState.prevYStep <= 0.0 || abs(yState.prevYStep - yState.yStep) < 1e-9) {
+            yState.yStepBlend = 1.0f
+            return@LaunchedEffect
+        }
+        var startNs = 0L
+        while (true) {
+            val done = withFrameNanos { frameNs ->
+                if (startNs == 0L) startNs = frameNs
+                val elapsedMs = (frameNs - startNs) / 1_000_000f
+                val t = (elapsedMs / 200f).coerceIn(0f, 1f)
+                yState.yStepBlend = BrktEase.transform(t)
+                t >= 1f
+            }
+            if (done) break
+        }
+        yState.yStepBlend = 1.0f
+        yState.prevYStep = yState.yStep
+    }
 
     val baseStepDp = if (isMonthGranularity) {
         if (bars.size <= 12) 34f else 14f
@@ -572,28 +773,124 @@ internal fun BrktZoomableBarChart(
     val currentBars by rememberUpdatedState(bars)
     val currentStepDp by rememberUpdatedState(stepDp)
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentAutoBounds by rememberUpdatedState(autoBounds)
+
+    var lastYTapMs by remember { mutableStateOf(0L) }
+    var lastYTapY by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(bars.lastOrNull()?.key, bars.size, isMonthGranularity) {
         scroll.scrollTo(scroll.maxValue)
     }
 
     Row(modifier.clip(RoundedCornerShape(7.dp)).background(VizViewport)) {
-        // Sticky left R Y-axis pinned outside the horizontal scroll container.
-        Canvas(Modifier.width(38.dp).fillMaxHeight().background(VizViewport)) {
+        // Sticky 44dp left R Y-axis with vertical swipe zoom and double-tap Auto reset.
+        Canvas(
+            Modifier
+                .width(44.dp)
+                .fillMaxHeight()
+                .background(VizViewport)
+                .pointerInput(yState, touchSlop) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (currentBars.isEmpty()) return@awaitEachGesture
+                        val padTop = 16.dp.toPx()
+                        val padBot = 22.dp.toPx()
+                        val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
+                        val startY = down.position.y
+                        val downTime = down.uptimeMillis
+                        var dragging = false
+                        var startYZoom = yState.yZoom
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) break
+                                val change = pressed.first()
+                                val dy = change.position.y - startY
+                                if (!dragging && abs(dy) > touchSlop) {
+                                    dragging = true
+                                    yState.yAxisDragging = true
+                                    if (yState.yAuto) {
+                                        val b = if (!yState.dispYMin.isNaN() && !yState.dispYMax.isNaN()) {
+                                            yState.dispYMin to yState.dispYMax
+                                        } else {
+                                            currentAutoBounds
+                                        }
+                                        val span = max(0.2, b.second - b.first)
+                                        yState.yBaseRPerPx = span / plotH
+                                        yState.yCenter = (b.first + b.second) / 2.0
+                                        yState.yZoom = 1.0f
+                                        yState.yAuto = false
+                                    }
+                                    startYZoom = yState.yZoom
+                                }
+                                if (dragging) {
+                                    val factor = exp(-dy / 140.0).toFloat()
+                                    yState.yZoom = (startYZoom * factor).coerceIn(MIN_Y_ZOOM, MAX_Y_ZOOM)
+                                    change.consume()
+                                }
+                            }
+                            if (!dragging) {
+                                if (downTime - lastYTapMs <= 320L && abs(startY - lastYTapY) <= doubleTapSlopPx) {
+                                    yState.resetYAuto()
+                                    lastYTapMs = 0L
+                                } else {
+                                    lastYTapMs = downTime
+                                    lastYTapY = startY
+                                }
+                            }
+                        } finally {
+                            yState.yAxisDragging = false
+                        }
+                    }
+                },
+        ) {
             val padTop = 16.dp.toPx()
             val padBot = 22.dp.toPx()
             val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
             if (plotH < 8f) return@Canvas
-            val zeroY = padTop + (maxPos / range).toFloat() * plotH
-            val digits = if (isMonthGranularity) 0 else 1
-            val ticks = listOf(
-                formatSignedR(maxPos, digits) to padTop,
-                "0R" to zeroY,
-                formatSignedR(maxNeg, digits) to (padTop + plotH),
-            )
+            val plotBottom = padTop + plotH
+            val (yMin, yMax) = if (!yState.yAuto && yState.yBaseRPerPx > 0.0) {
+                val span = max(0.2, (yState.yBaseRPerPx * plotH) / yState.yZoom)
+                val lo = yState.yCenter - span / 2.0
+                val hi = yState.yCenter + span / 2.0
+                yState.dispYMin = lo
+                yState.dispYMax = hi
+                lo to hi
+            } else {
+                val lo = if (yState.dispYMin.isNaN()) autoBounds.first else yState.dispYMin
+                val hi = if (yState.dispYMax.isNaN()) autoBounds.second else yState.dispYMax
+                lo to hi
+            }
+            val ySpan = max(0.2, yMax - yMin)
+            fun rToY(value: Double): Float = padTop + ((yMax - value) / ySpan).toFloat() * plotH
+
+            val nextStep = computeNiceYStep(ySpan, plotH, yState.yStep, density.density)
+            if (yState.yStep <= 0.0) {
+                yState.yStep = nextStep
+                yState.prevYStep = nextStep
+                yState.yStepBlend = 1.0f
+            } else if (abs(nextStep - yState.yStep) > 1e-9) {
+                yState.prevYStep = yState.yStep
+                yState.yStep = nextStep
+                yState.yStepBlend = 0.0f
+            }
+
+            val axisTinted = !yState.yAuto || yState.yAxisDragging
+            val axisColor = if (axisTinted) Colors.Blue else Colors.Muted
             val rightEdge = size.width - 5.dp.toPx()
-            for ((text, y) in ticks) {
-                val layout = measurer.measure(text, textStyle(9.5, Colors.Muted, FontWeight.Normal))
+
+            fun drawTickLabel(k: Long, tv: Double, step: Double, stepAlpha: Float) {
+                val y = rToY(tv)
+                if (y < padTop - 1f || y > plotBottom + 1f) return
+                val edgeDist = min(y - padTop, plotBottom - y)
+                val edgeAlpha = if (edgeFadePx > 0f) (edgeDist / edgeFadePx).coerceIn(0f, 1f) else 1f
+                val alpha = (stepAlpha * edgeAlpha).coerceIn(0f, 1f)
+                if (alpha <= 0.02f) return
+                val layout = measurer.measure(
+                    formatNiceTickR(k, tv, step),
+                    textStyle(9.5, axisColor.copy(alpha = alpha), FontWeight.Normal),
+                )
                 val maxLabelY = (size.height - layout.size.height).coerceAtLeast(0f)
                 drawText(
                     layout,
@@ -603,113 +900,195 @@ internal fun BrktZoomableBarChart(
                     ),
                 )
             }
+
+            val curStep = yState.yStep
+            val prevStep = yState.prevYStep
+            val blend = yState.yStepBlend
+            val crossfading = blend < 0.999f && prevStep > 0.0 && abs(prevStep - curStep) > 1e-9
+            if (crossfading) {
+                for ((k, tv) in niceYTicksInRange(yMin, yMax, prevStep)) {
+                    if (!isSharedNiceTick(tv, curStep)) drawTickLabel(k, tv, prevStep, 1f - blend)
+                }
+                for ((k, tv) in niceYTicksInRange(yMin, yMax, curStep)) {
+                    val a = if (isSharedNiceTick(tv, prevStep)) 1f else blend
+                    drawTickLabel(k, tv, curStep, a)
+                }
+            } else {
+                for ((k, tv) in niceYTicksInRange(yMin, yMax, curStep)) {
+                    drawTickLabel(k, tv, curStep, 1f)
+                }
+            }
         }
-        Box(Modifier.width(1.dp).fillMaxHeight().background(Colors.Line))
         Box(
             Modifier
-                .weight(1f)
+                .width(1.dp)
                 .fillMaxHeight()
-                .clipToBounds()
-                .semantics { contentDescription = "R bars chart" }
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val pressed = event.changes.filter { it.pressed }
-                            if (pressed.isEmpty()) break
-                            if (pressed.size >= 2) {
-                                val gestureZoom = event.calculateZoom()
-                                if (abs(gestureZoom - 1f) > 0.005f) {
-                                    currentOnZoom((currentZoom * gestureZoom).coerceIn(0.5f, 3.0f))
+                .background(if (!yState.yAuto || yState.yAxisDragging) Colors.Blue.copy(alpha = 0.65f) else Colors.Line),
+        )
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .semantics { contentDescription = "R bars chart" }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            yState.cancelZoomAnimation()
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val pressed = event.changes.filter { it.pressed }
+                                if (pressed.isEmpty()) break
+                                if (pressed.size >= 2) {
+                                    val gestureZoom = event.calculateZoom()
+                                    if (abs(gestureZoom - 1f) > 0.005f) {
+                                        currentOnZoom((currentZoom * gestureZoom).coerceIn(0.5f, 3.0f))
+                                    }
+                                    event.changes.forEach { it.consume() }
                                 }
-                                event.changes.forEach { it.consume() }
                             }
                         }
                     }
-                }
-                .horizontalScroll(scroll),
-        ) {
-            Canvas(
-                Modifier
-                    .width(contentWidthDp.dp)
-                    .fillMaxHeight()
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            val list = currentBars
-                            if (list.isEmpty()) return@detectTapGestures
-                            val leftPx = with(density) { leftPadDp.dp.toPx() }
-                            val stepPx = with(density) { currentStepDp.dp.toPx() }
-                            val idx = ((offset.x - leftPx) / stepPx).toInt().coerceIn(0, list.lastIndex)
-                            currentOnSelect(list[idx].selection)
-                        }
-                    },
+                    .horizontalScroll(scroll),
             ) {
-                val padTop = 16.dp.toPx()
-                val padBot = 22.dp.toPx()
-                val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
-                val zeroY = padTop + (maxPos / range).toFloat() * plotH
-                val leftPx = leftPadDp.dp.toPx()
-                val stepPx = stepDp.dp.toPx()
-                val barWPx = barWDp.dp.toPx()
-                val radius = CornerRadius(if (barWDp >= 10f) 2.dp.toPx() else 1.dp.toPx())
-                val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
-                val edgePad = 2.dp.toPx()
-                val xAxisTop = size.height - 17.dp.toPx()
-                drawLine(VizZeroDash, Offset(0f, zeroY), Offset(size.width, zeroY), 1.dp.toPx(), pathEffect = dashes)
-
-                bars.forEachIndexed { idx, bar ->
-                    val x = leftPx + idx * stepPx
-                    val h = if (abs(bar.r) < 1e-6) 0f else max(2.dp.toPx(), (abs(bar.r) / range).toFloat() * plotH)
-                    val y = if (bar.r >= 0) zeroY - h else zeroY
-                    val isSel = selectedKey == bar.key
-                    val alpha = if (selectedKey != null && !isSel) 0.50f else 0.94f
-                    if (isSel) {
-                        drawRoundRect(
-                            VizBarHighlight,
-                            Offset(x - 1.dp.toPx(), padTop),
-                            Size(barWPx + 2.dp.toPx(), plotH),
-                            CornerRadius(2.dp.toPx()),
-                        )
-                    }
-                    if (h > 0f) {
-                        drawRoundRect(
-                            color = (if (bar.r >= 0) Colors.Green else Colors.Red).copy(alpha = alpha),
-                            topLeft = Offset(x, y),
-                            size = Size(barWPx, h),
-                            cornerRadius = radius,
-                        )
-                    }
-                    if (showBarValues && abs(bar.r) >= 0.05) {
-                        val txt = formatCellR(bar.r, decimal = !isMonthGranularity)
-                        val layout = measurer.measure(txt, textStyle(8.5, Colors.Text, FontWeight.SemiBold))
-                        val maxTx = (size.width - layout.size.width - edgePad).coerceAtLeast(edgePad)
-                        val tx = (x + (barWPx - layout.size.width) / 2f).coerceIn(edgePad, maxTx)
-                        val ty = if (bar.r >= 0) {
-                            (y - layout.size.height - 2.dp.toPx()).coerceAtLeast(1.dp.toPx())
-                        } else {
-                            (y + h + 2.dp.toPx()).coerceAtMost((xAxisTop - layout.size.height).coerceAtLeast(zeroY))
-                        }
-                        drawText(layout, topLeft = Offset(tx, ty))
-                    }
-                    val showLbl = if (isMonthGranularity) {
-                        bars.size <= 12 || bar.emphasizeLabel || (idx % labelEvery == 0)
+                Canvas(
+                    Modifier
+                        .width(contentWidthDp.dp)
+                        .fillMaxHeight()
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                val list = currentBars
+                                if (list.isEmpty()) return@detectTapGestures
+                                val leftPx = with(density) { leftPadDp.dp.toPx() }
+                                val stepPx = with(density) { currentStepDp.dp.toPx() }
+                                val idx = ((offset.x - leftPx) / stepPx).toInt().coerceIn(0, list.lastIndex)
+                                currentOnSelect(list[idx].selection)
+                            }
+                        },
+                ) {
+                    val padTop = 16.dp.toPx()
+                    val padBot = 22.dp.toPx()
+                    val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
+                    val plotBottom = padTop + plotH
+                    val (yMin, yMax) = if (!yState.yAuto && yState.yBaseRPerPx > 0.0) {
+                        val span = max(0.2, (yState.yBaseRPerPx * plotH) / yState.yZoom)
+                        (yState.yCenter - span / 2.0) to (yState.yCenter + span / 2.0)
                     } else {
-                        idx % labelEvery == 0
+                        val lo = if (yState.dispYMin.isNaN()) autoBounds.first else yState.dispYMin
+                        val hi = if (yState.dispYMax.isNaN()) autoBounds.second else yState.dispYMax
+                        lo to hi
                     }
-                    if (showLbl) {
-                        val lblColor = if (bar.emphasizeLabel && isMonthGranularity) Colors.Text else Colors.Muted
-                        val layout = measurer.measure(bar.shortLabel, textStyle(9.0, lblColor, FontWeight.Normal))
-                        val maxTx = (size.width - layout.size.width - edgePad).coerceAtLeast(edgePad)
-                        val tx = (x + (barWPx - layout.size.width) / 2f).coerceIn(edgePad, maxTx)
-                        drawText(
-                            layout,
-                            topLeft = Offset(
-                                tx,
-                                size.height - layout.size.height - 4.dp.toPx(),
-                            ),
-                        )
+                    val ySpan = max(0.2, yMax - yMin)
+                    fun rToY(value: Double): Float = padTop + ((yMax - value) / ySpan).toFloat() * plotH
+                    val zeroY = rToY(0.0)
+                    val leftPx = leftPadDp.dp.toPx()
+                    val stepPx = stepDp.dp.toPx()
+                    val barWPx = barWDp.dp.toPx()
+                    val radius = CornerRadius(if (barWDp >= 10f) 2.dp.toPx() else 1.dp.toPx())
+                    val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
+                    val edgePad = 2.dp.toPx()
+                    val xAxisTop = size.height - 17.dp.toPx()
+
+                    clipRect(left = 0f, top = padTop, right = size.width, bottom = plotBottom) {
+                        val step = yState.yStep
+                        if (step > 0.0) {
+                            for ((_, tv) in niceYTicksInRange(yMin, yMax, step)) {
+                                val gy = rToY(tv)
+                                if (gy in padTop..plotBottom) {
+                                    drawLine(Colors.Line, Offset(0f, gy), Offset(size.width, gy), 1.dp.toPx())
+                                }
+                            }
+                        }
+                        if (0.0 in yMin..yMax) {
+                            drawLine(VizZeroDash, Offset(0f, zeroY), Offset(size.width, zeroY), 1.dp.toPx(), pathEffect = dashes)
+                        }
+                        bars.forEachIndexed { idx, bar ->
+                            val x = leftPx + idx * stepPx
+                            val rawH = if (abs(bar.r) < 1e-6) 0f else max(2.dp.toPx(), (abs(bar.r) / ySpan).toFloat() * plotH)
+                            val y = if (bar.r >= 0) zeroY - rawH else zeroY
+                            val isSel = selectedKey == bar.key
+                            val alpha = if (selectedKey != null && !isSel) 0.50f else 0.94f
+                            if (isSel) {
+                                drawRoundRect(
+                                    VizBarHighlight,
+                                    Offset(x - 1.dp.toPx(), padTop),
+                                    Size(barWPx + 2.dp.toPx(), plotH),
+                                    CornerRadius(2.dp.toPx()),
+                                )
+                            }
+                            if (rawH > 0f) {
+                                drawRoundRect(
+                                    color = (if (bar.r >= 0) Colors.Green else Colors.Red).copy(alpha = alpha),
+                                    topLeft = Offset(x, y),
+                                    size = Size(barWPx, rawH),
+                                    cornerRadius = radius,
+                                )
+                            }
+                            val tipY = if (bar.r >= 0) y else y + rawH
+                            if (showBarValues && abs(bar.r) >= 0.05 && tipY in padTop..plotBottom) {
+                                val txt = formatCellR(bar.r, decimal = !isMonthGranularity)
+                                val layout = measurer.measure(txt, textStyle(8.5, Colors.Text, FontWeight.SemiBold))
+                                val maxTx = (size.width - layout.size.width - edgePad).coerceAtLeast(edgePad)
+                                val tx = (x + (barWPx - layout.size.width) / 2f).coerceIn(edgePad, maxTx)
+                                val ty = if (bar.r >= 0) {
+                                    (y - layout.size.height - 2.dp.toPx()).coerceAtLeast(padTop + 1.dp.toPx())
+                                } else {
+                                    (y + rawH + 2.dp.toPx()).coerceAtMost((xAxisTop - layout.size.height).coerceAtLeast(zeroY))
+                                }
+                                drawText(layout, topLeft = Offset(tx, ty))
+                            }
+                        }
                     }
+
+                    // X-axis labels strictly outside clipRect so bars never bleed over dates.
+                    bars.forEachIndexed { idx, bar ->
+                        val x = leftPx + idx * stepPx
+                        val showLbl = if (isMonthGranularity) {
+                            bars.size <= 12 || bar.emphasizeLabel || (idx % labelEvery == 0)
+                        } else {
+                            idx % labelEvery == 0
+                        }
+                        if (showLbl) {
+                            val lblColor = if (bar.emphasizeLabel && isMonthGranularity) Colors.Text else Colors.Muted
+                            val layout = measurer.measure(bar.shortLabel, textStyle(9.0, lblColor, FontWeight.Normal))
+                            val maxTx = (size.width - layout.size.width - edgePad).coerceAtLeast(edgePad)
+                            val tx = (x + (barWPx - layout.size.width) / 2f).coerceIn(edgePad, maxTx)
+                            drawText(
+                                layout,
+                                topLeft = Offset(
+                                    tx,
+                                    (size.height - layout.size.height - 4.dp.toPx()).coerceAtLeast(0f),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (bars.isEmpty()) {
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    Txt("No closed trades yet", size = 11.5, color = Colors.Muted, weight = FontWeight.Medium)
+                }
+            }
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !yState.yAuto && bars.isNotEmpty(),
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(120)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 6.dp, top = 6.dp),
+            ) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Colors.BlueBack)
+                        .border(1.dp, Colors.Blue.copy(alpha = 0.5f), RoundedCornerShape(5.dp))
+                        .press("Auto fit Y axis") { yState.resetYAuto() }
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    Alignment.Center,
+                ) {
+                    Txt("Auto", size = 10, color = Colors.Blue, weight = FontWeight.SemiBold)
                 }
             }
         }
@@ -722,11 +1101,13 @@ internal fun BrktZoomControls(
     onZoomChange: (Float) -> Unit,
     steps: List<Float> = BRKT_ZOOM_STEPS,
     enabled: Boolean = true,
+    activeTarget: Float? = null,
 ) {
+    val effectiveZoom = activeTarget ?: zoom
     val minStep = steps.firstOrNull() ?: 1.0f
     val maxStep = steps.lastOrNull() ?: 1.0f
-    val canOut = enabled && zoom > minStep + 0.01f
-    val canIn = enabled && zoom < maxStep - 0.01f
+    val canOut = enabled && effectiveZoom > minStep + 0.01f
+    val canIn = enabled && effectiveZoom < maxStep - 0.01f
     Row(
         Modifier.background(VizSurface2, RoundedCornerShape(7.dp)).padding(2.dp),
         Arrangement.spacedBy(2.dp),
@@ -737,7 +1118,7 @@ internal fun BrktZoomControls(
                 .size(22.dp)
                 .clip(RoundedCornerShape(5.dp))
                 .press("Zoom out", enabled = canOut) {
-                    val prev = steps.lastOrNull { it < zoom - 0.01f } ?: minStep
+                    val prev = steps.lastOrNull { it < effectiveZoom - 0.01f } ?: minStep
                     onZoomChange(prev)
                 },
             Alignment.Center,
@@ -754,7 +1135,7 @@ internal fun BrktZoomControls(
                 .size(22.dp)
                 .clip(RoundedCornerShape(5.dp))
                 .press("Zoom in", enabled = canIn) {
-                    val next = steps.firstOrNull { it > zoom + 0.01f } ?: maxStep
+                    val next = steps.firstOrNull { it > effectiveZoom + 0.01f } ?: maxStep
                     onZoomChange(next)
                 },
             Alignment.Center,
@@ -803,7 +1184,8 @@ internal fun BrktReadoutBar(
         Modifier
             .fillMaxWidth()
             .background(VizSurface2, RoundedCornerShape(7.dp))
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .height(20.dp),
         Arrangement.SpaceBetween,
         Alignment.CenterVertically,
     ) {
@@ -855,7 +1237,7 @@ internal fun BrktHeatmapFooter(
     barSource: String = "Binance FULL",
 ) {
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-        Txt(hint, size = 10, color = Colors.Muted)
+        Txt(hint, Modifier.weight(1f).padding(end = 8.dp), size = 10, color = Colors.Muted)
         if (isHeatmap) {
             Row(Modifier, Arrangement.spacedBy(3.dp), Alignment.CenterVertically) {
                 Txt("Loss", size = 10, color = Colors.Muted)
@@ -1069,9 +1451,20 @@ internal fun BrktExpandedVisualsOverlay(
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.fillMaxSize(),
-        enter = fadeIn(tween(200)) + slideInVertically(tween(220, easing = BrktEase)) { it / 18 },
-        exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 22 },
+        enter = fadeIn(tween(240, easing = BrktEase)) +
+            slideInVertically(tween(240, easing = BrktEase)) { it / 18 } +
+            scaleIn(tween(240, easing = BrktEase), initialScale = 0.97f),
+        exit = fadeOut(tween(180)) +
+            slideOutVertically(tween(180)) { it / 22 } +
+            scaleOut(tween(180), targetScale = 0.98f),
     ) {
+        var historyOpen by remember(visible) { mutableStateOf(true) }
+        LaunchedEffect(selection?.key) {
+            if (selection != null) historyOpen = true
+        }
+        val hasPullUpHistory = lazyTradeTray != null || tradeTray != null
+        val density = LocalDensity.current
+
         Column(
             Modifier
                 .fillMaxSize()
@@ -1179,40 +1572,141 @@ internal fun BrktExpandedVisualsOverlay(
                         }
                     }
                 }
-                viewportContent(Modifier.weight(1f).fillMaxWidth())
-                if (customReadout != null) {
-                    customReadout()
-                } else if (showReadout) {
-                    BrktReadoutBar(
-                        selection = selection,
-                        emptyLabel = emptyReadoutLabel,
-                        emptyTrailing = emptyReadoutTrailing,
-                        showClear = showClearFilter,
-                        onClear = onClearFilter,
-                        useClearIcon = useClearIcon,
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val infoChromeHeight = if (customReadout != null) 128.dp else 72.dp
+                    val avail = (maxHeight - infoChromeHeight).coerceAtLeast(0.dp)
+                    val maxHistory = (avail - 140.dp).coerceAtLeast(0.dp)
+                    val openHistoryHeight = (avail - 228.dp)
+                        .coerceAtMost(340.dp)
+                        .coerceAtMost(maxHistory)
+                        .coerceAtLeast(if (maxHistory >= 110.dp) 110.dp else maxHistory)
+                    val animatedHistoryHeight by animateDpAsState(
+                        targetValue = if (hasPullUpHistory && historyOpen) openHistoryHeight else 0.dp,
+                        animationSpec = tween(260, easing = BrktEase),
+                        label = "pullUpHistoryHeight",
                     )
-                }
-                if (lazyTradeTray != null) {
-                    LazyColumn(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 176.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Colors.Surface),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        content = lazyTradeTray,
+                    val historyAlpha by animateFloatAsState(
+                        targetValue = if (historyOpen) 1f else 0f,
+                        animationSpec = tween(200),
+                        label = "pullUpHistoryAlpha",
                     )
-                } else if (tradeTray != null) {
+                    val chevronRot = animatedChevronRotation(!historyOpen)
+                    var dragAccum by remember { mutableFloatStateOf(0f) }
+
                     Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 156.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Colors.Surface)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        tradeTray()
+                        viewportContent(Modifier.weight(1f).fillMaxWidth())
+
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Colors.Surface)
+                                .border(1.dp, Colors.Line, RoundedCornerShape(10.dp)),
+                        ) {
+                            // Drag & tap pull-up handle + Info header (isolated from inner History scroll).
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (hasPullUpHistory) {
+                                            Modifier.draggable(
+                                                orientation = Orientation.Vertical,
+                                                state = rememberDraggableState { delta -> dragAccum += delta },
+                                                onDragStarted = { dragAccum = 0f },
+                                                onDragStopped = { velocity ->
+                                                    val thresholdPx = with(density) { 28.dp.toPx() }
+                                                    val flingPx = with(density) { 400.dp.toPx() }
+                                                    historyOpen = when {
+                                                        velocity < -flingPx -> true
+                                                        velocity > flingPx -> false
+                                                        dragAccum < -thresholdPx -> true
+                                                        dragAccum > thresholdPx -> false
+                                                        else -> historyOpen
+                                                    }
+                                                    dragAccum = 0f
+                                                },
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(start = 8.dp, top = 5.dp, end = 8.dp, bottom = 7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (hasPullUpHistory) {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .press(
+                                                if (historyOpen) "Collapse trade history" else "Expand trade history",
+                                            ) { historyOpen = !historyOpen }
+                                            .padding(vertical = 2.dp),
+                                        Arrangement.SpaceBetween,
+                                        Alignment.CenterVertically,
+                                    ) {
+                                        Txt(
+                                            if (historyOpen) "History" else "Pull up for history",
+                                            size = 10,
+                                            color = Colors.Muted,
+                                            weight = FontWeight.Medium,
+                                        )
+                                        Box(
+                                            Modifier
+                                                .width(34.dp)
+                                                .height(3.5.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(Colors.Line),
+                                        )
+                                        IconView(
+                                            Icon.Down,
+                                            11,
+                                            Colors.Muted,
+                                            2.0,
+                                            Modifier.graphicsLayer { rotationZ = chevronRot },
+                                        )
+                                    }
+                                }
+                                if (customReadout != null) {
+                                    customReadout()
+                                } else if (showReadout) {
+                                    BrktReadoutBar(
+                                        selection = selection,
+                                        emptyLabel = emptyReadoutLabel,
+                                        emptyTrailing = emptyReadoutTrailing,
+                                        showClear = showClearFilter,
+                                        onClear = onClearFilter,
+                                        useClearIcon = useClearIcon,
+                                    )
+                                }
+                            }
+                            if (hasPullUpHistory && animatedHistoryHeight > 1.dp) {
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.Line))
+                                if (lazyTradeTray != null) {
+                                    LazyColumn(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(animatedHistoryHeight)
+                                            .alpha(historyAlpha),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        content = lazyTradeTray,
+                                    )
+                                } else if (tradeTray != null) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(animatedHistoryHeight)
+                                            .alpha(historyAlpha)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                    ) {
+                                        tradeTray()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 if (showFooter) {
