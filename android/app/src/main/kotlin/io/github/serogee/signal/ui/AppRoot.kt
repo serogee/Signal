@@ -158,14 +158,15 @@ private fun MainScreens(app: SignalApp) {
     val brktSettings = rememberBrktSettings(app)
     val brktBotSettings = rememberBrktBotSettings(app)
     val botStatus = app.database.brktBotStatus.collectAsStateWithLifecycle(null).value
-    val botDemoResults = app.database.brktBotDemoResults.collectAsStateWithLifecycle(null).value?.value
-    val botLiveResults = app.database.brktBotLiveResults.collectAsStateWithLifecycle(null).value?.value
-    val v5Results = app.database.results.collectAsStateWithLifecycle(null).value
-    val v5BacktestDelta = app.database.v5BacktestDelta.collectAsStateWithLifecycle(null).value?.value
-    val brktResults = app.database.brktResults.collectAsStateWithLifecycle(null).value
-    val v5Alerts = app.database.alerts.collectAsStateWithLifecycle(null).value
-    val brktAlerts = app.database.brktAlerts.collectAsStateWithLifecycle(null).value
-    val brktBotAlerts = app.database.brktBotAlerts.collectAsStateWithLifecycle(emptyList()).value
+    val isBrkt = strategy == Strategy.BRKT
+    val botDemoResults = if (isBrkt) app.database.brktBotDemoResults.collectAsStateWithLifecycle(null).value?.value else null
+    val botLiveResults = if (isBrkt) app.database.brktBotLiveResults.collectAsStateWithLifecycle(null).value?.value else null
+    val v5Results = if (!isBrkt) app.database.results.collectAsStateWithLifecycle(null).value else null
+    val v5BacktestDelta = if (!isBrkt) app.database.v5BacktestDelta.collectAsStateWithLifecycle(null).value?.value else null
+    val brktResults = if (isBrkt) app.database.brktResults.collectAsStateWithLifecycle(null).value else null
+    val v5Alerts = if (!isBrkt) app.database.alerts.collectAsStateWithLifecycle(null).value else null
+    val brktAlerts = if (isBrkt) app.database.brktAlerts.collectAsStateWithLifecycle(null).value else null
+    val brktBotAlerts = if (isBrkt) app.database.brktBotAlerts.collectAsStateWithLifecycle(emptyList()).value else emptyList()
     val coins = rememberCoins(app, settings)
     val brktCoins = rememberBrktCoins(app, brktSettings)
     AlertsEffect(app)
@@ -194,8 +195,12 @@ private fun MainScreens(app: SignalApp) {
     val v5Value = settings.value ?: Settings()
     val brktValue = brktSettings.value ?: BrktSettings()
     val botValue = brktBotSettings.value ?: BrktBotSettings()
-    val brktDeltaFlow = remember(brktValue.capMode) { app.database.brktBacktestDelta(brktValue.capMode) }
-    val brktBacktestDelta = brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value
+    val brktBacktestDelta = if (isBrkt || page == Page.BrktSettings) {
+        val brktDeltaFlow = remember(brktValue.capMode) { app.database.brktBacktestDelta(brktValue.capMode) }
+        brktDeltaFlow.collectAsStateWithLifecycle(null).value?.value
+    } else {
+        null
+    }
     val currentActive = if (strategy == Strategy.BRKT) brktValue.enabled else v5Value.enabled
     val botRecovering = isLiveBotRecovering(
         mode = botValue.mode,
@@ -208,7 +213,7 @@ private fun MainScreens(app: SignalApp) {
         botStatus?.value?.locked == true -> Colors.Red
         botRecovering -> Colors.Yellow
         botValue.enabled && botValue.mode == BotMode.LIVE -> Colors.Green
-        botValue.enabled && botValue.mode == BotMode.DEMO -> Colors.Yellow
+        botValue.enabled && botValue.mode == BotMode.DEMO -> Colors.Orange
         else -> null
     }
 
@@ -420,13 +425,12 @@ private fun MainScreens(app: SignalApp) {
                         onBigger = { timeFramesOpen = true },
                         onBack = closePage,
                     )
-                    if (timeFramesOpen) {
-                        TimeFrameSheet(
-                            bigger = v5Value.bigger,
-                            onPick = { bigger -> settings.change { it.copy(bigger = bigger) } },
-                            onClose = { timeFramesOpen = false },
-                        )
-                    }
+                    TimeFrameSheet(
+                        bigger = v5Value.bigger,
+                        onPick = { bigger -> settings.change { it.copy(bigger = bigger) } },
+                        onClose = { timeFramesOpen = false },
+                        visible = timeFramesOpen,
+                    )
                 }
                 Page.BrktSettings -> FullPage {
                     BrktSettingsPage(

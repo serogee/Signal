@@ -592,35 +592,34 @@ fun BrktBotSettingsPage(
             }
         }
 
-        if (resetConfirmOpen) {
-            DragDismissSheet(
-                visible = true,
-                onDismiss = { resetConfirmOpen = false },
-                scrimLabel = "Cancel reset",
-                paneTitleText = "Reset Demo ledger",
-                sheetBackground = Colors.Sheet,
+        DragDismissSheet(
+            visible = resetConfirmOpen,
+            onDismiss = { resetConfirmOpen = false },
+            scrimLabel = "Cancel reset",
+            paneTitleText = "Reset Demo ledger",
+            sheetBackground = Colors.Sheet,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
+                Arrangement.spacedBy(12.dp),
             ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
-                    Arrangement.spacedBy(12.dp),
-                ) {
-                    Txt("Reset Demo ledger", size = 16, weight = FontWeight.SemiBold)
-                    Txt(
-                        "Clears all open Demo trades, Demo history, and resets balance to ${fmt2(settings.demoStartingUsdt)} USDT.",
-                        size = 13,
-                        color = Colors.Muted,
-                        maxLines = 3,
-                    )
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) {
-                            WideButton("Cancel", { resetConfirmOpen = false }, main = false)
-                        }
-                        Box(Modifier.weight(1f)) {
-                            WideButton("Reset Demo", {
-                                resetConfirmOpen = false
-                                onResetDemoLedger()
-                            })
-                        }
+                Txt("Reset Demo ledger", size = 16, weight = FontWeight.SemiBold)
+                Txt(
+                    "Clears all open Demo trades, Demo history, and resets balance to ${fmt2(settings.demoStartingUsdt)} USDT.",
+                    size = 13,
+                    color = Colors.Muted,
+                    maxLines = 3,
+                )
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        WideButton("Cancel", { resetConfirmOpen = false }, main = false)
+                    }
+                    Box(Modifier.weight(1f)) {
+                        WideButton("Reset Demo", {
+                            if (!resetConfirmOpen) return@WideButton
+                            resetConfirmOpen = false
+                            onResetDemoLedger()
+                        })
                     }
                 }
             }

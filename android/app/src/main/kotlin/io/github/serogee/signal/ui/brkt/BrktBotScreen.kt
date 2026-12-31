@@ -441,6 +441,26 @@ fun BrktBotScreen(
                                 }
                             }
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                val statusText = when {
+                                    isLocked -> "Locked"
+                                    isRecovering -> "Recovering..."
+                                    isEnabled && activeMode == BotMode.DEMO -> "Demo On"
+                                    isEnabled && activeMode == BotMode.LIVE -> "Live On"
+                                    else -> "Paused"
+                                }
+                                val targetStatusColor = when {
+                                    isLocked -> Colors.Red
+                                    isRecovering -> Colors.Yellow
+                                    isEnabled && activeMode == BotMode.DEMO -> Colors.Orange
+                                    isEnabled && activeMode == BotMode.LIVE -> Colors.Green
+                                    else -> Colors.Muted
+                                }
+                                val statusColor by animateColorAsState(
+                                    targetValue = targetStatusColor,
+                                    animationSpec = tween(220),
+                                    label = "botStatusColor",
+                                )
+                                Txt(statusText, size = 11.5, color = statusColor, weight = FontWeight.Medium)
                                 BotModeSwitch(
                                     on = isEnabled,
                                     mode = activeMode,
@@ -461,26 +481,6 @@ fun BrktBotScreen(
                                         }
                                     },
                                 )
-                                val statusText = when {
-                                    isLocked -> "Locked"
-                                    isRecovering -> "Recovering..."
-                                    isEnabled && activeMode == BotMode.DEMO -> "Demo On"
-                                    isEnabled && activeMode == BotMode.LIVE -> "Live On"
-                                    else -> "Paused"
-                                }
-                                val targetStatusColor = when {
-                                    isLocked -> Colors.Red
-                                    isRecovering -> Colors.Yellow
-                                    isEnabled && activeMode == BotMode.DEMO -> Colors.Yellow
-                                    isEnabled && activeMode == BotMode.LIVE -> Colors.Green
-                                    else -> Colors.Muted
-                                }
-                                val statusColor by animateColorAsState(
-                                    targetValue = targetStatusColor,
-                                    animationSpec = tween(220),
-                                    label = "botStatusColor",
-                                )
-                                Txt(statusText, size = 11.5, color = statusColor, weight = FontWeight.Medium)
                             }
                         }
 
@@ -705,45 +705,48 @@ fun BrktBotScreen(
         }
 
         // Confirmation / Warning sheet on enable or mode switch
-        pendingConfirm?.let { confirm ->
-            val isLiveTarget = confirm.targetMode == BotMode.LIVE
-            val statusLoading = isLiveTarget && liveStatus == null
-            val targetAcc = when (confirm.targetMode) {
-                BotMode.DEMO -> liveStatus?.demo ?: BotAccountSummary(
-                    walletUsdt = botSettings.demoStartingUsdt,
-                    freeMarginUsdt = botSettings.demoStartingUsdt,
-                    startingUsdt = botSettings.demoStartingUsdt,
+        var renderedConfirm by remember { mutableStateOf(pendingConfirm) }
+        if (pendingConfirm != null) renderedConfirm = pendingConfirm
+        val shownConfirm = renderedConfirm
+        DragDismissSheet(
+            visible = pendingConfirm != null && shownConfirm != null,
+            onDismiss = { pendingConfirm = null },
+            scrimLabel = "Cancel",
+            paneTitleText = shownConfirm?.title,
+            sheetBackground = Colors.Sheet,
+        ) {
+            shownConfirm?.let { confirm ->
+                val isLiveTarget = confirm.targetMode == BotMode.LIVE
+                val statusLoading = isLiveTarget && liveStatus == null
+                val targetAcc = when (confirm.targetMode) {
+                    BotMode.DEMO -> liveStatus?.demo ?: BotAccountSummary(
+                        walletUsdt = botSettings.demoStartingUsdt,
+                        freeMarginUsdt = botSettings.demoStartingUsdt,
+                        startingUsdt = botSettings.demoStartingUsdt,
+                    )
+                    BotMode.LIVE -> liveStatus?.live ?: BotAccountSummary(
+                        walletUsdt = 0.0,
+                        freeMarginUsdt = 0.0,
+                        startingUsdt = 0.0,
+                        runwayR = 0,
+                    )
+                }
+                val targetPreview = computeBotRiskPreview(
+                    botSettings.copy(mode = confirm.targetMode),
+                    targetAcc.walletUsdt,
+                    capMode,
+                    serverCap,
                 )
-                BotMode.LIVE -> liveStatus?.live ?: BotAccountSummary(
-                    walletUsdt = 0.0,
-                    freeMarginUsdt = 0.0,
-                    startingUsdt = 0.0,
-                    runwayR = 0,
-                )
-            }
-            val targetPreview = computeBotRiskPreview(
-                botSettings.copy(mode = confirm.targetMode),
-                targetAcc.walletUsdt,
-                capMode,
-                serverCap,
-            )
-            val warningText = when {
-                isLiveTarget && confirm.enableAfter ->
-                    "Real Binance USDT-M Futures orders will execute automatically at :00 UTC using Isolated ${botSettings.leverage}x margin."
-                isLiveTarget ->
-                    "Switches to Live Bot (stays paused). Turning it On will execute real Binance USDT-M Futures orders at :00 UTC using Isolated ${botSettings.leverage}x margin."
-                confirm.enableAfter ->
-                    "Virtual Demo Bot runs on live Mainnet prices with 0.10% slippage, real funding, and zero real money at risk."
-                else ->
-                    "Switches to Virtual Demo Bot (stays paused). Runs on live Mainnet prices with zero real money at risk once turned On."
-            }
-            DragDismissSheet(
-                visible = true,
-                onDismiss = { pendingConfirm = null },
-                scrimLabel = "Cancel",
-                paneTitleText = confirm.title,
-                sheetBackground = Colors.Sheet,
-            ) {
+                val warningText = when {
+                    isLiveTarget && confirm.enableAfter ->
+                        "Real Binance USDT-M Futures orders will execute automatically at :00 UTC using Isolated ${botSettings.leverage}x margin."
+                    isLiveTarget ->
+                        "Switches to Live Bot (stays paused). Turning it On will execute real Binance USDT-M Futures orders at :00 UTC using Isolated ${botSettings.leverage}x margin."
+                    confirm.enableAfter ->
+                        "Virtual Demo Bot runs on live Mainnet prices with 0.10% slippage, real funding, and zero real money at risk."
+                    else ->
+                        "Switches to Virtual Demo Bot (stays paused). Runs on live Mainnet prices with zero real money at risk once turned On."
+                }
                 Column(
                     Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
                     Arrangement.spacedBy(12.dp),
@@ -761,13 +764,13 @@ fun BrktBotScreen(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (isLiveTarget) Colors.RedBack else Colors.YellowBack)
+                            .background(if (isLiveTarget) Colors.RedBack else Colors.OrangeBack)
                             .padding(11.dp),
                     ) {
                         Txt(
                             warningText,
                             size = 12,
-                            color = if (isLiveTarget) Colors.Red else Colors.Yellow,
+                            color = if (isLiveTarget) Colors.Red else Colors.Orange,
                             maxLines = 3,
                         )
                     }
@@ -804,8 +807,9 @@ fun BrktBotScreen(
                             else -> confirm.ctaLabel
                         },
                         onClick = {
+                            val active = pendingConfirm ?: return@WideButton
                             pendingConfirm = null
-                            onEnableOrSwitchMode(confirm.targetMode, confirm.enableAfter)
+                            onEnableOrSwitchMode(active.targetMode, active.enableAfter)
                         },
                         enabled = !statusLoading && !missingLiveKeys,
                     )
@@ -814,78 +818,81 @@ fun BrktBotScreen(
         }
 
         // Unlock confirmation sheet (prevents accidental 1-tap unlock after safety lock)
-        if (unlockConfirmOpen) {
-            DragDismissSheet(
-                visible = true,
-                onDismiss = { unlockConfirmOpen = false },
-                scrimLabel = "Cancel unlock",
-                paneTitleText = "Unlock ${activeMode.title}",
-                sheetBackground = Colors.Sheet,
+        DragDismissSheet(
+            visible = unlockConfirmOpen,
+            onDismiss = { unlockConfirmOpen = false },
+            scrimLabel = "Cancel unlock",
+            paneTitleText = "Unlock ${activeMode.title}",
+            sheetBackground = Colors.Sheet,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
+                Arrangement.spacedBy(12.dp),
             ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 20.dp),
-                    Arrangement.spacedBy(12.dp),
+                Txt("Unlock ${activeMode.title}?", size = 16, weight = FontWeight.SemiBold)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Colors.RedBack)
+                        .padding(11.dp),
                 ) {
-                    Txt("Unlock ${activeMode.title}?", size = 16, weight = FontWeight.SemiBold)
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Colors.RedBack)
-                            .padding(11.dp),
-                    ) {
-                        Txt(
-                            liveStatus?.lockReason ?: "Safety lock engaged. New entries are halted until unlocked.",
-                            size = 12,
-                            color = Colors.Red,
-                            maxLines = 3,
-                        )
-                    }
                     Txt(
-                        "Unlocking resumes :00 UTC entries after confirming the issue is resolved. Existing SL and TP orders stay armed.",
-                        size = 12.5,
-                        color = Colors.Muted,
+                        liveStatus?.lockReason ?: "Safety lock engaged. New entries are halted until unlocked.",
+                        size = 12,
+                        color = Colors.Red,
                         maxLines = 3,
                     )
-                    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.weight(1f)) {
-                            WideButton("Cancel", { unlockConfirmOpen = false }, main = false)
-                        }
-                        Box(Modifier.weight(1f)) {
-                            WideButton("Unlock", {
-                                unlockConfirmOpen = false
-                                onUnlock()
-                            })
-                        }
+                }
+                Txt(
+                    "Unlocking resumes :00 UTC entries after confirming the issue is resolved. Existing SL and TP orders stay armed.",
+                    size = 12.5,
+                    color = Colors.Muted,
+                    maxLines = 3,
+                )
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        WideButton("Cancel", { unlockConfirmOpen = false }, main = false)
                     }
-                    if (botSettings.lockOnFailingHealth) {
-                        WideButton(
-                            text = "Unlock & turn off Lock on Failing",
-                            onClick = {
-                                unlockConfirmOpen = false
-                                onUnlockAndDisableHealthLock()
-                            },
-                            main = false,
-                        )
+                    Box(Modifier.weight(1f)) {
+                        WideButton("Unlock", {
+                            if (!unlockConfirmOpen) return@WideButton
+                            unlockConfirmOpen = false
+                            onUnlock()
+                        })
                     }
+                }
+                if (botSettings.lockOnFailingHealth) {
+                    WideButton(
+                        text = "Unlock & turn off Lock on Failing",
+                        onClick = {
+                            if (!unlockConfirmOpen) return@WideButton
+                            unlockConfirmOpen = false
+                            onUnlockAndDisableHealthLock()
+                        },
+                        main = false,
+                    )
                 }
             }
         }
 
         // Manual Close confirmation sheet (triggered from swipe-left Close)
-        pendingClose?.let { pos ->
-            DragDismissSheet(
-                visible = true,
-                onDismiss = { pendingClose = null },
-                scrimLabel = "Cancel close",
-                paneTitleText = "Close ${pos.symbol}",
-                sheetBackground = Colors.Sheet,
-            ) {
+        var renderedClose by remember { mutableStateOf(pendingClose) }
+        if (pendingClose != null) renderedClose = pendingClose
+        val shownClose = renderedClose
+        DragDismissSheet(
+            visible = pendingClose != null && shownClose != null,
+            onDismiss = { pendingClose = null },
+            scrimLabel = "Cancel close",
+            paneTitleText = shownClose?.let { "Close ${it.symbol}" },
+            sheetBackground = Colors.Sheet,
+        ) {
+            shownClose?.let { pos ->
                 BotCloseConfirmContent(
                     pos = pos,
                     onCancel = { pendingClose = null },
                     onConfirm = {
-                        val target = pos
+                        val target = pendingClose ?: return@BotCloseConfirmContent
                         pendingClose = null
                         onClosePosition(target)
                     },
@@ -1073,7 +1080,7 @@ private fun BotModeSwitch(
     val targetActiveColor = when {
         locked -> Colors.Red
         recovering -> Colors.Yellow
-        mode == BotMode.DEMO -> Colors.Yellow
+        mode == BotMode.DEMO -> Colors.Orange
         else -> Colors.Green
     }
     val activeColor by animateColorAsState(

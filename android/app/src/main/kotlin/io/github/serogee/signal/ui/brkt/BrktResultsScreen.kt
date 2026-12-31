@@ -448,7 +448,7 @@ private fun BrktResultsSourceSwitch(
                     val dotColor = when (option) {
                         BrktResultsSource.ALL -> Colors.Blue
                         BrktResultsSource.PAPER -> Colors.Muted
-                        BrktResultsSource.DEMO -> Colors.Yellow
+                        BrktResultsSource.DEMO -> Colors.Orange
                         BrktResultsSource.LIVE -> Colors.Green
                     }
                     Row(

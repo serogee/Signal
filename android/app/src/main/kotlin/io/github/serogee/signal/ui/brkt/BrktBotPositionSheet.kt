@@ -1,5 +1,6 @@
 package io.github.serogee.signal.ui.brkt
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.tween
@@ -233,6 +234,9 @@ internal fun BrktBotPositionSheet(
             sheetBackground = Colors.Sheet,
         ) {
             if (shown != null) {
+                BackHandler(enabled = position != null && confirmingClose) {
+                    confirmingClose = false
+                }
                 AnimatedContent(
                     targetState = confirmingClose,
                     transitionSpec = {
@@ -254,8 +258,10 @@ internal fun BrktBotPositionSheet(
                             pos = shown,
                             onCancel = { confirmingClose = false },
                             onConfirm = {
+                                val active = position ?: return@BotCloseConfirmContent
+                                if (!confirmingClose) return@BotCloseConfirmContent
                                 confirmingClose = false
-                                onClosePosition(shown)
+                                onClosePosition(active)
                                 onDismiss()
                             },
                         )
@@ -316,8 +322,8 @@ private fun BotPositionDetailsContent(
 
     val isLive = pos.mode == BotMode.LIVE
     val modeLabel = if (isLive) "Live" else "Demo"
-    val modeColor = if (isLive) Colors.Green else Colors.Yellow
-    val modeBg = if (isLive) Colors.GreenBack else Colors.YellowBack
+    val modeColor = if (isLive) Colors.Green else Colors.Orange
+    val modeBg = if (isLive) Colors.GreenBack else Colors.OrangeBack
 
     val armedLabel = when {
         pos.slArmed && pos.tpArmed -> "SL/TP armed"

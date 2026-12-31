@@ -342,16 +342,23 @@ fun blendBrktResults(
 
     // Cross-span lookups (Live > Demo) strictly for tagging Paper rows in ALL and PAPER across midnight boundaries.
     val annotatePaper = source == BrktResultsSource.ALL || source == BrktResultsSource.PAPER
+    val liveNormalKeys = HashSet<String>()
     val manualLookup = HashMap<String, BotClosedTrade>()
     if (annotatePaper) {
         for (tr in live?.recent.orEmpty() + liveAll?.recent.orEmpty()) {
+            val k = botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt)
             if (tr.exitReason == BotExitReason.MANUAL_CLOSE) {
-                manualLookup.putIfAbsent(botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt), tr)
+                manualLookup.putIfAbsent(k, tr)
+            } else {
+                liveNormalKeys.add(k)
             }
         }
         for (tr in demo?.recent.orEmpty() + demoAll?.recent.orEmpty()) {
             if (tr.exitReason == BotExitReason.MANUAL_CLOSE) {
-                manualLookup.putIfAbsent(botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt), tr)
+                val k = botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt)
+                if (k !in liveNormalKeys) {
+                    manualLookup.putIfAbsent(k, tr)
+                }
             }
         }
     }
@@ -359,10 +366,16 @@ fun blendBrktResults(
     val skipLookup = HashMap<String, Pair<BotMode, BotSkippedEntry>>()
     if (annotatePaper) {
         for (sk in live?.skips.orEmpty() + liveAll?.skips.orEmpty()) {
-            skipLookup.putIfAbsent(skipDedupeKey(sk.symbol, sk.side, sk.barOpenTime), BotMode.LIVE to sk)
+            val k = skipDedupeKey(sk.symbol, sk.side, sk.barOpenTime)
+            if (k !in liveNormalKeys) {
+                skipLookup.putIfAbsent(k, BotMode.LIVE to sk)
+            }
         }
         for (sk in demo?.skips.orEmpty() + demoAll?.skips.orEmpty()) {
-            skipLookup.putIfAbsent(skipDedupeKey(sk.symbol, sk.side, sk.barOpenTime), BotMode.DEMO to sk)
+            val k = skipDedupeKey(sk.symbol, sk.side, sk.barOpenTime)
+            if (k !in liveNormalKeys) {
+                skipLookup.putIfAbsent(k, BotMode.DEMO to sk)
+            }
         }
     }
 
