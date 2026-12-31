@@ -153,6 +153,7 @@ fun BrktPriceChart(
     anchorTime: Long? = null,
     exitTime: Long? = null,
     exitWon: Boolean? = null,
+    exitPrice: Double? = null,
 ) {
     val targetStartBarsBack = brktAnchorBarsBack(candles, anchorTime)
     val targetAnchorAlpha = if (anchorTime != null) 1f else 0f
@@ -222,10 +223,13 @@ fun BrktPriceChart(
         val end = width + window.back * step
         val visible = visibleCandles(candles, end, step, plot)
 
+        val validExitPrice = exitPrice?.takeIf { it > 0.0 }
+        val resolvedExitPrice = validExitPrice ?: if (exitWon != false) shownTarget else shownStop
         val extras = buildList {
             if (coin.prevHigh > 0) add(coin.prevHigh)
             if (coin.prevLow > 0) add(coin.prevLow)
             if (sweepLevel != null && sweepLevel.second > 0) add(sweepLevel.second)
+            if (isClosed && validExitPrice != null) add(validExitPrice)
             tags.forEach { add(it.price) }
         }
         val values = visible.flatMap { (_, c) -> listOf(c.low, c.high) } + extras
@@ -283,8 +287,9 @@ fun BrktPriceChart(
                 drawVerticalDashes(Colors.Text.copy(alpha = 0.28f * shownAnchorAlpha), rawEntryX, topY, botY)
             }
             if (isClosed && rawExitX in 0f..plot) {
-                val topY = minOf(y(shownStop), y(shownTarget))
-                val botY = maxOf(y(shownStop), y(shownTarget))
+                val exitY = y(resolvedExitPrice)
+                val topY = minOf(y(shownStop), y(shownTarget), exitY)
+                val botY = maxOf(y(shownStop), y(shownTarget), exitY)
                 val exitColor = if (exitWon != false) Colors.Green else Colors.Red
                 drawVerticalDashes(exitColor.copy(alpha = 0.34f), rawExitX, topY, botY)
             }
@@ -304,7 +309,7 @@ fun BrktPriceChart(
             }
             if (isClosed && rawExitX in 0f..plot) {
                 val exitColor = if (exitWon != false) Colors.Green else Colors.Red
-                val exitY = y(if (exitWon != false) shownTarget else shownStop)
+                val exitY = y(resolvedExitPrice)
                 val pt = Offset(rawExitX, exitY)
                 drawCircle(Colors.Black, 4.5.dp.toPx(), pt)
                 drawCircle(exitColor, 3.2.dp.toPx(), pt)
