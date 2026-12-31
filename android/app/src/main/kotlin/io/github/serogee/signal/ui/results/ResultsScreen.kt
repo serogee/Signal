@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -108,6 +109,8 @@ import io.github.serogee.signal.ui.brkt.brktRowTimestamp
 import io.github.serogee.signal.ui.brkt.brktWinVerdictOf
 import io.github.serogee.signal.ui.brkt.brktYearMonthOf
 import io.github.serogee.signal.ui.brkt.buildCurveSeries
+import io.github.serogee.signal.ui.brkt.isPeriodSelectionPresent
+import io.github.serogee.signal.ui.brkt.sliceNewestFirstByCurveRange
 import io.github.serogee.signal.ui.brkt.formatRangeEndpoint
 import io.github.serogee.signal.ui.brkt.groupByBrktMonth
 import io.github.serogee.signal.ui.brkt.monthShort
@@ -344,27 +347,6 @@ private fun V5LiveResultsSection(
         val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
         brktGroupBySundayCalendar(liveDays, maxDate = cap)
     }
-    val filteredRecent = remember(period.recent, selectedPeriod, bucketZone) {
-        val sel = selectedPeriod ?: return@remember period.recent
-        period.recent.filter { sel.matchesTrade(it.time, dateInZone(it.time, bucketZone)) }
-    }
-    val groupedRecent = remember(filteredRecent, useUtc) {
-        groupByBrktMonth(
-            items = filteredRecent,
-            yearMonthOf = { brktYearMonthOf(it.time, useUtc = useUtc) },
-            keyOf = { idx, tr -> "v5-live-${tr.symbol}-${tr.time}-$idx" },
-        )
-    }
-    val liveKpis = remember(period, span, now, liveDays, greenMo, totalMo, settings.stopLoss) {
-        buildV5LiveKpiTiles(period, span, now, liveDays, greenMo, totalMo, settings.stopLoss / 100.0)
-    }
-    val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
-        selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
-    }
-    val clearSelection = {
-        selectedPeriod = null
-        curveState.clearSelection()
-    }
     val curveSeries = remember(period.curvePoints, period.curve, period.recent, period.from, now) {
         val enriched = if (period.curvePoints.isNotEmpty() && period.recent.isNotEmpty()) {
             val recentOldest = period.recent.asReversed()
@@ -385,6 +367,40 @@ private fun V5LiveResultsSection(
             period.curvePoints
         }
         buildCurveSeries(enriched, period.curve, period.from, now)
+    }
+    LaunchedEffect(period.trades, liveBars, monthBlocks, dayBlocks, chartMode, gran) {
+        val sel = selectedPeriod ?: return@LaunchedEffect
+        if (sel is BrktVisualSelection.Range) return@LaunchedEffect
+        if (period.trades == 0 || chartMode == BrktPerfMode.Curve ||
+            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, liveBars, monthBlocks, dayBlocks)
+        ) {
+            selectedPeriod = null
+        }
+    }
+    val filteredRecent = remember(period.recent, selectedPeriod, bucketZone, curveSeries.tradeCount) {
+        val sel = selectedPeriod ?: return@remember period.recent
+        if (sel is BrktVisualSelection.Range && period.recent.size == curveSeries.tradeCount) {
+            sliceNewestFirstByCurveRange(period.recent, sel.startIdx, sel.endIdx)
+        } else {
+            period.recent.filter { sel.matchesTrade(it.time, dateInZone(it.time, bucketZone)) }
+        }
+    }
+    val groupedRecent = remember(filteredRecent, useUtc) {
+        groupByBrktMonth(
+            items = filteredRecent,
+            yearMonthOf = { brktYearMonthOf(it.time, useUtc = useUtc) },
+            keyOf = { idx, tr -> "v5-live-${tr.symbol}-${tr.time}-$idx" },
+        )
+    }
+    val liveKpis = remember(period, span, now, liveDays, greenMo, totalMo, settings.stopLoss) {
+        buildV5LiveKpiTiles(period, span, now, liveDays, greenMo, totalMo, settings.stopLoss / 100.0)
+    }
+    val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
+        selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
+    }
+    val clearSelection = {
+        selectedPeriod = null
+        curveState.clearSelection()
     }
 
     val curveFromLabel = if (span == Span.Day) shortTime(period.from, zone) else dayOf(period.from, now, zone)
@@ -673,10 +689,28 @@ private fun V5BacktestResultsSection(
     val bars = remember(stats, gran) {
         barsOf(stats.days, gran, fillMonthGaps = stats.spanDays >= 60L)
     }
-    val filteredTrades = remember(stats.closedTrades, selectedPeriod) {
+    val curveSeries = remember(stats.curvePoints, stats.curve, stats.startDate, stats.endDate) {
+        val startMs = stats.startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val endMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        buildCurveSeries(stats.curvePoints, stats.curve, startMs, endMs)
+    }
+    LaunchedEffect(stats.trades, bars, monthBlocks, dayBlocks, chartMode, gran) {
+        val sel = selectedPeriod ?: return@LaunchedEffect
+        if (sel is BrktVisualSelection.Range) return@LaunchedEffect
+        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve ||
+            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, bars, monthBlocks, dayBlocks)
+        ) {
+            selectedPeriod = null
+        }
+    }
+    val filteredTrades = remember(stats.closedTrades, selectedPeriod, curveSeries.tradeCount) {
         val newestFirst = stats.closedTrades.asReversed()
         val sel = selectedPeriod ?: return@remember newestFirst
-        newestFirst.filter { sel.matchesTrade(it.closedAt, it.closedDate) }
+        if (sel is BrktVisualSelection.Range && newestFirst.size == curveSeries.tradeCount) {
+            sliceNewestFirstByCurveRange(newestFirst, sel.startIdx, sel.endIdx)
+        } else {
+            newestFirst.filter { sel.matchesTrade(it.closedAt, it.closedDate) }
+        }
     }
     val groupedTrades = remember(filteredTrades) {
         groupByBrktMonth(
@@ -698,11 +732,6 @@ private fun V5BacktestResultsSection(
     val clearSelection = {
         selectedPeriod = null
         curveState.clearSelection()
-    }
-    val curveSeries = remember(stats.curvePoints, stats.curve, stats.startDate, stats.endDate) {
-        val startMs = stats.startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val endMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        buildCurveSeries(stats.curvePoints, stats.curve, startMs, endMs)
     }
 
     val isExpanded = expanded && stats.trades > 0

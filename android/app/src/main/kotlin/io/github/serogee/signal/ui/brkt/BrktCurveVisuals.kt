@@ -103,6 +103,41 @@ internal data class CurveViewport(
     val iMax: Int,
 )
 
+/** Maximum meaningful curve zoom so viewport span never collapses below 1 trade interval. */
+internal fun effectiveMaxCurveZoom(pointCount: Int): Float =
+    (pointCount - 1).toFloat().coerceIn(MIN_CURVE_ZOOM, MAX_CURVE_ZOOM)
+
+/** Zoom button steps capped to [effectiveMaxCurveZoom] so the + button disables at true max zoom. */
+internal fun curveZoomStepsFor(pointCount: Int): List<Float> {
+    val maxZoom = effectiveMaxCurveZoom(pointCount)
+    val base = CURVE_ZOOM_STEPS.filter { it <= maxZoom + 0.01f }
+    if (base.isEmpty()) return listOf(MIN_CURVE_ZOOM)
+    return if (maxZoom > base.last() + 0.05f) base + maxZoom else base
+}
+
+/** Shared local-date same-day predicate used consistently across Curve X-axis, readout, and range selection. */
+internal fun curvePointsSameDay(startMs: Long, endMs: Long, zone: ZoneId): Boolean {
+    val startDate = Instant.ofEpochMilli(startMs).atZone(zone).toLocalDate()
+    val endDate = Instant.ofEpochMilli(endMs).atZone(zone).toLocalDate()
+    return startDate == endDate
+}
+
+/**
+ * Slices a newest-first trade list matching chronological curve indices `(startIdx + 1)..endIdx`
+ * without ever throwing [IndexOutOfBoundsException] if the curve shrinks before anchors re-clamp.
+ */
+internal fun <T> sliceNewestFirstByCurveRange(
+    newestFirst: List<T>,
+    startIdx: Int,
+    endIdx: Int,
+): List<T> {
+    val n = newestFirst.size
+    if (n == 0) return emptyList()
+    val lo = startIdx.coerceIn(0, n)
+    val hi = endIdx.coerceIn(lo, n)
+    return if (lo >= hi) emptyList() else newestFirst.subList(n - hi, n - lo)
+}
+
 /** Hoisted zoom, pan, and 2-point range selection state shared by Inline and Expanded Curve views. */
 internal class CurveInteractionState {
     var zoom by mutableFloatStateOf(MIN_CURVE_ZOOM)
@@ -110,18 +145,23 @@ internal class CurveInteractionState {
     var anchorA by mutableStateOf<Int?>(null)
     var anchorB by mutableStateOf<Int?>(null)
 
-    fun clampFor(pointCount: Int) {
+    /** Clamps zoom, pan, and anchors for [pointCount]. Returns true if either anchor changed. */
+    fun clampFor(pointCount: Int): Boolean {
+        val prevA = anchorA
+        val prevB = anchorB
         if (pointCount <= 1) {
             resetAll()
-            return
+            return prevA != null || prevB != null
         }
         val maxIdx = (pointCount - 1).toFloat()
-        zoom = if (pointCount <= 2) MIN_CURVE_ZOOM else zoom.coerceIn(MIN_CURVE_ZOOM, MAX_CURVE_ZOOM)
-        val span = maxIdx / zoom
+        val maxZoom = effectiveMaxCurveZoom(pointCount)
+        zoom = if (pointCount <= 2) MIN_CURVE_ZOOM else zoom.coerceIn(MIN_CURVE_ZOOM, maxZoom)
+        val span = (maxIdx / zoom).coerceAtLeast(1f)
         panStart = panStart.coerceIn(0f, (maxIdx - span).coerceAtLeast(0f))
         if (anchorA != null && anchorA !in 0 until pointCount) anchorA = null
         if (anchorB != null && anchorB !in 0 until pointCount) anchorB = null
         if (anchorA == null) anchorB = null
+        return anchorA != prevA || anchorB != prevB
     }
 
     fun zoomTo(nextZoom: Float, pointCount: Int, focalFrac: Float = 0.5f) {
@@ -131,10 +171,11 @@ internal class CurveInteractionState {
             return
         }
         val maxIdx = (pointCount - 1).toFloat()
-        val oldSpan = maxIdx / zoom.coerceIn(MIN_CURVE_ZOOM, MAX_CURVE_ZOOM)
+        val maxZoom = effectiveMaxCurveZoom(pointCount)
+        val oldSpan = (maxIdx / zoom.coerceIn(MIN_CURVE_ZOOM, maxZoom)).coerceAtLeast(1f)
         val focalIdx = panStart + focalFrac.coerceIn(0f, 1f) * oldSpan
-        val clamped = nextZoom.coerceIn(MIN_CURVE_ZOOM, MAX_CURVE_ZOOM)
-        val newSpan = maxIdx / clamped
+        val clamped = nextZoom.coerceIn(MIN_CURVE_ZOOM, maxZoom)
+        val newSpan = (maxIdx / clamped).coerceAtLeast(1f)
         zoom = clamped
         panStart = (focalIdx - focalFrac.coerceIn(0f, 1f) * newSpan)
             .coerceIn(0f, (maxIdx - newSpan).coerceAtLeast(0f))
@@ -146,7 +187,8 @@ internal class CurveInteractionState {
             return
         }
         val maxIdx = (pointCount - 1).toFloat()
-        val span = maxIdx / zoom.coerceIn(MIN_CURVE_ZOOM, MAX_CURVE_ZOOM)
+        val maxZoom = effectiveMaxCurveZoom(pointCount)
+        val span = (maxIdx / zoom.coerceIn(MIN_CURVE_ZOOM, maxZoom)).coerceAtLeast(1f)
         panStart = nextPan.coerceIn(0f, (maxIdx - span).coerceAtLeast(0f))
     }
 
@@ -263,7 +305,8 @@ internal fun computeCurveRangeStats(series: CurveSeries, aIdx: Int, bIdx: Int): 
 internal fun curveViewportOf(pointCount: Int, zoom: Float, panStart: Float): CurveViewport {
     if (pointCount <= 1) return CurveViewport(0f, 0f, 1f, 0, 0)
     val maxIdx = (pointCount - 1).toFloat()
-    val safeZoom = if (pointCount <= 2) MIN_CURVE_ZOOM else zoom.coerceIn(MIN_CURVE_ZOOM, MAX_CURVE_ZOOM)
+    val maxZoom = effectiveMaxCurveZoom(pointCount)
+    val safeZoom = if (pointCount <= 2) MIN_CURVE_ZOOM else zoom.coerceIn(MIN_CURVE_ZOOM, maxZoom)
     val span = (maxIdx / safeZoom).coerceAtLeast(1f)
     val start = panStart.coerceIn(0f, (maxIdx - span).coerceAtLeast(0f))
     val end = (start + span).coerceAtMost(maxIdx)
@@ -337,9 +380,10 @@ internal fun buildCurveRangeSelection(
     val lastTradeTime = pts[stats.hi].time
     val startDate = Instant.ofEpochMilli(pts[stats.lo].time).atZone(zone).toLocalDate()
     val endDate = Instant.ofEpochMilli(lastTradeTime).atZone(zone).toLocalDate()
+    val effectiveSameDay = sameDay || startDate == endDate
     val showYear = startDate.year != endDate.year
-    val startLabel = formatCurveDateLabel(pts[stats.lo].time, zone, sameDay, showYear)
-    val endLabel = formatCurveDateLabel(lastTradeTime, zone, sameDay, showYear)
+    val startLabel = formatCurveDateLabel(pts[stats.lo].time, zone, effectiveSameDay, showYear)
+    val endLabel = formatCurveDateLabel(lastTradeTime, zone, effectiveSameDay, showYear)
     return BrktVisualSelection.Range(
         key = "range-${stats.lo}-${stats.hi}",
         label = "$startLabel to $endLabel",
@@ -426,10 +470,6 @@ internal fun BrktInteractiveCurveCanvas(
     modifier: Modifier = Modifier,
 ) {
     val pointCount = series.points.size
-    LaunchedEffect(pointCount) {
-        state.clampFor(pointCount)
-    }
-
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
@@ -455,6 +495,14 @@ internal fun BrktInteractiveCurveCanvas(
         }
     }
 
+    LaunchedEffect(series.points) {
+        val hadRange = state.anchorA != null && state.anchorB != null && state.anchorA != state.anchorB
+        val mutated = state.clampFor(series.points.size)
+        if (mutated || hadRange) {
+            notifySelection()
+        }
+    }
+
     val totalText = formatCurveSignedR(totalR, 1)
     val safeA = state.anchorA?.takeIf { it in series.points.indices }
     val safeB = state.anchorB?.takeIf { it in series.points.indices }
@@ -474,6 +522,7 @@ internal fun BrktInteractiveCurveCanvas(
                     if (s.points.size < 2) return@awaitEachGesture
 
                     val plotW = (size.width - padLeftPx - padRightPx).coerceAtLeast(1f)
+                    val plotRight = size.width - padRightPx
                     val downView = curveViewportOf(s.points.size, state.zoom, state.panStart)
                     fun idxToX(idx: Int, v: CurveViewport): Float =
                         padLeftPx + ((idx - v.start) / v.span.coerceAtLeast(1e-6f)) * plotW
@@ -484,27 +533,33 @@ internal fun BrktInteractiveCurveCanvas(
 
                     val a = state.anchorA?.takeIf { it in s.points.indices }
                     val b = state.anchorB?.takeIf { it in s.points.indices }
-                    val distA = a?.let { abs(down.position.x - idxToX(it, downView)) } ?: Float.POSITIVE_INFINITY
-                    val distB = b?.let { abs(down.position.x - idxToX(it, downView)) } ?: Float.POSITIVE_INFINITY
+                    val ax = a?.let { idxToX(it, downView) }?.takeIf { it in (padLeftPx - 1f)..(plotRight + 1f) }
+                    val bx = b?.let { idxToX(it, downView) }?.takeIf { it in (padLeftPx - 1f)..(plotRight + 1f) }
+                    val distA = ax?.let { abs(down.position.x - it) } ?: Float.POSITIVE_INFINITY
+                    val distB = bx?.let { abs(down.position.x - it) } ?: Float.POSITIVE_INFINITY
 
-                    var mode = when {
+                    val candidateHandle = when {
                         distA <= grabRadiusPx && distA <= distB -> CurveGestureMode.DragA
                         distB <= grabRadiusPx -> CurveGestureMode.DragB
-                        else -> CurveGestureMode.Pending
+                        else -> null
                     }
+                    var mode = CurveGestureMode.Pending
                     var dragged = false
                     var startPan = state.panStart
                     val startX = down.position.x
                     val startY = down.position.y
-
-                    if (mode == CurveGestureMode.DragA || mode == CurveGestureMode.DragB) {
-                        down.consume()
-                    }
+                    var lastReleaseUnconsumed = true
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
                         val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
+                        if (pressed.isEmpty()) {
+                            lastReleaseUnconsumed = event.changes.none { it.isConsumed }
+                            if (mode == CurveGestureMode.Pinch) {
+                                event.changes.forEach { it.consume() }
+                            }
+                            break
+                        }
 
                         if (pressed.size >= 2) {
                             mode = CurveGestureMode.Pinch
@@ -547,7 +602,17 @@ internal fun BrktInteractiveCurveCanvas(
                                 }
                                 if (abs(dx) > touchSlop) {
                                     dragged = true
-                                    if (state.zoom > 1.01f) {
+                                    if (candidateHandle != null) {
+                                        mode = candidateHandle
+                                        val v = curveViewportOf(s.points.size, state.zoom, state.panStart)
+                                        if (mode == CurveGestureMode.DragA) {
+                                            state.anchorA = xToIdx(curX, v)
+                                        } else {
+                                            state.anchorB = xToIdx(curX, v)
+                                        }
+                                        notifySelection()
+                                        change.consume()
+                                    } else if (state.zoom > 1.01f) {
                                         mode = CurveGestureMode.Pan
                                         startPan = state.panStart
                                         val v = curveViewportOf(s.points.size, state.zoom, startPan)
@@ -563,11 +628,18 @@ internal fun BrktInteractiveCurveCanvas(
                                 state.panTo(startPan + dxIdx, s.points.size)
                                 change.consume()
                             }
-                            CurveGestureMode.Pinch -> Unit
+                            CurveGestureMode.Pinch -> {
+                                event.changes.forEach { it.consume() }
+                            }
                         }
                     }
 
-                    if (!dragged && mode == CurveGestureMode.Pending) {
+                    if ((mode == CurveGestureMode.DragA || mode == CurveGestureMode.DragB) &&
+                        state.anchorA != null && state.anchorA == state.anchorB
+                    ) {
+                        state.anchorB = null
+                        notifySelection()
+                    } else if (!dragged && mode == CurveGestureMode.Pending && !down.isConsumed && lastReleaseUnconsumed) {
                         val v = curveViewportOf(s.points.size, state.zoom, state.panStart)
                         val tappedIdx = xToIdx(startX, v)
                         val curA = state.anchorA?.takeIf { it in s.points.indices }
@@ -623,17 +695,20 @@ internal fun BrktInteractiveCurveCanvas(
             val yTicks = listOf(yMax - padR * 0.35, (yMax + yMin) / 2.0, yMin + padR * 0.35)
             val yDigits = if (yMax - yMin < 8.0) 1 else 0
             val labelRight = padLeftPx - 5.dp.toPx()
-            for (tv in yTicks) {
-                val y = rToY(tv)
-                drawLine(Colors.Line, Offset(padLeftPx, y), Offset(size.width - padRightPx, y), 1.dp.toPx())
-                val layout = measurer.measure(formatCurveSignedR(tv, yDigits), textStyle(9.5, Colors.Muted, FontWeight.Normal))
-                drawText(
-                    layout,
-                    topLeft = Offset(
-                        (labelRight - layout.size.width).coerceAtLeast(1f),
-                        (y - layout.size.height / 2f).coerceIn(0f, size.height - padBottomPx - layout.size.height),
-                    ),
-                )
+            if (plotH >= 8f) {
+                for (tv in yTicks) {
+                    val y = rToY(tv)
+                    drawLine(Colors.Line, Offset(padLeftPx, y), Offset(size.width - padRightPx, y), 1.dp.toPx())
+                    val layout = measurer.measure(formatCurveSignedR(tv, yDigits), textStyle(9.5, Colors.Muted, FontWeight.Normal))
+                    val maxLabelY = (size.height - padBottomPx - layout.size.height).coerceAtLeast(0f)
+                    drawText(
+                        layout,
+                        topLeft = Offset(
+                            (labelRight - layout.size.width).coerceAtLeast(1f),
+                            (y - layout.size.height / 2f).coerceIn(0f, maxLabelY),
+                        ),
+                    )
+                }
             }
             drawLine(Colors.Line, Offset(padLeftPx, padTopPx), Offset(padLeftPx, padTopPx + plotH), 1.dp.toPx())
 
@@ -759,42 +834,45 @@ internal fun BrktInteractiveCurveCanvas(
             if (safeB != null && safeB != safeA) drawAnchor(safeB)
 
             // Bottom X-axis labels
-            val showLegacyEndpoints = !series.hasExactTimestamps && state.zoom <= 1.01f
-            if (showLegacyEndpoints) {
-                val leftL = measurer.measure(fromLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
-                val rightL = measurer.measure(toLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
-                val yBot = size.height - leftL.size.height - 3.dp.toPx()
-                drawText(leftL, topLeft = Offset(padLeftPx, yBot))
-                drawText(rightL, topLeft = Offset((plotRight - rightL.size.width).coerceAtLeast(padLeftPx), yBot))
-            } else {
-                val spanMs = (pts[view.iMax].time - pts[view.iMin].time).coerceAtLeast(0L)
-                val axisSameDay = sameDay || (spanMs in 1L until 36L * 3_600_000L)
-                val startYear = Instant.ofEpochMilli(pts[view.iMin].time).atZone(zone).year
-                val endYear = Instant.ofEpochMilli(pts[view.iMax].time).atZone(zone).year
-                val multiYear = endYear - startYear >= 1 && spanMs > 240L * DAY_MS_LONG
-                val leftIdx = view.start.roundToInt().coerceIn(0, pts.lastIndex)
-                val rightIdx = (view.start + view.span).roundToInt().coerceIn(0, pts.lastIndex)
-                val leftLabel = formatCurveAxisDate(pts[leftIdx].time, zone, axisSameDay, multiYear)
-                val rightLabel = formatCurveAxisDate(pts[rightIdx].time, zone, axisSameDay, multiYear)
-                val leftLayout = measurer.measure(leftLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
-                val rightLayout = measurer.measure(rightLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
-                val yBot = size.height - leftLayout.size.height - 3.dp.toPx()
-                val rightX = (plotRight - rightLayout.size.width).coerceAtLeast(padLeftPx)
-                drawText(leftLayout, topLeft = Offset(padLeftPx, yBot))
-                if (rightIdx != leftIdx) {
-                    drawText(rightLayout, topLeft = Offset(rightX, yBot))
-                }
-                if (view.span > 1.5f) {
-                    val midIdx = (view.start + view.span * 0.5f).roundToInt().coerceIn(0, pts.lastIndex)
-                    val midLabel = formatCurveAxisDate(pts[midIdx].time, zone, axisSameDay, multiYear)
-                    if (midLabel != leftLabel && midLabel != rightLabel) {
-                        val midLayout = measurer.measure(midLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
-                        val midX = (padLeftPx + plotW * 0.5f - midLayout.size.width / 2f)
-                            .coerceIn(padLeftPx, plotRight - midLayout.size.width)
-                        val leftEnd = padLeftPx + leftLayout.size.width + 6.dp.toPx()
-                        val rightStart = rightX - 6.dp.toPx()
-                        if (midX >= leftEnd && midX + midLayout.size.width <= rightStart) {
-                            drawText(midLayout, topLeft = Offset(midX, yBot))
+            if (size.height >= padBottomPx && plotW >= 16f) {
+                val showLegacyEndpoints = !series.hasExactTimestamps && state.zoom <= 1.01f
+                if (showLegacyEndpoints) {
+                    val leftL = measurer.measure(fromLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
+                    val rightL = measurer.measure(toLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
+                    val yBot = (size.height - leftL.size.height - 3.dp.toPx()).coerceAtLeast(0f)
+                    drawText(leftL, topLeft = Offset(padLeftPx, yBot))
+                    drawText(rightL, topLeft = Offset((plotRight - rightL.size.width).coerceAtLeast(padLeftPx), yBot))
+                } else {
+                    val leftIdx = view.start.roundToInt().coerceIn(0, pts.lastIndex)
+                    val rightIdx = (view.start + view.span).roundToInt().coerceIn(leftIdx, pts.lastIndex)
+                    val spanMs = (pts[rightIdx].time - pts[leftIdx].time).coerceAtLeast(0L)
+                    val axisSameDay = sameDay || curvePointsSameDay(pts[leftIdx].time, pts[rightIdx].time, zone)
+                    val startYear = Instant.ofEpochMilli(pts[leftIdx].time).atZone(zone).year
+                    val endYear = Instant.ofEpochMilli(pts[rightIdx].time).atZone(zone).year
+                    val multiYear = endYear - startYear >= 1 && spanMs > 240L * DAY_MS_LONG
+                    val leftLabel = formatCurveAxisDate(pts[leftIdx].time, zone, axisSameDay, multiYear)
+                    val rightLabel = formatCurveAxisDate(pts[rightIdx].time, zone, axisSameDay, multiYear)
+                    val leftLayout = measurer.measure(leftLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
+                    val rightLayout = measurer.measure(rightLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
+                    val yBot = (size.height - leftLayout.size.height - 3.dp.toPx()).coerceAtLeast(0f)
+                    val rightX = (plotRight - rightLayout.size.width).coerceAtLeast(padLeftPx)
+                    drawText(leftLayout, topLeft = Offset(padLeftPx, yBot))
+                    if (rightIdx != leftIdx) {
+                        drawText(rightLayout, topLeft = Offset(rightX, yBot))
+                    }
+                    if (view.span > 1.5f) {
+                        val midIdx = (view.start + view.span * 0.5f).roundToInt().coerceIn(0, pts.lastIndex)
+                        val midLabel = formatCurveAxisDate(pts[midIdx].time, zone, axisSameDay, multiYear)
+                        if (midLabel != leftLabel && midLabel != rightLabel) {
+                            val midLayout = measurer.measure(midLabel, textStyle(9.5, Colors.Muted, FontWeight.Normal))
+                            val maxMidX = (plotRight - midLayout.size.width).coerceAtLeast(padLeftPx)
+                            val midX = (padLeftPx + plotW * 0.5f - midLayout.size.width / 2f)
+                                .coerceIn(padLeftPx, maxMidX)
+                            val leftEnd = padLeftPx + leftLayout.size.width + 6.dp.toPx()
+                            val rightStart = rightX - 6.dp.toPx()
+                            if (midX >= leftEnd && midX + midLayout.size.width <= rightStart) {
+                                drawText(midLayout, topLeft = Offset(midX, yBot))
+                            }
                         }
                     }
                 }
@@ -825,28 +903,34 @@ internal fun BrktCurveReadoutCard(
     val stats = when {
         hasRange -> computeCurveRangeStats(series, safeA, safeB)
         safeA != null -> computeCurveRangeStats(series, 0, safeA)
-        else -> computeCurveRangeStats(series, view.iMin, view.iMax)
+        state.zoom > 1.01f -> {
+            val leftIdx = view.start.roundToInt().coerceIn(0, pts.lastIndex)
+            val rightIdx = (view.start + view.span).roundToInt().coerceIn(leftIdx, pts.lastIndex)
+            computeCurveRangeStats(series, leftIdx, rightIdx)
+        }
+        else -> computeCurveRangeStats(series, 0, pts.lastIndex)
     }
 
     val startYear = Instant.ofEpochMilli(pts[stats.lo].time).atZone(zone).year
     val endYear = Instant.ofEpochMilli(pts[stats.hi].time).atZone(zone).year
     val showYear = startYear != endYear
+    val effectiveSameDay = sameDay || curvePointsSameDay(pts[stats.lo].time, pts[stats.hi].time, zone)
 
     val headerLabel = when {
         hasRange -> {
-            val aLbl = formatCurveDateLabel(pts[stats.lo].time, zone, sameDay, showYear)
-            val bLbl = formatCurveDateLabel(pts[stats.hi].time, zone, sameDay, showYear)
+            val aLbl = formatCurveDateLabel(pts[stats.lo].time, zone, effectiveSameDay, showYear)
+            val bLbl = formatCurveDateLabel(pts[stats.hi].time, zone, effectiveSameDay, showYear)
             "$aLbl to $bLbl"
         }
         safeA != null -> {
-            val aLbl = formatCurveDateLabel(pts[safeA].time, zone, sameDay, showYear)
+            val aLbl = formatCurveDateLabel(pts[safeA].time, zone, effectiveSameDay, showYear)
             "Start: $aLbl (${formatCurveSignedR(pts[safeA].r, 1)})"
         }
         !series.hasExactTimestamps && state.zoom <= 1.01f -> "Full: $fromLabel to $toLabel"
         else -> {
             val prefix = if (state.zoom > 1.01f) "In view: " else "Full: "
-            val aLbl = formatCurveDateLabel(pts[stats.lo].time, zone, sameDay, showYear)
-            val bLbl = formatCurveDateLabel(pts[stats.hi].time, zone, sameDay, showYear)
+            val aLbl = formatCurveDateLabel(pts[stats.lo].time, zone, effectiveSameDay, showYear)
+            val bLbl = formatCurveDateLabel(pts[stats.hi].time, zone, effectiveSameDay, showYear)
             "$prefix$aLbl to $bLbl"
         }
     }
