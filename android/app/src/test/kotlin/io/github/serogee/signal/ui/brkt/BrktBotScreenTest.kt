@@ -22,6 +22,7 @@ import io.github.serogee.signal.data.BotAccountSummary
 import io.github.serogee.signal.data.BotAlert
 import io.github.serogee.signal.data.BotAlertType
 import io.github.serogee.signal.data.BotExitReason
+import io.github.serogee.signal.data.BotHealthStatus
 import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.BotRiskMode
 import io.github.serogee.signal.data.BotStatus
@@ -477,7 +478,7 @@ class BrktBotScreenTest : Screenshots() {
         // Leverage 5x caution + 1x incompatible warning + TP Market + Reset Execution
         compose.onNodeWithContentDescription("Raise leverage").performScrollTo().performClick()
         assertEquals(5, botSettings.leverage)
-        compose.onNodeWithText("Tight liq (~18%). Prefer 4x.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Tight liq (~19%). Prefer 4x.").performScrollTo().assertIsDisplayed()
         repeat(4) { compose.onNodeWithContentDescription("Lower leverage").performScrollTo().performClick() }
         assertEquals(1, botSettings.leverage)
         compose.onNodeWithContentDescription("Take profit Market").performScrollTo().performClick()
@@ -823,5 +824,57 @@ class BrktBotScreenTest : Screenshots() {
         compose.waitForIdle()
         assertEquals(0, compose.onAllNodesWithText("Signal 0.04940").fetchSemanticsNodes().size)
         assertEquals(emptyList(), events)
+    }
+
+    @Test
+    fun `mode-scoped BotStatus isolates cross-mode locks and health status`() {
+        val liveLockedStatus = contractStatus.copy(
+            mode = BotMode.LIVE,
+            locked = true,
+            lockReason = "Live auth failure",
+            lockAt = 1_797_400_000_000L,
+            healthStatus = BotHealthStatus.FAILING,
+            live = contractStatus.live.copy(walletUsdt = 0.0),
+        )
+        show {
+            BrktBotScreen(
+                strategy = Strategy.BRKT,
+                botSettings = BrktBotSettings(enabled = true, mode = BotMode.DEMO),
+                appBrkt = BrktSettings(),
+                status = Read(liveLockedStatus),
+                results = contractResults,
+                now = now,
+                onSwitchStrategy = {},
+                onOpenSettings = {},
+                onOpenResults = {},
+                onEnableOrSwitchMode = { _, _ -> },
+                onTurnOffNow = {},
+                onClosePosition = {},
+                onUnlock = {},
+            )
+        }
+        assertEquals(0, compose.onAllNodesWithText("Bot locked").fetchSemanticsNodes().size)
+        compose.onNodeWithText("-").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Live zero wallet suppresses floor and peak margin errors while keeping 5x caution`() {
+        val zeroLiveStatus = contractStatus.copy(
+            mode = BotMode.LIVE,
+            live = contractStatus.live.copy(walletUsdt = 0.0),
+        )
+        show {
+            BrktBotSettingsPage(
+                settings = BrktBotSettings(enabled = false, mode = BotMode.LIVE, leverage = 5),
+                appBrkt = BrktSettings(),
+                status = zeroLiveStatus,
+                onChange = {},
+                onResetDemoLedger = {},
+                onBack = {},
+            )
+        }
+        compose.onNodeWithText("Isolated, ~19% liq").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Tight liq (~19%). Prefer 4x.").performScrollTo().assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("Active (100.0% of wallet)").fetchSemanticsNodes().size)
     }
 }

@@ -1549,8 +1549,8 @@ private fun CopyGlyph(copied: Boolean) {
 private fun BrktBotPositionStrip(pos: BotOpenPosition, palette: BrktPanelPalette) {
     val isLive = pos.mode == BotMode.LIVE
     val modeLabel = if (isLive) "Live Bot" else "Demo Bot"
-    val modeColor = if (isLive) Colors.Green else Colors.Yellow
-    val modeBg = if (isLive) Colors.GreenBack else Colors.YellowBack
+    val modeColor = if (isLive) Colors.Green else Colors.Orange
+    val modeBg = if (isLive) Colors.GreenBack else Colors.OrangeBack
     val armedLabel = when {
         pos.slArmed && pos.tpArmed -> "SL/TP armed"
         pos.slArmed -> "SL armed"

@@ -205,9 +205,14 @@ internal fun BrktBotPositionSheet(
     val shown = rendered
 
     var confirmingClose by remember(shown?.tradeId) { mutableStateOf(false) }
-    LaunchedEffect(position == null) {
-        if (position == null) confirmingClose = false
+    var closeSubmitted by remember(shown?.tradeId) { mutableStateOf(false) }
+    var wasVisible by remember { mutableStateOf(position != null) }
+    val isVisible = position != null
+    if (isVisible && !wasVisible) {
+        confirmingClose = false
+        closeSubmitted = false
     }
+    wasVisible = isVisible
 
     var toast by remember(shown?.tradeId) { mutableStateOf<BrktToastMessage?>(null) }
     var toastSeq by remember(shown?.tradeId) { mutableLongStateOf(0L) }
@@ -225,10 +230,7 @@ internal fun BrktBotPositionSheet(
     Box(Modifier.fillMaxSize()) {
         DragDismissSheet(
             visible = position != null && shown != null,
-            onDismiss = {
-                confirmingClose = false
-                onDismiss()
-            },
+            onDismiss = onDismiss,
             scrimLabel = "Close position details",
             paneTitleText = shown?.let { "${it.symbol} open position" },
             sheetBackground = Colors.Sheet,
@@ -259,8 +261,8 @@ internal fun BrktBotPositionSheet(
                             onCancel = { confirmingClose = false },
                             onConfirm = {
                                 val active = position ?: return@BotCloseConfirmContent
-                                if (!confirmingClose) return@BotCloseConfirmContent
-                                confirmingClose = false
+                                if (!confirmingClose || closeSubmitted) return@BotCloseConfirmContent
+                                closeSubmitted = true
                                 onClosePosition(active)
                                 onDismiss()
                             },
@@ -271,8 +273,8 @@ internal fun BrktBotPositionSheet(
                             now = now,
                             loadCandles = loadCandles,
                             onCopy = ::copyValue,
-                            onOpenBinance = { onOpenBinance(shown.symbol) },
-                            onStartClose = { confirmingClose = true },
+                            onOpenBinance = { if (position != null) onOpenBinance(shown.symbol) },
+                            onStartClose = { if (position != null) confirmingClose = true },
                         )
                     }
                 }
@@ -304,7 +306,8 @@ private fun BotPositionDetailsContent(
     LaunchedEffect(pos.tradeId) {
         chartState = PositionChartState.Loading
         val start = (pos.openedAt - POSITION_PRE_HOURS * POSITION_HOUR_MS).coerceAtLeast(0L)
-        val end = max(now, pos.openedAt + POSITION_HOUR_MS)
+        val rawEnd = max(now, pos.openedAt + POSITION_HOUR_MS)
+        val end = (rawEnd / 60_000L) * 60_000L
         val loaded = runCatching { loadCandles(pos.symbol, start, end) }.getOrDefault(emptyList())
         if (loaded.isNotEmpty()) {
             rawCandles = loaded
