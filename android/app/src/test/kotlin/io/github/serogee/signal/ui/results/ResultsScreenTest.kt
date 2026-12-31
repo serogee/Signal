@@ -224,8 +224,12 @@ class ResultsScreenTest : Screenshots() {
         showResults(results)
         compose.onNodeWithText("All").performClick()
         compose.waitForIdle()
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Green months").assertIsDisplayed()
         compose.onNodeWithText("2 / 3").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Less stats").performClick()
+        compose.waitForIdle()
 
         // Switch Performance card to Heatmap (Sunday-start Day, latest week on top).
         compose.onNodeWithContentDescription("Heatmap").performClick()
@@ -263,8 +267,6 @@ class ResultsScreenTest : Screenshots() {
         showResults(results, initialBacktest = true)
         compose.onNodeWithText("Binance 2021 to 2026, 1m / 15m, 4% / 8%").assertIsDisplayed()
         compose.onNodeWithText("Settling").assertIsDisplayed()
-        compose.onNodeWithText("37 / 72").assertIsDisplayed()
-        compose.onNodeWithText("4 / 6").assertIsDisplayed()
         compose.onNodeWithText("Forward health").assertIsDisplayed()
         compose.onNodeWithText("Last 100").assertIsDisplayed()
         compose.onNodeWithText("Since cutoff").performClick()
@@ -274,6 +276,12 @@ class ResultsScreenTest : Screenshots() {
         compose.waitForIdle()
         compare("results-backtest-month")
         assertNoForbiddenPunctuation()
+
+        // Expand More stats to verify Green months / Green years across 2+2 and 2+1 lists.
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("37 / 72").assertIsDisplayed()
+        compose.onNodeWithText("4 / 6").assertIsDisplayed()
 
         // Open floating List dropdown, verify Current badge, switch to 2+1 list (41 / 72), then back to 2+2 list.
         compose.onNodeWithContentDescription("List filter, 2+2 list").performClick()
@@ -286,6 +294,8 @@ class ResultsScreenTest : Screenshots() {
         compose.onNodeWithContentDescription("List filter, 2+1 list").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("2+2 list").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Less stats").performClick()
         compose.waitForIdle()
 
         // Open Range Picker sheet briefly and dismiss cleanly.
@@ -407,9 +417,11 @@ class ResultsScreenTest : Screenshots() {
     @Test
     fun `v5 backtest defaults to user active 2+1 spike setting`() {
         showResults(results, settings = Settings(spikeCoins = 1), initialBacktest = true)
-        compose.onNodeWithText("41 / 72").assertIsDisplayed()
         compose.onNodeWithText("1,013 of 2,764 won").assertIsDisplayed()
         compose.onNodeWithText("+150.5R").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("41 / 72").assertIsDisplayed()
     }
 
     @Test
@@ -424,6 +436,8 @@ class ResultsScreenTest : Screenshots() {
         showResults(results.copy(month = none))
         compare("results-no-trades")
         compose.onNodeWithContentDescription("View 6y Backtest").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("More stats").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("37 / 72").assertIsDisplayed()
     }
