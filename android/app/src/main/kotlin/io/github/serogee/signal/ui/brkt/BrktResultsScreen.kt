@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -508,9 +509,25 @@ private fun BrktLiveResultsSection(
         val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
         brktGroupBySundayCalendar(liveDays, maxDate = cap)
     }
-    val filteredRecent = remember(blended.recent, selectedPeriod, bucketZone) {
+    val curveSeries = remember(blended.curvePoints, blended.curve, blended.from, now) {
+        buildCurveSeries(blended.curvePoints, blended.curve, blended.from, now)
+    }
+    LaunchedEffect(blended.trades, liveBars, monthBlocks, dayBlocks, chartMode, gran) {
+        val sel = selectedPeriod ?: return@LaunchedEffect
+        if (sel is BrktVisualSelection.Range) return@LaunchedEffect
+        if (blended.trades == 0 || chartMode == BrktPerfMode.Curve ||
+            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, liveBars, monthBlocks, dayBlocks)
+        ) {
+            selectedPeriod = null
+        }
+    }
+    val filteredRecent = remember(blended.recent, selectedPeriod, bucketZone, curveSeries.tradeCount) {
         val sel = selectedPeriod ?: return@remember blended.recent
-        blended.recent.filter { sel.matchesTrade(it.time, dateInZone(it.time, bucketZone)) }
+        if (sel is BrktVisualSelection.Range && blended.recent.size == curveSeries.tradeCount) {
+            sliceNewestFirstByCurveRange(blended.recent, sel.startIdx, sel.endIdx)
+        } else {
+            blended.recent.filter { sel.matchesTrade(it.time, dateInZone(it.time, bucketZone)) }
+        }
     }
     val groupedRecent = remember(filteredRecent, useUtc) {
         groupByBrktMonth(
@@ -530,9 +547,6 @@ private fun BrktLiveResultsSection(
     val clearSelection = {
         selectedPeriod = null
         curveState.clearSelection()
-    }
-    val curveSeries = remember(blended.curvePoints, blended.curve, blended.from, now) {
-        buildCurveSeries(blended.curvePoints, blended.curve, blended.from, now)
     }
 
     val curveFromLabel = if (span == BrktSpan.Day) shortTime(blended.from, zone) else dayOf(blended.from, now, zone)
@@ -891,10 +905,28 @@ private fun BrktBacktestResultsSection(
     val bars = remember(stats, gran) {
         barsOf(stats.days, gran, fillMonthGaps = stats.spanDays >= 60L)
     }
-    val filteredTrades = remember(stats.closedTrades, selectedPeriod) {
+    val curveSeries = remember(stats.curvePoints, stats.curve, stats.startDate, stats.endDate) {
+        val startMs = stats.startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val endMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        buildCurveSeries(stats.curvePoints, stats.curve, startMs, endMs)
+    }
+    LaunchedEffect(stats.trades, bars, monthBlocks, dayBlocks, chartMode, gran) {
+        val sel = selectedPeriod ?: return@LaunchedEffect
+        if (sel is BrktVisualSelection.Range) return@LaunchedEffect
+        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve ||
+            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, bars, monthBlocks, dayBlocks)
+        ) {
+            selectedPeriod = null
+        }
+    }
+    val filteredTrades = remember(stats.closedTrades, selectedPeriod, curveSeries.tradeCount) {
         val newestFirst = stats.closedTrades.asReversed()
         val sel = selectedPeriod ?: return@remember newestFirst
-        newestFirst.filter { sel.matchesTrade(it.closedAt, it.closedDate) }
+        if (sel is BrktVisualSelection.Range && newestFirst.size == curveSeries.tradeCount) {
+            sliceNewestFirstByCurveRange(newestFirst, sel.startIdx, sel.endIdx)
+        } else {
+            newestFirst.filter { sel.matchesTrade(it.closedAt, it.closedDate) }
+        }
     }
     val groupedTrades = remember(filteredTrades) {
         groupByBrktMonth(
@@ -916,11 +948,6 @@ private fun BrktBacktestResultsSection(
     val clearSelection = {
         selectedPeriod = null
         curveState.clearSelection()
-    }
-    val curveSeries = remember(stats.curvePoints, stats.curve, stats.startDate, stats.endDate) {
-        val startMs = stats.startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val endMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        buildCurveSeries(stats.curvePoints, stats.curve, startMs, endMs)
     }
 
     val isExpanded = expanded && stats.trades > 0
@@ -1615,7 +1642,7 @@ internal fun BrktPerformanceCard(
                     )
                     BrktZoomControls(
                         zoom = curveState.zoom,
-                        steps = CURVE_ZOOM_STEPS,
+                        steps = curveZoomStepsFor(curveSeries.points.size),
                         enabled = curveSeries.points.size > 2,
                         onZoomChange = { curveState.zoomTo(it, curveSeries.points.size) },
                     )
@@ -1844,7 +1871,7 @@ internal fun BrktUnifiedExpandedOverlay(
                 } else if (mode == BrktPerfMode.Curve) {
                     BrktZoomControls(
                         zoom = curveState.zoom,
-                        steps = CURVE_ZOOM_STEPS,
+                        steps = curveZoomStepsFor(curveSeries.points.size),
                         enabled = curveSeries.points.size > 2,
                         onZoomChange = { curveState.zoomTo(it, curveSeries.points.size) },
                     )

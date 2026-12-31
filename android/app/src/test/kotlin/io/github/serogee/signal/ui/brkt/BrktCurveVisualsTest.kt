@@ -3,7 +3,10 @@ package io.github.serogee.signal.ui.brkt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -238,5 +241,73 @@ class BrktCurveVisualsTest : Screenshots() {
         assertNull(activeRange)
         assertNull(state.anchorA)
         assertNull(state.anchorB)
+    }
+
+    @Test
+    fun `curve zoom caps steps, slices duplicate timestamps safely, checks same-day, and survives short viewports`() {
+        // 4 points -> maxIdx = 3 -> effectiveMaxCurveZoom = 3.0f
+        assertEquals(3.0f, effectiveMaxCurveZoom(4), 0.001f)
+        assertEquals(listOf(1.0f, 1.5f, 2.0f, 3.0f), curveZoomStepsFor(4))
+        assertEquals(1.0f, effectiveMaxCurveZoom(2), 0.001f)
+
+        // Crash-safe newest-first slicing even with duplicate timestamps or stale out-of-bounds indices
+        val newest = listOf("T5", "T4", "T3", "T2", "T1")
+        assertEquals(listOf("T4", "T3"), sliceNewestFirstByCurveRange(newest, 2, 4))
+        assertEquals(emptyList(), sliceNewestFirstByCurveRange(newest, 10, 20))
+        assertEquals(emptyList(), sliceNewestFirstByCurveRange(emptyList<String>(), 0, 2))
+
+        // Unified LocalDate same-day helper
+        assertTrue(curvePointsSameDay(t0 + hour, t0 + 5 * hour, ZoneOffset.UTC))
+        assertFalse(curvePointsSameDay(t0 + 23 * hour, t0 + 25 * hour, ZoneOffset.UTC))
+
+        // Short split-screen viewport does not throw IllegalArgumentException in coerceIn
+        val series = sampleSeries()
+        val state = CurveInteractionState()
+        show {
+            BrktInteractiveCurveCanvas(
+                series = series,
+                totalR = 5.0,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onSelectRange = {},
+                modifier = Modifier.width(60.dp).height(18.dp),
+            )
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `tapping same anchor clears it cleanly without getting stuck in DragA`() {
+        val series = sampleSeries()
+        val state = CurveInteractionState()
+        var activeRange: BrktVisualSelection.Range? = null
+        show {
+            BrktInteractiveCurveCanvas(
+                series = series,
+                totalR = 5.0,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onSelectRange = { activeRange = it },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        val canvas = compose.onNodeWithContentDescription("Running total, ending at +5.0R")
+        canvas.performTouchInput { click(Offset(width * 0.45f, height * 0.5f)) }
+        compose.waitForIdle()
+        assertTrue(state.anchorA != null)
+        assertNull(state.anchorB)
+
+        // Tapping the exact same anchor clears anchorA!
+        canvas.performTouchInput { click(Offset(width * 0.45f, height * 0.5f)) }
+        compose.waitForIdle()
+        assertNull(state.anchorA)
+        assertNull(state.anchorB)
+        assertNull(activeRange)
     }
 }

@@ -222,6 +222,27 @@ internal sealed interface BrktVisualSelection {
     }
 }
 
+internal fun isPeriodSelectionPresent(
+    sel: BrktVisualSelection,
+    isBars: Boolean,
+    isMonthGran: Boolean,
+    bars: List<BrktBarItem>,
+    monthBlocks: List<BrktYearQuarterBlock>,
+    dayBlocks: List<BrktMonthCalendarBlock>,
+): Boolean = when {
+    isBars -> bars.any { it.key == sel.key }
+    isMonthGran -> monthBlocks.any { yr ->
+        yr.quarters.any { q ->
+            "q-${q.year}-${q.quarter}" == sel.key || q.months.any { it?.yearMonth?.toString() == sel.key }
+        }
+    }
+    else -> dayBlocks.any { blk ->
+        blk.weeks.any { w ->
+            "wk-${w.yearMonth}-${w.weekIndex}" == sel.key || w.days.any { it?.date?.toString() == sel.key }
+        }
+    }
+}
+
 internal data class BrktBarItem(
     val key: String,
     val shortLabel: String,
@@ -562,6 +583,7 @@ internal fun BrktZoomableBarChart(
             val padTop = 16.dp.toPx()
             val padBot = 22.dp.toPx()
             val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
+            if (plotH < 8f) return@Canvas
             val zeroY = padTop + (maxPos / range).toFloat() * plotH
             val digits = if (isMonthGranularity) 0 else 1
             val ticks = listOf(
@@ -572,11 +594,12 @@ internal fun BrktZoomableBarChart(
             val rightEdge = size.width - 5.dp.toPx()
             for ((text, y) in ticks) {
                 val layout = measurer.measure(text, textStyle(9.5, Colors.Muted, FontWeight.Normal))
+                val maxLabelY = (size.height - layout.size.height).coerceAtLeast(0f)
                 drawText(
                     layout,
                     topLeft = Offset(
                         (rightEdge - layout.size.width).coerceAtLeast(1f),
-                        (y - layout.size.height / 2f).coerceIn(0f, size.height - layout.size.height),
+                        (y - layout.size.height / 2f).coerceIn(0f, maxLabelY),
                     ),
                 )
             }
