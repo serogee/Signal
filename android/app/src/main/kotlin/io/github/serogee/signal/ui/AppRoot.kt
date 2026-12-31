@@ -59,6 +59,8 @@ import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.isLiveBotRecovering
+import io.github.serogee.signal.data.isLockedFor
+import io.github.serogee.signal.data.lockAtFor
 import io.github.serogee.signal.ui.alerts.AlertsScreen
 import io.github.serogee.signal.ui.brkt.BrktAlertsScreen
 import io.github.serogee.signal.ui.brkt.BrktBotScreen
@@ -202,15 +204,16 @@ private fun MainScreens(app: SignalApp) {
         null
     }
     val currentActive = if (strategy == Strategy.BRKT) brktValue.enabled else v5Value.enabled
+    val botLocked = botStatus?.value.isLockedFor(botValue.mode)
     val botRecovering = isLiveBotRecovering(
         mode = botValue.mode,
         enabled = botValue.enabled,
-        locked = botStatus?.value?.locked == true,
+        locked = botLocked,
         status = botStatus?.value,
     )
     val botDotColor = when {
         strategy != Strategy.BRKT -> null
-        botStatus?.value?.locked == true -> Colors.Red
+        botLocked -> Colors.Red
         botRecovering -> Colors.Yellow
         botValue.enabled && botValue.mode == BotMode.LIVE -> Colors.Green
         botValue.enabled && botValue.mode == BotMode.DEMO -> Colors.Orange
@@ -278,21 +281,31 @@ private fun MainScreens(app: SignalApp) {
                                     )
                                 },
                                 onUnlock = {
+                                    val st = botStatus?.value
+                                    if (!st.isLockedFor(botValue.mode)) return@BrktBotScreen
                                     app.database.sendBrktBotAction(
                                         action = BotActionKind.UNLOCK,
                                         mode = botValue.mode,
-                                        statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                        expectedLockAt = botStatus?.value?.lockAt,
+                                        statusObservedAt = st?.updatedAt ?: now,
+                                        expectedLockAt = st.lockAtFor(botValue.mode),
                                     )
                                 },
                                 onUnlockAndDisableHealthLock = {
+                                    val st = botStatus?.value
+                                    if (!st.isLockedFor(botValue.mode)) return@BrktBotScreen
+                                    val targetMode = botValue.mode
+                                    val observedAt = st?.updatedAt ?: now
+                                    val expectedLock = st.lockAtFor(targetMode)
                                     brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
-                                    app.database.sendBrktBotAction(
-                                        action = BotActionKind.UNLOCK,
-                                        mode = botValue.mode,
-                                        statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                        expectedLockAt = botStatus?.value?.lockAt,
-                                    )
+                                    app.scope.launch {
+                                        brktBotSettings.flushAndAwait()
+                                        app.database.sendBrktBotAction(
+                                            action = BotActionKind.UNLOCK,
+                                            mode = targetMode,
+                                            statusObservedAt = observedAt,
+                                            expectedLockAt = expectedLock,
+                                        )
+                                    }
                                 },
                                 loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                             )
@@ -462,13 +475,17 @@ private fun MainScreens(app: SignalApp) {
                         status = botStatus?.value,
                         onChange = brktBotSettings::change,
                         onResetDemoLedger = {
-                            brktBotSettings.flushNow()
-                            app.database.sendBrktBotAction(
-                                action = BotActionKind.RESET_DEMO,
-                                mode = BotMode.DEMO,
-                                statusObservedAt = botStatus?.value?.updatedAt ?: now,
-                                expectedDemoEpoch = botStatus?.value?.demo?.demoEpoch,
-                            )
+                            val observedAt = botStatus?.value?.updatedAt ?: now
+                            val expectedEpoch = botStatus?.value?.demo?.demoEpoch
+                            app.scope.launch {
+                                brktBotSettings.flushAndAwait()
+                                app.database.sendBrktBotAction(
+                                    action = BotActionKind.RESET_DEMO,
+                                    mode = BotMode.DEMO,
+                                    statusObservedAt = observedAt,
+                                    expectedDemoEpoch = expectedEpoch,
+                                )
+                            }
                         },
                         onBack = closePage,
                         backtestDelta = botBacktestDelta,
@@ -480,7 +497,7 @@ private fun MainScreens(app: SignalApp) {
                         state = settings,
                         brktState = brktSettings,
                         botState = brktBotSettings,
-                        botLocked = botStatus?.value?.locked == true,
+                        botLocked = botLocked,
                         onBack = closePage,
                     )
                 }

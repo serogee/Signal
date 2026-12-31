@@ -3064,3 +3064,85 @@ test('checkFormingBreakout returns null when smaAtr is NaN after a >6h exchange 
   );
   assert.equal(forming, null, 'non-finite ATR after outage gap suppresses forming breakout');
 });
+
+test('BrktWatcher preserves lastKnownRules for rotated open Bot symbols dropped from savedScan.rules', async () => {
+  const originalFetch = globalThis.fetch;
+  const bars: Candle[] = [];
+  for (let i = -30; i <= 0; i++) {
+    bars.push(candle(DAY0 + i * HOUR, 100, 101, 99, 100));
+  }
+  const d1 = [
+    { ...candle(DAY0 - 2 * DAY, 100, 105, 95, 100, DAY), quoteVolume: 100_000_000 },
+    { ...candle(DAY0 - DAY, 100, 105, 95, 100, DAY), quoteVolume: 100_000_000 },
+    { ...candle(DAY0, 100, 105, 95, 100, DAY), quoteVolume: 100_000_000 },
+  ];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    if (url.pathname.endsWith('/fapi/v1/klines')) {
+      return Response.json((url.searchParams.get('interval') === '1d' ? d1 : bars).map(rawCandle));
+    }
+    if (url.pathname.endsWith('/fapi/v1/fundingRate')) return Response.json([]);
+    if (url.pathname.endsWith('/futures/data/globalLongShortAccountRatio')) return Response.json([]);
+    if (url.pathname.endsWith('/futures/data/openInterestHist')) return Response.json([]);
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const watcher = new BrktWatcher({ memory: null, trades: [] });
+    const scan1: SavedScan = {
+      scan: {
+        time: DAY0 + 30_000,
+        day: DAY0,
+        market: NEUTRAL,
+        symbols: ['ROTUSDT'],
+        coins: [
+          {
+            symbol: 'ROTUSDT',
+            volume: 100_000_000,
+            volumeRatio: 1,
+            change: 0.04,
+            swing: 0.1,
+            prevHigh: 105,
+            prevLow: 95,
+          },
+        ],
+      },
+      rules: { ROTUSDT: RULES },
+    };
+    await watcher.check(scan1, { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] }, DAY0 + HOUR + 3_000, {
+      strategy: DEFAULT_BRKT_SETTINGS,
+      evaluateEntries: false,
+      openSymbols: ['ROTUSDT'],
+      onSignals: () => {},
+    });
+
+    // Tick 2: ROTUSDT drops from both picked coins and savedScan.rules while Bot still holds an open trade.
+    const scan2: SavedScan = {
+      scan: { time: DAY0 + 2 * HOUR, day: DAY0, market: NEUTRAL, symbols: [], coins: [] },
+      rules: {},
+    };
+    const seenBarUpdates: string[] = [];
+    // Tick 2 forgets ROTUSDT from this.coins -> caches its rules in lastKnownRules.
+    await watcher.check(scan2, { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] }, DAY0 + 2 * HOUR + 3_000, {
+      strategy: DEFAULT_BRKT_SETTINGS,
+      evaluateEntries: false,
+      openSymbols: ['ROTUSDT'],
+      onSignals: ({ barUpdates }) => {
+        seenBarUpdates.push(...barUpdates.map((u) => u.symbol));
+      },
+    });
+    // Tick 3: ROTUSDT is no longer in this.coins, so botExtraCoins adopts it using lastKnownRules!
+    seenBarUpdates.length = 0;
+    await watcher.check(scan2, { settings: DEFAULT_BRKT_SETTINGS, watchlist: [] }, DAY0 + 3 * HOUR + 3_000, {
+      strategy: DEFAULT_BRKT_SETTINGS,
+      evaluateEntries: false,
+      openSymbols: ['ROTUSDT'],
+      onSignals: ({ barUpdates }) => {
+        seenBarUpdates.push(...barUpdates.map((u) => u.symbol));
+      },
+    });
+    assert.ok(seenBarUpdates.includes('ROTUSDT'), 'botExtraCoins retains rules from lastKnownRules');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -204,6 +204,8 @@ export class BrktWatcher {
   private readonly coins = new Map<string, BrktCoin>();
   /** Extra coins needed only by BrktBot (Sync = Off or rotated open bot trades); never written to Paper docs. */
   private readonly botExtraCoins = new Map<string, BrktCoin>();
+  /** Last known price rules for symbols rotated out of Paper so open Bot trades retain rules on delist/scan gaps. */
+  private readonly lastKnownRules = new Map<string, PriceRules>();
   private listedSymbols = new Set<string>();
   private trades: BrktTradeRecord[];
   private alertNumber: number;
@@ -742,9 +744,10 @@ export class BrktWatcher {
         }
         continue;
       }
-      const rules = savedScan.rules[symbol];
-      if (!rules) continue;
       const existing = this.botExtraCoins.get(symbol);
+      const rules = savedScan.rules[symbol] ?? existing?.rules ?? this.lastKnownRules.get(symbol);
+      if (!rules) continue;
+      this.lastKnownRules.set(symbol, rules);
       if (existing) {
         Object.assign(existing, { pick, rules });
       } else {
@@ -771,6 +774,11 @@ export class BrktWatcher {
       if (needed.has(symbol)) continue;
       coin.h1.close();
       this.botExtraCoins.delete(symbol);
+    }
+    for (const symbol of this.lastKnownRules.keys()) {
+      if (!this.coins.has(symbol) && !this.botExtraCoins.has(symbol) && !needed.has(symbol)) {
+        this.lastKnownRules.delete(symbol);
+      }
     }
     return extra;
   }
@@ -1336,6 +1344,7 @@ export class BrktWatcher {
   private forget(listed: Set<string>): void {
     for (const [symbol, coin] of this.coins) {
       if (listed.has(symbol) || coin.memory.trade || coin.memory.shadowTrade) continue;
+      this.lastKnownRules.set(symbol, coin.rules);
       coin.h1.close();
       this.coins.delete(symbol);
     }

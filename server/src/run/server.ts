@@ -158,6 +158,7 @@ export class Server {
   private offset = 0;
   private clockReadAt = 0;
   private clockReading: Promise<void> | null = null;
+  private clockReadingForced = false;
   private lastTickWallMs = 0;
   private offlineSince: number | null = null;
 
@@ -268,12 +269,6 @@ export class Server {
             });
             this.brktBacktestSync = new BrktBacktestSync(btMemory);
           }
-          this.store.brkt.watch((inputs) => {
-            this.brktInputs = inputs;
-            this.brktFastHourSkipPending = 0;
-            this.bot?.updateAppBrktSettings(inputs.settings);
-            this.checkBrktNow();
-          });
         } catch (error) {
           this.brktLog(`Could not start: ${messageOf(error)}. V5 keeps running`);
         }
@@ -307,6 +302,19 @@ export class Server {
       this.unsubCandleClose = this.brktStream.onCandleClose((symbol, interval, openTime) => {
         this.onCandleClose(symbol, interval, openTime);
       });
+    }
+
+    if (this.brktWatcher && this.store.brkt && !this.stopped) {
+      try {
+        this.store.brkt.watch((inputs) => {
+          this.brktInputs = inputs;
+          this.brktFastHourSkipPending = 0;
+          this.bot?.updateAppBrktSettings(inputs.settings);
+          this.checkBrktNow();
+        });
+      } catch (error) {
+        this.brktLog(`Could not watch Brkt3 settings: ${messageOf(error)}. V5 keeps running`);
+      }
     }
 
     if (this.watcher) {
@@ -733,7 +741,7 @@ export class Server {
       this.markDisconnected();
     }
     if (checkOk) {
-      if (bot !== null && botOverlay === null) {
+      if (bot !== null) {
         await bot.updatePaperTrades?.(this.brktWatcher.allTrades(), this.now());
       }
       const prewarmNow = this.now();
@@ -799,13 +807,15 @@ export class Server {
 
   /** Syncs shared Binance clock offset on startup, every 15m, on -1021, and after host sleep/wake jumps (> 2m). */
   async readClock(force = false, deferPeriodic = false): Promise<void> {
-    if (this.clockReading) {
+    while (this.clockReading) {
+      const coalesced = !force || this.clockReadingForced;
       await this.clockReading;
-      if (!force) return;
+      if (coalesced) return;
     }
     const wall = Date.now();
     const slept = this.lastTickWallMs > 0 && Math.abs(wall - this.lastTickWallMs) > SLEEP_JUMP_THRESHOLD;
     this.lastTickWallMs = wall;
+    if (slept) this.clockReadAt = 0;
     if (
       !force &&
       !slept &&
@@ -814,13 +824,14 @@ export class Server {
     ) {
       return;
     }
-    this.clockReadAt = wall;
+    this.clockReadingForced = force;
     const reading = (async () => {
       try {
         const before = Date.now();
         const time = await fetchTime();
         // Rounded, because Binance refuses a time with a part of a millisecond.
         this.offset = Math.round(time - (before + Date.now()) / 2);
+        this.clockReadAt = Date.now();
         if (Math.abs(this.offset) > 2000) {
           this.serverLog(
             `The clock of this computer is ${Math.round(-this.offset / 1000)} seconds off. Using Binance's`,
@@ -834,7 +845,10 @@ export class Server {
     try {
       await reading;
     } finally {
-      if (this.clockReading === reading) this.clockReading = null;
+      if (this.clockReading === reading) {
+        this.clockReading = null;
+        this.clockReadingForced = false;
+      }
     }
   }
 }

@@ -3,11 +3,18 @@ package io.github.serogee.signal.ui.brkt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,6 +22,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import io.github.serogee.signal.data.CurvePoint
 import io.github.serogee.signal.ui.Screenshots
+import io.github.serogee.signal.ui.theme.Colors
+import io.github.serogee.signal.ui.theme.Txt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -238,5 +247,296 @@ class BrktCurveVisualsTest : Screenshots() {
         assertNull(activeRange)
         assertNull(state.anchorA)
         assertNull(state.anchorB)
+    }
+
+    @Test
+    fun `curve zoom caps steps, slices duplicate timestamps safely, checks same-day, and survives short viewports`() {
+        // 4 points -> maxIdx = 3 -> effectiveMaxCurveZoom = 3.0f
+        assertEquals(3.0f, effectiveMaxCurveZoom(4), 0.001f)
+        assertEquals(listOf(1.0f, 1.5f, 2.0f, 3.0f), curveZoomStepsFor(4))
+        assertEquals(1.0f, effectiveMaxCurveZoom(2), 0.001f)
+
+        // Crash-safe newest-first slicing even with duplicate timestamps or stale out-of-bounds indices
+        val newest = listOf("T5", "T4", "T3", "T2", "T1")
+        assertEquals(listOf("T4", "T3"), sliceNewestFirstByCurveRange(newest, 2, 4))
+        assertEquals(emptyList(), sliceNewestFirstByCurveRange(newest, 10, 20))
+        assertEquals(emptyList(), sliceNewestFirstByCurveRange(emptyList<String>(), 0, 2))
+
+        // Unified LocalDate same-day helper
+        assertTrue(curvePointsSameDay(t0 + hour, t0 + 5 * hour, ZoneOffset.UTC))
+        assertFalse(curvePointsSameDay(t0 + 23 * hour, t0 + 25 * hour, ZoneOffset.UTC))
+
+        // Short split-screen viewport does not throw IllegalArgumentException in coerceIn
+        val series = sampleSeries()
+        val state = CurveInteractionState()
+        show {
+            BrktInteractiveCurveCanvas(
+                series = series,
+                totalR = 5.0,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onSelectRange = {},
+                modifier = Modifier.width(60.dp).height(18.dp),
+            )
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `tapping same anchor clears it cleanly without getting stuck in DragA`() {
+        val series = sampleSeries()
+        val state = CurveInteractionState()
+        var activeRange: BrktVisualSelection.Range? = null
+        show {
+            BrktInteractiveCurveCanvas(
+                series = series,
+                totalR = 5.0,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onSelectRange = { activeRange = it },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        val canvas = compose.onNodeWithContentDescription("Running total, ending at +5.0R")
+        canvas.performTouchInput { click(Offset(width * 0.45f, height * 0.5f)) }
+        compose.waitForIdle()
+        assertTrue(state.anchorA != null)
+        assertNull(state.anchorB)
+
+        // Tapping the exact same anchor clears anchorA!
+        canvas.performTouchInput { click(Offset(width * 0.45f, height * 0.5f)) }
+        compose.waitForIdle()
+        assertNull(state.anchorA)
+        assertNull(state.anchorB)
+        assertNull(activeRange)
+    }
+
+    @Test
+    fun `nice Y-axis step hysteresis, 30-tick cap, tick formatting, duration formatting, fractional auto-Y, and state reset`() {
+        // Hysteresis keeps currentStep = 5.0 while pixel gap remains within 34dp..90dp on a 200dp canvas.
+        val held = computeNiceYStep(ySpan = 20.0, plotHeightPx = 400f, currentStep = 5.0, density = 2f)
+        assertEquals(5.0, held, 1e-6)
+
+        // Huge span is safely capped to <= 30 ticks so extreme zoom never spins the UI thread.
+        val hugeStep = computeNiceYStep(ySpan = 10_000.0, plotHeightPx = 10_000f, currentStep = 0.0, density = 1f)
+        val hugeTicks = niceYTicksInRange(-5_000.0, 5_000.0, hugeStep)
+        assertTrue(hugeTicks.size in 1..30)
+
+        // k == 0 always formats as "0R" (never "-0.0R") and shared ticks are detected cleanly.
+        assertEquals("0R", formatNiceTickR(0L, -0.0, 0.5))
+        assertEquals("+2.5R", formatNiceTickR(5L, 2.5, 0.5))
+        assertEquals("\u221210R", formatNiceTickR(-2L, -10.0, 5.0))
+        assertTrue(isSharedNiceTick(10.0, 5.0))
+        assertFalse(isSharedNiceTick(2.5, 5.0))
+
+        // Concise duration formatting without middle dots
+        assertEquals("<1m", formatCurveDuration(10_000L))
+        assertEquals("45m", formatCurveDuration(45 * 60_000L))
+        assertEquals("14h 30m", formatCurveDuration((14 * 60 + 30) * 60_000L))
+        assertEquals("6d 4h", formatCurveDuration((6 * 24 + 4) * hour))
+        assertEquals("24d", formatCurveDuration(24 * 24 * hour))
+        assertEquals("2y 3mo", formatCurveDuration((730 + 90) * 24 * hour))
+
+        // Fractional Auto-Y bounds interpolate smoothly across mid-segment viewports.
+        val series = sampleSeries()
+        val viewFull = curveViewportOf(series.points.size, zoom = 1.0f, panStart = 0f)
+        val viewMid = CurveViewport(start = 0.5f, end = 2.5f, span = 2.0f, iMin = 0, iMax = 3)
+        val fullBounds = computeCurveAutoYBounds(series.points, viewFull, zoom = 1.0f)
+        val midBounds = computeCurveAutoYBounds(series.points, viewMid, zoom = 3.5f)
+        assertTrue(fullBounds.first < 0.0 && fullBounds.second > 5.0)
+        assertTrue(midBounds.first > 0.0 && midBounds.second > 4.0)
+
+        // resetAll clears all Y-zoom, smoothing, tick crossfade, and drag state fields.
+        val st = CurveInteractionState().apply {
+            zoom = 3.0f
+            panStart = 2.0f
+            anchorA = 1
+            anchorB = 4
+            yAuto = false
+            yZoom = 2.5f
+            yCenter = 4.0
+            yBaseRPerPx = 0.05
+            dispYMin = -2.0
+            dispYMax = 10.0
+            yStep = 2.0
+            prevYStep = 1.0
+            yStepBlend = 0.4f
+            rangeDragActive = true
+            yAxisDragging = true
+            activeZoomTarget = 4.0f
+        }
+        st.resetAll()
+        assertTrue(st.yAuto)
+        assertEquals(1.0f, st.yZoom, 1e-6f)
+        assertEquals(0.0, st.yBaseRPerPx, 1e-6)
+        assertTrue(st.dispYMin.isNaN() && st.dispYMax.isNaN())
+        assertEquals(0.0, st.yStep, 1e-6)
+        assertEquals(1.0f, st.yStepBlend, 1e-6f)
+        assertFalse(st.rangeDragActive)
+        assertFalse(st.yAxisDragging)
+        assertNull(st.activeZoomTarget)
+
+        // BarYZoomState and computeBarAutoYBounds handle empty and non-empty bars safely.
+        assertEquals(-1.0 to 1.0, computeBarAutoYBounds(emptyList()))
+        val barSt = BarYZoomState().apply {
+            yAuto = false
+            yZoom = 2.0f
+            yBaseRPerPx = 0.1
+            dispYMin = -3.0
+            dispYMax = 9.0
+        }
+        barSt.resetAll()
+        assertTrue(barSt.yAuto)
+        assertEquals(1.0f, barSt.yZoom, 1e-6f)
+        assertTrue(barSt.dispYMin.isNaN())
+    }
+
+    @Test
+    fun `zero-trade curve, readout, bars, heatmaps, expandable KPI grid, and pull-up history panel render cleanly`() {
+        val emptySeries = buildCurveSeries(emptyList(), emptyList(), 0L, 0L)
+        val curveState = CurveInteractionState()
+        val barYZoom = BarYZoomState()
+        var moreStats by mutableStateOf(false)
+        val sections = BrktKpiSections(
+            primary = List(6) { idx -> BrktKpiTile("Primary $idx", "-", Colors.Muted) },
+            extraRows = listOf(
+                listOf(
+                    BrktKpiTile("Avg / month", "-", Colors.Muted),
+                    BrktKpiTile("Calmar", "-", Colors.Muted),
+                    BrktKpiTile("Trades / week", "-", Colors.Muted),
+                ),
+            ),
+        )
+        show {
+            Column(Modifier.fillMaxSize()) {
+                BrktInteractiveCurveCanvas(
+                    series = emptySeries,
+                    totalR = 0.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "",
+                    toLabel = "",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.height(120.dp).width(340.dp),
+                )
+                BrktCurveReadoutCard(
+                    series = emptySeries,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "",
+                    toLabel = "",
+                    sameDay = false,
+                    onClear = {},
+                )
+                BrktZoomableBarChart(
+                    bars = emptyList(),
+                    isMonthGranularity = true,
+                    zoom = 1.0f,
+                    onZoomChange = {},
+                    selectedKey = null,
+                    onSelect = {},
+                    modifier = Modifier.height(100.dp).width(340.dp),
+                    yZoomState = barYZoom,
+                )
+                BrktQuarterlyMonthHeatmap(
+                    blocks = emptyList(),
+                    selectedKey = null,
+                    scale = 8.0,
+                    onSelect = {},
+                    modifier = Modifier.height(60.dp).width(340.dp),
+                )
+                BrktSundayDayHeatmap(
+                    blocks = emptyList(),
+                    selectedKey = null,
+                    scale = 4.0,
+                    onSelect = {},
+                    modifier = Modifier.height(70.dp).width(340.dp),
+                )
+                BrktExpandableKpiGrid(
+                    sections = sections,
+                    expanded = moreStats,
+                    animKey = "empty",
+                    onToggle = { moreStats = !moreStats },
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Running total, no closed trades yet").assertIsDisplayed()
+        compose.onNodeWithText("0 tr").assertIsDisplayed()
+        compose.onNodeWithText("0W 0L").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("No closed trades yet").fetchSemanticsNodes().size >= 3)
+        assertEquals(0, compose.onAllNodesWithText("Avg / month").fetchSemanticsNodes().size)
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Avg / month").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Less stats").performClick()
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `expanded visuals overlay pull-up history panel persists collapse and expand across selections and reopen`() {
+        val series = sampleSeries()
+        val selA = buildCurveRangeSelection(series, 0, 3, ZoneOffset.UTC, sameDay = false)
+        val selB = buildCurveRangeSelection(series, 2, 6, ZoneOffset.UTC, sameDay = false)
+        var visible by mutableStateOf(true)
+        var selection by mutableStateOf<BrktVisualSelection?>(null)
+        show {
+            BrktExpandedVisualsOverlay(
+                visible = visible,
+                title = "Live Curve",
+                isHeatmap = false,
+                onToggleHeatmap = {},
+                isDayGranularity = false,
+                onToggleDay = {},
+                onClose = { visible = false },
+                selection = selection,
+                emptyReadoutLabel = "Full range",
+                emptyReadoutTrailing = "0 trades",
+                footerHint = "Hint",
+                showGranularity = false,
+                lazyTradeTray = {
+                    item { Txt("History sample trade", size = 12) }
+                },
+            ) { mod ->
+                Box(mod)
+            }
+        }
+        // Starts open and stays open when picking a range.
+        compose.onNodeWithText("History sample trade").assertIsDisplayed()
+        compose.runOnIdle { selection = selA }
+        compose.waitForIdle()
+        compose.onNodeWithText("History sample trade").assertIsDisplayed()
+
+        // Collapsing keeps it collapsed when picking a different range or date.
+        compose.onNodeWithContentDescription("Collapse trade history").performClick()
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("History sample trade").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+        compose.runOnIdle { selection = selB }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("History sample trade").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+
+        // Closing and reopening preserves the collapsed state.
+        compose.runOnIdle { visible = false }
+        compose.waitForIdle()
+        compose.runOnIdle { visible = true }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("History sample trade").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+
+        // Expanding keeps it open across selection changes.
+        compose.onNodeWithContentDescription("Expand trade history").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("History sample trade").assertIsDisplayed()
+        compose.runOnIdle { selection = null }
+        compose.waitForIdle()
+        compose.onNodeWithText("History sample trade").assertIsDisplayed()
     }
 }

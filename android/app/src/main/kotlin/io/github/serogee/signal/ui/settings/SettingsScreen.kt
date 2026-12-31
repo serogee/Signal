@@ -34,6 +34,8 @@ import io.github.serogee.signal.data.OpenDirection
 import io.github.serogee.signal.data.Settings
 import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.UpdateState
+import io.github.serogee.signal.data.isLiveBotRecovering
+import io.github.serogee.signal.data.isLockedFor
 import io.github.serogee.signal.ui.DragDismissSheet
 import io.github.serogee.signal.ui.StatusDot
 import io.github.serogee.signal.ui.TitleBar
@@ -118,7 +120,8 @@ fun SettingsScreen(
         }
         if (onBrktBot != null) {
             val bot = botSettings ?: BrktBotSettings()
-            val locked = botStatus?.locked == true
+            val locked = botStatus.isLockedFor(bot.mode)
+            val recovering = isLiveBotRecovering(bot.mode, bot.enabled, locked, botStatus)
             val riskText = if (bot.riskMode == BotRiskMode.FIXED) {
                 "${cents(bot.fixedRiskUsdt)} USDT"
             } else {
@@ -142,12 +145,14 @@ fun SettingsScreen(
             }
             val stateColor = when {
                 locked -> Colors.Red
+                recovering -> Colors.Yellow
                 bot.enabled && bot.mode == BotMode.DEMO -> Colors.Orange
                 bot.enabled -> Colors.Green
                 else -> Colors.Muted
             }
             val stateText = when {
                 locked -> "Locked"
+                recovering -> "Recovering..."
                 bot.enabled -> "On"
                 else -> "Off"
             }

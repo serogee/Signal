@@ -2458,3 +2458,246 @@ test('BrktBot seeds paperTrades for UNLOCK, excludes Brkt2, isolates health by p
   await presetBot.stop();
   await resetBot.stop();
 });
+
+test('PR 1: pre-entry health lock blocks :00 entries, auth hard-lock pauses spam, inFlight drains recovery, and settings sync is race-free', async () => {
+  // 1. Pre-entry Layer 1 health lock blocks :00 entries AFTER recovery and BEFORE tryOpenCandidate.
+  const healthStore = new FakeBotStore();
+  healthStore.saved.settings = {
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    mode: 'DEMO',
+    enabled: true,
+    syncStrategy: true,
+    lockOnFailingHealth: true,
+  };
+  let now = BASE + 3_000;
+  // 25 losing Paper trades on default 3x/2R preset push Layer 1 health to FAILING.
+  const failingPaper: BrktTradeRecord[] = Array.from({ length: 25 }, (_, i) => ({
+    id: `fail-${i}`,
+    strategyVersion: BRKT_STRATEGY_VERSION,
+    symbol: `P${i}USDT`,
+    side: 'LONG',
+    pick: { kind: 'volatile', rank: 1 },
+    candle: now - (26 - i) * HOUR,
+    openedAt: now - (25 - i) * HOUR - 30 * 60_000,
+    closedAt: now - (25 - i) * HOUR,
+    won: false,
+    entry: 1,
+    stopLoss: 0.9,
+    takeProfit: 1.2,
+    slPct: 0.1,
+    tpPct: 0.2,
+    atrMult: DEFAULT_BRKT_SETTINGS.atrMult,
+    rr: DEFAULT_BRKT_SETTINGS.rr,
+    risk: 1,
+    r: -1,
+    fundingR: 0,
+    decimals: 4,
+  }));
+  const healthBot = new BrktBot({
+    store: healthStore,
+    env: DEMO_ENV,
+    now: () => now,
+    lotRules: seededLots(),
+    fetchFunding: async () => [],
+    reconcileIntervalMs: 0,
+  });
+  await healthBot.start(DEFAULT_BRKT_SETTINGS, failingPaper);
+  // Start with lock disabled? No, enabled from start -> turning on syncStrategy / receiving :00 candidate must lock BEFORE opening.
+  await healthBot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT', barOpenTime: now - HOUR, barCloseTime: now - 3_000 })],
+    barUpdates: [],
+    paperTrades: failingPaper,
+    now,
+  });
+  assert.equal(healthBot.currentStatus()?.locked, true, 'Layer 1 FAILING health locks before :00 entry');
+  assert.equal(healthBot.currentStatus()?.openPositions.length, 0, 'blocked :00 candidate must not open');
+
+  // 2. Synchronous updateAppBrktSettings updates effectiveStrategy immediately without blocking and refreshes read-only healthStatus.
+  const prevStrat = healthBot.effectiveStrategy();
+  healthBot.updateAppBrktSettings({ ...prevStrat, rr: 2.5 });
+  assert.equal(healthBot.effectiveStrategy().rr, 2.5, 'effectiveStrategy updates synchronously');
+  await healthBot.enqueue(async () => {});
+  assert.equal(
+    healthBot.currentStatus()?.healthStatus,
+    'TOO_EARLY',
+    'read-only health status refreshes on preset switch',
+  );
+  await healthBot.stop();
+
+  // 3. Auth hard-lock (boot + post-startup) stops 30s spam, backs off open positions 3m, clears on UNLOCK, and sets inFlight.
+  const authStore = new FakeBotStore();
+  authStore.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+  let recoverCalls = 0;
+  let reconcileCalls = 0;
+  let authBroken = true;
+  let sawInFlightDuringRecover = false;
+  let sawInFlightDuringReconcile = false;
+  let liveBotRef: BrktBot | null = null;
+  let fakeOpen: BotOpenPosition[] = [];
+
+  const authExec: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    startupRecover: async (savedOpen) => {
+      recoverCalls++;
+      sawInFlightDuringRecover = liveBotRef?.hasInFlightOrder() === true;
+      if (authBroken) {
+        return {
+          walletUsdt: 0,
+          freeMarginUsdt: 0,
+          lockedMarginUsdt: 0,
+          unrealizedPnlUsdt: 0,
+          openPositions: [...savedOpen],
+          closedTrades: [],
+          errors: [],
+          lockReason: 'Binance auth/mode error: -2015 Invalid API-key',
+          degradedOutage: true,
+          authHardLock: true,
+        };
+      }
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [...fakeOpen],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+    openPosition: async () => ({ ok: false, kind: 'SKIP', reason: 'unused' }),
+    closePositionManual: async () => null,
+    reconcile: async (open) => {
+      reconcileCalls++;
+      sawInFlightDuringReconcile = liveBotRef?.hasInFlightOrder() === true;
+      if (authBroken) {
+        return {
+          walletUsdt: 100,
+          freeMarginUsdt: 100,
+          lockedMarginUsdt: 0,
+          unrealizedPnlUsdt: 0,
+          openPositions: [...open],
+          closedTrades: [],
+          errors: [],
+          lockReason: 'Binance auth/mode error: -2015 Invalid API-key',
+          degradedOutage: true,
+          authHardLock: true,
+        };
+      }
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [...open],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  const authBot = new BrktBot({
+    store: authStore,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: authExec,
+    reconcileIntervalMs: 0,
+  });
+  liveBotRef = authBot;
+  await authBot.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(sawInFlightDuringRecover, true, 'hasInFlightOrder is true during startupRecover');
+  assert.equal(authBot.currentStatus()?.locked, true, 'boot -2015 immediately locks Live');
+  assert.equal(
+    authBot.currentStatus()?.startupRecovered,
+    false,
+    'degradedOutage keeps startupRecovered false',
+  );
+  assert.equal(recoverCalls, 1);
+
+  // Idle reconcile ticks while auth-blocked must NOT spam Binance.
+  now += 30_000;
+  await authBot.reconcile(now);
+  now += 30_000;
+  await authBot.reconcile(now);
+  assert.equal(recoverCalls, 1, 'idle auth-locked reconcile skips recovery spam');
+  assert.equal(reconcileCalls, 0);
+
+  // Fix key + tap UNLOCK -> immediately recovers inside UNLOCK!
+  authBroken = false;
+  now += 5_000;
+  await authBot.handleAction(
+    {
+      requestId: 'unlock-after-key-fix',
+      action: 'UNLOCK',
+      mode: 'LIVE',
+      at: now,
+      statusObservedAt: now,
+      expectedLockAt: authBot.currentStatus()!.lockAt ?? undefined,
+    },
+    now,
+  );
+  assert.equal(recoverCalls, 2, 'UNLOCK triggers immediate recovery when !startupRecovered');
+  assert.equal(authBot.currentStatus()?.startupRecovered, true);
+  assert.equal(authBot.currentStatus()?.locked, false);
+
+  // Post-startup auth break (startupRecovered === true): first reconcile hits -2015 -> locks + stops idle hammering!
+  authBroken = true;
+  now += 30_000;
+  await authBot.reconcile(now);
+  assert.equal(reconcileCalls, 1);
+  assert.equal(authBot.currentStatus()?.locked, true);
+  now += 30_000;
+  await authBot.reconcile(now);
+  now += 30_000;
+  await authBot.reconcile(now);
+  assert.equal(reconcileCalls, 1, 'post-startup auth-lock stops idle 30s reconcile spam');
+
+  // With an open Live position during auth block: applies 3m backoff and sets inFlight when retrying!
+  fakeOpen = [
+    {
+      tradeId: 'live_OPEN_1',
+      mode: 'LIVE',
+      symbol: 'OPENUSDT',
+      side: 'LONG',
+      openedAt: now - HOUR,
+      barOpenTime: now - 2 * HOUR,
+      qty: 10,
+      initialQty: 10,
+      stepDecimals: 0,
+      entrySignal: 1,
+      fillPrice: 1,
+      markPrice: 1.01,
+      stopLoss: 0.9,
+      takeProfit: 1.3,
+      slPct: 0.1,
+      tpPct: 0.3,
+      leverage: 4,
+      plannedRiskUsdt: 1,
+      actualRiskUsdt: 1,
+      marginUsdt: 2.5,
+      unrealizedPnlUsdt: 0.1,
+      unrealizedR: 0.1,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    },
+  ];
+  authBot['liveLedger'].open = { OPENUSDT: fakeOpen[0] };
+  now += 30_000; // still within 3m backoff from first post-startup auth failure
+  await authBot.reconcile(now);
+  assert.equal(reconcileCalls, 1, 'open Live position obeys 3m auth backoff');
+  now += 3 * 60_000; // past 3m backoff
+  authBroken = false;
+  await authBot.reconcile(now);
+  assert.equal(reconcileCalls, 2, 'retries after 3m backoff and clears auth block on healthy reconcile');
+  assert.equal(sawInFlightDuringReconcile, true, 'hasInFlightOrder is true during open-position reconcile');
+
+  await authBot.stop();
+});

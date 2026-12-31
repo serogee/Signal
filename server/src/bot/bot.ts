@@ -75,6 +75,7 @@ const LIVE_LEASE_RENEW_THRESHOLD_MS = 45_000;
 const ACTIVE_IDLE_HEARTBEAT_MS = 3 * 60_000;
 const OFF_IDLE_HEARTBEAT_MS = 10 * 60_000;
 const STARTUP_RECOVERY_GRACE_MS = 120_000;
+const AUTH_RETRY_BACKOFF_MS = 3 * 60_000;
 
 const round2 = (value: number): number => Math.round(value * 100) / 100;
 const round4 = (value: number): number => Math.round(value * 10_000) / 10_000;
@@ -104,6 +105,8 @@ export interface LiveReconcileOutput {
   errors: { key: string; symbol: string | null; title: string; detail: string }[];
   lockReason: string | null;
   degradedOutage: boolean;
+  /** Internal-only signal that Binance rejected auth/mode (HARD_LOCK_CODES) to throttle retries safely. */
+  authHardLock?: boolean;
 }
 
 /** Exchange execution plugin implemented by PR 3's BinanceTrader (absent in Demo-only setups). */
@@ -233,6 +236,7 @@ export class BrktBot {
 
   private botSettings: BrktBotSettings = structuredClone(DEFAULT_BRKT_BOT_SETTINGS);
   private appBrktSettings: BrktSettings = structuredClone(DEFAULT_BRKT_SETTINGS);
+  private lastAppliedAppBrktSettings: BrktSettings = structuredClone(DEFAULT_BRKT_SETTINGS);
   private paperTrades: BrktTradeRecord[] = [];
   private seenClosedPaperTradeIds = new Set<string>();
   private demo!: VirtualDemoEngine;
@@ -256,6 +260,8 @@ export class BrktBot {
   private startedAt = 0;
   private startupRecovered = false;
   private recoveryIncompleteAlerted = false;
+  private liveAuthBlocked = false;
+  private liveAuthRetryAfter = 0;
   private lastStatus: BotStatusDocument | null = null;
   private lastHealthStatus: BotHealthStatus = 'TOO_EARLY';
   private demoResultsDirty = true;
@@ -344,29 +350,51 @@ export class BrktBot {
     initialAppBrktSettings: BrktSettings = DEFAULT_BRKT_SETTINGS,
     initialPaperTrades: readonly BrktTradeRecord[] = [],
   ): Promise<void> {
-    if (this.started) return;
+    if (this.started || this.stopped) return;
     this.appBrktSettings = initialAppBrktSettings;
+    this.lastAppliedAppBrktSettings = initialAppBrktSettings;
     this.syncPaperTrades(initialPaperTrades, true);
     const now = this.nowFn();
     this.startedAt = now;
     this.lastResultsDay = startOfDay(now);
     const saved = await this.store.load(now);
+    if (this.stopped) return;
     this.hydrate(saved);
     this.started = true;
+
+    await this.enqueue(async () => {
+      if (this.stopped) return;
+      const alerts: BotAlertDocument[] = [];
+      const newLiveTrades: BotClosedTrade[] = [];
+      try {
+        await this.recoverLiveIfNeeded(now, alerts, newLiveTrades);
+        this.refreshHealthStatus();
+        await this.flushUnsentAlerts(now);
+      } finally {
+        await this.persistAndNotify(alerts, now, [], newLiveTrades, false, true);
+      }
+    });
+
+    if (this.stopped) return;
 
     this.store.watchSettings((nextSettings) => {
       void this.enqueue(async () => {
         if (this.stopped) return;
         const ts = this.nowFn();
-        const shouldRefreshLive = this.applySettings(nextSettings, ts);
-        if (shouldRefreshLive) {
-          const wasRecovered = this.startupRecovered;
-          await this.recoverLiveIfNeeded(ts);
-          if (!(!wasRecovered && this.startupRecovered)) {
-            await this.syncLiveBalanceIfNeeded(ts, true);
+        const alerts: BotAlertDocument[] = [];
+        const newLiveTrades: BotClosedTrade[] = [];
+        try {
+          const shouldRefreshLive = this.applySettings(nextSettings, ts);
+          if (shouldRefreshLive) {
+            const justRecovered = await this.recoverLiveIfNeeded(ts, alerts, newLiveTrades);
+            if (this.startupRecovered && !justRecovered) {
+              await this.syncLiveBalanceIfNeeded(ts, true);
+            }
           }
+          this.refreshHealthStatus();
+        } finally {
+          await this.persistAndNotify(alerts, ts, [], newLiveTrades, false, true);
         }
-        await this.persistAndNotify([], ts, [], [], false, true);
       }).catch((error) => this.log(`Bot settings update failed: ${messageOf(error)}`));
     });
 
@@ -374,15 +402,6 @@ export class BrktBot {
       void this.handleAction(action).catch((error) =>
         this.log(`Bot action ${action.action} failed: ${messageOf(error)}`),
       );
-    });
-
-    await this.enqueue(async () => {
-      await this.recoverLiveIfNeeded(now);
-      if (this.botSettings.mode === 'LIVE' && this.liveLedger.lastBalanceSyncAt === 0) {
-        await this.syncLiveBalanceIfNeeded(now, true);
-      }
-      await this.flushUnsentAlerts(now);
-      await this.persistAndNotify([], now, [], [], false, true);
     });
 
     if (this.reconcileIntervalMs > 0) {
@@ -428,20 +447,40 @@ export class BrktBot {
     }
   }
 
-  /** Updates synced app Brkt3 strategy inputs when BrktWatcher settings change. */
+  /** Updates synced app Brkt3 strategy inputs immediately and queues dirty-flag/health sync off the hot path. */
   updateAppBrktSettings(settings: BrktSettings): void {
-    const prev = this.appBrktSettings;
     this.appBrktSettings = settings;
-    if (
-      this.botSettings.syncStrategy &&
-      (prev.atrMult !== settings.atrMult ||
-        prev.rr !== settings.rr ||
-        prev.minSl !== settings.minSl ||
-        prev.maxSl !== settings.maxSl)
-    ) {
-      this.demoResultsDirty = true;
-      this.liveResultsDirty = true;
+    if (!this.started || this.stopped) {
+      this.lastAppliedAppBrktSettings = settings;
+      return;
     }
+    void this.enqueue(async () => {
+      if (this.stopped) return;
+      const prev = this.lastAppliedAppBrktSettings;
+      const cur = this.appBrktSettings;
+      this.lastAppliedAppBrktSettings = cur;
+      if (!this.botSettings.syncStrategy) return;
+      const presetChanged =
+        prev.atrMult !== cur.atrMult ||
+        prev.rr !== cur.rr ||
+        prev.minSl !== cur.minSl ||
+        prev.maxSl !== cur.maxSl;
+      const healthOrSummaryChanged =
+        presetChanged ||
+        prev.minConfidence !== cur.minConfidence ||
+        prev.maxOpen !== cur.maxOpen ||
+        prev.maxPerSide !== cur.maxPerSide ||
+        prev.volCoins !== cur.volCoins ||
+        prev.spikeCoins !== cur.spikeCoins ||
+        prev.confidenceSizing !== cur.confidenceSizing;
+      if (!healthOrSummaryChanged) return;
+      if (presetChanged) {
+        this.demoResultsDirty = true;
+        this.liveResultsDirty = true;
+      }
+      this.refreshHealthStatus();
+      await this.persistAndNotify([], this.nowFn());
+    }).catch((error) => this.log(`App Brkt3 settings sync failed: ${messageOf(error)}`));
   }
 
   /** Keeps Paper forward trades synchronized even while Bot is OFF with zero open positions. */
@@ -480,74 +519,84 @@ export class BrktBot {
       const newDemoTrades: BotClosedTrade[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
 
-      // 1. Always process Demo exits & mark updates (even when paused/locked/in Live mode so Demo marks stay fresh).
-      const demoClosed = await this.demo.processMarketUpdates(input.barUpdates, liveNow);
-      if (demoClosed.length > 0) {
-        for (const tr of demoClosed) {
-          this.demoTrades.push(tr);
-          newDemoTrades.push(tr);
-          this.demoResultsDirty = true;
-          this.emitTradeClosed('DEMO', tr, alerts, liveNow);
+      try {
+        // 1. Always process Demo exits & mark updates (even when paused/locked/in Live mode so Demo marks stay fresh).
+        const demoClosed = await this.demo.processMarketUpdates(input.barUpdates, liveNow);
+        if (demoClosed.length > 0) {
+          for (const tr of demoClosed) {
+            this.demoTrades.push(tr);
+            newDemoTrades.push(tr);
+            this.demoResultsDirty = true;
+            this.emitTradeClosed('DEMO', tr, alerts, liveNow);
+          }
+          this.evaluatePostCloseLocks('DEMO', alerts, liveNow);
         }
-        this.evaluatePostCloseLocks('DEMO', alerts, liveNow);
-      }
 
-      // 2. If active mode is LIVE, ensure startup recovery + lease renewal + fresh wallet balance before :00 entry.
-      let liveRecoveryReady = true;
-      if (this.botSettings.mode === 'LIVE' && this.botSettings.enabled) {
-        await this.recoverLiveIfNeeded(liveNow);
-        if (!this.startupRecovered && this.liveExecutor && this.hasLiveKeys) {
-          liveRecoveryReady = false;
+        // 2. If active mode is LIVE, ensure startup recovery + lease renewal + fresh wallet balance before :00 entry.
+        let liveRecoveryReady = true;
+        if (this.botSettings.mode === 'LIVE' && this.botSettings.enabled) {
           if (!this.locks.LIVE.locked) {
-            const recoverySince = Math.max(this.startedAt, this.enabledAt.LIVE);
-            if (input.candidates.length > 0 || liveNow - recoverySince >= STARTUP_RECOVERY_GRACE_MS) {
-              this.recoveryIncompleteAlerted = true;
-              this.recordErrorIncident(
-                'LIVE',
-                `startup-recover:${startOfDay(liveNow)}:${Math.floor(liveNow / 3_600_000)}`,
-                null,
-                null,
-                'Live startup recovery incomplete',
-                'Skipping new Live entries until Binance position recovery succeeds',
-                alerts,
-                liveNow,
-              );
+            await this.recoverLiveIfNeeded(liveNow, alerts, newLiveTrades);
+          }
+          if (!this.startupRecovered && this.liveExecutor && this.hasLiveKeys) {
+            liveRecoveryReady = false;
+            if (!this.locks.LIVE.locked) {
+              const recoverySince = Math.max(this.startedAt, this.enabledAt.LIVE);
+              if (input.candidates.length > 0 || liveNow - recoverySince >= STARTUP_RECOVERY_GRACE_MS) {
+                const recorded = this.recordErrorIncident(
+                  'LIVE',
+                  `startup-recover:${startOfDay(liveNow)}:${Math.floor(liveNow / 3_600_000)}`,
+                  null,
+                  null,
+                  'Live startup recovery incomplete',
+                  'Skipping new Live entries until Binance position recovery succeeds',
+                  alerts,
+                  liveNow,
+                );
+                if (recorded) this.recoveryIncompleteAlerted = true;
+              }
+            }
+          } else if (this.liveExecutor && this.hasLiveKeys) {
+            if (this.leaseUntil - liveNow < LIVE_LEASE_RENEW_THRESHOLD_MS) {
+              await this.renewLiveLease(liveNow);
+            }
+            if (input.candidates.length > 0) {
+              await this.syncLiveBalanceIfNeeded(liveNow, false);
             }
           }
-        } else {
-          if (this.leaseUntil - liveNow < LIVE_LEASE_RENEW_THRESHOLD_MS) {
-            await this.renewLiveLease(liveNow);
-          }
-          if (input.candidates.length > 0) {
-            await this.syncLiveBalanceIfNeeded(liveNow, false);
+        }
+
+        // Enforce Layer 1/Layer 2 health locks after recovery and BEFORE opening new :00 entries.
+        if (!this.locks[this.botSettings.mode].locked) {
+          this.evaluatePostCloseLocks(this.botSettings.mode, alerts, liveNow);
+        }
+
+        // 3. Evaluate new :00 entries strictly in Top-3 daily volatility rank order.
+        if (
+          this.botSettings.enabled &&
+          !this.locks[this.botSettings.mode].locked &&
+          liveRecoveryReady &&
+          input.candidates.length > 0
+        ) {
+          const sorted = [...input.candidates].sort((a, b) => {
+            if (a.pickKind !== b.pickKind) return a.pickKind === 'volatile' ? -1 : 1;
+            if (a.rank !== b.rank) return a.rank - b.rank;
+            return a.symbol.localeCompare(b.symbol);
+          });
+          for (const candidate of sorted) {
+            if (this.locks[this.botSettings.mode].locked || !this.acceptingEntries) break;
+            await this.tryOpenCandidate(candidate, alerts, newLiveTrades, liveNow);
           }
         }
+
+        // 4. Re-evaluate Layer 1 & Layer 2 health status even if no trades closed (e.g. Paper forward stream changed).
+        const evalNow = Math.max(liveNow, this.nowFn());
+        this.evaluatePostCloseLocks(this.botSettings.mode, alerts, evalNow);
+      } finally {
+        const finishNow = Math.max(liveNow, this.nowFn());
+        this.checkResultsMidnightRollover(finishNow);
+        await this.persistAndNotify(alerts, finishNow, newDemoTrades, newLiveTrades);
       }
-
-      // 3. Evaluate new :00 entries strictly in Top-3 daily volatility rank order.
-      if (
-        this.botSettings.enabled &&
-        !this.locks[this.botSettings.mode].locked &&
-        liveRecoveryReady &&
-        input.candidates.length > 0
-      ) {
-        const sorted = [...input.candidates].sort((a, b) => {
-          if (a.pickKind !== b.pickKind) return a.pickKind === 'volatile' ? -1 : 1;
-          if (a.rank !== b.rank) return a.rank - b.rank;
-          return a.symbol.localeCompare(b.symbol);
-        });
-        for (const candidate of sorted) {
-          if (this.locks[this.botSettings.mode].locked || !this.acceptingEntries) break;
-          await this.tryOpenCandidate(candidate, alerts, newLiveTrades, liveNow);
-        }
-      }
-
-      // 4. Re-evaluate Layer 1 & Layer 2 health status even if no trades closed (e.g. Paper forward stream changed).
-      const finishNow = Math.max(liveNow, this.nowFn());
-      this.evaluatePostCloseLocks(this.botSettings.mode, alerts, finishNow);
-      this.checkResultsMidnightRollover(finishNow);
-
-      await this.persistAndNotify(alerts, finishNow, newDemoTrades, newLiveTrades);
     });
   }
 
@@ -560,35 +609,52 @@ export class BrktBot {
       const newLiveTrades: BotClosedTrade[] = [];
       const hasOpenLive = Object.keys(this.liveLedger.open).length > 0;
       const hasPendingLive = Boolean(this.liveExecutor?.hasPendingEntries?.());
+      const skipIdleAuthLocked =
+        this.liveAuthBlocked && this.locks.LIVE.locked && !hasOpenLive && !hasPendingLive;
+      const deferOpenAuthBackoff =
+        this.liveAuthBlocked && (hasOpenLive || hasPendingLive) && now < this.liveAuthRetryAfter;
 
-      // Always reconcile Live whenever UI is on LIVE, any Live position is open, or bot-pending.json needs draining!
-      if (
-        (this.botSettings.mode === 'LIVE' || hasOpenLive || hasPendingLive) &&
-        this.liveExecutor &&
-        this.hasLiveKeys
-      ) {
-        await this.recoverLiveIfNeeded(now);
-        if (this.startupRecovered) {
-          const leased = await this.renewLiveLease(now);
-          if (leased) {
-            const openList = Object.values(this.liveLedger.open);
-            const rec = await this.liveExecutor.reconcile(
-              openList,
-              this.locks.LIVE.locked,
-              now,
-              this.knownClosedLiveIds(),
-            );
-            this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
+      try {
+        // Always reconcile Live whenever UI is on LIVE, any Live position is open, or bot-pending.json needs draining
+        // unless throttled/paused due to a Binance auth/mode hard lock.
+        if (
+          (this.botSettings.mode === 'LIVE' || hasOpenLive || hasPendingLive) &&
+          this.liveExecutor &&
+          this.hasLiveKeys &&
+          !skipIdleAuthLocked &&
+          !deferOpenAuthBackoff
+        ) {
+          await this.recoverLiveIfNeeded(now, alerts, newLiveTrades);
+          if (this.startupRecovered) {
+            const leased = await this.renewLiveLease(now);
+            if (leased) {
+              const openList = Object.values(this.liveLedger.open);
+              const protectShutdown = openList.length > 0 || hasPendingLive;
+              if (protectShutdown) this.inFlight = true;
+              let rec: LiveReconcileOutput;
+              try {
+                rec = await this.liveExecutor.reconcile(
+                  openList,
+                  this.locks.LIVE.locked,
+                  now,
+                  this.knownClosedLiveIds(),
+                );
+              } finally {
+                if (protectShutdown) this.inFlight = false;
+              }
+              this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
+            }
           }
         }
-      }
 
-      if (newLiveTrades.length > 0 && this.botSettings.mode !== 'LIVE') {
-        this.evaluatePostCloseLocks('LIVE', alerts, now);
+        if (newLiveTrades.length > 0 && this.botSettings.mode !== 'LIVE') {
+          this.evaluatePostCloseLocks('LIVE', alerts, now);
+        }
+        this.evaluatePostCloseLocks(this.botSettings.mode, alerts, now);
+      } finally {
+        this.checkResultsMidnightRollover(now);
+        await this.persistAndNotify(alerts, now, [], newLiveTrades);
       }
-      this.evaluatePostCloseLocks(this.botSettings.mode, alerts, now);
-      this.checkResultsMidnightRollover(now);
-      await this.persistAndNotify(alerts, now, [], newLiveTrades);
 
       const day = Math.floor(now / 86_400_000);
       if (day !== this.cleanedDay) {
@@ -718,6 +784,7 @@ export class BrktBot {
             `Reset to ${this.botSettings.demoStartingUsdt.toFixed(2)} USDT (epoch ${nextEpoch})`,
             now,
           );
+          this.refreshHealthStatus();
           executed = true;
         }
       } else if (action.action === 'UNLOCK') {
@@ -747,6 +814,14 @@ export class BrktBot {
             'Safety lock cleared by owner; monitoring resumed',
             now,
           );
+          if (action.mode === 'LIVE') {
+            this.liveAuthBlocked = false;
+            this.liveAuthRetryAfter = 0;
+            if (!this.startupRecovered) {
+              await this.recoverLiveIfNeeded(now, alerts, newLiveTrades);
+            }
+          }
+          this.refreshHealthStatus();
           executed = true;
         }
       }
@@ -885,21 +960,27 @@ export class BrktBot {
     }
   }
 
-  private async recoverLiveIfNeeded(now: number): Promise<void> {
-    if (this.startupRecovered || !this.liveExecutor || !this.hasLiveKeys) return;
+  private async recoverLiveIfNeeded(
+    now: number,
+    alerts: BotAlertDocument[],
+    newLiveTrades: BotClosedTrade[],
+  ): Promise<boolean> {
+    if (this.startupRecovered || !this.liveExecutor || !this.hasLiveKeys) return false;
     const leased = await this.renewLiveLease(now);
-    if (!leased) return;
+    if (!leased) return false;
+    this.inFlight = true;
     try {
       const rec = await this.liveExecutor.startupRecover(
         Object.values(this.liveLedger.open),
         now,
         this.knownClosedLiveIds(),
       );
-      const alerts: BotAlertDocument[] = [];
-      const newLiveTrades: BotClosedTrade[] = [];
       this.applyLiveReconcile(rec, alerts, newLiveTrades, now);
       if (newLiveTrades.length > 0) {
         this.evaluatePostCloseLocks('LIVE', alerts, now);
+      }
+      if (rec.degradedOutage) {
+        return false;
       }
       this.startupRecovered = true;
       if (this.recoveryIncompleteAlerted) {
@@ -928,11 +1009,12 @@ export class BrktBot {
           );
         }
       }
-      if (alerts.length > 0 || newLiveTrades.length > 0) {
-        await this.persistAndNotify(alerts, now, [], newLiveTrades);
-      }
+      return true;
     } catch (error) {
       this.log(`Live startup recovery failed: ${messageOf(error)}`);
+      return false;
+    } finally {
+      this.inFlight = false;
     }
   }
 
@@ -1305,6 +1387,8 @@ export class BrktBot {
     now: number,
   ): void {
     if (!rec.degradedOutage) {
+      this.liveAuthBlocked = false;
+      this.liveAuthRetryAfter = 0;
       if (this.liveLedger.startingUsdt <= 0 && rec.walletUsdt > 0) {
         this.liveLedger.startingUsdt = rec.walletUsdt;
       }
@@ -1314,6 +1398,10 @@ export class BrktBot {
       this.liveLedger.unrealizedPnlUsdt = rec.unrealizedPnlUsdt;
       this.liveLedger.open = Object.fromEntries(rec.openPositions.map((p) => [p.symbol, p]));
       this.liveLedger.lastBalanceSyncAt = now;
+    }
+    if (rec.authHardLock) {
+      this.liveAuthBlocked = true;
+      this.liveAuthRetryAfter = now + AUTH_RETRY_BACKOFF_MS;
     }
     for (const tr of rec.closedTrades) {
       if (!this.liveTrades.some((existing) => existing.tradeId === tr.tradeId)) {
@@ -1329,6 +1417,42 @@ export class BrktBot {
     if (rec.lockReason && !this.locks.LIVE.locked) {
       this.engageLock('LIVE', rec.lockReason, alerts, now);
     }
+  }
+
+  /** Recomputes cached read-only health status for the active mode without engaging locks or emitting alerts. */
+  private refreshHealthStatus(): void {
+    const mode = this.botSettings.mode;
+    const lock = this.locks[mode];
+    const modeTrades = mode === 'DEMO' ? this.demoTrades : this.liveTrades;
+    const strategy = this.effectiveStrategy();
+    const baseline = resolveBotHealthBaseline({
+      atrMult: strategy.atrMult,
+      rr: strategy.rr,
+      capMode: brktCapModeOf(strategy),
+      minConfidence: strategy.minConfidence,
+      volCoins: strategy.volCoins,
+      spikeCoins: strategy.spikeCoins,
+    });
+    const botSamples: HealthTradeSample[] = modeTrades
+      .filter((t) => botTradeMatchesPreset(t, strategy))
+      .map((t) => ({
+        closedAt: t.time,
+        won: t.won,
+        netR: t.r,
+        fundingR: t.fundingR,
+      }));
+    const health = evaluateBotHealthLock({
+      lockEnabled: this.botSettings.lockOnFailingHealth,
+      syncStrategy: this.botSettings.syncStrategy,
+      botTrades: botSamples,
+      paperForwardTrades: this.paperForwardSamples(),
+      baseline,
+      dismissedBotTrades: lock.healthDismissedBotTrades,
+      dismissedPaperTrades: lock.healthDismissedPaperTrades,
+      dismissedBotClosedAt: lock.healthDismissedBotClosedAt,
+      dismissedPaperClosedAt: lock.healthDismissedPaperClosedAt,
+    });
+    this.lastHealthStatus = health.status;
   }
 
   private paperForwardSamples(): HealthTradeSample[] {
@@ -1581,9 +1705,9 @@ export class BrktBot {
     detail: string,
     alerts: BotAlertDocument[],
     now: number,
-  ): void {
+  ): boolean {
     const key = `${mode}:${incidentKey}`;
-    if (this.notifiedIncidents.includes(key)) return;
+    if (this.notifiedIncidents.includes(key)) return false;
     this.notifiedIncidents = pushBounded(this.notifiedIncidents, key, MAX_NOTIFIED_INCIDENTS);
     this.addEvent(mode, 'ERROR', symbol, side, title, detail, now);
     if (this.channelAllowed(mode, 'ERROR')) {
@@ -1602,6 +1726,7 @@ export class BrktBot {
         }),
       );
     }
+    return true;
   }
 
   private channelAllowed(_mode: BotMode, type: BotAlertType): boolean {

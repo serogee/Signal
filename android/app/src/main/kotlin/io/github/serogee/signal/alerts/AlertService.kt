@@ -22,6 +22,8 @@ class AlertService : FirebaseMessagingService() {
                 return unreadable(error)
             } catch (error: IllegalArgumentException) {
                 return unreadable(error)
+            } catch (error: ClassCastException) {
+                return unreadable(error)
             }
             app.notifier.showBot(botAlert)
             return
@@ -33,6 +35,8 @@ class AlertService : FirebaseMessagingService() {
                 return unreadable(error)
             } catch (error: IllegalArgumentException) {
                 return unreadable(error)
+            } catch (error: ClassCastException) {
+                return unreadable(error)
             }
             app.notifier.showBrkt(brkt)
             return
@@ -43,6 +47,8 @@ class AlertService : FirebaseMessagingService() {
         } catch (error: JSONException) {
             return unreadable(error)
         } catch (error: IllegalArgumentException) {
+            return unreadable(error)
+        } catch (error: ClassCastException) {
             return unreadable(error)
         }
         if (!app.notifier.isLateOrder(alert)) {

@@ -1,6 +1,7 @@
 package io.github.serogee.signal.data
 
 import android.util.Log
+import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -8,6 +9,7 @@ import com.google.firebase.firestore.FirebaseFirestoreException.Code
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -136,12 +138,23 @@ class Database(
             }
     }
 
-    fun saveBrktBot(settings: BrktBotSettings) {
+    fun saveBrktBot(settings: BrktBotSettings): Task<Void> =
         firestore.document("config/brktBotSettings").set(settings.toMap())
             .addOnFailureListener { error ->
                 Log.w("Database", "Could not save Brkt3 Bot settings", error)
                 onWriteFailed("Could not save bot settings")
             }
+
+    /** Submits the bot settings write synchronously and suspends until Firestore acknowledges or fails. */
+    suspend fun saveBrktBotAwait(settings: BrktBotSettings) {
+        val task = saveBrktBot(settings)
+        try {
+            task.await()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Failure logging and UI callback are already handled by addOnFailureListener.
+        }
     }
 
     /** Uses partial update(enabled=false) to trigger the emergency off bypass in firestore.rules. */

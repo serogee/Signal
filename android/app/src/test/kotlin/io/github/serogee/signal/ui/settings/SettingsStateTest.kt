@@ -4,8 +4,11 @@ import io.github.serogee.signal.data.BotMode
 import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -79,5 +82,45 @@ class SettingsStateTest {
         assertEquals(BotMode.LIVE, state.value!!.mode)
         assertEquals(3, state.value!!.leverage)
         assertEquals(500.0, state.value!!.demoStartingUsdt, 0.001)
+    }
+
+    @Test
+    fun `flushAndAwait waits for in-flight save and turnOffNow prevents stale delayed saves`() = runTest {
+        val written = mutableListOf<BrktBotSettings>()
+        val gate = CompletableDeferred<Unit>()
+        val emergencyDisables = mutableListOf<BrktBotSettings>()
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = {},
+            emergencyDisable = { emergencyDisables += it },
+            saveAwait = { s ->
+                written += s
+                gate.await()
+            },
+        )
+        val initial = BrktBotSettings(enabled = true, mode = BotMode.LIVE, demoStartingUsdt = 100.0)
+        state.onRead(Read(initial))
+
+        state.change { it.copy(demoStartingUsdt = 250.0) }
+        var flushed = false
+        val waiter = launch {
+            state.flushAndAwait()
+            flushed = true
+        }
+        runCurrent()
+        assertEquals(1, written.size)
+        assertEquals(250.0, written.single().demoStartingUsdt, 0.001)
+        assertFalse(flushed)
+        gate.complete(Unit)
+        waiter.join()
+        assertEquals(true, flushed)
+
+        // Pending debounced edit cancelled by turnOffNow never fires a later set(enabled = true).
+        state.change { it.copy(demoStartingUsdt = 300.0) }
+        state.turnOffNow()
+        advanceTimeBy(5_000)
+        assertEquals(1, written.size)
+        assertEquals(1, emergencyDisables.size)
+        assertFalse(emergencyDisables.single().enabled)
     }
 }

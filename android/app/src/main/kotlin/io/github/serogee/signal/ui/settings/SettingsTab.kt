@@ -47,8 +47,9 @@ fun rememberBrktBotSettings(app: SignalApp): BrktBotSettingsState {
     val state = remember {
         BrktBotSettingsState(
             scope = app.scope,
-            save = app.database::saveBrktBot,
+            save = { app.database.saveBrktBot(it) },
             emergencyDisable = app.database::emergencyDisableBrktBot,
+            saveAwait = app.database::saveBrktBotAwait,
         )
     }
     val read = app.database.brktBotSettings.collectAsStateWithLifecycle(null).value

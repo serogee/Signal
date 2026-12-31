@@ -80,7 +80,10 @@ import io.github.serogee.signal.data.Strategy
 import io.github.serogee.signal.data.TimeDisplay
 import io.github.serogee.signal.data.brkt3GatesForTrade
 import io.github.serogee.signal.data.computeBotRiskPreview
+import io.github.serogee.signal.data.healthStatusFor
 import io.github.serogee.signal.data.isLiveBotRecovering
+import io.github.serogee.signal.data.isLockedFor
+import io.github.serogee.signal.data.lockReasonFor
 import io.github.serogee.signal.data.toExecutionInfo
 import io.github.serogee.signal.ui.AnimatedDropdownPopup
 import io.github.serogee.signal.ui.DragDismissSheet
@@ -141,6 +144,7 @@ fun BotClosedTrade.toSnapshot(maxSl: Double = 12.0, useUtcTime: Boolean = false)
     openedAt = openedAt,
     closedAt = time,
     entry = fillPrice,
+    exitPrice = exitPrice,
     stopLoss = stopLoss,
     takeProfit = takeProfit,
     slPct = slPct,
@@ -231,7 +235,7 @@ fun BrktBotScreen(
     val liveStatus = status?.value
     val activeMode = botSettings.mode
     val isEnabled = botSettings.enabled
-    val isLocked = liveStatus?.locked == true
+    val isLocked = liveStatus.isLockedFor(activeMode)
     val isRecovering = isLiveBotRecovering(activeMode, isEnabled, isLocked, liveStatus)
     val account = when (activeMode) {
         BotMode.DEMO -> liveStatus?.demo ?: BotAccountSummary(
@@ -255,10 +259,14 @@ fun BrktBotScreen(
     var historySpan by rememberSaveable { mutableStateOf(BotHistorySpan.Month) }
     var pendingConfirm by remember { mutableStateOf<PendingBotConfirm?>(null) }
     var pendingClose by remember { mutableStateOf<BotOpenPosition?>(null) }
-    var unlockConfirmOpen by remember { mutableStateOf(false) }
+    var unlockConfirmOpen by remember(activeMode) { mutableStateOf(false) }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
     var activePositionId by remember(activeMode) { mutableStateOf<String?>(null) }
     var swipedTradeId by remember(activeMode) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isLocked) {
+        if (!isLocked) unlockConfirmOpen = false
+    }
 
     val activePosition = openPositions.find { it.tradeId == activePositionId }
     LaunchedEffect(activePositionId, activePosition) {
@@ -359,7 +367,8 @@ fun BrktBotScreen(
                                 }
                             }
                             Txt(
-                                liveStatus?.lockReason ?: "Safety lock engaged. New entries halted; existing SL/TP stays armed.",
+                                liveStatus.lockReasonFor(activeMode)
+                                    ?: "Safety lock engaged. New entries halted; existing SL/TP stays armed.",
                                 size = 12,
                                 color = Colors.Red,
                                 maxLines = 3,
@@ -489,14 +498,20 @@ fun BrktBotScreen(
                             PortfolioStat("Free", "${fmtUsdt(account.freeMarginUsdt)} USDT", Modifier.weight(1f))
                             PortfolioStat("1R risk", "${fmtUsdt(preview.effectiveRiskUsdt)} USDT", Modifier.weight(1f))
                             PortfolioStat("Margin", "Iso ${botSettings.leverage}x", Modifier.weight(1f))
-                            val health = liveStatus?.healthStatus ?: BotHealthStatus.TOO_EARLY
+                            val health = liveStatus.healthStatusFor(activeMode)
                             val healthColor = when (health) {
                                 BotHealthStatus.FAILING -> Colors.Red
                                 BotHealthStatus.WATCH -> Colors.Yellow
                                 BotHealthStatus.NORMAL -> Colors.Green
-                                BotHealthStatus.TOO_EARLY -> Colors.Muted
+                                BotHealthStatus.TOO_EARLY, null -> Colors.Muted
                             }
-                            PortfolioStat("Health", health.label, Modifier.weight(1f), valueColor = healthColor, alignEnd = true)
+                            PortfolioStat(
+                                "Health",
+                                health?.label ?: "-",
+                                Modifier.weight(1f),
+                                valueColor = healthColor,
+                                alignEnd = true,
+                            )
                         }
 
                         if (account.walletUsdt > 0.0 && preview.floored) {
@@ -838,7 +853,8 @@ fun BrktBotScreen(
                         .padding(11.dp),
                 ) {
                     Txt(
-                        liveStatus?.lockReason ?: "Safety lock engaged. New entries are halted until unlocked.",
+                        liveStatus.lockReasonFor(activeMode)
+                            ?: "Safety lock engaged. New entries are halted until unlocked.",
                         size = 12,
                         color = Colors.Red,
                         maxLines = 3,
@@ -1186,7 +1202,12 @@ private fun BotOpenPositionRow(
                     },
                     orientation = Orientation.Horizontal,
                     onDragStopped = { velocity ->
-                        val shouldOpen = offsetX.value < -revealPx * 0.42f || velocity < -600f
+                        val flingPx = with(density) { 600.dp.toPx() }
+                        val shouldOpen = when {
+                            velocity > flingPx -> false
+                            velocity < -flingPx -> true
+                            else -> offsetX.value < -revealPx * 0.42f
+                        }
                         onSwipedChange(shouldOpen)
                         scope.launch {
                             offsetX.animateTo(if (shouldOpen) -revealPx else 0f, tween(200, easing = BrktEase))
