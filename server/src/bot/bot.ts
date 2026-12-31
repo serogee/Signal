@@ -360,7 +360,11 @@ export class BrktBot {
         const ts = this.nowFn();
         const shouldRefreshLive = this.applySettings(nextSettings, ts);
         if (shouldRefreshLive) {
-          await this.syncLiveBalanceIfNeeded(ts, true);
+          const wasRecovered = this.startupRecovered;
+          await this.recoverLiveIfNeeded(ts);
+          if (!(!wasRecovered && this.startupRecovered)) {
+            await this.syncLiveBalanceIfNeeded(ts, true);
+          }
         }
         await this.persistAndNotify([], ts, [], [], false, true);
       }).catch((error) => this.log(`Bot settings update failed: ${messageOf(error)}`));
@@ -494,19 +498,21 @@ export class BrktBot {
         await this.recoverLiveIfNeeded(liveNow);
         if (!this.startupRecovered && this.liveExecutor && this.hasLiveKeys) {
           liveRecoveryReady = false;
-          const recoverySince = Math.max(this.startedAt, this.enabledAt.LIVE);
-          if (input.candidates.length > 0 || liveNow - recoverySince >= STARTUP_RECOVERY_GRACE_MS) {
-            this.recoveryIncompleteAlerted = true;
-            this.recordErrorIncident(
-              'LIVE',
-              `startup-recover:${startOfDay(liveNow)}:${Math.floor(liveNow / 3_600_000)}`,
-              null,
-              null,
-              'Live startup recovery incomplete',
-              'Skipping new Live entries until Binance position recovery succeeds',
-              alerts,
-              liveNow,
-            );
+          if (!this.locks.LIVE.locked) {
+            const recoverySince = Math.max(this.startedAt, this.enabledAt.LIVE);
+            if (input.candidates.length > 0 || liveNow - recoverySince >= STARTUP_RECOVERY_GRACE_MS) {
+              this.recoveryIncompleteAlerted = true;
+              this.recordErrorIncident(
+                'LIVE',
+                `startup-recover:${startOfDay(liveNow)}:${Math.floor(liveNow / 3_600_000)}`,
+                null,
+                null,
+                'Live startup recovery incomplete',
+                'Skipping new Live entries until Binance position recovery succeeds',
+                alerts,
+                liveNow,
+              );
+            }
           }
         } else {
           if (this.leaseUntil - liveNow < LIVE_LEASE_RENEW_THRESHOLD_MS) {
@@ -898,8 +904,12 @@ export class BrktBot {
       this.startupRecovered = true;
       if (this.recoveryIncompleteAlerted) {
         this.recoveryIncompleteAlerted = false;
+        const liveActive =
+          this.botSettings.mode === 'LIVE' && this.botSettings.enabled && !this.locks.LIVE.locked;
         const title = 'Live startup recovery complete';
-        const detail = 'Binance positions synced, Live entries resumed';
+        const detail = liveActive
+          ? 'Binance positions synced, Live entries resumed'
+          : 'Binance positions synced';
         this.addEvent('LIVE', 'RECOVERED', null, null, title, detail, now);
         if (this.channelAllowed('LIVE', 'RECOVERED')) {
           alerts.push(
