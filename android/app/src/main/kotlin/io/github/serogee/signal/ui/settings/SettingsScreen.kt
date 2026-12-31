@@ -133,16 +133,16 @@ fun SettingsScreen(
             val chipColor = when {
                 locked -> Colors.Red
                 bot.mode == BotMode.LIVE -> Colors.Green
-                else -> Colors.Yellow
+                else -> Colors.Orange
             }
             val chipBg = when {
                 locked -> Colors.RedBack
                 bot.mode == BotMode.LIVE -> Colors.GreenBack
-                else -> Colors.YellowBack
+                else -> Colors.OrangeBack
             }
             val stateColor = when {
                 locked -> Colors.Red
-                bot.enabled && bot.mode == BotMode.DEMO -> Colors.Yellow
+                bot.enabled && bot.mode == BotMode.DEMO -> Colors.Orange
                 bot.enabled -> Colors.Green
                 else -> Colors.Muted
             }
@@ -356,9 +356,14 @@ private fun Arrow() = IconView(Icon.Next, 15, Colors.Muted, 2)
 
 /** Picks the bigger time frame, at the bottom of the screen. */
 @Composable
-fun TimeFrameSheet(bigger: String, onPick: (String) -> Unit, onClose: () -> Unit) {
+fun TimeFrameSheet(
+    bigger: String,
+    onPick: (String) -> Unit,
+    visible: Boolean = true,
+    onClose: () -> Unit,
+) {
     DragDismissSheet(
-        visible = true,
+        visible = visible,
         onDismiss = onClose,
         scrimLabel = "Close",
         paneTitleText = "Bigger time frame",

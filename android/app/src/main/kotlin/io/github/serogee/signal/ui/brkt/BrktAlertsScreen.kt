@@ -123,7 +123,7 @@ private fun BrktBotAlertRow(alert: BotAlert, zone: ZoneId) {
         else -> if (alert.mode == BotMode.LIVE) {
             Triple("Live Bot", Colors.Green, Colors.GreenBack)
         } else {
-            Triple("Demo Bot", Colors.Yellow, Colors.YellowBack)
+            Triple("Demo Bot", Colors.Orange, Colors.OrangeBack)
         }
     }
     Row(

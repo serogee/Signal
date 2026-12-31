@@ -740,8 +740,8 @@ private fun BrktTradeSnapshotCard(
 @Composable
 private fun BotExecutionSnapshotCard(exec: BotExecutionInfo, decimals: Int) {
     val modeLabel = if (exec.mode == BotMode.LIVE) "Live Bot" else "Demo Bot"
-    val modeColor = if (exec.mode == BotMode.LIVE) Colors.Green else Colors.Yellow
-    val modeBg = if (exec.mode == BotMode.LIVE) Colors.GreenBack else Colors.YellowBack
+    val modeColor = if (exec.mode == BotMode.LIVE) Colors.Green else Colors.Orange
+    val modeBg = if (exec.mode == BotMode.LIVE) Colors.GreenBack else Colors.OrangeBack
     val exitText = when (exec.exitReason) {
         BotExitReason.TAKE_PROFIT -> "Take profit (${exec.tpOrderType.label})"
         BotExitReason.STOP_LOSS -> "Stop loss (Mark)"
@@ -805,8 +805,8 @@ private fun BotExecutionSnapshotCard(exec: BotExecutionInfo, decimals: Int) {
 @Composable
 private fun BotOverrideSnapshotCard(note: BotOverrideNote) {
     val modeLabel = if (note.botMode == BotMode.LIVE) "Live Bot" else "Demo Bot"
-    val modeColor = if (note.botMode == BotMode.LIVE) Colors.Green else Colors.Yellow
-    val modeBg = if (note.botMode == BotMode.LIVE) Colors.GreenBack else Colors.YellowBack
+    val modeColor = if (note.botMode == BotMode.LIVE) Colors.Green else Colors.Orange
+    val modeBg = if (note.botMode == BotMode.LIVE) Colors.GreenBack else Colors.OrangeBack
     val heading = when (note.kind) {
         BotOverrideKind.MANUAL_CLOSE -> "Manual close, Paper result shown"
         BotOverrideKind.SKIPPED -> "Entry skipped, Paper result shown"

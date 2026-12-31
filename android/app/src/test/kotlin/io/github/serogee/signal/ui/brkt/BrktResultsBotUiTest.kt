@@ -194,7 +194,7 @@ class BrktResultsBotUiTest : Screenshots() {
                         loadSnapshotCandles = { sym, _, _ -> sampleCandles(if (sym == "ARCUSDT") 0.05195 else 400.0) },
                     )
                 }
-                BottomBar(Tab.Results, botDotColor = Colors.Yellow) {}
+                BottomBar(Tab.Results, botDotColor = Colors.Orange) {}
             }
         }
         compare("brkt-results-bot-all")

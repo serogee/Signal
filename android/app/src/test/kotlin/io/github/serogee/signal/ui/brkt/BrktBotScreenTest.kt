@@ -61,7 +61,7 @@ class BrktBotScreenTest : Screenshots() {
     @Composable
     private fun WithBar(
         tab: Tab = Tab.Bot,
-        dot: androidx.compose.ui.graphics.Color? = Colors.Yellow,
+        dot: androidx.compose.ui.graphics.Color? = Colors.Orange,
         content: @Composable () -> Unit,
     ) = Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) { content() }
@@ -73,7 +73,7 @@ class BrktBotScreenTest : Screenshots() {
         var botSettings by mutableStateOf(BrktBotSettings(enabled = true, mode = BotMode.DEMO))
         val events = mutableListOf<String>()
         show {
-            WithBar(Tab.Bot, Colors.Yellow) {
+            WithBar(Tab.Bot, Colors.Orange) {
                 BrktBotScreen(
                     strategy = Strategy.BRKT,
                     botSettings = botSettings,
@@ -140,7 +140,7 @@ class BrktBotScreenTest : Screenshots() {
     fun `bot open position supports swipe left to close with confirmation`() {
         val events = mutableListOf<String>()
         show {
-            WithBar(Tab.Bot, Colors.Yellow) {
+            WithBar(Tab.Bot, Colors.Orange) {
                 BrktBotScreen(
                     strategy = Strategy.BRKT,
                     botSettings = BrktBotSettings(enabled = true, mode = BotMode.DEMO),
@@ -608,7 +608,7 @@ class BrktBotScreenTest : Screenshots() {
             silent = false,
         )
         show {
-            WithBar(Tab.Alerts, Colors.Yellow) {
+            WithBar(Tab.Alerts, Colors.Orange) {
                 BrktAlertsScreen(
                     alerts = paperAlerts,
                     now = now,
@@ -667,7 +667,7 @@ class BrktBotScreenTest : Screenshots() {
             ),
         )
         show {
-            WithBar(Tab.Bot, Colors.Yellow) {
+            WithBar(Tab.Bot, Colors.Orange) {
                 BrktBotScreen(
                     strategy = Strategy.BRKT,
                     botSettings = BrktBotSettings(enabled = true, mode = BotMode.DEMO),
@@ -696,7 +696,7 @@ class BrktBotScreenTest : Screenshots() {
         var currentNow by mutableStateOf(now)
         val alert = contractAlerts.first().copy(time = now - 30 * 60_000L)
         show {
-            WithBar(Tab.Alerts, Colors.Yellow) {
+            WithBar(Tab.Alerts, Colors.Orange) {
                 BrktAlertsScreen(
                     alerts = emptyList(),
                     now = currentNow,
@@ -784,5 +784,44 @@ class BrktBotScreenTest : Screenshots() {
         compose.onNodeWithText("Live Bot: Live startup recovery complete").assertIsDisplayed()
         compose.onNodeWithText("Binance positions synced, Live entries resumed").assertIsDisplayed()
         compose.onNodeWithText("Live Bot").assertIsDisplayed()
+    }
+
+    @Test
+    fun `back press on in-sheet close confirmation returns to position details before dismissing sheet`() {
+        val events = mutableListOf<String>()
+        show {
+            WithBar(Tab.Bot, Colors.Orange) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = true, mode = BotMode.DEMO),
+                    appBrkt = BrktSettings(),
+                    status = Read(contractStatus),
+                    results = contractResults,
+                    now = now,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = { events += "close:${it.symbol}" },
+                    onUnlock = {},
+                )
+            }
+        }
+        compose.onNodeWithContentDescription("Inspect ARCUSDT").performClick()
+        compose.onNodeWithText("Signal 0.04940").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close ARCUSDT position").performClick()
+        compose.onNodeWithText("Close ARCUSDT.P?").assertIsDisplayed()
+
+        // First system Back steps back to position details instead of closing the sheet
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Signal 0.04940").assertIsDisplayed()
+
+        // Second system Back dismisses the pull-up sheet
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Signal 0.04940").fetchSemanticsNodes().size)
+        assertEquals(emptyList(), events)
     }
 }
