@@ -313,12 +313,18 @@ class NotifierTest {
         assertTrue(notifier.showBot(silentDemo, silentDemo.time + 1_000L))
         // Duplicate replay of same demo alert is dropped while a newer alert for same symbol shows
         assertFalse(notifier.showBot(silentDemo, silentDemo.time + 2_000L))
-        val demoNotif = assertNotNull(shown("bot:ARCUSDT"))
+        val demoNotif = assertNotNull(shown("bot:DEMO:ARCUSDT"))
         assertEquals(AlertChannel.BotSilent.id, demoNotif.channelId)
         assertEquals(
             NotificationManager.IMPORTANCE_LOW,
             context.notifications.getNotificationChannel(AlertChannel.BotSilent.id).importance,
         )
+
+        // Live alert on the same symbol uses its own mode-scoped tag and does not overwrite Demo.
+        val liveSameSym = silentDemo.copy(id = "live-arc-1", mode = BotMode.LIVE, silent = false)
+        assertTrue(notifier.showBot(liveSameSym, liveSameSym.time + 1_000L))
+        assertNotNull(shown("bot:DEMO:ARCUSDT"))
+        assertNotNull(shown("bot:LIVE:ARCUSDT"))
 
         // Expired bot alert is dropped
         assertFalse(notifier.showBot(silentDemo.copy(number = silentDemo.number + 1), silentDemo.keepUntil + 1L))
@@ -338,7 +344,7 @@ class NotifierTest {
             silent = false,
         )
         assertTrue(notifier.showBot(recovered, now + 1_000L))
-        val recNotif = assertNotNull(shown("bot:RECOVERED"))
+        val recNotif = assertNotNull(shown("bot:LIVE:RECOVERED"))
         assertEquals(AlertChannel.BotErrors.id, recNotif.channelId)
         assertEquals("Live Bot: Live startup recovery complete", recNotif.title())
     }

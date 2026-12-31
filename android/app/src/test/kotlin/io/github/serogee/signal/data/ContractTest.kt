@@ -568,4 +568,10 @@ class ContractTest {
         )
         assertEquals(7L, Fields(old).toAlert().keepUntil)
     }
+
+    @Test
+    fun `enumOrNull returns null on unknown future enum strings`() {
+        assertEquals(null, Fields(mapOf("side" to "FUTURE_SIDE")).enumOrNull<Side>("side"))
+        assertEquals(Side.LONG, Fields(mapOf("side" to "long")).enumOrNull<Side>("side"))
+    }
 }

@@ -41,7 +41,13 @@ class Fields(private val values: Map<*, *>) {
     /** The name as the server writes it, such as "volatile" for VOLATILE. */
     inline fun <reified T : Enum<T>> enum(name: String): T = enumValueOf(string(name).uppercase())
     inline fun <reified T : Enum<T>> enumOrNull(name: String): T? =
-        stringOrNull(name)?.let { enumValueOf<T>(it.uppercase()) }
+        stringOrNull(name)?.let {
+            try {
+                enumValueOf<T>(it.uppercase())
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
 }
 
 fun Fields.toLive() = Live(
