@@ -1,5 +1,12 @@
 package io.github.serogee.signal.ui.results
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -74,6 +81,7 @@ import io.github.serogee.signal.ui.brkt.BigText
 import io.github.serogee.signal.ui.brkt.BrktBacktestRange
 import io.github.serogee.signal.ui.brkt.BrktBarItem
 import io.github.serogee.signal.ui.brkt.BrktClosedTradesHeader
+import io.github.serogee.signal.ui.brkt.BrktEase
 import io.github.serogee.signal.ui.brkt.BrktGroupedItem
 import io.github.serogee.signal.ui.brkt.BrktKpiGrid
 import io.github.serogee.signal.ui.brkt.BrktKpiTile
@@ -81,6 +89,7 @@ import io.github.serogee.signal.ui.brkt.BrktMonthSeparator
 import io.github.serogee.signal.ui.brkt.BrktPerfMode
 import io.github.serogee.signal.ui.brkt.BrktPerformanceCard
 import io.github.serogee.signal.ui.brkt.BrktRangePreset
+import io.github.serogee.signal.ui.brkt.BrktSegmentSwitch
 import io.github.serogee.signal.ui.brkt.BrktSlidingSwitch
 import io.github.serogee.signal.ui.brkt.BrktSplit
 import io.github.serogee.signal.ui.brkt.BrktTradeSnapshot
@@ -255,39 +264,52 @@ fun ResultsScreen(
             )
         }
     }
-    if (showBacktest) {
-        V5BacktestResultsSection(
-            titleBar = titleBar,
-            defaultList = V5BacktestList.forSpikeCoins(settings.spikeCoins),
-            backtestDelta = backtestDelta,
-            customRef = value != null && value.backtest == null,
-            now = now,
-            loadSnapshotCandles = loadSnapshotCandles,
-        )
-        return
-    }
-    if (value == null) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            if (results != null) Message("No results yet", "Start the server")
+    Box(Modifier.fillMaxSize()) {
+        titleBar()
+        AnimatedContent(
+            targetState = showBacktest,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                val forward = targetState
+                val enter = slideInHorizontally(tween(220, easing = BrktEase)) { w ->
+                    if (forward) w / 14 else -w / 14
+                } + fadeIn(tween(180))
+                val exit = slideOutHorizontally(tween(180, easing = BrktEase)) { w ->
+                    if (forward) -w / 14 else w / 14
+                } + fadeOut(tween(140))
+                enter togetherWith exit
+            },
+            label = "v5ResultsMode",
+        ) { backtest ->
+            if (backtest) {
+                V5BacktestResultsSection(
+                    defaultList = V5BacktestList.forSpikeCoins(settings.spikeCoins),
+                    backtestDelta = backtestDelta,
+                    customRef = value != null && value.backtest == null,
+                    now = now,
+                    loadSnapshotCandles = loadSnapshotCandles,
+                )
+            } else if (value == null) {
+                Box(Modifier.fillMaxSize().padding(top = 52.dp)) {
+                    if (results != null) Message("No results yet", "Start the server")
+                }
+            } else {
+                V5LiveResultsSection(
+                    value = value,
+                    settings = settings,
+                    now = now,
+                    start = start,
+                    timeDisplay = timeDisplay,
+                    onOpenBacktest = { showBacktest = true },
+                    loadSnapshotCandles = loadSnapshotCandles,
+                )
+            }
         }
-        return
     }
-    V5LiveResultsSection(
-        titleBar = titleBar,
-        value = value,
-        settings = settings,
-        now = now,
-        start = start,
-        timeDisplay = timeDisplay,
-        onOpenBacktest = { showBacktest = true },
-        loadSnapshotCandles = loadSnapshotCandles,
-    )
 }
 
 @Composable
 private fun V5LiveResultsSection(
-    titleBar: @Composable () -> Unit,
     value: Results,
     settings: Settings,
     now: Long,
@@ -345,10 +367,11 @@ private fun V5LiveResultsSection(
     val defaultTp = settings.takeProfit / 100.0
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
-                item { SpanPicker(span) { span = it; expanded = false } }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = 52.dp),
+            contentPadding = PaddingValues(14.dp, 8.dp),
+        ) {
+            item { SpanPicker(span) { span = it; expanded = false } }
                 if (period.trades == 0) {
                     item {
                         Column(
@@ -441,7 +464,6 @@ private fun V5LiveResultsSection(
                         onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot(defaultSl, defaultTp, useUtcTime = useUtc) },
                     )
                 }
-            }
         }
 
         BrktUnifiedExpandedOverlay(
@@ -518,7 +540,6 @@ private fun V5LiveResultsSection(
 
 @Composable
 private fun V5BacktestResultsSection(
-    titleBar: @Composable () -> Unit,
     defaultList: V5BacktestList,
     backtestDelta: V5BacktestDelta?,
     customRef: Boolean,
@@ -638,11 +659,12 @@ private fun V5BacktestResultsSection(
     val isExpanded = expanded && stats.trades > 0
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            titleBar()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(14.dp, 8.dp)) {
-                item {
-                    V5BacktestHeaderBar(
+        LazyColumn(
+            Modifier.fillMaxSize().padding(top = 52.dp),
+            contentPadding = PaddingValues(14.dp, 8.dp),
+        ) {
+            item {
+                V5BacktestHeaderBar(
                         range = range,
                         latestDate = latestDate,
                         selectedList = listChoice,
@@ -801,7 +823,6 @@ private fun V5BacktestResultsSection(
                         onSelectTrade = { tr -> activeSnapshot = tr.toSnapshot() },
                     )
                 }
-            }
         }
 
         BrktUnifiedExpandedOverlay(
@@ -1179,20 +1200,19 @@ private fun orders(period: Period) = when (period.orders) {
 
 @Composable
 private fun SpanPicker(current: Span, onPick: (Span) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Colors.Surface, RoundedCornerShape(8.dp))) {
-        for (span in Span.entries) {
-            val on = span == current
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .semantics { selected = on }
-                    .press(role = Role.Tab) { onPick(span) }
-                    .padding(4.dp)
-                    .background(if (on) Colors.Selected else Color.Transparent, RoundedCornerShape(6.dp)),
-                Alignment.Center,
-            ) { Txt(span.name, size = 13, color = if (on) Colors.Text else Colors.Muted, weight = FontWeight.SemiBold) }
-        }
+    BrktSegmentSwitch(
+        labels = Span.entries.map { it.name },
+        selectedIndex = Span.entries.indexOf(current),
+        trackColor = Colors.Surface,
+        thumbColor = Colors.Selected,
+        modifier = Modifier.fillMaxWidth(),
+        trackHeight = 44.dp,
+        trackPad = 4.dp,
+        textSize = 13.0,
+        itemRole = Role.Tab,
+        contentDescOf = null,
+    ) { idx ->
+        onPick(Span.entries[idx])
     }
 }
 
