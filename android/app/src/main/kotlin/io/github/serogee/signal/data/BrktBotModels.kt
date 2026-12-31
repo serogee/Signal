@@ -300,6 +300,15 @@ data class BotStatus(
     val activeAccount: BotAccountSummary get() = if (mode == BotMode.LIVE) live else demo
 }
 
+fun BotStatus?.isLockedFor(mode: BotMode): Boolean = this != null && this.mode == mode && locked
+
+fun BotStatus?.lockReasonFor(mode: BotMode): String? = if (isLockedFor(mode)) this?.lockReason else null
+
+fun BotStatus?.lockAtFor(mode: BotMode): Long? = if (isLockedFor(mode)) this?.lockAt else null
+
+fun BotStatus?.healthStatusFor(mode: BotMode): BotHealthStatus? =
+    if (this != null && this.mode == mode) healthStatus else null
+
 fun isLiveBotRecovering(
     mode: BotMode,
     enabled: Boolean,

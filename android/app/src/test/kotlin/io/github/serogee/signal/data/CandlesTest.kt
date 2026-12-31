@@ -157,4 +157,22 @@ class CandlesTest {
             paths.single(),
         )
     }
+
+    @Test
+    fun `loadRange evicts least-recently-used entries beyond 40 cached ranges`() = runTest {
+        var fetches = 0
+        val lruCandles = Candles {
+            fetches++
+            """[[3600000,"1.0","1.1","0.9","1.05","25"]]"""
+        }
+        for (i in 0 until 41) {
+            lruCandles.loadRange("SYM${i}USDT", "1h", 3_600_000L, 7_200_000L)
+        }
+        assertEquals(41, fetches)
+        // SYM1..SYM40 stay cached; SYM0 was evicted.
+        lruCandles.loadRange("SYM1USDT", "1h", 3_600_000L, 7_200_000L)
+        assertEquals(41, fetches)
+        lruCandles.loadRange("SYM0USDT", "1h", 3_600_000L, 7_200_000L)
+        assertEquals(42, fetches)
+    }
 }

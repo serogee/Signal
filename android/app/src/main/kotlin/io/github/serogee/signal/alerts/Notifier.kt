@@ -97,7 +97,11 @@ class Notifier(
         val isCritical = alert.type == BotAlertType.CRITICAL
         val channel = if (alert.silent && !isCritical) AlertChannel.BotSilent else AlertChannel.of(alert.type)
         val text = textOf(alert)
-        val tag = if (isCritical) "bot:crit:${alert.id}" else "bot:${alert.symbol ?: alert.type.name}"
+        val tag = if (isCritical) {
+            "bot:crit:${alert.id}"
+        } else {
+            "bot:${alert.mode.name}:${alert.symbol ?: alert.type.name}"
+        }
         val builder = builder(channel, text.title, alert.time, lookBot(alert.type))
             .setContentText(text.lines[0])
             .setStyle(Notification.BigTextStyle().bigText(text.lines.joinToString("\n")))

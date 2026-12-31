@@ -113,13 +113,13 @@ fun BrktSettingsPage(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isLive) Colors.RedBack else Colors.YellowBack)
+                            .background(if (isLive) Colors.RedBack else Colors.OrangeBack)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Txt(
                             if (isLive) "Synced with Live Bot: edits affect live orders" else "Synced with Demo Bot (On)",
                             size = 12,
-                            color = if (isLive) Colors.Red else Colors.Yellow,
+                            color = if (isLive) Colors.Red else Colors.Orange,
                             weight = FontWeight.Medium,
                         )
                     }

@@ -23,7 +23,11 @@ class Candles internal constructor(
     constructor(get: suspend (path: String) -> String = ::fromBinance) : this(System::currentTimeMillis, get)
     private val known = ConcurrentHashMap<String, List<Candle>>()
     private val fetchedAt = ConcurrentHashMap<String, Long>()
-    private val ranges = ConcurrentHashMap<String, List<Candle>>()
+    private val rangesLock = Any()
+    private val ranges = object : LinkedHashMap<String, List<Candle>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Candle>>?): Boolean =
+            size > MAX_CACHED_RANGES
+    }
 
     /** What was loaded before, so that a coin that opens again shows its chart at once. */
     fun saved(symbol: String, interval: String): List<Candle>? = known[key(symbol, interval)]
@@ -35,7 +39,7 @@ class Candles internal constructor(
     suspend fun loadRange(symbol: String, interval: String, startTime: Long, endTime: Long): List<Candle> {
         if (endTime < startTime) return emptyList()
         val cacheKey = "$symbol|$interval|$startTime|$endTime"
-        ranges[cacheKey]?.let { return it }
+        synchronized(rangesLock) { ranges[cacheKey] }?.let { return it }
         val collected = linkedMapOf<Long, Candle>()
         var cursor = startTime
         var pages = 0
@@ -70,7 +74,9 @@ class Candles internal constructor(
             return emptyList()
         }
         val result = collected.values.sortedBy { it.openTime }
-        if (result.isNotEmpty()) ranges[cacheKey] = result
+        if (result.isNotEmpty()) {
+            synchronized(rangesLock) { ranges[cacheKey] = result }
+        }
         return result
     }
 
@@ -121,6 +127,7 @@ class Candles internal constructor(
         const val FEW = 5
         const val RANGE_LIMIT = 1500
         const val MAX_RANGE_PAGES = 3
+        const val MAX_CACHED_RANGES = 40
         const val RENEW = 3_000L
         const val RETRY = 10_000L
     }

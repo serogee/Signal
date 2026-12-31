@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 private const val HOUR_MS = 3_600_000L
@@ -54,6 +55,7 @@ data class BotExecutionInfo(
     val tpOrderType: BotTpOrderType,
     val exitReason: BotExitReason,
     val orderId: String? = null,
+    val exitPrice: Double? = null,
 )
 
 fun BotClosedTrade.toExecutionInfo(): BotExecutionInfo = BotExecutionInfo(
@@ -70,6 +72,7 @@ fun BotClosedTrade.toExecutionInfo(): BotExecutionInfo = BotExecutionInfo(
     tpOrderType = tpOrderType,
     exitReason = exitReason,
     orderId = orderId,
+    exitPrice = exitPrice,
 )
 
 data class BlendedTrade(
@@ -605,6 +608,10 @@ fun blendBrktResults(
                     .map { BrktTradeOrigin.DEMO to it }
             for ((origin, tr) in manualBots) {
                 val k = botDedupeKey(tr.symbol, tr.side, tr.barOpenTime, tr.openedAt)
+                if (origin == BrktTradeOrigin.DEMO && k in liveNormalKeys) {
+                    claimed.add(k)
+                    continue
+                }
                 if (!claimed.add(k)) continue
                 val closedPaper = paperByKey[k]
                 if (closedPaper != null) {
@@ -643,7 +650,12 @@ fun blendBrktResults(
             for (tr in oldestFirst) {
                 cumR += tr.r
                 curve += cumR.toFloat()
-                curvePoints += CurvePoint(time = tr.time, r = cumR, won = tr.won, usdt = tr.netUsdt)
+                curvePoints += CurvePoint(
+                    time = tr.time,
+                    r = cumR,
+                    won = tr.won,
+                    usdt = if (tr.origin == BrktTradeOrigin.PAPER) null else tr.netUsdt,
+                )
                 if (cumR > peakR) peakR = cumR
                 val dd = cumR - peakR
                 if (dd < maxDd) maxDd = dd
@@ -675,7 +687,14 @@ fun blendBrktResults(
                         lost = list.count { !it.won },
                     )
                 }
-            val fromCandidates = listOfNotNull(paper?.from, demo?.from, live?.from).filter { it > 0L }
+            val fromCandidates = listOfNotNull(
+                paper?.takeIf { it.trades > 0 }?.from,
+                demo?.takeIf { it.trades > 0 }?.from,
+                live?.takeIf { it.trades > 0 }?.from,
+            ).filter { it > 0L }
+            val anyCapped = (paper != null && paper.trades > paper.recent.size) ||
+                (demo != null && demo.trades > demo.recent.size) ||
+                (live != null && live.trades > live.recent.size)
             val from = fromCandidates.minOrNull() ?: oldestFirst.first().time
 
             val parts = buildList {
@@ -697,7 +716,7 @@ fun blendBrktResults(
 
             BlendedResultsView(
                 source = source,
-                from = min(from, oldestFirst.first().time),
+                from = if (anyCapped) max(from, oldestFirst.first().time) else min(from, oldestFirst.first().time),
                 won = won,
                 trades = oldestFirst.size,
                 r = cumR,

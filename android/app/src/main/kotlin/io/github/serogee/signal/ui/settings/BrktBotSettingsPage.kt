@@ -108,10 +108,9 @@ fun BrktBotSettingsPage(
 ) {
     val defaults = BrktBotSettings()
     val serverCap = status?.serverMaxRiskUsd ?: 10.0
-    val walletUsdt = when {
-        status != null && settings.mode == BotMode.LIVE && status.live.walletUsdt > 0.0 -> status.live.walletUsdt
-        status != null && settings.mode == BotMode.DEMO && status.demo.walletUsdt > 0.0 -> status.demo.walletUsdt
-        else -> settings.demoStartingUsdt
+    val walletUsdt = when (settings.mode) {
+        BotMode.LIVE -> status?.live?.walletUsdt ?: 0.0
+        BotMode.DEMO -> status?.demo?.walletUsdt ?: settings.demoStartingUsdt
     }
     val effectiveCap = settings.effectiveCapMode(appBrkt)
     val preview = computeBotRiskPreview(settings, walletUsdt, effectiveCap, serverCap)
@@ -204,7 +203,7 @@ fun BrktBotSettingsPage(
                                 Txt(
                                     "${fmt2(preview.effectiveRiskUsdt)} USDT",
                                     size = 12,
-                                    color = if (preview.floored) Colors.Yellow else Colors.Muted,
+                                    color = if (walletUsdt > 0.0 && preview.floored) Colors.Yellow else Colors.Muted,
                                     weight = FontWeight.Medium,
                                 )
                             }
@@ -248,7 +247,7 @@ fun BrktBotSettingsPage(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Txt("Minimum risk")
-                            if (preview.floored) {
+                            if (walletUsdt > 0.0 && preview.floored) {
                                 Txt(
                                     "Active (${fmtPct1(preview.effectiveRiskShare * 100.0)}% of wallet)",
                                     size = 11,
@@ -292,7 +291,11 @@ fun BrktBotSettingsPage(
                             Column(Modifier.weight(1f)) {
                                 Txt("Leverage")
                                 Txt(
-                                    "Isolated, ~${preview.approxLiqPct.roundToInt()}% liq, ${preview.peakMarginPct.roundToInt()}% peak",
+                                    if (walletUsdt > 0.0) {
+                                        "Isolated, ~${preview.approxLiqPct.roundToInt()}% liq, ${preview.peakMarginPct.roundToInt()}% peak"
+                                    } else {
+                                        "Isolated, ~${preview.approxLiqPct.roundToInt()}% liq"
+                                    },
                                     size = 11.5,
                                     color = Colors.Muted,
                                 )
@@ -310,14 +313,14 @@ fun BrktBotSettingsPage(
                                 ValueBox { Txt("${settings.leverage}x", weight = FontWeight.SemiBold) }
                             }
                         }
-                        val warn = when (preview.severity) {
-                            BotLeverageSeverity.INCOMPATIBLE ->
+                        val warn = when {
+                            walletUsdt > 0.0 && preview.severity == BotLeverageSeverity.INCOMPATIBLE ->
                                 ("Peak margin ~${preview.peakMarginPct.roundToInt()}%: raise leverage or lower risk") to Colors.Red
-                            BotLeverageSeverity.TIGHT ->
+                            walletUsdt > 0.0 && preview.severity == BotLeverageSeverity.TIGHT ->
                                 ("Peak margin ~${preview.peakMarginPct.roundToInt()}%: tight at full cap") to Colors.Yellow
-                            BotLeverageSeverity.CAUTION_5X ->
-                                ("Tight liq (~18%). Prefer 4x.") to Colors.Yellow
-                            BotLeverageSeverity.OK -> null
+                            settings.leverage == 5 ->
+                                ("Tight liq (~19%). Prefer 4x.") to Colors.Yellow
+                            else -> null
                         }
                         if (warn != null) {
                             Txt(warn.first, size = 11.5, color = warn.second, weight = FontWeight.Medium)

@@ -645,4 +645,66 @@ class BrktResultsBlendingTest {
         assertEquals(null, paperView.recent.first { it.symbol == "ARCUSDT" }.overrideNote)
         assertEquals(null, paperView.recent.first { it.symbol == "TAOUSDT" }.overrideNote)
     }
+
+    @Test
+    fun `ALL ignores empty source from, clamps capped from, nulls Paper CurvePoint usdt, and suppresses liveNormalKeys Demo manual`() {
+        val bar1 = t0
+        val bar2 = t0 + 2 * hour
+        // Empty Demo period carries an old 1-year from timestamp -> must NOT drag blended.from backward.
+        val emptyOldDemo = BotResultsPeriod(from = t0 - 365L * 24 * hour, won = 0, trades = 0)
+        // Capped Live period (trades=250 > recent.size=1) with an old from -> must clamp up to oldestFirst.first().time.
+        val cappedLive = BotResultsPeriod(
+            from = t0 - 180L * 24 * hour,
+            won = 1,
+            trades = 250,
+            r = 2.0,
+            usdt = 2.5,
+            recent = listOf(
+                botTrade("live-arc", BotMode.LIVE, "ARCUSDT", Side.SHORT, bar1, bar1 + 4 * hour, 2.0, 2.5),
+            ),
+        )
+        // Demo manual close on the exact same bar where Live executed normally (bar1) + Paper trade on bar2
+        val demoManualOnLive = BotResultsPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 0.5,
+            usdt = 0.5,
+            recent = listOf(
+                botTrade("demo-arc", BotMode.DEMO, "ARCUSDT", Side.SHORT, bar1, bar1 + 2 * hour, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val paper = paperPeriod(
+            from = t0,
+            won = 2,
+            trades = 2,
+            r = 3.9,
+            dollars = 2.5,
+            risk = 0.65,
+            recent = listOf(
+                paperTrade("WIFUSDT", Side.LONG, bar2 + hour, bar2 + 5 * hour, 1.9),
+                paperTrade("ARCUSDT", Side.SHORT, bar1 + hour, bar1 + 4 * hour, 2.0),
+            ),
+        )
+
+        val cappedView = blendBrktResults(BrktResultsSource.ALL, paper, emptyOldDemo, cappedLive, BrktSettings(), BrktBotSettings())
+        assertEquals(bar1 + 4 * hour, cappedView.from)
+        assertEquals(2, cappedView.curvePoints.size)
+        assertEquals(2.5, cappedView.curvePoints[0].usdt!!, 0.001)
+        assertNull(cappedView.curvePoints[1].usdt, "Paper curve points must not carry fabricated USD")
+        assertEquals(2.5 + 1.9 * 0.65, cappedView.dollars, 0.001)
+        assertEquals(1.16, cappedView.recent.first { it.symbol == "ARCUSDT" }.botExecution?.exitPrice)
+
+        // When Live executed bar1 in liveAll (cross-midnight), Demo manual close in current span must be skipped and claim bar1!
+        val crossView = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = paper,
+            demo = demoManualOnLive,
+            live = BotResultsPeriod(from = t0, won = 0, trades = 0),
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+            liveAll = cappedLive,
+        )
+        assertEquals(listOf("WIFUSDT"), crossView.recent.map { it.symbol })
+    }
 }

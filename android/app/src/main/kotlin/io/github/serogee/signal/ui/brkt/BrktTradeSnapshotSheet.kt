@@ -113,6 +113,7 @@ data class BrktTradeSnapshot(
     val openedAt: Long?,
     val closedAt: Long,
     val entry: Double?,
+    val exitPrice: Double? = null,
     val stopLoss: Double?,
     val takeProfit: Double?,
     val slPct: Double,
@@ -209,6 +210,7 @@ fun BlendedTrade.toSnapshot(
         openedAt = openedAt,
         closedAt = time,
         entry = entry,
+        exitPrice = botExecution?.exitPrice,
         stopLoss = resolvedStop,
         takeProfit = resolvedTarget,
         slPct = slPct,
@@ -604,6 +606,7 @@ private fun BrktTradeSnapshotCard(
                         anchorTime = snapshot.openedAt,
                         exitTime = snapshot.closedAt,
                         exitWon = snapshot.exitWon,
+                        exitPrice = snapshot.exitPrice ?: snapshot.botExecution?.exitPrice,
                     )
                 }
                 SnapshotChartState.Unavailable -> {
