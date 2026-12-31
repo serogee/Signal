@@ -119,6 +119,7 @@ data class BlendedResultsView(
     val losingStreak: Int,
     val deepestDrop: Double,
     val curve: List<Float>,
+    val curvePoints: List<CurvePoint> = emptyList(),
     val daily: List<BrktDayBucket>,
     val shorts: Count,
     val longs: Count,
@@ -141,6 +142,33 @@ data class BlendedResultsView(
 
 private fun dayInZone(ms: Long, zone: ZoneId): LocalDate =
     Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+
+/**
+ * Zips exact per-trade [won] and optional [usdt] from newest-first [recentOldestFirst] onto the tail
+ * of [base] curve points (exact for <= 200 trades and newest 200 when > 200).
+ */
+private fun zipRecentOntoCurve(
+    base: List<CurvePoint>,
+    recentOldestFirst: List<Triple<Long, Boolean, Double?>>,
+): List<CurvePoint> {
+    if (base.isEmpty() || recentOldestFirst.isEmpty()) return base
+    val offset = base.size - recentOldestFirst.size
+    if (offset < 0) return base
+    val out = ArrayList<CurvePoint>(base.size)
+    for (i in base.indices) {
+        val pt = base[i]
+        val rIdx = i - offset
+        if (rIdx >= 0) {
+            val (rTime, rWon, rUsdt) = recentOldestFirst[rIdx]
+            if (abs(pt.time - rTime) <= 1_000L) {
+                out += pt.copy(won = rWon, usdt = rUsdt)
+                continue
+            }
+        }
+        out += pt
+    }
+    return out
+}
 
 /**
  * Aligns both Bot trades (which store 1h candle barOpenTime, e.g. 13:00) and Paper trades
@@ -443,6 +471,10 @@ fun blendBrktResults(
             losingStreak = p.losingStreak,
             deepestDrop = p.deepestDrop,
             curve = p.curve,
+            curvePoints = zipRecentOntoCurve(
+                p.curvePoints,
+                p.recent.asReversed().map { Triple(it.time, it.won, null) },
+            ),
             daily = daily,
             shorts = p.shorts,
             longs = p.longs,
@@ -496,6 +528,10 @@ fun blendBrktResults(
             losingStreak = period.losingStreak,
             deepestDrop = period.deepestDrop,
             curve = period.curve,
+            curvePoints = zipRecentOntoCurve(
+                period.curvePoints,
+                period.recent.asReversed().map { Triple(it.time, it.won, it.netUsdt) },
+            ),
             daily = daily,
             shorts = shorts,
             longs = longs,
@@ -603,9 +639,11 @@ fun blendBrktResults(
             var curStreak = 0
             var maxStreak = 0
             val curve = ArrayList<Float>(oldestFirst.size)
+            val curvePoints = ArrayList<CurvePoint>(oldestFirst.size)
             for (tr in oldestFirst) {
                 cumR += tr.r
                 curve += cumR.toFloat()
+                curvePoints += CurvePoint(time = tr.time, r = cumR, won = tr.won, usdt = tr.netUsdt)
                 if (cumR > peakR) peakR = cumR
                 val dd = cumR - peakR
                 if (dd < maxDd) maxDd = dd
@@ -674,6 +712,7 @@ fun blendBrktResults(
                 losingStreak = maxStreak,
                 deepestDrop = maxDd,
                 curve = curve,
+                curvePoints = curvePoints,
                 daily = daily,
                 shorts = shorts,
                 longs = longs,
@@ -713,6 +752,7 @@ private fun emptyBlendedView(source: BrktResultsSource, skippedCount: Int = 0) =
     losingStreak = 0,
     deepestDrop = 0.0,
     curve = emptyList(),
+    curvePoints = emptyList(),
     daily = emptyList(),
     shorts = Count(0, 0),
     longs = Count(0, 0),

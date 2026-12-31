@@ -98,6 +98,7 @@ import io.github.serogee.signal.ui.brkt.BrktUnifiedExpandedOverlay
 import io.github.serogee.signal.ui.brkt.BrktUnifiedTradeRow
 import io.github.serogee.signal.ui.brkt.BrktVisualSelection
 import io.github.serogee.signal.ui.brkt.BrktWinRangeSection
+import io.github.serogee.signal.ui.brkt.CurveInteractionState
 import io.github.serogee.signal.ui.brkt.HeaderChip
 import io.github.serogee.signal.ui.brkt.RESULTS_FEW_TRADES
 import io.github.serogee.signal.ui.brkt.StrategyHealthCard
@@ -106,6 +107,7 @@ import io.github.serogee.signal.ui.brkt.brktPanelPalette
 import io.github.serogee.signal.ui.brkt.brktRowTimestamp
 import io.github.serogee.signal.ui.brkt.brktWinVerdictOf
 import io.github.serogee.signal.ui.brkt.brktYearMonthOf
+import io.github.serogee.signal.ui.brkt.buildCurveSeries
 import io.github.serogee.signal.ui.brkt.formatRangeEndpoint
 import io.github.serogee.signal.ui.brkt.groupByBrktMonth
 import io.github.serogee.signal.ui.brkt.monthShort
@@ -126,6 +128,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.abs
 
@@ -324,6 +327,7 @@ private fun V5LiveResultsSection(
     var zoom by rememberSaveable { mutableFloatStateOf(1.0f) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var selectedPeriod by remember(span, chartMode, gran, timeDisplay) { mutableStateOf<BrktVisualSelection?>(null) }
+    val curveState = remember(span, chartMode, timeDisplay) { CurveInteractionState() }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val zone = timeDisplay.zoneId()
@@ -342,7 +346,7 @@ private fun V5LiveResultsSection(
     }
     val filteredRecent = remember(period.recent, selectedPeriod, bucketZone) {
         val sel = selectedPeriod ?: return@remember period.recent
-        period.recent.filter { sel.matches(dateInZone(it.time, bucketZone)) }
+        period.recent.filter { sel.matchesTrade(it.time, dateInZone(it.time, bucketZone)) }
     }
     val groupedRecent = remember(filteredRecent, useUtc) {
         groupByBrktMonth(
@@ -356,6 +360,31 @@ private fun V5LiveResultsSection(
     }
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
+    }
+    val clearSelection = {
+        selectedPeriod = null
+        curveState.clearSelection()
+    }
+    val curveSeries = remember(period.curvePoints, period.curve, period.recent, period.from, now) {
+        val enriched = if (period.curvePoints.isNotEmpty() && period.recent.isNotEmpty()) {
+            val recentOldest = period.recent.asReversed()
+            val offset = period.curvePoints.size - recentOldest.size
+            if (offset >= 0) {
+                period.curvePoints.mapIndexed { idx, pt ->
+                    val rIdx = idx - offset
+                    if (rIdx >= 0 && abs(pt.time - recentOldest[rIdx].time) <= 1_000L) {
+                        pt.copy(won = recentOldest[rIdx].won)
+                    } else {
+                        pt
+                    }
+                }
+            } else {
+                period.curvePoints
+            }
+        } else {
+            period.curvePoints
+        }
+        buildCurveSeries(enriched, period.curve, period.from, now)
     }
 
     val curveFromLabel = if (span == Span.Day) shortTime(period.from, zone) else dayOf(period.from, now, zone)
@@ -418,7 +447,10 @@ private fun V5LiveResultsSection(
                             mode = chartMode,
                             gran = gran,
                             zoom = zoom,
-                            curve = period.curve,
+                            curveSeries = curveSeries,
+                            curveState = curveState,
+                            curveZone = zone,
+                            curveSameDay = span == Span.Day,
                             totalR = period.r,
                             curveFromLabel = curveFromLabel,
                             curveToLabel = curveToLabel,
@@ -432,11 +464,12 @@ private fun V5LiveResultsSection(
                             totalTrades = period.trades,
                             selection = selectedPeriod,
                             barSource = liveBarSource,
-                            onMode = { chartMode = it; zoom = 1.0f },
+                            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
                             onSelect = toggleSelect,
-                            onClear = { selectedPeriod = null },
+                            onSelectRange = { selectedPeriod = it },
+                            onClear = clearSelection,
                             onExpand = { expanded = true },
                         )
                         Column {
@@ -473,7 +506,10 @@ private fun V5LiveResultsSection(
             mode = chartMode,
             gran = gran,
             zoom = zoom,
-            curve = period.curve,
+            curveSeries = curveSeries,
+            curveState = curveState,
+            curveZone = zone,
+            curveSameDay = span == Span.Day,
             totalR = period.r,
             curveFromLabel = curveFromLabel,
             curveToLabel = curveToLabel,
@@ -487,11 +523,12 @@ private fun V5LiveResultsSection(
             totalTrades = period.trades,
             selection = selectedPeriod,
             barSource = liveBarSource,
-            onMode = { chartMode = it; zoom = 1.0f },
+            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
             onSelect = toggleSelect,
-            onClear = { selectedPeriod = null },
+            onSelectRange = { selectedPeriod = it },
+            onClear = clearSelection,
             onClose = { expanded = false },
             lazyTradeTray = selectedPeriod?.let { sel ->
                 {
@@ -603,6 +640,9 @@ private fun V5BacktestResultsSection(
     var selectedPeriod by remember(listChoice, latestDate, chartMode, gran, effFrom, effTo) {
         mutableStateOf<BrktVisualSelection?>(null)
     }
+    val curveState = remember(listChoice, latestDate, chartMode, effFrom, effTo) {
+        CurveInteractionState()
+    }
     var activeSnapshot by remember { mutableStateOf<BrktTradeSnapshot?>(null) }
 
     val activeYears = remember(stats.startDate, stats.endDate) {
@@ -636,7 +676,7 @@ private fun V5BacktestResultsSection(
     val filteredTrades = remember(stats.closedTrades, selectedPeriod) {
         val newestFirst = stats.closedTrades.asReversed()
         val sel = selectedPeriod ?: return@remember newestFirst
-        newestFirst.filter { sel.matches(it.closedDate) }
+        newestFirst.filter { sel.matchesTrade(it.closedAt, it.closedDate) }
     }
     val groupedTrades = remember(filteredTrades) {
         groupByBrktMonth(
@@ -654,6 +694,15 @@ private fun V5BacktestResultsSection(
     }
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
+    }
+    val clearSelection = {
+        selectedPeriod = null
+        curveState.clearSelection()
+    }
+    val curveSeries = remember(stats.curvePoints, stats.curve, stats.startDate, stats.endDate) {
+        val startMs = stats.startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val endMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        buildCurveSeries(stats.curvePoints, stats.curve, startMs, endMs)
     }
 
     val isExpanded = expanded && stats.trades > 0
@@ -780,7 +829,10 @@ private fun V5BacktestResultsSection(
                             mode = chartMode,
                             gran = gran,
                             zoom = zoom,
-                            curve = stats.curve,
+                            curveSeries = curveSeries,
+                            curveState = curveState,
+                            curveZone = ZoneOffset.UTC,
+                            curveSameDay = false,
                             totalR = stats.totalR,
                             curveFromLabel = curveFromLabel,
                             curveToLabel = curveToLabel,
@@ -794,11 +846,12 @@ private fun V5BacktestResultsSection(
                             totalTrades = stats.trades,
                             selection = selectedPeriod,
                             barSource = "Binance 1m replay",
-                            onMode = { chartMode = it; zoom = 1.0f },
+                            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
                             onGran = { gran = it; zoom = 1.0f },
                             onZoom = { zoom = it },
                             onSelect = toggleSelect,
-                            onClear = { selectedPeriod = null },
+                            onSelectRange = { selectedPeriod = it },
+                            onClear = clearSelection,
                             onExpand = { expanded = true },
                         )
                         Column {
@@ -833,7 +886,10 @@ private fun V5BacktestResultsSection(
             mode = chartMode,
             gran = gran,
             zoom = zoom,
-            curve = stats.curve,
+            curveSeries = curveSeries,
+            curveState = curveState,
+            curveZone = ZoneOffset.UTC,
+            curveSameDay = false,
             totalR = stats.totalR,
             curveFromLabel = curveFromLabel,
             curveToLabel = curveToLabel,
@@ -847,11 +903,12 @@ private fun V5BacktestResultsSection(
             totalTrades = stats.trades,
             selection = selectedPeriod,
             barSource = "Binance 1m replay",
-            onMode = { chartMode = it; zoom = 1.0f },
+            onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll() },
             onGran = { gran = it; zoom = 1.0f },
             onZoom = { zoom = it },
             onSelect = toggleSelect,
-            onClear = { selectedPeriod = null },
+            onSelectRange = { selectedPeriod = it },
+            onClear = clearSelection,
             onClose = { expanded = false },
             lazyTradeTray = selectedPeriod?.let { sel ->
                 {
