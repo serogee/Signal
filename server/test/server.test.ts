@@ -1111,3 +1111,98 @@ test('Server boots Brkt3 safely when V5 load fails, never writes V5 docs, and ro
   assert.equal(server['sharedScan']?.scan.day, day2, 'sharedScan rolled over to Day D+1');
   assert.equal(v5SaveCalls, 0);
 });
+
+test('Server attaches brkt.watch after bot.start, syncs paperTrades unconditionally, and retries readClock after failed post-sleep fetch', async (t) => {
+  const startAt = Date.UTC(2026, 11, 16, 6, 0, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: startAt });
+  let failTime = false;
+  let timeFetches = 0;
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) {
+      timeFetches++;
+      if (failTime) return Promise.reject(new Error('network blip'));
+      t.mock.timers.tick(1);
+    }
+    return binance.fetch(url);
+  });
+
+  const order: string[] = [];
+  let updatePaperCalls = 0;
+  let v5Watch!: (inputs: LiveInputs) => void;
+  const store: Store = {
+    load: async () => ({ scan: null, orders: [], memory: null, trades: [] }),
+    watch: (cb) => {
+      v5Watch = cb;
+    },
+    save: async () => {},
+    saveProgress: async () => {},
+    deleteOld: async () => {},
+    brkt: {
+      load: async () => ({ memory: null, trades: [] }),
+      watch: (cb) => {
+        order.push('brkt.watch');
+        cb({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] });
+      },
+      save: async () => {},
+      deleteOld: async () => {},
+    },
+  };
+  const botStub = {
+    start: async () => {
+      order.push('bot.start');
+    },
+    beginStopping: () => {},
+    stop: async () => {},
+    isEnabled: () => true,
+    isActive: () => true,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    updatePaperTrades: async () => {
+      updatePaperCalls++;
+    },
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const server = new Server(
+    store,
+    async () => {},
+    () => {},
+    null,
+    null,
+    null,
+    null,
+    botStub,
+    null,
+  );
+  await server.start();
+  t.after(() => server.stop());
+  v5Watch({ settings: DEFAULT_SETTINGS, watchlist: [], rescanAt: 0 });
+  while (server['running']) await server['running'];
+
+  assert.deepEqual(order, ['bot.start', 'brkt.watch'], 'brkt.watch attaches strictly after bot.start');
+  assert.ok(
+    updatePaperCalls >= 1,
+    'runBrkt syncs paperTrades unconditionally even when botOverlay is active',
+  );
+
+  // Sleep 3 minutes with failing /time -> must reset clockReadAt so the very next tick retries /time!
+  const beforeSleepFetches = timeFetches;
+  failTime = true;
+  t.mock.timers.tick(3 * 60_000);
+  await server.readClock(false);
+  const afterFailedFetches = timeFetches;
+  assert.ok(afterFailedFetches > beforeSleepFetches, 'sleep jump attempted /time');
+
+  failTime = false;
+  t.mock.timers.tick(60_000);
+  await server.readClock(false);
+  assert.equal(
+    timeFetches,
+    afterFailedFetches + 1,
+    'failed post-sleep /time retries immediately on next tick',
+  );
+});
