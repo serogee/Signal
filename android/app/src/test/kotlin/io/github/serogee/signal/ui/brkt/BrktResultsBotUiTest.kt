@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import io.github.serogee.signal.data.BotClosedTrade
 import io.github.serogee.signal.data.BotExitReason
@@ -217,6 +218,8 @@ class BrktResultsBotUiTest : Screenshots() {
         compose.onNodeWithText("1 Live Bot (1 skip)").assertIsDisplayed()
 
         // Tap Live trade row -> opens snapshot sheet showing BotExecutionSnapshotCard
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("ARCUSDT.P"))
+        compose.waitForIdle()
         compose.onNodeWithText("ARCUSDT.P").performClick()
         compose.waitForIdle()
         compare("brkt-bot-snapshot")
@@ -440,6 +443,8 @@ class BrktResultsBotUiTest : Screenshots() {
             )
         }
         compose.onNodeWithText("1 Live (1 skip), 2 Paper").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("ARCUSDT.P"))
+        compose.waitForIdle()
         compose.onAllNodesWithText("Manual")[0].assertIsDisplayed()
         compose.onNodeWithText("Skipped").assertIsDisplayed()
         compare("brkt-results-manual-skipped")
@@ -467,7 +472,11 @@ class BrktResultsBotUiTest : Screenshots() {
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Filter results Live Bot").performClick()
         compose.waitForIdle()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("2 Live Bot (1 skip)"))
+        compose.waitForIdle()
         compose.onNodeWithText("2 Live Bot (1 skip)").assertIsDisplayed()
+        compose.onNode(hasScrollAction()).performScrollToNode(hasText("ARCUSDT.P"))
+        compose.waitForIdle()
         compose.onAllNodesWithText("Live")[0].assertIsDisplayed()
         compose.onAllNodesWithText("Manual")[0].assertIsDisplayed()
         compare("brkt-results-live-manual")
@@ -476,6 +485,8 @@ class BrktResultsBotUiTest : Screenshots() {
         compose.onNodeWithContentDescription("Results source, Live Bot").performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription("Filter results Paper").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasScrollAction()).performScrollToIndex(0)
         compose.waitForIdle()
         compose.onAllNodesWithText("+1.0R")[0].assertIsDisplayed()
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("ARCUSDT.P"))
