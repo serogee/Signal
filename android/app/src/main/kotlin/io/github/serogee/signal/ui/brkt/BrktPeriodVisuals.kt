@@ -53,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -1448,6 +1449,7 @@ internal fun BrktExpandedVisualsOverlay(
     viewportContent: @Composable (Modifier) -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onClose)
+    var historyOpen by rememberSaveable { mutableStateOf(true) }
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.fillMaxSize(),
@@ -1458,10 +1460,6 @@ internal fun BrktExpandedVisualsOverlay(
             slideOutVertically(tween(180)) { it / 22 } +
             scaleOut(tween(180), targetScale = 0.98f),
     ) {
-        var historyOpen by remember(visible) { mutableStateOf(true) }
-        LaunchedEffect(selection?.key) {
-            if (selection != null) historyOpen = true
-        }
         val hasPullUpHistory = lazyTradeTray != null || tradeTray != null
         val density = LocalDensity.current
 

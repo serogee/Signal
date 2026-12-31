@@ -480,17 +480,22 @@ class BrktCurveVisualsTest : Screenshots() {
     }
 
     @Test
-    fun `expanded visuals overlay pull-up history panel collapses and expands without leaving ghost nodes`() {
+    fun `expanded visuals overlay pull-up history panel persists collapse and expand across selections and reopen`() {
+        val series = sampleSeries()
+        val selA = buildCurveRangeSelection(series, 0, 3, ZoneOffset.UTC, sameDay = false)
+        val selB = buildCurveRangeSelection(series, 2, 6, ZoneOffset.UTC, sameDay = false)
+        var visible by mutableStateOf(true)
+        var selection by mutableStateOf<BrktVisualSelection?>(null)
         show {
             BrktExpandedVisualsOverlay(
-                visible = true,
+                visible = visible,
                 title = "Live Curve",
                 isHeatmap = false,
                 onToggleHeatmap = {},
                 isDayGranularity = false,
                 onToggleDay = {},
-                onClose = {},
-                selection = null,
+                onClose = { visible = false },
+                selection = selection,
                 emptyReadoutLabel = "Full range",
                 emptyReadoutTrailing = "0 trades",
                 footerHint = "Hint",
@@ -502,12 +507,35 @@ class BrktCurveVisualsTest : Screenshots() {
                 Box(mod)
             }
         }
+        // Starts open and stays open when picking a range.
         compose.onNodeWithText("History sample trade").assertIsDisplayed()
+        compose.runOnIdle { selection = selA }
+        compose.waitForIdle()
+        compose.onNodeWithText("History sample trade").assertIsDisplayed()
+
+        // Collapsing keeps it collapsed when picking a different range or date.
         compose.onNodeWithContentDescription("Collapse trade history").performClick()
         compose.waitForIdle()
         assertEquals(0, compose.onAllNodesWithText("History sample trade").fetchSemanticsNodes().size)
         compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+        compose.runOnIdle { selection = selB }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("History sample trade").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+
+        // Closing and reopening preserves the collapsed state.
+        compose.runOnIdle { visible = false }
+        compose.waitForIdle()
+        compose.runOnIdle { visible = true }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("History sample trade").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+
+        // Expanding keeps it open across selection changes.
         compose.onNodeWithContentDescription("Expand trade history").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("History sample trade").assertIsDisplayed()
+        compose.runOnIdle { selection = null }
         compose.waitForIdle()
         compose.onNodeWithText("History sample trade").assertIsDisplayed()
     }
