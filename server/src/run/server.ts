@@ -281,14 +281,19 @@ export class Server {
       throw v5Load.reason;
     }
 
+    if (this.stopped) return;
+
     if (this.bot) {
       try {
         await this.readClock(true);
+        if (this.stopped) return;
         await this.bot.start(this.brktInputs?.settings ?? loadedBrktSettings, loadedBrktTrades);
       } catch (error) {
         this.brktLog(`Bot could not start: ${messageOf(error)}. Brkt3 and V5 keep running`);
       }
     }
+
+    if (this.stopped) return;
 
     if (this.brktWatcher || this.bot) {
       this.quietWindowHook = {
@@ -298,7 +303,7 @@ export class Server {
       setBackgroundQuietWindow(this.quietWindowHook);
     }
 
-    if (this.brktStream && this.brktWatcher) {
+    if (this.brktStream && this.brktWatcher && !this.stopped) {
       this.unsubCandleClose = this.brktStream.onCandleClose((symbol, interval, openTime) => {
         this.onCandleClose(symbol, interval, openTime);
       });
@@ -317,7 +322,7 @@ export class Server {
       }
     }
 
-    if (this.watcher) {
+    if (this.watcher && !this.stopped) {
       this.store.watch((inputs) => {
         const asked = inputs.rescanAt > Math.max(this.scannedFor, this.inputs?.rescanAt ?? 0);
         this.inputs = inputs;
@@ -326,7 +331,7 @@ export class Server {
         this.checkV5Now();
       });
     }
-    this.plan();
+    if (!this.stopped) this.plan();
   }
 
   async stop(): Promise<void> {
@@ -390,7 +395,9 @@ export class Server {
       this.brktAgain = true;
       return;
     }
-    this.brktRunning = this.runBrktLane().finally(() => this.drainBrktQueue());
+    this.brktRunning = this.runBrktLane()
+      .catch((error) => this.brktLog(`Unexpected Brkt3 lane error: ${messageOf(error)}`))
+      .finally(() => this.drainBrktQueue());
   }
 
   private checkV5Now(): void {
@@ -399,7 +406,9 @@ export class Server {
       this.v5Again = true;
       return;
     }
-    this.v5Running = this.runV5Lane().finally(() => this.drainV5Queue());
+    this.v5Running = this.runV5Lane()
+      .catch((error) => this.v5Log(`Unexpected V5 lane error: ${messageOf(error)}`))
+      .finally(() => this.drainV5Queue());
   }
 
   private onCandleClose(symbol: string, interval: string, openTime: number): void {
@@ -459,7 +468,9 @@ export class Server {
   }
 
   private startFastBrkt(hourStart: number): void {
-    this.brktRunning = this.runBrktOnly(hourStart).finally(() => this.drainBrktQueue());
+    this.brktRunning = this.runBrktOnly(hourStart)
+      .catch((error) => this.brktLog(`Unexpected fast Brkt3 error: ${messageOf(error)}`))
+      .finally(() => this.drainBrktQueue());
   }
 
   private async runBrktOnly(hourStart: number): Promise<void> {
@@ -742,7 +753,11 @@ export class Server {
     }
     if (checkOk) {
       if (bot !== null) {
-        await bot.updatePaperTrades?.(this.brktWatcher.allTrades(), this.now());
+        try {
+          await bot.updatePaperTrades?.(this.brktWatcher.allTrades(), this.now());
+        } catch (error) {
+          this.brktLog(`Bot Paper trade sync failed: ${messageOf(error)}`);
+        }
       }
       const prewarmNow = this.now();
       const prewarmDate = new Date(prewarmNow);
@@ -755,7 +770,11 @@ export class Server {
         } catch (error) {
           this.brktLog(`Metric pre-warm failed: ${messageOf(error)}`);
         }
-        await this.bot?.prewarmLotRules?.(prewarmNow);
+        try {
+          await this.bot?.prewarmLotRules?.(prewarmNow);
+        } catch (error) {
+          this.brktLog(`Lot rules pre-warm failed: ${messageOf(error)}`);
+        }
       }
     }
     return { ok, hadProblems };
