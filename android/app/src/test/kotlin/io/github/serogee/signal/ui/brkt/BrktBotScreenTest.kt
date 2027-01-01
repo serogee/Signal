@@ -877,4 +877,49 @@ class BrktBotScreenTest : Screenshots() {
         compose.onNodeWithText("Tight liq (~19%). Prefer 4x.").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Active (100.0% of wallet)").fetchSemanticsNodes().size)
     }
+
+    @Test
+    fun `Live pre-key portfolio shows muted dashes and unlock sheet disables disable-health-lock while settings are unloaded`() {
+        val noKeysLocked = contractStatus.copy(
+            mode = BotMode.LIVE,
+            enabled = false,
+            locked = true,
+            lockReason = "Realized loss reached -5.1R in 24h.",
+            hasLiveKeys = false,
+            live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+            openPositions = emptyList(),
+        )
+        val events = mutableListOf<String>()
+        show {
+            WithBar(Tab.Bot, Colors.Red) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.LIVE, lockOnFailingHealth = true),
+                    appBrkt = BrktSettings(),
+                    status = Read(noKeysLocked),
+                    results = null,
+                    now = now,
+                    settingsLoaded = false,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = { events += "unlock" },
+                    onUnlockAndDisableHealthLock = { events += "unlock-disable" },
+                )
+            }
+        }
+        // Portfolio card displays muted "-" instead of "0.00" USDT / red "0R runway" when Live API keys are missing.
+        assertEquals(0, compose.onAllNodesWithText("0.00").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("0R runway").fetchSemanticsNodes().size)
+
+        // Unlock confirmation disables only "Unlock & turn off Lock on Failing" when settingsLoaded is false.
+        compose.onNodeWithContentDescription("Unlock bot").performClick()
+        compose.onNodeWithText("Unlock Live Bot?").assertIsDisplayed()
+        compose.onNodeWithText("Unlock & turn off Lock on Failing").assertIsNotEnabled()
+        compose.onAllNodesWithText("Unlock")[1].performClick()
+        assertEquals(listOf("unlock"), events)
+    }
 }

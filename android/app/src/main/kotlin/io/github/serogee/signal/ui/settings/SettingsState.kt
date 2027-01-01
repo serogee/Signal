@@ -92,13 +92,13 @@ class BrktBotSettingsState(
     private val scope: CoroutineScope,
     private val save: (BrktBotSettings) -> Unit,
     private val emergencyDisable: (BrktBotSettings) -> Unit = {},
-    private val saveAwait: (suspend (BrktBotSettings) -> Unit)? = null,
+    private val saveAwait: (suspend (BrktBotSettings) -> Boolean)? = null,
 ) {
     private var read by mutableStateOf<Read<BrktBotSettings>?>(null)
     private var draft by mutableStateOf<BrktBotSettings?>(null)
     private var saving: Job? = null
     private var inFlightSave: Job? = null
-    private var saveEpoch = 0L
+    private var lastSaveOk = true
 
     val value get() = draft ?: read?.let { it.value ?: BrktBotSettings() }
 
@@ -121,28 +121,33 @@ class BrktBotSettingsState(
         saveNow()
     }
 
-    /** Flushes any pending edit and awaits the active save briefly before sending dependent bot actions. */
-    suspend fun flushAndAwait() {
+    /**
+     * Flushes any pending edit and awaits the active save briefly before sending dependent bot actions.
+     * Returns true when acknowledged or queued offline (timeout), and false only on an explicit write failure.
+     */
+    suspend fun flushAndAwait(): Boolean {
         if (draft != null) flushNow()
-        val job = inFlightSave ?: return
-        if (!job.isActive) return
-        withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.join() }
+        val job = inFlightSave ?: return lastSaveOk
+        if (!job.isActive) return lastSaveOk
+        val completed = withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.join(); true }
+        return if (completed == null) true else lastSaveOk
     }
 
-    /** Writes immediately without debounce (used on confirmation sheet acceptance). */
-    fun saveImmediately(with: (BrktBotSettings) -> BrktBotSettings) {
-        val next = with(value ?: return)
+    /** Writes immediately without debounce; returns false if settings have not loaded yet. */
+    fun saveImmediately(with: (BrktBotSettings) -> BrktBotSettings): Boolean {
+        val current = value ?: return false
+        val next = with(current)
         saving?.cancel()
         draft = null
         read = Read(next)
         launchSave(next)
+        return true
     }
 
     /** Instant emergency disable using partial update(enabled=false) rules bypass without wiping settings. */
     fun turnOffNow() {
         val current = value ?: BrktBotSettings()
         val next = current.copy(enabled = false)
-        saveEpoch++
         saving?.cancel()
         draft = null
         read = Read(next)
@@ -157,14 +162,13 @@ class BrktBotSettingsState(
     }
 
     private fun launchSave(next: BrktBotSettings) {
-        val epoch = saveEpoch
+        lastSaveOk = true
         if (saveAwait == null) {
             save(next)
             return
         }
         inFlightSave = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (epoch != saveEpoch) return@launch
-            saveAwait.invoke(next)
+            lastSaveOk = saveAwait.invoke(next)
         }
     }
 

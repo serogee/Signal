@@ -636,7 +636,12 @@ fun blendBrktResults(
                 }
             }
 
-            if (merged.isEmpty()) return emptyBlendedView(source)
+            if (merged.isEmpty()) {
+                return emptyBlendedView(source).copy(
+                    skippedCount = liveSkips + demoSkips,
+                    liveSkippedCount = liveSkips,
+                )
+            }
 
             val oldestFirst = merged.sortedBy { it.time }
             val newestFirst = oldestFirst.asReversed()

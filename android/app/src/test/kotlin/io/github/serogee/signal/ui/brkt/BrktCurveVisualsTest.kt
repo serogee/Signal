@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.CurvePoint
 import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.theme.Colors
@@ -352,7 +353,11 @@ class BrktCurveVisualsTest : Screenshots() {
         assertTrue(fullBounds.first < 0.0 && fullBounds.second > 5.0)
         assertTrue(midBounds.first > 0.0 && midBounds.second > 4.0)
 
-        // resetAll clears all Y-zoom, smoothing, tick crossfade, and drag state fields.
+        // Non-finite bounds return empty ticks without crashing.
+        assertEquals(emptyList(), niceYTicksInRange(Double.NaN, 5.0, 1.0))
+        assertEquals(emptyList(), niceYTicksInRange(-5.0, Double.POSITIVE_INFINITY, 1.0))
+
+        // resetAll clears logical Y-zoom and drag fields and increments resetToken for per-viewport canvases.
         val st = CurveInteractionState().apply {
             zoom = 3.0f
             panStart = 2.0f
@@ -362,22 +367,16 @@ class BrktCurveVisualsTest : Screenshots() {
             yZoom = 2.5f
             yCenter = 4.0
             yBaseRPerPx = 0.05
-            dispYMin = -2.0
-            dispYMax = 10.0
-            yStep = 2.0
-            prevYStep = 1.0
-            yStepBlend = 0.4f
             rangeDragActive = true
             yAxisDragging = true
             activeZoomTarget = 4.0f
         }
+        val prevCurveResetToken = st.resetToken
         st.resetAll()
         assertTrue(st.yAuto)
         assertEquals(1.0f, st.yZoom, 1e-6f)
         assertEquals(0.0, st.yBaseRPerPx, 1e-6)
-        assertTrue(st.dispYMin.isNaN() && st.dispYMax.isNaN())
-        assertEquals(0.0, st.yStep, 1e-6)
-        assertEquals(1.0f, st.yStepBlend, 1e-6f)
+        assertEquals(prevCurveResetToken + 1, st.resetToken)
         assertFalse(st.rangeDragActive)
         assertFalse(st.yAxisDragging)
         assertNull(st.activeZoomTarget)
@@ -388,13 +387,12 @@ class BrktCurveVisualsTest : Screenshots() {
             yAuto = false
             yZoom = 2.0f
             yBaseRPerPx = 0.1
-            dispYMin = -3.0
-            dispYMax = 9.0
         }
+        val prevBarResetToken = barSt.resetToken
         barSt.resetAll()
         assertTrue(barSt.yAuto)
         assertEquals(1.0f, barSt.yZoom, 1e-6f)
-        assertTrue(barSt.dispYMin.isNaN())
+        assertEquals(prevBarResetToken + 1, barSt.resetToken)
     }
 
     @Test
@@ -538,5 +536,155 @@ class BrktCurveVisualsTest : Screenshots() {
         compose.runOnIdle { selection = null }
         compose.waitForIdle()
         compose.onNodeWithText("History sample trade").assertIsDisplayed()
+    }
+
+    @Test
+    fun `simultaneous preview and expanded curve and bar canvases settle cleanly without shared Y-state thrash`() {
+        val series = sampleSeries(withUsdt = true)
+        val curveState = CurveInteractionState()
+        val barState = BarYZoomState()
+        val bars = listOf(
+            BrktBarItem(
+                key = "2026-12-01",
+                shortLabel = "Dec 1",
+                emphasizeLabel = false,
+                r = 2.0,
+                won = 1,
+                lost = 0,
+                selection = BrktVisualSelection.Day(BrktDayBucket(LocalDate.of(2026, 12, 1), 2.0, 1, 0)),
+            ),
+            BrktBarItem(
+                key = "2026-12-02",
+                shortLabel = "Dec 2",
+                emphasizeLabel = false,
+                r = -1.5,
+                won = 0,
+                lost = 1,
+                selection = BrktVisualSelection.Day(BrktDayBucket(LocalDate.of(2026, 12, 2), -1.5, 0, 1)),
+            ),
+        )
+        show {
+            Column(Modifier.fillMaxSize()) {
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(180.dp),
+                )
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(420.dp),
+                )
+                BrktZoomableBarChart(
+                    bars = bars,
+                    isMonthGranularity = false,
+                    zoom = 1.0f,
+                    onZoomChange = {},
+                    selectedKey = null,
+                    onSelect = {},
+                    modifier = Modifier.width(340.dp).height(140.dp),
+                    yZoomState = barState,
+                )
+                BrktZoomableBarChart(
+                    bars = bars,
+                    isMonthGranularity = false,
+                    zoom = 1.0f,
+                    onZoomChange = {},
+                    selectedKey = null,
+                    onSelect = {},
+                    modifier = Modifier.width(340.dp).height(320.dp),
+                    yZoomState = barState,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Panning under Auto-Y and switching to manual Y-zoom across dual-height viewports both settle cleanly.
+        compose.runOnIdle {
+            curveState.zoomTo(3.0f, series.points.size)
+            curveState.panTo(2.0f, series.points.size)
+        }
+        compose.waitForIdle()
+
+        compose.runOnIdle {
+            curveState.yAuto = false
+            curveState.yZoom = 1.8f
+            curveState.yBaseRPerPx = 0.03
+            curveState.yCenter = 2.0
+            barState.yAuto = false
+            barState.yZoom = 1.6f
+            barState.yBaseRPerPx = 0.02
+            barState.yCenter = 0.5
+        }
+        compose.waitForIdle()
+
+        compose.runOnIdle {
+            curveState.resetYAuto()
+            barState.resetYAuto()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `single-point origin anchor on multi-day series shows date and resolveUpdatedPeriodSelection refreshes totals`() {
+        val series = sampleSeries(withUsdt = true)
+        val state = CurveInteractionState().apply { anchorA = 0 }
+        show {
+            BrktCurveReadoutCard(
+                series = series,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onClear = {},
+            )
+        }
+        compose.onNodeWithText("Start: Dec 1 (0.0R)").assertIsDisplayed()
+
+        // resolveUpdatedPeriodSelection returns updated totals when the same day gets a new trade, and null when removed.
+        val day = LocalDate.of(2026, 12, 1)
+        val stale = BrktVisualSelection.Day(BrktDayBucket(day, 2.0, 1, 0))
+        val updatedBar = BrktBarItem(
+            key = day.toString(),
+            shortLabel = "Dec 1",
+            emphasizeLabel = false,
+            r = 4.0,
+            won = 2,
+            lost = 0,
+            selection = BrktVisualSelection.Day(BrktDayBucket(day, 4.0, 2, 0)),
+        )
+        val refreshed = resolveUpdatedPeriodSelection(
+            sel = stale,
+            isBars = true,
+            isMonthGran = false,
+            bars = listOf(updatedBar),
+            monthBlocks = emptyList(),
+            dayBlocks = emptyList(),
+        )
+        assertEquals(4.0, refreshed?.r ?: 0.0, 1e-6)
+        assertEquals(2, refreshed?.won)
+        assertNull(
+            resolveUpdatedPeriodSelection(
+                sel = stale,
+                isBars = true,
+                isMonthGran = false,
+                bars = emptyList(),
+                monthBlocks = emptyList(),
+                dayBlocks = emptyList(),
+            ),
+        )
     }
 }

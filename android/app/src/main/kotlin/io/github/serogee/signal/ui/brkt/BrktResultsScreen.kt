@@ -523,11 +523,19 @@ private fun BrktLiveResultsSection(
     LaunchedEffect(blended.trades, liveBars, monthBlocks, dayBlocks, chartMode, gran) {
         val sel = selectedPeriod ?: return@LaunchedEffect
         if (sel is BrktVisualSelection.Range) return@LaunchedEffect
-        if (blended.trades == 0 || chartMode == BrktPerfMode.Curve ||
-            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, liveBars, monthBlocks, dayBlocks)
-        ) {
+        if (blended.trades == 0 || chartMode == BrktPerfMode.Curve) {
             selectedPeriod = null
+            return@LaunchedEffect
         }
+        val updated = resolveUpdatedPeriodSelection(
+            sel = sel,
+            isBars = chartMode == BrktPerfMode.Bars,
+            isMonthGran = gran == VisualGranularity.Month,
+            bars = liveBars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+        )
+        if (updated != sel) selectedPeriod = updated
     }
     val filteredRecent = remember(blended.recent, selectedPeriod, bucketZone, curveSeries.tradeCount) {
         val sel = selectedPeriod ?: return@remember blended.recent
@@ -575,7 +583,14 @@ private fun BrktLiveResultsSection(
             Modifier.fillMaxSize().padding(top = 52.dp),
             contentPadding = PaddingValues(14.dp, 8.dp),
         ) {
-            item { BrktSpanPicker(span) { span = it; expanded = false } }
+            item {
+                BrktSpanPicker(span) {
+                    barYZoom.cancelZoomAnimation()
+                    curveState.cancelZoomAnimation()
+                    span = it
+                    expanded = false
+                }
+            }
             item {
                 Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
                     if (blended.trades == 0) {
@@ -864,27 +879,35 @@ private fun BrktBacktestResultsSection(
         (stats.startDate.year..stats.endDate.year).toList()
     }
     val monthBlocks = remember(stats, activeYears) {
-        brktGroupByYearQuarters(
-            days = stats.days,
-            years = activeYears,
-            includeEmptyQuarters = stats.spanDays >= 180L,
-        )
+        if (stats.trades == 0) {
+            emptyList()
+        } else {
+            brktGroupByYearQuarters(
+                days = stats.days,
+                years = activeYears,
+                includeEmptyQuarters = stats.spanDays >= 180L,
+            )
+        }
     }
     // All months across all years in the active range, lazily rendered by BrktSundayDayHeatmap's LazyColumn.
     val dayBlocks = remember(stats) {
-        val months = buildList {
-            var cursor = YearMonth.from(stats.startDate)
-            val endYm = YearMonth.from(stats.endDate)
-            while (!cursor.isAfter(endYm)) {
-                add(cursor)
-                cursor = cursor.plusMonths(1)
+        if (stats.trades == 0) {
+            emptyList()
+        } else {
+            val months = buildList {
+                var cursor = YearMonth.from(stats.startDate)
+                val endYm = YearMonth.from(stats.endDate)
+                while (!cursor.isAfter(endYm)) {
+                    add(cursor)
+                    cursor = cursor.plusMonths(1)
+                }
             }
+            brktGroupBySundayCalendar(
+                days = stats.days,
+                months = months,
+                maxDate = stats.endDate,
+            )
         }
-        brktGroupBySundayCalendar(
-            days = stats.days,
-            months = months,
-            maxDate = stats.endDate,
-        )
     }
     val bars = remember(stats, gran) {
         barsOf(stats.days, gran, fillMonthGaps = stats.spanDays >= 60L)
@@ -897,11 +920,19 @@ private fun BrktBacktestResultsSection(
     LaunchedEffect(stats.trades, bars, monthBlocks, dayBlocks, chartMode, gran) {
         val sel = selectedPeriod ?: return@LaunchedEffect
         if (sel is BrktVisualSelection.Range) return@LaunchedEffect
-        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve ||
-            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, bars, monthBlocks, dayBlocks)
-        ) {
+        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve) {
             selectedPeriod = null
+            return@LaunchedEffect
         }
+        val updated = resolveUpdatedPeriodSelection(
+            sel = sel,
+            isBars = chartMode == BrktPerfMode.Bars,
+            isMonthGran = gran == VisualGranularity.Month,
+            bars = bars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+        )
+        if (updated != sel) selectedPeriod = updated
     }
     val filteredTrades = remember(stats.closedTrades, selectedPeriod, curveSeries.tradeCount) {
         val newestFirst = stats.closedTrades.asReversed()
@@ -972,8 +1003,16 @@ private fun BrktBacktestResultsSection(
                             )
                         },
                         onOpenRangePicker = { rangeSheetOpen = true },
-                        onSelectPreset = onSelectViewPreset,
-                        onSelectTier = { tier = it },
+                        onSelectPreset = {
+                            barYZoom.cancelZoomAnimation()
+                            curveState.cancelZoomAnimation()
+                            onSelectViewPreset(it)
+                        },
+                        onSelectTier = {
+                            barYZoom.cancelZoomAnimation()
+                            curveState.cancelZoomAnimation()
+                            tier = it
+                        },
                     )
                 }
                 item {
@@ -1057,7 +1096,17 @@ private fun BrktBacktestResultsSection(
                             BrktEmptyStatusBanner(
                                 title = "No trades in selected range",
                                 ctaLabel = "Reset to All",
-                                onCta = { updateRange(BrktBacktestRange(preset = BrktRangePreset.All)) },
+                                onCta = {
+                                    barYZoom.cancelZoomAnimation()
+                                    curveState.cancelZoomAnimation()
+                                    updateRange(
+                                        BrktBacktestRange(
+                                            preset = BrktRangePreset.All,
+                                            fromDate = BRKT_BACKTEST_START,
+                                            toDate = latestDate,
+                                        ),
+                                    )
+                                },
                             )
                         }
                         BrktBacktestHeroTotals(stats = stats, preset = viewPreset, breakEven = breakEven)
@@ -1706,7 +1755,7 @@ internal fun BrktPerformanceCard(
                         Txt(
                             "$greenMo / $totalMo green",
                             size = 11,
-                            color = if (totalMo == 0) Colors.Muted else Colors.Green,
+                            color = if (totalTrades == 0 || totalMo == 0) Colors.Muted else Colors.Green,
                             weight = FontWeight.SemiBold,
                         )
                         Txt("Q4 to Q1, newest first", size = 10.5, color = Colors.Muted)
@@ -1816,7 +1865,7 @@ internal fun BrktUnifiedExpandedOverlay(
         BrktPerfMode.Bars -> if (activeBars.isEmpty()) Colors.Muted else Colors.Green
         BrktPerfMode.Heatmap -> {
             val activeCnt = if (gran == VisualGranularity.Month) totalMo else activeDays.size
-            if (activeCnt == 0) Colors.Muted else Colors.Green
+            if (totalTrades == 0 || activeCnt == 0) Colors.Muted else Colors.Green
         }
     }
     val metaRight = when (mode) {

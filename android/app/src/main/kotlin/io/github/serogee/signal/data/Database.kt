@@ -145,15 +145,17 @@ class Database(
                 onWriteFailed("Could not save bot settings")
             }
 
-    /** Submits the bot settings write synchronously and suspends until Firestore acknowledges or fails. */
-    suspend fun saveBrktBotAwait(settings: BrktBotSettings) {
+    /** Submits the bot settings write synchronously and returns true unless Firestore explicitly rejects it. */
+    suspend fun saveBrktBotAwait(settings: BrktBotSettings): Boolean {
         val task = saveBrktBot(settings)
-        try {
+        return try {
             task.await()
+            true
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
             // Failure logging and UI callback are already handled by addOnFailureListener.
+            false
         }
     }
 

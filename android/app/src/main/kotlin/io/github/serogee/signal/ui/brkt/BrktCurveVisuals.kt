@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -65,6 +68,7 @@ import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.theme.textStyle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -232,7 +236,9 @@ internal fun computeNiceYStep(
 
 /** Returns integer-multiple tick values `k * step` inside `[yMin, yMax]` capped safely to [MAX_NICE_TICKS]. */
 internal fun niceYTicksInRange(yMin: Double, yMax: Double, step: Double): List<Pair<Long, Double>> {
-    if (step <= 0.0 || !step.isFinite() || yMax <= yMin) return emptyList()
+    if (step <= 0.0 || !step.isFinite() || !yMin.isFinite() || !yMax.isFinite() || yMax <= yMin) {
+        return emptyList()
+    }
     val kStart = ceil(yMin / step - 1e-9).toLong()
     val kEnd = floor(yMax / step + 1e-9).toLong()
     if (kEnd < kStart) return emptyList()
@@ -302,7 +308,7 @@ internal fun computeCurveAutoYBounds(
     return (yMin - padR) to (yMax + padR)
 }
 
-/** Hoisted zoom, pan, vertical Y-zoom, smooth Auto-Y, and range selection state shared by Inline and Expanded Curve views. */
+/** Hoisted zoom, pan, logical vertical Y-zoom, and range selection state shared by Inline and Expanded Curve views. */
 internal class CurveInteractionState {
     var zoom by mutableFloatStateOf(MIN_CURVE_ZOOM)
     var panStart by mutableFloatStateOf(0f)
@@ -313,12 +319,7 @@ internal class CurveInteractionState {
     var yZoom by mutableFloatStateOf(1.0f)
     var yCenter by mutableDoubleStateOf(0.0)
     var yBaseRPerPx by mutableDoubleStateOf(0.0)
-
-    var dispYMin by mutableDoubleStateOf(Double.NaN)
-    var dispYMax by mutableDoubleStateOf(Double.NaN)
-    var yStep by mutableDoubleStateOf(0.0)
-    var prevYStep by mutableDoubleStateOf(0.0)
-    var yStepBlend by mutableFloatStateOf(1.0f)
+    var resetToken by mutableIntStateOf(0)
 
     var rangeDragActive by mutableStateOf(false)
     var yAxisDragging by mutableStateOf(false)
@@ -400,13 +401,9 @@ internal class CurveInteractionState {
         yZoom = 1.0f
         yCenter = 0.0
         yBaseRPerPx = 0.0
-        dispYMin = Double.NaN
-        dispYMax = Double.NaN
-        yStep = 0.0
-        prevYStep = 0.0
-        yStepBlend = 1.0f
         rangeDragActive = false
         yAxisDragging = false
+        resetToken++
     }
 }
 
@@ -743,6 +740,7 @@ internal fun BrktInteractiveCurveCanvas(
     val edgeZonePx = with(density) { 24.dp.toPx() }
     val edgeFadePx = with(density) { 10.dp.toPx() }
     val doubleTapSlopPx = with(density) { 24.dp.toPx() }
+    val yDragScalePx = with(density) { 70.dp.toPx() }.toDouble().coerceAtLeast(1.0)
 
     val currentSeries by rememberUpdatedState(series)
     val currentZone by rememberUpdatedState(zone)
@@ -780,59 +778,99 @@ internal fun BrktInteractiveCurveCanvas(
     } else {
         -1.0 to 1.0
     }
-    if (series.points.size >= 2 && (state.dispYMin.isNaN() || state.dispYMax.isNaN())) {
-        state.dispYMin = autoBounds.first
-        state.dispYMax = autoBounds.second
+
+    // Per-viewport visual Y state so simultaneously mounted Preview and Expanded canvases never fight.
+    var plotHPx by remember { mutableFloatStateOf(0f) }
+    var dispYMin by remember(state, state.resetToken) { mutableDoubleStateOf(Double.NaN) }
+    var dispYMax by remember(state, state.resetToken) { mutableDoubleStateOf(Double.NaN) }
+    var yStep by remember(state, state.resetToken) { mutableDoubleStateOf(0.0) }
+    var prevYStep by remember(state, state.resetToken) { mutableDoubleStateOf(0.0) }
+    var yStepBlend by remember(state, state.resetToken) { mutableFloatStateOf(1.0f) }
+
+    if (series.points.size >= 2 && (dispYMin.isNaN() || dispYMax.isNaN())) {
+        dispYMin = autoBounds.first
+        dispYMax = autoBounds.second
     }
 
-    // Critically damped smooth Auto-Y chase when scrolling horizontally, zooming, or returning to Auto.
-    LaunchedEffect(state.yAuto, autoBounds.first, autoBounds.second, pointCount) {
+    val latestAutoBounds by rememberUpdatedState(autoBounds)
+
+    // Keep local dispY synced when manual Y-zoom moves so returning to Auto glides smoothly from exact manual bounds.
+    LaunchedEffect(state.yAuto, state.yCenter, state.yZoom, state.yBaseRPerPx, plotHPx) {
+        if (!state.yAuto && state.yBaseRPerPx > 0.0 && plotHPx > 1f) {
+            val manualSpan = max(0.1, (state.yBaseRPerPx * plotHPx) / state.yZoom)
+            dispYMin = state.yCenter - manualSpan / 2.0
+            dispYMax = state.yCenter + manualSpan / 2.0
+        }
+    }
+
+    // Critically damped smooth Auto-Y chase that keeps tracking continuously during pan, pinch, and button zoom.
+    LaunchedEffect(state.yAuto, pointCount, state.resetToken) {
         if (!state.yAuto || pointCount < 2) return@LaunchedEffect
-        val targetMin = autoBounds.first
-        val targetMax = autoBounds.second
-        if (state.dispYMin.isNaN() || state.dispYMax.isNaN()) {
-            state.dispYMin = targetMin
-            state.dispYMax = targetMax
-            return@LaunchedEffect
-        }
-        if (abs(targetMin - state.dispYMin) <= AUTO_Y_SETTLE_EPS &&
-            abs(targetMax - state.dispYMax) <= AUTO_Y_SETTLE_EPS
-        ) {
-            state.dispYMin = targetMin
-            state.dispYMax = targetMax
-            return@LaunchedEffect
-        }
-        var lastNs = 0L
         while (state.yAuto) {
-            val done = withFrameNanos { frameNs ->
-                if (lastNs == 0L) {
-                    lastNs = frameNs
-                    false
-                } else {
-                    val dtMs = ((frameNs - lastNs) / 1_000_000.0).coerceIn(1.0, 48.0)
-                    lastNs = frameNs
-                    val alpha = 1.0 - exp(-dtMs / AUTO_Y_TAU_MS)
-                    state.dispYMin += (targetMin - state.dispYMin) * alpha
-                    state.dispYMax += (targetMax - state.dispYMax) * alpha
-                    if (abs(targetMin - state.dispYMin) <= AUTO_Y_SETTLE_EPS &&
-                        abs(targetMax - state.dispYMax) <= AUTO_Y_SETTLE_EPS
-                    ) {
-                        state.dispYMin = targetMin
-                        state.dispYMax = targetMax
-                        true
-                    } else {
+            snapshotFlow { latestAutoBounds }.first { (tMin, tMax) ->
+                !dispYMin.isNaN() && !dispYMax.isNaN() &&
+                    (abs(tMin - dispYMin) > AUTO_Y_SETTLE_EPS || abs(tMax - dispYMax) > AUTO_Y_SETTLE_EPS)
+            }
+            var lastNs = 0L
+            while (state.yAuto) {
+                val done = withFrameNanos { frameNs ->
+                    val (tMin, tMax) = latestAutoBounds
+                    if (lastNs == 0L) {
+                        lastNs = frameNs
                         false
+                    } else {
+                        val dtMs = ((frameNs - lastNs) / 1_000_000.0).coerceIn(1.0, 48.0)
+                        lastNs = frameNs
+                        val alpha = 1.0 - exp(-dtMs / AUTO_Y_TAU_MS)
+                        dispYMin += (tMin - dispYMin) * alpha
+                        dispYMax += (tMax - dispYMax) * alpha
+                        if (abs(tMin - dispYMin) <= AUTO_Y_SETTLE_EPS &&
+                            abs(tMax - dispYMax) <= AUTO_Y_SETTLE_EPS
+                        ) {
+                            dispYMin = tMin
+                            dispYMax = tMax
+                            true
+                        } else {
+                            false
+                        }
                     }
                 }
+                if (done) break
             }
-            if (done) break
         }
     }
 
-    // Smooth 200ms crossfade whenever the world-anchored nice Y-axis step changes.
-    LaunchedEffect(state.yStep) {
-        if (state.yStep <= 0.0 || state.prevYStep <= 0.0 || abs(state.prevYStep - state.yStep) < 1e-9) {
-            state.yStepBlend = 1.0f
+    // Derive world-anchored nice Y-axis step outside Canvas onDraw so draw never mutates snapshot state.
+    LaunchedEffect(state, state.resetToken, density.density) {
+        snapshotFlow {
+            val h = plotHPx
+            val span = if (!state.yAuto && state.yBaseRPerPx > 0.0 && h > 1f) {
+                max(0.1, (state.yBaseRPerPx * h) / state.yZoom)
+            } else {
+                val lo = if (dispYMin.isNaN()) latestAutoBounds.first else dispYMin
+                val hi = if (dispYMax.isNaN()) latestAutoBounds.second else dispYMax
+                max(0.1, hi - lo)
+            }
+            span to h
+        }.collect { (span, h) ->
+            if (h < 8f) return@collect
+            val nextStep = computeNiceYStep(span, h, yStep, density.density)
+            if (yStep <= 0.0) {
+                yStep = nextStep
+                prevYStep = nextStep
+                yStepBlend = 1.0f
+            } else if (abs(nextStep - yStep) > 1e-9) {
+                prevYStep = yStep
+                yStep = nextStep
+                yStepBlend = 0.0f
+            }
+        }
+    }
+
+    // Smooth 200ms crossfade whenever this viewport's nice Y-axis step changes.
+    LaunchedEffect(yStep, state, state.resetToken) {
+        if (yStep <= 0.0 || prevYStep <= 0.0 || abs(prevYStep - yStep) < 1e-9) {
+            yStepBlend = 1.0f
             return@LaunchedEffect
         }
         var startNs = 0L
@@ -841,19 +879,24 @@ internal fun BrktInteractiveCurveCanvas(
                 if (startNs == 0L) startNs = frameNs
                 val elapsedMs = (frameNs - startNs) / 1_000_000f
                 val t = (elapsedMs / TICK_FADE_DURATION_MS.toFloat()).coerceIn(0f, 1f)
-                state.yStepBlend = BrktEase.transform(t)
+                yStepBlend = BrktEase.transform(t)
                 t >= 1f
             }
             if (done) break
         }
-        state.yStepBlend = 1.0f
-        state.prevYStep = state.yStep
+        yStepBlend = 1.0f
+        prevYStep = yStep
     }
+
+    val currentDispBounds by rememberUpdatedState(
+        if (!dispYMin.isNaN() && !dispYMax.isNaN()) dispYMin to dispYMax else autoBounds,
+    )
 
     // Frame-driven edge auto-scroll while holding a dragged handle or range inside the 24dp edge zones.
     var activeEdgeDir by remember { mutableIntStateOf(0) }
     var activeEdgeMode by remember { mutableStateOf(CurveGestureMode.Pending) }
     var activeEdgeRangeSpan by remember { mutableIntStateOf(0) }
+    var activeEdgeRangeGrabOffset by remember { mutableIntStateOf(0) }
     var activeEdgeLastX by remember { mutableFloatStateOf(0f) }
     var activeEdgePlotW by remember { mutableFloatStateOf(1f) }
 
@@ -889,8 +932,8 @@ internal fun BrktInteractiveCurveCanvas(
                         }
                         CurveGestureMode.RangeDrag -> {
                             val span = activeEdgeRangeSpan.coerceIn(1, s.points.lastIndex)
-                            val nextLo = (if (activeEdgeDir < 0) nv.start.roundToInt() else (nv.end.roundToInt() - span))
-                                .coerceIn(0, (s.points.lastIndex - span).coerceAtLeast(0))
+                            val maxLo = (s.points.lastIndex - span).coerceAtLeast(0)
+                            val nextLo = (targetIdx - activeEdgeRangeGrabOffset).coerceIn(0, maxLo)
                             state.anchorA = nextLo
                             state.anchorB = nextLo + span
                             notifySelection()
@@ -907,6 +950,9 @@ internal fun BrktInteractiveCurveCanvas(
 
     Box(
         modifier
+            .onSizeChanged { sz ->
+                plotHPx = (sz.height - padTopPx - padBottomPx).coerceAtLeast(1f)
+            }
             .clip(RoundedCornerShape(7.dp))
             .background(VizViewport)
             .semantics {
@@ -967,7 +1013,7 @@ internal fun BrktInteractiveCurveCanvas(
                     var startPan = state.panStart
                     var startYCenter = state.yCenter
                     var startYZoom = state.yZoom
-                    var rangeDragLastIdx = xToIdx(down.position.x, downView)
+                    var rangeGrabOffset = 0
                     val startX = down.position.x
                     val startY = down.position.y
                     val downUptime = down.uptimeMillis
@@ -983,6 +1029,7 @@ internal fun BrktInteractiveCurveCanvas(
                         activeEdgePlotW = plotW
                         activeEdgeMode = currentMode
                         activeEdgeRangeSpan = rangeSpan
+                        activeEdgeRangeGrabOffset = rangeGrabOffset
                         activeEdgeDir = when {
                             curX <= padLeftPx + edgeZonePx -> -1
                             curX >= plotRight - edgeZonePx -> 1
@@ -1006,7 +1053,9 @@ internal fun BrktInteractiveCurveCanvas(
                                     mode = CurveGestureMode.RangeDrag
                                     dragged = true
                                     state.rangeDragActive = true
-                                    rangeDragLastIdx = xToIdx(startX, curveViewportOf(s.points.size, state.zoom, state.panStart))
+                                    val grabIdx = xToIdx(startX, curveViewportOf(s.points.size, state.zoom, state.panStart))
+                                    rangeGrabOffset = (grabIdx - rangeLoIdx).coerceIn(0, rangeSpan)
+                                    activeEdgeRangeGrabOffset = rangeGrabOffset
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     continue
                                 }
@@ -1052,11 +1101,7 @@ internal fun BrktInteractiveCurveCanvas(
                                         dragged = true
                                         state.yAxisDragging = true
                                         if (state.yAuto) {
-                                            val bounds = if (!state.dispYMin.isNaN() && !state.dispYMax.isNaN()) {
-                                                state.dispYMin to state.dispYMax
-                                            } else {
-                                                computeCurveAutoYBounds(s.points, downView, state.zoom)
-                                            }
+                                            val bounds = currentDispBounds
                                             val curSpan = max(0.1, bounds.second - bounds.first)
                                             state.yBaseRPerPx = curSpan / plotH
                                             state.yCenter = (bounds.first + bounds.second) / 2.0
@@ -1064,7 +1109,7 @@ internal fun BrktInteractiveCurveCanvas(
                                             state.yAuto = false
                                         }
                                         startYZoom = state.yZoom
-                                        val factor = exp(-dy / 140.0).toFloat()
+                                        val factor = exp(-dy / yDragScalePx).toFloat()
                                         state.yZoom = (startYZoom * factor).coerceIn(MIN_Y_ZOOM, MAX_Y_ZOOM)
                                         change.consume()
                                     } else if (abs(dx) > touchSlop * 1.5f) {
@@ -1072,7 +1117,7 @@ internal fun BrktInteractiveCurveCanvas(
                                     }
                                 }
                                 CurveGestureMode.YAxisZoom -> {
-                                    val factor = exp(-dy / 140.0).toFloat()
+                                    val factor = exp(-dy / yDragScalePx).toFloat()
                                     state.yZoom = (startYZoom * factor).coerceIn(MIN_Y_ZOOM, MAX_Y_ZOOM)
                                     change.consume()
                                 }
@@ -1096,14 +1141,11 @@ internal fun BrktInteractiveCurveCanvas(
                                     dragged = true
                                     val v = curveViewportOf(s.points.size, state.zoom, state.panStart)
                                     val curIdx = xToIdx(curX, v)
-                                    val delta = curIdx - rangeDragLastIdx
-                                    if (delta != 0) {
-                                        val curLo = min(state.anchorA ?: rangeLoIdx, state.anchorB ?: rangeHiIdx)
-                                        val maxLo = (s.points.lastIndex - rangeSpan).coerceAtLeast(0)
-                                        val nextLo = (curLo + delta).coerceIn(0, maxLo)
+                                    val maxLo = (s.points.lastIndex - rangeSpan).coerceAtLeast(0)
+                                    val nextLo = (curIdx - rangeGrabOffset).coerceIn(0, maxLo)
+                                    if (state.anchorA != nextLo || state.anchorB != nextLo + rangeSpan) {
                                         state.anchorA = nextLo
                                         state.anchorB = nextLo + rangeSpan
-                                        rangeDragLastIdx = curIdx
                                         notifySelection()
                                     }
                                     updateEdgeZone(curX, CurveGestureMode.RangeDrag)
@@ -1270,17 +1312,13 @@ internal fun BrktInteractiveCurveCanvas(
                 return@Canvas
             }
 
-            // Resolve active Y bounds (smooth Auto-Y chase vs 1-to-1 manual R/px vertical zoom).
+            // Resolve active Y bounds purely (read-only during draw: zero snapshot writes).
             val (yMin, yMax) = if (!state.yAuto && state.yBaseRPerPx > 0.0) {
                 val manualSpan = max(0.1, (state.yBaseRPerPx * plotH) / state.yZoom)
-                val lo = state.yCenter - manualSpan / 2.0
-                val hi = state.yCenter + manualSpan / 2.0
-                state.dispYMin = lo
-                state.dispYMax = hi
-                lo to hi
+                (state.yCenter - manualSpan / 2.0) to (state.yCenter + manualSpan / 2.0)
             } else {
-                val lo = if (state.dispYMin.isNaN()) autoBounds.first else state.dispYMin
-                val hi = if (state.dispYMax.isNaN()) autoBounds.second else state.dispYMax
+                val lo = if (dispYMin.isNaN()) autoBounds.first else dispYMin
+                val hi = if (dispYMax.isNaN()) autoBounds.second else dispYMax
                 lo to hi
             }
             val ySpan = max(0.1, yMax - yMin)
@@ -1289,18 +1327,6 @@ internal fun BrktInteractiveCurveCanvas(
                 padLeftPx + ((idx - view.start) / view.span.coerceAtLeast(1e-6f)) * plotW
             fun rToY(value: Double): Float =
                 padTopPx + ((yMax - value) / ySpan).toFloat() * plotH
-
-            // World-anchored 1-2-5 nice-step Y ticks with hysteresis + 200ms crossfade.
-            val nextStep = computeNiceYStep(ySpan, plotH, state.yStep, density.density)
-            if (state.yStep <= 0.0) {
-                state.yStep = nextStep
-                state.prevYStep = nextStep
-                state.yStepBlend = 1.0f
-            } else if (abs(nextStep - state.yStep) > 1e-9) {
-                state.prevYStep = state.yStep
-                state.yStep = nextStep
-                state.yStepBlend = 0.0f
-            }
 
             val axisTinted = !state.yAuto || state.yAxisDragging
             val axisBaseColor = if (axisTinted) Colors.Blue else Colors.Muted
@@ -1329,9 +1355,9 @@ internal fun BrktInteractiveCurveCanvas(
             }
 
             if (plotH >= 8f) {
-                val curStep = state.yStep
-                val prevStep = state.prevYStep
-                val blend = state.yStepBlend
+                val curStep = if (yStep > 0.0) yStep else computeNiceYStep(ySpan, plotH, 0.0, density.density)
+                val prevStep = prevYStep
+                val blend = yStepBlend
                 val crossfading = blend < 0.999f && prevStep > 0.0 && abs(prevStep - curStep) > 1e-9
                 if (crossfading) {
                     for ((k, tv) in niceYTicksInRange(yMin, yMax, prevStep)) {
@@ -1661,7 +1687,10 @@ internal fun BrktCurveReadoutCard(
             "$aLbl to $bLbl"
         }
         safeA != null -> {
-            val aLbl = formatCurveDateLabel(pts[safeA].time, zone, effectiveSameDay, showYear)
+            val singleSameDay = sameDay || curvePointsSameDay(pts.first().time, pts.last().time, zone)
+            val seriesStartYear = Instant.ofEpochMilli(pts.first().time).atZone(zone).year
+            val seriesEndYear = Instant.ofEpochMilli(pts.last().time).atZone(zone).year
+            val aLbl = formatCurveDateLabel(pts[safeA].time, zone, singleSameDay, seriesStartYear != seriesEndYear)
             "Start: $aLbl (${formatCurveSignedR(pts[safeA].r, 1)})"
         }
         !series.hasExactTimestamps && state.zoom <= 1.01f -> {
@@ -1732,7 +1761,7 @@ internal fun BrktCurveReadoutCard(
                 Txt("Net", size = 10, color = Colors.Muted)
                 Txt(formatCurveSignedR(stats.netR, 1), size = 11.5, color = netColor, weight = FontWeight.SemiBold)
                 if (stats.netUsdt != null) {
-                    Txt(formatCurveSignedUsdt(stats.netUsdt), Modifier.height(13.dp), size = 9.5, color = Colors.Muted)
+                    Txt(formatCurveSignedUsdt(stats.netUsdt), Modifier.heightIn(min = 13.dp), size = 9.5, color = Colors.Muted)
                 } else {
                     Spacer(Modifier.height(13.dp))
                 }
@@ -1746,7 +1775,7 @@ internal fun BrktCurveReadoutCard(
                 Txt("W / L", size = 10, color = Colors.Muted)
                 Txt("${stats.wins}W ${stats.losses}L", size = 11.5, color = Colors.Text, weight = FontWeight.SemiBold)
                 if (stats.trades > 0) {
-                    Txt("${stats.winRatePct}% WR", Modifier.height(13.dp), size = 9.5, color = Colors.Muted)
+                    Txt("${stats.winRatePct}% WR", Modifier.heightIn(min = 13.dp), size = 9.5, color = Colors.Muted)
                 } else {
                     Spacer(Modifier.height(13.dp))
                 }

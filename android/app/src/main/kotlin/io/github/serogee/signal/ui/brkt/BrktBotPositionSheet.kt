@@ -66,6 +66,7 @@ import kotlinx.coroutines.delay
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -306,9 +307,14 @@ private fun BotPositionDetailsContent(
     LaunchedEffect(pos.tradeId) {
         chartState = PositionChartState.Loading
         val start = (pos.openedAt - POSITION_PRE_HOURS * POSITION_HOUR_MS).coerceAtLeast(0L)
-        val rawEnd = max(now, pos.openedAt + POSITION_HOUR_MS)
-        val end = (rawEnd / 60_000L) * 60_000L
-        val loaded = runCatching { loadCandles(pos.symbol, start, end) }.getOrDefault(emptyList())
+        val end = ((max(now, pos.openedAt) / 60_000L) + 1L) * 60_000L
+        val loaded = try {
+            loadCandles(pos.symbol, start, end)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyList()
+        }
         if (loaded.isNotEmpty()) {
             rawCandles = loaded
             window.reset()

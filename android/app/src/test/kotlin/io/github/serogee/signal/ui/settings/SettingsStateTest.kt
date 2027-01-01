@@ -96,6 +96,7 @@ class SettingsStateTest {
             saveAwait = { s ->
                 written += s
                 gate.await()
+                true
             },
         )
         val initial = BrktBotSettings(enabled = true, mode = BotMode.LIVE, demoStartingUsdt = 100.0)
@@ -104,7 +105,7 @@ class SettingsStateTest {
         state.change { it.copy(demoStartingUsdt = 250.0) }
         var flushed = false
         val waiter = launch {
-            state.flushAndAwait()
+            assertEquals(true, state.flushAndAwait())
             flushed = true
         }
         runCurrent()
@@ -122,5 +123,36 @@ class SettingsStateTest {
         assertEquals(1, written.size)
         assertEquals(1, emergencyDisables.size)
         assertFalse(emergencyDisables.single().enabled)
+    }
+
+    @Test
+    fun `saveImmediately returns false before settings load and flushAndAwait distinguishes explicit failure from offline timeout`() = runTest {
+        var nextSaveOk = false
+        val slowGate = CompletableDeferred<Unit>()
+        var blockOnGate = false
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = {},
+            saveAwait = {
+                if (blockOnGate) slowGate.await()
+                nextSaveOk
+            },
+        )
+
+        // Before initial settings load, saveImmediately returns false so UNLOCK does not fire blindly.
+        assertFalse(state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+
+        state.onRead(Read(BrktBotSettings(enabled = true, mode = BotMode.LIVE, lockOnFailingHealth = true)))
+
+        // Explicit Firestore failure makes flushAndAwait return false.
+        assertEquals(true, state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+        assertFalse(state.flushAndAwait())
+
+        // Offline write that hangs past timeout returns true (queued locally in Firestore SDK).
+        blockOnGate = true
+        nextSaveOk = true
+        assertEquals(true, state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+        assertEquals(true, state.flushAndAwait())
+        slowGate.complete(Unit)
     }
 }
