@@ -260,6 +260,7 @@ private fun MainScreens(app: SignalApp) {
                                 status = botStatus,
                                 results = if (botValue.mode == BotMode.LIVE) botLiveResults else botDemoResults,
                                 now = now,
+                                settingsLoaded = brktBotSettings.value != null,
                                 timeDisplay = timeDisplay,
                                 openDirection = openDirection,
                                 onOpenBinance = { sym -> botContext.openBinance(sym) },
@@ -296,9 +297,11 @@ private fun MainScreens(app: SignalApp) {
                                     val targetMode = botValue.mode
                                     val observedAt = st?.updatedAt ?: now
                                     val expectedLock = st.lockAtFor(targetMode)
-                                    brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
+                                    if (!brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }) {
+                                        return@BrktBotScreen
+                                    }
                                     app.scope.launch {
-                                        brktBotSettings.flushAndAwait()
+                                        if (!brktBotSettings.flushAndAwait()) return@launch
                                         app.database.sendBrktBotAction(
                                             action = BotActionKind.UNLOCK,
                                             mode = targetMode,
