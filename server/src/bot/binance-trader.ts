@@ -814,7 +814,7 @@ export class BinanceTrader implements LiveBotExecutor {
         now,
       );
       if (!slOutcome.ok) {
-        if (!slOutcome.failure.unprotectedPosition) {
+        if (!slOutcome.failure.unprotectedPosition && slOutcome.failure.closedTrade !== undefined) {
           this.removePendingEntry(symbol);
           this.orderMeta.delete(symbol);
         }
@@ -828,10 +828,14 @@ export class BinanceTrader implements LiveBotExecutor {
 
       // Step 6: Take Profit (LIMIT reduceOnly=true default, or TAKE_PROFIT_MARKET).
       const tpOutcome = await this.armTakeProfit(basePosition, tpClientId, exitSide, stepDecimals, now);
-      this.removePendingEntry(symbol);
+      if (tpOutcome.kind !== 'ALREADY_CLOSED' || tpOutcome.closedTrade !== undefined) {
+        this.removePendingEntry(symbol);
+      }
 
       if (tpOutcome.kind === 'ALREADY_CLOSED') {
-        this.orderMeta.delete(symbol);
+        if (tpOutcome.closedTrade !== undefined) {
+          this.orderMeta.delete(symbol);
+        }
         return {
           ok: false,
           kind: 'IMMEDIATE_SL',
@@ -866,14 +870,23 @@ export class BinanceTrader implements LiveBotExecutor {
     try {
       const exitSide = position.side === 'LONG' ? 'SELL' : 'BUY';
       const stepDecimals = await this.resolveStepDecimals(position.symbol, position, now);
-      const cancelRes = await this.cancelAllSymbolOrders(position.symbol);
-      if (!cancelRes.ok) {
-        this.log(`Manual close cancel warning on ${position.symbol}: ${cancelRes.error}`);
-      }
       const risk = await this.fetchSymbolPosition(position.symbol);
-      const liveQty = Math.abs(Number(risk?.positionAmt ?? 0));
+      const rawAmt = Number(risk?.positionAmt ?? 0);
+      const liveQty = Math.abs(rawAmt);
+      const sameSide = exitSide === 'SELL' ? rawAmt > 0 : rawAmt < 0;
       let closeOrderId: string | null = null;
-      if (liveQty > 0) {
+      let flippedOpposite = false;
+
+      if (liveQty > 0 && !sameSide) {
+        // User already closed the bot position and manually opened the opposite direction:
+        // leave the user's opposite-side orders untouched and reconcile the bot trade.
+        flippedOpposite = true;
+      } else if (liveQty > 0 && sameSide) {
+        // Cancel only regular open orders before MARKET close so any live algo SL stays active if close fails.
+        const regCancel = await this.cancelRegularSymbolOrders(position.symbol, true);
+        if (!regCancel.ok) {
+          this.log(`Manual close regular cancel warning on ${position.symbol}: ${regCancel.error}`);
+        }
         try {
           const resp = await this.client.signedRequest<RawOrderResp>(
             'POST',
@@ -891,8 +904,55 @@ export class BinanceTrader implements LiveBotExecutor {
           if (resp.orderId !== undefined) closeOrderId = String(resp.orderId);
         } catch (error) {
           if (!(error instanceof BinanceApiError && error.code === -2022)) throw error;
+          const check = await this.fetchSymbolPositionChecked(position.symbol);
+          if (!check.ok) throw error;
+          const afterRaw = Number(check.risk?.positionAmt ?? 0);
+          const afterQty = Math.abs(afterRaw);
+          const afterSameSide = exitSide === 'SELL' ? afterRaw > 0 : afterRaw < 0;
+          if (afterQty > 0 && !afterSameSide) {
+            flippedOpposite = true;
+          } else if (afterQty > 0 && afterSameSide) {
+            await this.cancelRegularSymbolOrders(position.symbol, true);
+            try {
+              const retryResp = await this.client.signedRequest<RawOrderResp>(
+                'POST',
+                '/fapi/v1/order',
+                {
+                  symbol: position.symbol,
+                  side: exitSide,
+                  type: 'MARKET',
+                  quantity: formatQty(afterQty, stepDecimals),
+                  reduceOnly: 'true',
+                  newOrderRespType: 'RESULT',
+                },
+                SAFETY_TIMEOUT_MS,
+              );
+              if (retryResp.orderId !== undefined) closeOrderId = String(retryResp.orderId);
+            } catch (retryError) {
+              if (!(retryError instanceof BinanceApiError && retryError.code === -2022)) throw retryError;
+              const finalCheck = await this.fetchSymbolPositionChecked(position.symbol);
+              if (!finalCheck.ok) throw retryError;
+              const finalRaw = Number(finalCheck.risk?.positionAmt ?? 0);
+              const finalQty = Math.abs(finalRaw);
+              const finalSameSide = exitSide === 'SELL' ? finalRaw > 0 : finalRaw < 0;
+              if (finalQty > 0 && finalSameSide) throw retryError;
+              if (finalQty > 0 && !finalSameSide) flippedOpposite = true;
+            }
+          }
+        }
+        if (!flippedOpposite) {
+          const algoCancel = await this.cancelAlgoSymbolOrders(position.symbol);
+          if (!algoCancel.ok) {
+            this.log(`Manual close algo cancel warning on ${position.symbol}: ${algoCancel.error}`);
+          }
+        }
+      } else {
+        const cancelRes = await this.cancelAllSymbolOrders(position.symbol);
+        if (!cancelRes.ok) {
+          this.log(`Manual close cancel warning on ${position.symbol}: ${cancelRes.error}`);
         }
       }
+
       const closed = await this.reconcileClosedTrade(
         position,
         closeOrderId ? 'MANUAL_CLOSE' : null,
@@ -950,7 +1010,9 @@ export class BinanceTrader implements LiveBotExecutor {
     for (const pos of savedOpen) managed.set(pos.symbol, { ...pos });
 
     // 1. Replay .local/bot-pending.json write-ahead intents (defer disk removal until Steps 1-3 succeed).
+    let degradedOutage = false;
     const pendingToRemove: string[] = [];
+    const pendingSymbols = new Set<string>();
     for (const pending of Object.values(pendingMap)) {
       if (managed.has(pending.symbol)) {
         pendingToRemove.push(pending.symbol);
@@ -973,6 +1035,14 @@ export class BinanceTrader implements LiveBotExecutor {
         } catch (error) {
           if (error instanceof BinanceApiError && error.code === -2013) {
             pendingToRemove.push(pending.symbol);
+          } else {
+            degradedOutage = true;
+            errors.push({
+              key: `pending:${pending.symbol}:${pending.barOpenTime}`,
+              symbol: pending.symbol,
+              title: 'Pending entry recovery failed',
+              detail: messageOf(error),
+            });
           }
           continue;
         }
@@ -1041,9 +1111,19 @@ export class BinanceTrader implements LiveBotExecutor {
           try {
             const closed = await this.reconcileClosedTrade(pendingPos, null, null, now);
             closedTrades.push(closed);
+            pendingToRemove.push(pending.symbol);
+          } catch (error) {
+            degradedOutage = true;
+            errors.push({
+              key: `pending-reconcile:${pending.symbol}:${pending.barOpenTime}`,
+              symbol: pending.symbol,
+              title: 'Pending trade reconcile failed',
+              detail: messageOf(error),
+            });
           } finally {
             this.orderMeta.delete(pending.symbol);
           }
+          continue;
         }
         pendingToRemove.push(pending.symbol);
         continue;
@@ -1099,6 +1179,7 @@ export class BinanceTrader implements LiveBotExecutor {
         tpAlgoId: null,
         stepDecimals: pending.stepDecimals,
       });
+      pendingSymbols.add(pending.symbol);
       pendingToRemove.push(pending.symbol);
     }
 
@@ -1106,7 +1187,19 @@ export class BinanceTrader implements LiveBotExecutor {
     const failedStep2Orphans = new Set<string>();
     for (const [symbol, risk] of nonZeroBySymbol) {
       if (managed.has(symbol)) continue;
-      const detected = await this.detectOrphanBotPosition(symbol, risk, now, knownClosedTradeIds);
+      let detected: Awaited<ReturnType<BinanceTrader['detectOrphanBotPosition']>> = null;
+      try {
+        detected = await this.detectOrphanBotPosition(symbol, risk, now, knownClosedTradeIds);
+      } catch (error) {
+        degradedOutage = true;
+        errors.push({
+          key: `orphan-detect:${symbol}:${Math.floor(now / 3_600_000)}`,
+          symbol,
+          title: 'Orphan position check failed',
+          detail: messageOf(error),
+        });
+        continue;
+      }
       if (!detected) continue; // Unrelated manual position -> leave untouched!
 
       if (detected.stopLoss !== null && detected.takeProfit !== null) {
@@ -1115,11 +1208,16 @@ export class BinanceTrader implements LiveBotExecutor {
         // Disk wiped / no SL/TP recoverable -> cancel regular open orders only (preserve any live algo SL
         // until market close succeeds), immediately emergency-close, and hard-lock!
         const exitSide = detected.position.side === 'LONG' ? 'SELL' : 'BUY';
-        const orphanStepDecimals = await this.resolveStepDecimals(symbol, detected.position, now);
+        let orphanStepDecimals = detected.position.stepDecimals ?? 3;
+        try {
+          orphanStepDecimals = await this.resolveStepDecimals(symbol, detected.position, now);
+        } catch (error) {
+          this.log(`Orphan step decimals lookup failed on ${symbol}: ${messageOf(error)}`);
+        }
         const regCancel = await this.cancelRegularSymbolOrders(symbol, false);
         if (!regCancel.ok) {
           errors.push({
-            key: `cancel:${symbol}:${detected.position.barOpenTime}`,
+            key: `cancel-reg:${symbol}:${detected.position.barOpenTime}`,
             symbol,
             title: 'Orphan order cancel failed',
             detail: regCancel.error ?? `Failed to cancel open orders on ${symbol}`,
@@ -1136,19 +1234,31 @@ export class BinanceTrader implements LiveBotExecutor {
           const algoCancel = await this.cancelAlgoSymbolOrders(symbol);
           if (!algoCancel.ok) {
             errors.push({
-              key: `cancel:${symbol}:${detected.position.barOpenTime}`,
+              key: `cancel-algo:${symbol}:${detected.position.barOpenTime}`,
               symbol,
               title: 'Orphan order cancel failed',
               detail: algoCancel.error ?? `Failed to cancel algo orders on ${symbol}`,
             });
           }
-          const closed = await this.reconcileClosedTrade(
-            detected.position,
-            emClose.orderId ? 'EMERGENCY_CLOSE' : null,
-            emClose.orderId,
-            now,
-          );
-          closedTrades.push(closed);
+          try {
+            const closed = await this.reconcileClosedTrade(
+              detected.position,
+              emClose.orderId ? 'EMERGENCY_CLOSE' : null,
+              emClose.orderId,
+              now,
+            );
+            closedTrades.push(closed);
+          } catch (error) {
+            errors.push({
+              key: `orphan-reconcile:${symbol}:${detected.position.barOpenTime}`,
+              symbol,
+              title: 'Orphan close fill reconcile failed',
+              detail: messageOf(error),
+            });
+            closedTrades.push(
+              this.buildFallbackClosedTrade(detected.position, 'EMERGENCY_CLOSE', emClose.orderId, now),
+            );
+          }
         } else {
           lockReason ??= `Unrecoverable orphan bot position on ${symbol}: emergency close failed; locked and retrying on reconcile`;
           failedStep2Orphans.add(symbol);
@@ -1159,52 +1269,67 @@ export class BinanceTrader implements LiveBotExecutor {
 
     // 3. Reconcile all managed symbols (settle closed ones, verify/arm missing SL & TP on open ones).
     const surviving: BotOpenPosition[] = [];
+    const failedStep3Symbols = new Set<string>();
     for (const pos of managed.values()) {
       if (failedStep2Orphans.has(pos.symbol)) {
         surviving.push(pos);
         continue;
       }
-      const risk = nonZeroBySymbol.get(pos.symbol);
-      if (!risk) {
-        const cancelRes = await this.cancelAllSymbolOrders(pos.symbol);
-        if (!cancelRes.ok) {
-          errors.push({
-            key: `cancel:${pos.symbol}:${pos.barOpenTime}`,
-            symbol: pos.symbol,
-            title: 'Orphan order cancel failed',
-            detail: cancelRes.error ?? `Failed to cancel remaining orders on ${pos.symbol}`,
-          });
+      try {
+        const risk = nonZeroBySymbol.get(pos.symbol);
+        if (!risk) {
+          const cancelRes = await this.cancelAllSymbolOrders(pos.symbol);
+          if (!cancelRes.ok) {
+            errors.push({
+              key: `cancel:${pos.symbol}:${pos.barOpenTime}`,
+              symbol: pos.symbol,
+              title: 'Orphan order cancel failed',
+              detail: cancelRes.error ?? `Failed to cancel remaining orders on ${pos.symbol}`,
+            });
+          }
+          const closed = await this.reconcileClosedTrade(pos, null, null, now);
+          closedTrades.push(closed);
+          this.orderMeta.delete(pos.symbol);
+          continue;
         }
-        const closed = await this.reconcileClosedTrade(pos, null, null, now);
-        closedTrades.push(closed);
-        this.orderMeta.delete(pos.symbol);
-        continue;
-      }
-      const rawAmt = Number(risk.positionAmt);
-      const actualSide: Side = rawAmt >= 0 ? 'LONG' : 'SHORT';
-      if (actualSide !== pos.side) {
-        lockReason ??= `Position direction flipped on ${pos.symbol} (expected ${pos.side}, found ${actualSide})`;
+        const rawAmt = Number(risk.positionAmt);
+        const actualSide: Side = rawAmt >= 0 ? 'LONG' : 'SHORT';
+        if (actualSide !== pos.side) {
+          lockReason ??= `Position direction flipped on ${pos.symbol} (expected ${pos.side}, found ${actualSide})`;
+          surviving.push(pos);
+          continue;
+        }
+        const baselineQty = pos.initialQty ?? pos.qty;
+        const sizeMismatch = Math.abs(rawAmt) > baselineQty * 1.05;
+        if (sizeMismatch) {
+          lockReason ??= `Unexpected position size mismatch on ${pos.symbol} (expected ${baselineQty}, found ${Math.abs(rawAmt)})`;
+        }
+        const checked = await this.verifyAndProtectOpenPosition(pos, risk, now, sizeMismatch);
+        if (checked.closedTrade) {
+          closedTrades.push(checked.closedTrade);
+          this.orderMeta.delete(pos.symbol);
+        } else {
+          surviving.push(checked.position);
+        }
+        if (checked.error) errors.push(checked.error);
+        if (checked.lockReason && !lockReason) lockReason = checked.lockReason;
+      } catch (error) {
+        failedStep3Symbols.add(pos.symbol);
+        if (pendingSymbols.has(pos.symbol)) degradedOutage = true;
         surviving.push(pos);
-        continue;
+        errors.push({
+          key: `recover-pos:${pos.symbol}:${Math.floor(now / 3_600_000)}`,
+          symbol: pos.symbol,
+          title: 'Position recovery check failed',
+          detail: messageOf(error),
+        });
       }
-      const baselineQty = pos.initialQty ?? pos.qty;
-      const sizeMismatch = Math.abs(rawAmt) > baselineQty * 1.05;
-      if (sizeMismatch) {
-        lockReason ??= `Unexpected position size mismatch on ${pos.symbol} (expected ${baselineQty}, found ${Math.abs(rawAmt)})`;
-      }
-      const checked = await this.verifyAndProtectOpenPosition(pos, risk, now, sizeMismatch);
-      if (checked.closedTrade) {
-        closedTrades.push(checked.closedTrade);
-        this.orderMeta.delete(pos.symbol);
-      } else {
-        surviving.push(checked.position);
-      }
-      if (checked.error) errors.push(checked.error);
-      if (checked.lockReason && !lockReason) lockReason = checked.lockReason;
     }
 
     for (const symbol of pendingToRemove) {
-      this.removePendingEntry(symbol);
+      if (!failedStep3Symbols.has(symbol)) {
+        this.removePendingEntry(symbol);
+      }
     }
 
     return {
@@ -1216,7 +1341,7 @@ export class BinanceTrader implements LiveBotExecutor {
       closedTrades,
       errors,
       lockReason,
-      degradedOutage: false,
+      degradedOutage,
     };
   }
 
@@ -1568,14 +1693,21 @@ export class BinanceTrader implements LiveBotExecutor {
             const breached =
               markPrice !== null && (side === 'LONG' ? markPrice <= stopLoss : markPrice >= stopLoss);
             const emClose = await this.emergencyMarketClose(symbol, exitSide, qty, stepDecimals);
-            const closedTrade = emClose.closed
-              ? await this.reconcileClosedTrade(
+            let closedTrade: BotClosedTrade | undefined;
+            if (emClose.closed) {
+              try {
+                closedTrade = await this.reconcileClosedTrade(
                   position,
                   emClose.orderId ? (breached ? 'STOP_LOSS' : 'EMERGENCY_CLOSE') : null,
                   emClose.orderId,
                   now,
-                )
-              : undefined;
+                );
+              } catch (reconcileError) {
+                this.log(
+                  `SL -2021 closed-trade reconcile failed for ${symbol}: ${messageOf(reconcileError)}`,
+                );
+              }
+            }
             if (breached && emClose.closed) {
               return {
                 ok: false,
@@ -1609,14 +1741,19 @@ export class BinanceTrader implements LiveBotExecutor {
 
     // All 3 SL retries failed: attempt emergency MARKET reduceOnly=true close + hard lock!
     const emClose = await this.emergencyMarketClose(symbol, exitSide, qty, stepDecimals);
-    const closedTrade = emClose.closed
-      ? await this.reconcileClosedTrade(
+    let closedTrade: BotClosedTrade | undefined;
+    if (emClose.closed) {
+      try {
+        closedTrade = await this.reconcileClosedTrade(
           position,
           emClose.orderId ? 'EMERGENCY_CLOSE' : null,
           emClose.orderId,
           now,
-        )
-      : undefined;
+        );
+      } catch (reconcileError) {
+        this.log(`3x SL failure closed-trade reconcile failed for ${symbol}: ${messageOf(reconcileError)}`);
+      }
+    }
     return {
       ok: false,
       failure: {
@@ -1646,7 +1783,7 @@ export class BinanceTrader implements LiveBotExecutor {
         effectiveTpOrderType: BotTpOrderType;
         fallbackNote?: string;
       }
-    | { kind: 'ALREADY_CLOSED'; reason: string; closedTrade: BotClosedTrade }
+    | { kind: 'ALREADY_CLOSED'; reason: string; closedTrade?: BotClosedTrade }
     | { kind: 'PENDING_RETRY'; warning: string }
   > {
     const { symbol, takeProfit, decimals, qty } = position;
@@ -1757,12 +1894,17 @@ export class BinanceTrader implements LiveBotExecutor {
               };
             }
             await this.cancelAllSymbolOrders(symbol);
-            const closedTrade = await this.reconcileClosedTrade(
-              position,
-              emClose.orderId ? 'TAKE_PROFIT' : null,
-              emClose.orderId,
-              now,
-            );
+            let closedTrade: BotClosedTrade | undefined;
+            try {
+              closedTrade = await this.reconcileClosedTrade(
+                position,
+                emClose.orderId ? 'TAKE_PROFIT' : null,
+                emClose.orderId,
+                now,
+              );
+            } catch (reconcileError) {
+              this.log(`TP -2021 closed-trade reconcile failed for ${symbol}: ${messageOf(reconcileError)}`);
+            }
             return {
               kind: 'ALREADY_CLOSED',
               reason: `Price ${livePrice} crossed TP ${takeProfit} immediately (-2021)`,
@@ -1770,10 +1912,17 @@ export class BinanceTrader implements LiveBotExecutor {
             };
           }
           if (error.code === -2022) {
-            const risk = await this.fetchSymbolPosition(symbol).catch(() => null);
-            if (Math.abs(Number(risk?.positionAmt ?? 0)) <= 0) {
+            const check = await this.fetchSymbolPositionChecked(symbol);
+            if (check.ok && Math.abs(Number(check.risk?.positionAmt ?? 0)) <= 0) {
               await this.cancelAllSymbolOrders(symbol);
-              const closedTrade = await this.reconcileClosedTrade(position, null, null, now);
+              let closedTrade: BotClosedTrade | undefined;
+              try {
+                closedTrade = await this.reconcileClosedTrade(position, null, null, now);
+              } catch (reconcileError) {
+                this.log(
+                  `TP -2022 closed-trade reconcile failed for ${symbol}: ${messageOf(reconcileError)}`,
+                );
+              }
               return {
                 kind: 'ALREADY_CLOSED',
                 reason: 'Position already closed before TP (-2022)',
@@ -1872,7 +2021,8 @@ export class BinanceTrader implements LiveBotExecutor {
       const emClose = await this.emergencyMarketClose(symbol, exitSide, liveQty, stepDecimals);
       if (emClose.closed) {
         const algoCancel = await this.cancelAlgoSymbolOrders(symbol);
-        const cancelError = !regCancel.ok ? regCancel.error : !algoCancel.ok ? algoCancel.error : undefined;
+        const cancelFailures = [regCancel.error, algoCancel.error].filter((e): e is string => Boolean(e));
+        const cancelError = cancelFailures.length > 0 ? cancelFailures.join('; ') : undefined;
         const closedTrade = await this.reconcileClosedTrade(
           updated,
           emClose.orderId ? 'EMERGENCY_CLOSE' : null,
@@ -2336,8 +2486,12 @@ export class BinanceTrader implements LiveBotExecutor {
       return { closed: true, orderId: resp.orderId !== undefined ? String(resp.orderId) : null };
     } catch (error) {
       if (error instanceof BinanceApiError && error.code === -2022) {
-        const risk = await this.fetchSymbolPosition(symbol).catch(() => null);
-        const rawAmt = Number(risk?.positionAmt ?? 0);
+        const check = await this.fetchSymbolPositionChecked(symbol);
+        if (!check.ok) {
+          this.log(`Emergency close -2022 position verify failed for ${symbol}: ${check.error}`);
+          return { closed: false, orderId: null };
+        }
+        const rawAmt = Number(check.risk?.positionAmt ?? 0);
         const liveAmt = Math.abs(rawAmt);
         if (liveAmt <= 0) {
           return { closed: true, orderId: null };
@@ -2365,8 +2519,8 @@ export class BinanceTrader implements LiveBotExecutor {
             };
           } catch (retryError) {
             if (retryError instanceof BinanceApiError && retryError.code === -2022) {
-              const afterRisk = await this.fetchSymbolPosition(symbol).catch(() => null);
-              if (Math.abs(Number(afterRisk?.positionAmt ?? 0)) <= 0) {
+              const afterCheck = await this.fetchSymbolPositionChecked(symbol);
+              if (afterCheck.ok && Math.abs(Number(afterCheck.risk?.positionAmt ?? 0)) <= 0) {
                 return { closed: true, orderId: null };
               }
             }
@@ -2378,6 +2532,62 @@ export class BinanceTrader implements LiveBotExecutor {
       this.log(`Emergency close failed for ${symbol}: ${messageOf(error)}`);
       return { closed: false, orderId: null };
     }
+  }
+
+  /** Builds a conservative fallback closed trade when an emergency-closed orphan's fill lookup fails. */
+  private buildFallbackClosedTrade(
+    pos: BotOpenPosition,
+    exitReason: BotExitReason,
+    closeOrderId: string | null,
+    now: number,
+  ): BotClosedTrade {
+    const dir = pos.side === 'LONG' ? 1 : -1;
+    const qty = pos.initialQty ?? pos.qty;
+    const exitPrice = pos.markPrice > 0 ? pos.markPrice : pos.fillPrice;
+    const grossUsdt = dir * qty * (exitPrice - pos.fillPrice);
+    const actualRisk = Math.max(1e-9, pos.actualRiskUsdt);
+    const tradeR = grossUsdt / actualRisk;
+    const slippagePct = pos.entrySignal > 0 ? (dir * (pos.entrySignal - pos.fillPrice)) / pos.entrySignal : 0;
+    return {
+      tradeId: pos.tradeId,
+      mode: 'LIVE',
+      symbol: pos.symbol,
+      side: pos.side,
+      won: grossUsdt > 0,
+      exitWon: grossUsdt > 0,
+      r: round4(tradeR),
+      priceR: round4(tradeR),
+      fundingR: 0,
+      slPct: pos.slPct,
+      tpPct: pos.tpPct,
+      ...(pos.atrMult !== undefined ? { atrMult: pos.atrMult } : {}),
+      ...(pos.rr !== undefined ? { rr: pos.rr } : {}),
+      openedAt: pos.openedAt,
+      time: Math.max(pos.openedAt, now),
+      barOpenTime: pos.barOpenTime,
+      entry: pos.entrySignal,
+      fillPrice: pos.fillPrice,
+      exitPrice: Number(exitPrice.toFixed(pos.decimals)),
+      slippagePct: round4(slippagePct),
+      stopLoss: pos.stopLoss,
+      takeProfit: pos.takeProfit,
+      qty,
+      leverage: pos.leverage,
+      plannedRiskUsdt: pos.plannedRiskUsdt,
+      actualRiskUsdt: pos.actualRiskUsdt,
+      feeUsdt: 0,
+      fundingUsdt: 0,
+      netUsdt: round2(grossUsdt),
+      tpOrderType: pos.tpOrderType,
+      exitReason,
+      orderId: pos.entryOrderId ?? closeOrderId ?? null,
+      decimals: pos.decimals,
+      confidenceScore: pos.confidenceScore,
+      confidenceTier: pos.confidenceTier,
+      checks: pos.checks ?? null,
+      oiChange12h: pos.oiChange12h ?? null,
+      takerBuyRatio: pos.takerBuyRatio ?? null,
+    };
   }
 
   /**
@@ -2691,6 +2901,17 @@ export class BinanceTrader implements LiveBotExecutor {
       SAFETY_TIMEOUT_MS,
     );
     return rows.find((r) => r.symbol === symbol) ?? null;
+  }
+
+  private async fetchSymbolPositionChecked(
+    symbol: string,
+  ): Promise<{ ok: true; risk: RawPositionRisk | null } | { ok: false; error: string }> {
+    try {
+      const risk = await this.fetchSymbolPosition(symbol);
+      return { ok: true, risk };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
   }
 
   private async fetchMarkPrice(symbol: string): Promise<number | null> {
