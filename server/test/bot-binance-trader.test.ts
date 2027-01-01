@@ -3389,3 +3389,388 @@ test('PR 1: startupRecover -2015 fail-fast, safe orphan algo-SL preservation, -2
     rmSync(syncTmp.dir, { recursive: true, force: true });
   }
 });
+
+test('v0.7.7 PR 1: -2022 fetch errors preserve SL, closePositionManual protects SL/flipped positions, and 503 fill lookups preserve hard locks', async () => {
+  // 1. emergencyMarketClose & armTakeProfit on -2022 when fetchSymbolPosition throws must NEVER treat position as flat or cancel SL.
+  const errTmp = tempPendingPath();
+  try {
+    let deleteCount = 0;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v1/leverageBracket')
+        return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+      if (call.path === '/fapi/v2/positionRisk') {
+        const err = new Error('The operation was aborted due to timeout');
+        err.name = 'TimeoutError';
+        throw err;
+      }
+      if (call.method === 'DELETE') {
+        deleteCount++;
+        return jsonResp({ code: 200 });
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/order') {
+        return jsonResp({ code: -2022, msg: 'ReduceOnly Order is rejected.' }, 400);
+      }
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: errTmp.path,
+      now: () => BASE,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+
+    const em = await trader['emergencyMarketClose']('1000000MOGUSDT', 'SELL', 10, 1);
+    assert.equal(em.closed, false, 'timeout during -2022 positionRisk verify must never return closed=true');
+    assert.equal(deleteCount, 0);
+
+    const openPos: BotOpenPosition = {
+      tradeId: 'live_1000000MOGUSDT_1',
+      mode: 'LIVE',
+      symbol: '1000000MOGUSDT',
+      side: 'LONG',
+      openedAt: BASE,
+      barOpenTime: BASE - HOUR,
+      qty: 10,
+      initialQty: 10,
+      stepDecimals: 1,
+      entrySignal: 1,
+      fillPrice: 1,
+      markPrice: 1,
+      stopLoss: 0.9,
+      takeProfit: 1.2,
+      slPct: 0.1,
+      tpPct: 0.2,
+      leverage: 4,
+      plannedRiskUsdt: 1,
+      actualRiskUsdt: 1,
+      marginUsdt: 2.5,
+      unrealizedPnlUsdt: 0,
+      unrealizedR: 0,
+      slArmed: true,
+      tpArmed: false,
+      tpOrderType: 'LIMIT',
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    };
+    const tpRes = await trader['armTakeProfit'](openPos, 'b3t_1', 'SELL', 1, BASE);
+    assert.equal(
+      tpRes.kind,
+      'PENDING_RETRY',
+      'timeout during TP -2022 verify must fall back to PENDING_RETRY',
+    );
+    assert.equal(deleteCount, 0, 'must NOT delete live SL when TP -2022 verify fails');
+  } finally {
+    rmSync(errTmp.dir, { recursive: true, force: true });
+  }
+
+  // 2. closePositionManual checks positionRisk + sameSide first, keeps algo SL intact on close failure, and verifies -2022.
+  const manTmp = tempPendingPath();
+  try {
+    let scenario: 'FAIL_CLOSE' | 'FLIPPED' | 'ERR_2022_RETRY' | 'ERR_2022_TIMEOUT' = 'FAIL_CLOSE';
+    const orderSeq: string[] = [];
+    let marketAttempts = 0;
+    let riskCalls = 0;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/positionRisk') {
+        riskCalls++;
+        if (scenario === 'ERR_2022_TIMEOUT' && riskCalls >= 2) {
+          const err = new Error('timeout');
+          err.name = 'TimeoutError';
+          throw err;
+        }
+        const amt = scenario === 'FLIPPED' ? '-10' : '10';
+        return jsonResp([
+          { symbol: 'MANUSDT', positionAmt: amt, entryPrice: '1', markPrice: '1.05', leverage: '4' },
+        ]);
+      }
+      if (call.method === 'DELETE') {
+        orderSeq.push(`DELETE:${call.path}`);
+        return jsonResp({ code: 200 });
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+        marketAttempts++;
+        orderSeq.push('POST:MARKET');
+        if (scenario === 'FAIL_CLOSE') return jsonResp({ code: -1001, msg: 'Disconnected' }, 500);
+        if (scenario === 'ERR_2022_TIMEOUT')
+          return jsonResp({ code: -2022, msg: 'ReduceOnly rejected' }, 400);
+        if (scenario === 'ERR_2022_RETRY' && marketAttempts === 1) {
+          return jsonResp({ code: -2022, msg: 'ReduceOnly rejected' }, 400);
+        }
+        return jsonResp({ orderId: 9100, status: 'FILLED', executedQty: '10', avgPrice: '1.05' });
+      }
+      if (call.path === '/fapi/v1/userTrades') {
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 9100,
+            symbol: 'MANUSDT',
+            side: 'SELL',
+            price: '1.05',
+            qty: '10',
+            realizedPnl: '0.5',
+            commission: '0.004',
+            commissionAsset: 'USDT',
+            time: BASE + 5_000,
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: manTmp.path,
+      now: () => BASE + 5_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const pos: BotOpenPosition = {
+      tradeId: 'live_MANUSDT_1',
+      mode: 'LIVE',
+      symbol: 'MANUSDT',
+      side: 'LONG',
+      openedAt: BASE,
+      barOpenTime: BASE - HOUR,
+      qty: 10,
+      initialQty: 10,
+      stepDecimals: 0,
+      entrySignal: 1,
+      fillPrice: 1,
+      markPrice: 1.05,
+      stopLoss: 0.9,
+      takeProfit: 1.2,
+      slPct: 0.1,
+      tpPct: 0.2,
+      leverage: 4,
+      plannedRiskUsdt: 1,
+      actualRiskUsdt: 1,
+      marginUsdt: 2.5,
+      unrealizedPnlUsdt: 0.5,
+      unrealizedR: 0.5,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    };
+
+    // Failing MARKET close keeps algo SL intact (never calls DELETE /fapi/v1/algoOpenOrders).
+    await assert.rejects(() => trader.closePositionManual(pos, BASE + 5_000));
+    assert.deepEqual(orderSeq, ['DELETE:/fapi/v1/allOpenOrders', 'POST:MARKET']);
+
+    // -2022 followed by positionRisk timeout must throw (never swallow as closed).
+    scenario = 'ERR_2022_TIMEOUT';
+    riskCalls = 0;
+    await assert.rejects(() => trader.closePositionManual(pos, BASE + 5_000));
+
+    // -2022 with sameSide still open cancels regular orders and retries MARKET, then deletes algo orders AFTER close!
+    scenario = 'ERR_2022_RETRY';
+    orderSeq.length = 0;
+    marketAttempts = 0;
+    riskCalls = 0;
+    const closedRetry = await trader.closePositionManual(pos, BASE + 5_000);
+    assert.equal(closedRetry?.exitReason, 'MANUAL_CLOSE');
+    assert.equal(orderSeq[orderSeq.length - 1], 'DELETE:/fapi/v1/algoOpenOrders');
+    assert.equal(marketAttempts, 2);
+
+    // Flipped manual position (!sameSide): cancels ZERO orders on Binance and settles cleanly.
+    scenario = 'FLIPPED';
+    orderSeq.length = 0;
+    const closedFlipped = await trader.closePositionManual(pos, BASE + 5_000);
+    assert.ok(closedFlipped !== null);
+    assert.deepEqual(orderSeq, [], 'flipped manual position orders must never be cancelled');
+  } finally {
+    rmSync(manTmp.dir, { recursive: true, force: true });
+  }
+
+  // 3. 3x SL failure + emergency close + 503 during reconcileClosedTrade STILL returns LOCK and keeps bot-pending.json!
+  const slTmp = tempPendingPath();
+  try {
+    let failUserTrades = true;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '100' }]);
+      if (call.path === '/fapi/v1/leverageBracket')
+        return jsonResp([{ symbol: '1000000MOGUSDT', brackets: [{ initialLeverage: 10 }] }]);
+      if (call.path === '/fapi/v2/positionRisk') {
+        return jsonResp([
+          { symbol: '1000000MOGUSDT', positionAmt: '0', marginType: 'isolated', leverage: '4' },
+        ]);
+      }
+      if (call.path === '/fapi/v1/openOrders' || call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+      if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+        return failUserTrades
+          ? jsonResp({ code: -2013, msg: 'Order does not exist.' }, 400)
+          : jsonResp({ orderId: 9200, status: 'FILLED', executedQty: '10', avgPrice: '1.0' });
+      }
+      if (
+        call.method === 'POST' &&
+        call.path === '/fapi/v1/order' &&
+        call.params.get('timeInForce') === 'FOK'
+      ) {
+        return jsonResp({ orderId: 9200, status: 'FILLED', executedQty: '10', avgPrice: '1.0' });
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
+        return jsonResp({ code: -1001, msg: 'Service unavailable' }, 503);
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+        return jsonResp({ orderId: 9201, status: 'FILLED', executedQty: '10', avgPrice: '0.99' });
+      }
+      if (call.method === 'DELETE') return jsonResp({ code: 200 });
+      if (call.path === '/fapi/v1/userTrades') {
+        if (failUserTrades) return jsonResp({ code: -1001, msg: '503' }, 503);
+        return jsonResp([
+          {
+            id: 2,
+            orderId: 9201,
+            symbol: '1000000MOGUSDT',
+            side: 'SELL',
+            price: '0.99',
+            qty: '10',
+            realizedPnl: '-0.1',
+            commission: '0.004',
+            commissionAsset: 'USDT',
+            time: BASE + 4_000,
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: slTmp.path,
+      now: () => BASE + 3_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const openRes = await trader.openPosition({
+      candidate: makeCandidate(),
+      qty: 10,
+      stepDecimals: 1,
+      leverage: 4,
+      tpOrderType: 'LIMIT',
+      plannedRiskUsdt: 1.0,
+      lotRules: LOT_RULES,
+      limitPrice: 1.01,
+      now: BASE + 3_000,
+    });
+    assert.equal(openRes.ok, false);
+    if (!openRes.ok) {
+      assert.equal(
+        openRes.kind,
+        'LOCK',
+        'reconcileClosedTrade 503 must NEVER bypass 3x SL failure hard lock',
+      );
+      assert.equal(openRes.closedTrade, undefined);
+    }
+    assert.equal(
+      trader.hasPendingEntries(),
+      true,
+      'keeps bot-pending.json so reconcile settles the trade once 503 clears',
+    );
+
+    // Once 503 clears, reconcile replays bot-pending.json and settles exact closed trade!
+    failUserTrades = false;
+    const settled = await trader.reconcile([], true, BASE + 33_000);
+    assert.equal(settled.closedTrades.length, 1);
+    assert.equal(trader.hasPendingEntries(), false);
+  } finally {
+    rmSync(slTmp.dir, { recursive: true, force: true });
+  }
+
+  // 4. startupRecover isolates Step 2 fill-lookup 503 (fallback trade + lock preserved) and Step 3 503 on another symbol!
+  const isoTmp = tempPendingPath();
+  try {
+    const barSec = Math.floor((BASE - HOUR) / 1000);
+    const slCid = buildCompactClientId('s', 'ORPH1USDT', barSec);
+    const savedPos: BotOpenPosition = {
+      tradeId: 'live_KEEPUSDT_1',
+      mode: 'LIVE',
+      symbol: 'KEEPUSDT',
+      side: 'LONG',
+      openedAt: BASE - HOUR,
+      barOpenTime: BASE - 2 * HOUR,
+      qty: 10,
+      initialQty: 10,
+      stepDecimals: 0,
+      entrySignal: 1,
+      fillPrice: 1,
+      markPrice: 1.01,
+      stopLoss: 0.9,
+      takeProfit: 1.2,
+      slPct: 0.1,
+      tpPct: 0.2,
+      leverage: 4,
+      plannedRiskUsdt: 1,
+      actualRiskUsdt: 1,
+      marginUsdt: 2.5,
+      unrealizedPnlUsdt: 0.1,
+      unrealizedR: 0.1,
+      slArmed: true,
+      tpArmed: true,
+      tpOrderType: 'LIMIT',
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH',
+    };
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '97.5' }]);
+      if (call.path === '/fapi/v1/leverageBracket')
+        return jsonResp([
+          { symbol: 'ORPH1USDT', brackets: [{ initialLeverage: 10 }] },
+          { symbol: 'KEEPUSDT', brackets: [{ initialLeverage: 10 }] },
+        ]);
+      if (call.path === '/fapi/v2/positionRisk') {
+        return jsonResp([
+          { symbol: 'ORPH1USDT', positionAmt: '10', entryPrice: '1', markPrice: '0.96', leverage: '4' },
+          { symbol: 'KEEPUSDT', positionAmt: '10', entryPrice: '1', markPrice: '1.01', leverage: '4' },
+        ]);
+      }
+      if (call.path === '/fapi/v1/openAlgoOrders') {
+        if (call.params.get('symbol') === 'ORPH1USDT') {
+          return jsonResp([
+            { algoId: 1, clientAlgoId: slCid, orderType: 'STOP_MARKET', side: 'SELL', triggerPrice: '0.9' },
+          ]);
+        }
+        return jsonResp({ code: -1001, msg: '503 on KEEPUSDT' }, 503);
+      }
+      if (call.path === '/fapi/v1/openOrders' || call.path === '/fapi/v1/allOrders') return jsonResp([]);
+      if (call.method === 'DELETE') return jsonResp({ code: 200 });
+      if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+        return jsonResp({ orderId: 9300, status: 'FILLED', executedQty: '10', avgPrice: '0.96' });
+      }
+      if (call.path === '/fapi/v1/userTrades') return jsonResp({ code: -1001, msg: '503' }, 503);
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: isoTmp.path,
+      now: () => BASE,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+      recomputeOrphanLevels: async () => null,
+    });
+    const rec = await trader.startupRecover([savedPos], BASE);
+    assert.equal(
+      rec.degradedOutage,
+      false,
+      'non-pending Step 3 failure must not block liveLedger.open updates',
+    );
+    assert.match(rec.lockReason ?? '', /ORPH1USDT/);
+    assert.equal(rec.closedTrades.length, 1, 'fallback closed trade preserved even when userTrades 503s');
+    assert.equal(rec.closedTrades[0].exitReason, 'EMERGENCY_CLOSE');
+    assert.equal(rec.openPositions.length, 1, 'KEEPUSDT survives its transient Step 3 503');
+    assert.equal(rec.openPositions[0].symbol, 'KEEPUSDT');
+  } finally {
+    rmSync(isoTmp.dir, { recursive: true, force: true });
+  }
+});

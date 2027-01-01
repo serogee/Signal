@@ -364,14 +364,16 @@ export class BrktBot {
 
     await this.enqueue(async () => {
       if (this.stopped) return;
+      const bootNow = Math.max(now, this.nowFn());
       const alerts: BotAlertDocument[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
       try {
-        await this.recoverLiveIfNeeded(now, alerts, newLiveTrades);
+        await this.recoverLiveIfNeeded(bootNow, alerts, newLiveTrades);
         this.refreshHealthStatus();
-        await this.flushUnsentAlerts(now);
+        await this.flushUnsentAlerts(bootNow);
       } finally {
-        await this.persistAndNotify(alerts, now, [], newLiveTrades, false, true);
+        const finishNow = Math.max(bootNow, this.nowFn());
+        await this.persistAndNotify(alerts, finishNow, [], newLiveTrades, false, true);
       }
     });
 
@@ -556,7 +558,7 @@ export class BrktBot {
                 if (recorded) this.recoveryIncompleteAlerted = true;
               }
             }
-          } else if (this.liveExecutor && this.hasLiveKeys) {
+          } else if (!this.locks.LIVE.locked && this.liveExecutor && this.hasLiveKeys) {
             if (this.leaseUntil - liveNow < LIVE_LEASE_RENEW_THRESHOLD_MS) {
               await this.renewLiveLease(liveNow);
             }
@@ -601,10 +603,11 @@ export class BrktBot {
   }
 
   /** Periodic 30s reconciliation loop (isolated behind botQueue). */
-  async reconcile(now = this.nowFn()): Promise<void> {
+  async reconcile(nowOverride?: number): Promise<void> {
     if (!this.started || this.stopped) return;
     await this.enqueue(async () => {
       if (this.stopped) return;
+      const now = nowOverride ?? this.nowFn();
       const alerts: BotAlertDocument[] = [];
       const newLiveTrades: BotClosedTrade[] = [];
       const hasOpenLive = Object.keys(this.liveLedger.open).length > 0;
@@ -1268,17 +1271,43 @@ export class BrktBot {
     this.inFlight = true;
     try {
       const execNow = Math.max(candidateNow, this.nowFn());
-      const result = await this.liveExecutor!.openPosition({
-        candidate,
-        qty: sized.qty,
-        stepDecimals: sized.stepDecimals,
-        leverage: effectiveLeverage,
-        tpOrderType: this.botSettings.tpOrderType,
-        plannedRiskUsdt: sized.plannedRiskUsdt,
-        lotRules,
-        limitPrice: limitPrice!,
-        now: execNow,
-      });
+      let result: LiveEntryResult | LiveEntryFailure;
+      try {
+        result = await this.liveExecutor!.openPosition({
+          candidate,
+          qty: sized.qty,
+          stepDecimals: sized.stepDecimals,
+          leverage: effectiveLeverage,
+          tpOrderType: this.botSettings.tpOrderType,
+          plannedRiskUsdt: sized.plannedRiskUsdt,
+          lotRules,
+          limitPrice: limitPrice!,
+          now: execNow,
+        });
+      } catch (error) {
+        const errNow = Math.max(execNow, this.nowFn());
+        const detail = messageOf(error);
+        lock.consecutiveExecErrors++;
+        this.recordErrorIncident(
+          'LIVE',
+          `exec:${candidate.symbol}:${candidate.barOpenTime}`,
+          candidate.symbol,
+          candidate.side,
+          'Order execution error',
+          detail,
+          alerts,
+          errNow,
+        );
+        if (lock.consecutiveExecErrors >= MAX_CONSECUTIVE_EXEC_ERRORS) {
+          this.engageLock(
+            'LIVE',
+            `${lock.consecutiveExecErrors} consecutive order execution errors: ${detail}`,
+            alerts,
+            errNow,
+          );
+        }
+        return;
+      }
       const postNow = Math.max(execNow, this.nowFn());
       if (result.ok) {
         lock.consecutiveExecErrors = 0;
@@ -1301,19 +1330,26 @@ export class BrktBot {
             postNow,
           );
         }
-      } else if (result.kind === 'IMMEDIATE_SL' && result.closedTrade) {
+      } else if (result.kind === 'IMMEDIATE_SL') {
         lock.consecutiveExecErrors = 0;
-        this.liveTrades.push(result.closedTrade);
-        newLiveTrades.push(result.closedTrade);
-        this.liveResultsDirty = true;
+        if (result.closedTrade) {
+          this.liveTrades.push(result.closedTrade);
+          newLiveTrades.push(result.closedTrade);
+          this.liveResultsDirty = true;
+          this.emitTradeClosed('LIVE', result.closedTrade, alerts, postNow);
+          this.evaluatePostCloseLocks('LIVE', alerts, postNow);
+        } else {
+          this.log(
+            `Immediate exit on ${candidate.symbol} deferred fill reconcile to next cycle: ${result.reason}`,
+          );
+        }
         this.recomputeLiveMarginTotals();
-        this.emitTradeClosed('LIVE', result.closedTrade, alerts, postNow);
-        this.evaluatePostCloseLocks('LIVE', alerts, postNow);
         this.liveLedger.lastBalanceSyncAt = 0;
         await this.syncLiveBalanceIfNeeded(postNow, true);
       } else if (result.kind === 'LOCK') {
         if (result.unprotectedPosition) {
           this.liveLedger.open[candidate.symbol] = result.unprotectedPosition;
+          this.recomputeLiveMarginTotals();
         }
         if (result.closedTrade) {
           this.liveTrades.push(result.closedTrade);

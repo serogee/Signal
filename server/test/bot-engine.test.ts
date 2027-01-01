@@ -2701,3 +2701,194 @@ test('PR 1: pre-entry health lock blocks :00 entries, auth hard-lock pauses spam
 
   await authBot.stop();
 });
+
+test('v0.7.7 PR 1: reconcile uses fresh post-queue now, IMMEDIATE_SL without closedTrade does not count exec errors, and locked onBarSignals skips lease renewal', async () => {
+  const store = new FakeBotStore();
+  let now = BASE + 3_000;
+  store.saved.settings = { ...DEFAULT_BRKT_BOT_SETTINGS, mode: 'LIVE', enabled: true };
+
+  let openMode: 'DEFERRED_IMMEDIATE_SL' | 'THROW' | 'LOCK_UNPROTECTED' = 'DEFERRED_IMMEDIATE_SL';
+  let reconcileReceivedNow = 0;
+  let leaseAcquires = 0;
+  const origAcquire = store.acquireOrRenewLease.bind(store);
+  store.acquireOrRenewLease = async (ownerId: string, ts: number, ttlMs: number) => {
+    leaseAcquires++;
+    return origAcquire(ownerId, ts, ttlMs);
+  };
+  let releaseOpen!: () => void;
+  const openGate = new Promise<void>((r) => {
+    releaseOpen = r;
+  });
+  let stallFirstOpen = true;
+
+  const exec: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    startupRecover: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 100,
+      lockedMarginUsdt: 0,
+      unrealizedPnlUsdt: 0,
+      openPositions: [],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+    }),
+    openPosition: async () => {
+      if (stallFirstOpen) {
+        stallFirstOpen = false;
+        await openGate;
+      }
+      if (openMode === 'DEFERRED_IMMEDIATE_SL') {
+        return { ok: false, kind: 'IMMEDIATE_SL', reason: 'SL -2021 immediate close (deferred reconcile)' };
+      }
+      if (openMode === 'THROW') {
+        throw new Error('Unexpected Binance client error');
+      }
+      return {
+        ok: false,
+        kind: 'LOCK',
+        reason: 'SL failed 3x',
+        unprotectedPosition: {
+          tradeId: 'live_ARCUSDT_unp',
+          mode: 'LIVE',
+          symbol: 'ARCUSDT',
+          side: 'LONG',
+          openedAt: now,
+          barOpenTime: BASE,
+          qty: 10,
+          initialQty: 10,
+          stepDecimals: 0,
+          entrySignal: 1,
+          fillPrice: 1,
+          markPrice: 1,
+          stopLoss: 0.9,
+          takeProfit: 1.2,
+          slPct: 0.1,
+          tpPct: 0.2,
+          leverage: 4,
+          plannedRiskUsdt: 1,
+          actualRiskUsdt: 1,
+          marginUsdt: 2.5,
+          unrealizedPnlUsdt: 0,
+          unrealizedR: 0,
+          slArmed: false,
+          tpArmed: false,
+          tpOrderType: 'LIMIT',
+          decimals: 4,
+          confidenceScore: 4,
+          confidenceTier: 'HIGH',
+        },
+      };
+    },
+    closePositionManual: async () => null,
+    reconcile: async (open, _locked, recNow) => {
+      reconcileReceivedNow = recNow;
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [...open],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  const alertsSent: BotAlertDocument[] = [];
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    sendAlerts: async (a) => void alertsSent.push(...a),
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor: exec,
+    reconcileIntervalMs: 0,
+  });
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+
+  // 1. Start onBarSignals (stalled inside openPosition) and queue reconcile() BEFORE clock advances 15s!
+  const barPromise = bot.onBarSignals({
+    candidates: [makeCandidate({ symbol: 'ARCUSDT', barOpenTime: BASE })],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  const recPromise = bot.reconcile();
+  now += 15_000;
+  releaseOpen();
+  await barPromise;
+  await recPromise;
+  assert.equal(
+    reconcileReceivedNow,
+    now,
+    'reconcile evaluates now inside enqueue rather than capturing stale pre-queue timestamp',
+  );
+  assert.equal(
+    alertsSent.some((a) => a.title.includes('Order execution error')),
+    false,
+    'IMMEDIATE_SL with deferred closedTrade must not fall into Order execution error',
+  );
+
+  // 2. Unexpected throw from openPosition is caught cleanly without rejecting onBarSignals.
+  openMode = 'THROW';
+  now = BASE + HOUR + 3_000;
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'WIFUSDT',
+        barOpenTime: BASE,
+        barCloseTime: BASE + HOUR - 1,
+        openedAt: BASE + HOUR,
+        livePrice: 1.0,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.ok(alertsSent.some((a) => a.title.includes('Order execution error')));
+
+  // 3. LOCK with unprotectedPosition recomputes lockedMarginUsdt immediately, and locked onBarSignals skips lease renewals.
+  openMode = 'LOCK_UNPROTECTED';
+  now = BASE + 2 * HOUR + 3_000;
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ARCUSDT',
+        barOpenTime: BASE + HOUR,
+        barCloseTime: BASE + 2 * HOUR - 1,
+        openedAt: BASE + 2 * HOUR,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(bot.currentStatus()?.locked, true);
+  assert.equal(
+    bot.currentStatus()?.live.lockedMarginUsdt,
+    2.5,
+    'unprotectedPosition updates lockedMarginUsdt',
+  );
+
+  const leasesBeforeLockedBar = leaseAcquires;
+  now += 120_000; // past lease renewal threshold
+  await bot.onBarSignals({
+    candidates: [],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(
+    leaseAcquires,
+    leasesBeforeLockedBar,
+    'locked Live Bot skips unnecessary lease renewal in onBarSignals',
+  );
+
+  await bot.stop();
+});

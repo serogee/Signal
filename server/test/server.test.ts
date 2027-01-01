@@ -1206,3 +1206,129 @@ test('Server attaches brkt.watch after bot.start, syncs paperTrades unconditiona
     'failed post-sleep /time retries immediately on next tick',
   );
 });
+
+test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cleanly when stopped mid-boot', async (t) => {
+  const startAt = Date.UTC(2026, 11, 16, 6, 0, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: startAt });
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  // 1. Throwing updatePaperTrades is isolated inside runBrkt (does not crash the Brkt lane).
+  let v5Watch!: (inputs: LiveInputs) => void;
+  const logs: string[] = [];
+  const store1: Store = {
+    load: async () => ({ scan: null, orders: [], memory: null, trades: [] }),
+    watch: (cb) => {
+      v5Watch = cb;
+    },
+    save: async () => {},
+    saveProgress: async () => {},
+    deleteOld: async () => {},
+    brkt: {
+      load: async () => ({ memory: null, trades: [] }),
+      watch: (cb) => cb({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] }),
+      save: async () => {},
+      deleteOld: async () => {},
+    },
+  };
+  const throwingBot = {
+    start: async () => {},
+    beginStopping: () => {},
+    stop: async () => {},
+    isEnabled: () => true,
+    isActive: () => true,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    updatePaperTrades: async () => {
+      throw new Error('simulated paper sync failure');
+    },
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const s1 = new Server(
+    store1,
+    async () => {},
+    (line) => logs.push(line),
+    null,
+    null,
+    null,
+    null,
+    throwingBot,
+    null,
+  );
+  await s1.start();
+  v5Watch({ settings: DEFAULT_SETTINGS, watchlist: [], rescanAt: 0 });
+  while (s1['running']) await s1['running'];
+  assert.ok(logs.some((l) => l.includes('Bot Paper trade sync failed')));
+  await s1.stop();
+
+  // 2. Stopping mid-boot prevents attaching store.watch / brkt.watch / quietWindowHook.
+  let releaseLoad!: () => void;
+  const loadGate = new Promise<void>((r) => {
+    releaseLoad = r;
+  });
+  let watchAttached = false;
+  let brktWatchAttached = false;
+  let botStartCalled = false;
+  const store2: Store = {
+    load: async () => {
+      await loadGate;
+      return { scan: null, orders: [], memory: null, trades: [] };
+    },
+    watch: () => {
+      watchAttached = true;
+    },
+    save: async () => {},
+    saveProgress: async () => {},
+    deleteOld: async () => {},
+    brkt: {
+      load: async () => ({ memory: null, trades: [] }),
+      watch: () => {
+        brktWatchAttached = true;
+      },
+      save: async () => {},
+      deleteOld: async () => {},
+    },
+  };
+  const bot2 = {
+    start: async () => {
+      botStartCalled = true;
+    },
+    beginStopping: () => {},
+    stop: async () => {},
+    isEnabled: () => false,
+    isActive: () => false,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const s2 = new Server(
+    store2,
+    async () => {},
+    () => {},
+    null,
+    null,
+    null,
+    null,
+    bot2,
+    null,
+  );
+  const startPromise = s2.start();
+  await s2.stop();
+  releaseLoad();
+  await startPromise;
+  assert.equal(botStartCalled, false);
+  assert.equal(watchAttached, false);
+  assert.equal(brktWatchAttached, false);
+  assert.equal(s2['quietWindowHook'], null);
+});
