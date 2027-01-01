@@ -49,12 +49,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +73,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
@@ -105,6 +108,7 @@ import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
 import io.github.serogee.signal.ui.theme.textStyle
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
@@ -246,6 +250,51 @@ internal sealed interface BrktVisualSelection {
     }
 }
 
+internal fun resolveUpdatedPeriodSelection(
+    sel: BrktVisualSelection,
+    isBars: Boolean,
+    isMonthGran: Boolean,
+    bars: List<BrktBarItem>,
+    monthBlocks: List<BrktYearQuarterBlock>,
+    dayBlocks: List<BrktMonthCalendarBlock>,
+): BrktVisualSelection? = when {
+    isBars -> bars.firstOrNull { it.key == sel.key }?.selection
+    isMonthGran -> {
+        var found: BrktVisualSelection? = null
+        outer@ for (yr in monthBlocks) {
+            for (q in yr.quarters) {
+                if ("q-${q.year}-${q.quarter}" == sel.key) {
+                    found = BrktVisualSelection.Quarter(q)
+                    break@outer
+                }
+                val m = q.months.firstOrNull { it?.yearMonth?.toString() == sel.key }
+                if (m != null) {
+                    found = BrktVisualSelection.Month(m)
+                    break@outer
+                }
+            }
+        }
+        found
+    }
+    else -> {
+        var found: BrktVisualSelection? = null
+        outer@ for (blk in dayBlocks) {
+            for (w in blk.weeks) {
+                if ("wk-${w.yearMonth}-${w.weekIndex}" == sel.key) {
+                    found = BrktVisualSelection.Week(w)
+                    break@outer
+                }
+                val d = w.days.firstOrNull { it?.date?.toString() == sel.key }
+                if (d != null) {
+                    found = BrktVisualSelection.Day(d)
+                    break@outer
+                }
+            }
+        }
+        found
+    }
+}
+
 internal fun isPeriodSelectionPresent(
     sel: BrktVisualSelection,
     isBars: Boolean,
@@ -253,19 +302,7 @@ internal fun isPeriodSelectionPresent(
     bars: List<BrktBarItem>,
     monthBlocks: List<BrktYearQuarterBlock>,
     dayBlocks: List<BrktMonthCalendarBlock>,
-): Boolean = when {
-    isBars -> bars.any { it.key == sel.key }
-    isMonthGran -> monthBlocks.any { yr ->
-        yr.quarters.any { q ->
-            "q-${q.year}-${q.quarter}" == sel.key || q.months.any { it?.yearMonth?.toString() == sel.key }
-        }
-    }
-    else -> dayBlocks.any { blk ->
-        blk.weeks.any { w ->
-            "wk-${w.yearMonth}-${w.weekIndex}" == sel.key || w.days.any { it?.date?.toString() == sel.key }
-        }
-    }
-}
+): Boolean = resolveUpdatedPeriodSelection(sel, isBars, isMonthGran, bars, monthBlocks, dayBlocks) != null
 
 internal data class BrktBarItem(
     val key: String,
@@ -279,19 +316,15 @@ internal data class BrktBarItem(
     val trades get() = won + lost
 }
 
-/** Hoisted vertical Y-zoom state for Bars charts, shared between Preview and Expanded views. */
+/** Hoisted logical vertical Y-zoom state for Bars charts, shared between Preview and Expanded views. */
 internal class BarYZoomState {
     var yAuto by mutableStateOf(true)
     var yZoom by mutableFloatStateOf(1.0f)
     var yCenter by mutableDoubleStateOf(0.0)
     var yBaseRPerPx by mutableDoubleStateOf(0.0)
-    var dispYMin by mutableDoubleStateOf(Double.NaN)
-    var dispYMax by mutableDoubleStateOf(Double.NaN)
-    var yStep by mutableDoubleStateOf(0.0)
-    var prevYStep by mutableDoubleStateOf(0.0)
-    var yStepBlend by mutableFloatStateOf(1.0f)
     var yAxisDragging by mutableStateOf(false)
     var activeZoomTarget by mutableStateOf<Float?>(null)
+    var resetToken by mutableIntStateOf(0)
     internal var zoomAnimJob: Job? = null
 
     fun cancelZoomAnimation() {
@@ -312,12 +345,8 @@ internal class BarYZoomState {
         yZoom = 1.0f
         yCenter = 0.0
         yBaseRPerPx = 0.0
-        dispYMin = Double.NaN
-        dispYMax = Double.NaN
-        yStep = 0.0
-        prevYStep = 0.0
-        yStepBlend = 1.0f
         yAxisDragging = false
+        resetToken++
     }
 }
 
@@ -687,54 +716,100 @@ internal fun BrktZoomableBarChart(
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val scroll = rememberScrollState()
     val yState = yZoomState ?: remember { BarYZoomState() }
+    val padTopPx = with(density) { 16.dp.toPx() }
+    val padBotPx = with(density) { 22.dp.toPx() }
     val edgeFadePx = with(density) { 10.dp.toPx() }
     val doubleTapSlopPx = with(density) { 24.dp.toPx() }
+    val yDragScalePx = with(density) { 70.dp.toPx() }.toDouble().coerceAtLeast(1.0)
 
     val autoBounds = remember(bars) { computeBarAutoYBounds(bars) }
-    if (yState.dispYMin.isNaN() || yState.dispYMax.isNaN()) {
-        yState.dispYMin = autoBounds.first
-        yState.dispYMax = autoBounds.second
+
+    // Per-viewport visual Y state so simultaneously mounted Preview and Expanded Bars charts never fight.
+    var plotHPx by remember { mutableFloatStateOf(0f) }
+    var dispYMin by remember(yState, yState.resetToken) { mutableDoubleStateOf(Double.NaN) }
+    var dispYMax by remember(yState, yState.resetToken) { mutableDoubleStateOf(Double.NaN) }
+    var yStep by remember(yState, yState.resetToken) { mutableDoubleStateOf(0.0) }
+    var prevYStep by remember(yState, yState.resetToken) { mutableDoubleStateOf(0.0) }
+    var yStepBlend by remember(yState, yState.resetToken) { mutableFloatStateOf(1.0f) }
+
+    if (dispYMin.isNaN() || dispYMax.isNaN()) {
+        dispYMin = autoBounds.first
+        dispYMax = autoBounds.second
     }
 
-    LaunchedEffect(yState.yAuto, autoBounds.first, autoBounds.second) {
-        if (!yState.yAuto) return@LaunchedEffect
-        val targetMin = autoBounds.first
-        val targetMax = autoBounds.second
-        if (yState.dispYMin.isNaN() || yState.dispYMax.isNaN() ||
-            (abs(targetMin - yState.dispYMin) <= 0.008 && abs(targetMax - yState.dispYMax) <= 0.008)
-        ) {
-            yState.dispYMin = targetMin
-            yState.dispYMax = targetMax
-            return@LaunchedEffect
+    val latestAutoBounds by rememberUpdatedState(autoBounds)
+
+    LaunchedEffect(yState.yAuto, yState.yCenter, yState.yZoom, yState.yBaseRPerPx, plotHPx) {
+        if (!yState.yAuto && yState.yBaseRPerPx > 0.0 && plotHPx > 1f) {
+            val span = max(0.2, (yState.yBaseRPerPx * plotHPx) / yState.yZoom)
+            dispYMin = yState.yCenter - span / 2.0
+            dispYMax = yState.yCenter + span / 2.0
         }
-        var lastNs = 0L
+    }
+
+    LaunchedEffect(yState.yAuto, yState, yState.resetToken) {
+        if (!yState.yAuto) return@LaunchedEffect
         while (yState.yAuto) {
-            val done = withFrameNanos { frameNs ->
-                if (lastNs == 0L) {
-                    lastNs = frameNs
-                    false
-                } else {
-                    val dtMs = ((frameNs - lastNs) / 1_000_000.0).coerceIn(1.0, 48.0)
-                    lastNs = frameNs
-                    val alpha = 1.0 - exp(-dtMs / 85.0)
-                    yState.dispYMin += (targetMin - yState.dispYMin) * alpha
-                    yState.dispYMax += (targetMax - yState.dispYMax) * alpha
-                    if (abs(targetMin - yState.dispYMin) <= 0.008 && abs(targetMax - yState.dispYMax) <= 0.008) {
-                        yState.dispYMin = targetMin
-                        yState.dispYMax = targetMax
-                        true
-                    } else {
+            snapshotFlow { latestAutoBounds }.first { (tMin, tMax) ->
+                !dispYMin.isNaN() && !dispYMax.isNaN() &&
+                    (abs(tMin - dispYMin) > 0.008 || abs(tMax - dispYMax) > 0.008)
+            }
+            var lastNs = 0L
+            while (yState.yAuto) {
+                val done = withFrameNanos { frameNs ->
+                    val (tMin, tMax) = latestAutoBounds
+                    if (lastNs == 0L) {
+                        lastNs = frameNs
                         false
+                    } else {
+                        val dtMs = ((frameNs - lastNs) / 1_000_000.0).coerceIn(1.0, 48.0)
+                        lastNs = frameNs
+                        val alpha = 1.0 - exp(-dtMs / 85.0)
+                        dispYMin += (tMin - dispYMin) * alpha
+                        dispYMax += (tMax - dispYMax) * alpha
+                        if (abs(tMin - dispYMin) <= 0.008 && abs(tMax - dispYMax) <= 0.008) {
+                            dispYMin = tMin
+                            dispYMax = tMax
+                            true
+                        } else {
+                            false
+                        }
                     }
                 }
+                if (done) break
             }
-            if (done) break
         }
     }
 
-    LaunchedEffect(yState.yStep) {
-        if (yState.yStep <= 0.0 || yState.prevYStep <= 0.0 || abs(yState.prevYStep - yState.yStep) < 1e-9) {
-            yState.yStepBlend = 1.0f
+    LaunchedEffect(yState, yState.resetToken, density.density) {
+        snapshotFlow {
+            val h = plotHPx
+            val span = if (!yState.yAuto && yState.yBaseRPerPx > 0.0 && h > 1f) {
+                max(0.2, (yState.yBaseRPerPx * h) / yState.yZoom)
+            } else {
+                val lo = if (dispYMin.isNaN()) latestAutoBounds.first else dispYMin
+                val hi = if (dispYMax.isNaN()) latestAutoBounds.second else dispYMax
+                max(0.2, hi - lo)
+            }
+            span to h
+        }.collect { (span, h) ->
+            if (h < 8f) return@collect
+            val nextStep = computeNiceYStep(span, h, yStep, density.density)
+            if (yStep <= 0.0) {
+                yStep = nextStep
+                prevYStep = nextStep
+                yStepBlend = 1.0f
+            } else if (abs(nextStep - yStep) > 1e-9) {
+                prevYStep = yStep
+                yStep = nextStep
+                yStepBlend = 0.0f
+            }
+        }
+    }
+
+    LaunchedEffect(yStep, yState, yState.resetToken) {
+        if (yStep <= 0.0 || prevYStep <= 0.0 || abs(prevYStep - yStep) < 1e-9) {
+            yStepBlend = 1.0f
             return@LaunchedEffect
         }
         var startNs = 0L
@@ -743,14 +818,18 @@ internal fun BrktZoomableBarChart(
                 if (startNs == 0L) startNs = frameNs
                 val elapsedMs = (frameNs - startNs) / 1_000_000f
                 val t = (elapsedMs / 200f).coerceIn(0f, 1f)
-                yState.yStepBlend = BrktEase.transform(t)
+                yStepBlend = BrktEase.transform(t)
                 t >= 1f
             }
             if (done) break
         }
-        yState.yStepBlend = 1.0f
-        yState.prevYStep = yState.yStep
+        yStepBlend = 1.0f
+        prevYStep = yStep
     }
+
+    val currentDispBounds by rememberUpdatedState(
+        if (!dispYMin.isNaN() && !dispYMax.isNaN()) dispYMin to dispYMax else autoBounds,
+    )
 
     val baseStepDp = if (isMonthGranularity) {
         if (bars.size <= 12) 34f else 14f
@@ -774,7 +853,6 @@ internal fun BrktZoomableBarChart(
     val currentBars by rememberUpdatedState(bars)
     val currentStepDp by rememberUpdatedState(stepDp)
     val currentOnSelect by rememberUpdatedState(onSelect)
-    val currentAutoBounds by rememberUpdatedState(autoBounds)
 
     var lastYTapMs by remember { mutableStateOf(0L) }
     var lastYTapY by remember { mutableFloatStateOf(0f) }
@@ -783,7 +861,14 @@ internal fun BrktZoomableBarChart(
         scroll.scrollTo(scroll.maxValue)
     }
 
-    Row(modifier.clip(RoundedCornerShape(7.dp)).background(VizViewport)) {
+    Row(
+        modifier
+            .onSizeChanged { sz ->
+                plotHPx = (sz.height - padTopPx - padBotPx).coerceAtLeast(1f)
+            }
+            .clip(RoundedCornerShape(7.dp))
+            .background(VizViewport),
+    ) {
         // Sticky 44dp left R Y-axis with vertical swipe zoom and double-tap Auto reset.
         Canvas(
             Modifier
@@ -794,29 +879,32 @@ internal fun BrktZoomableBarChart(
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (currentBars.isEmpty()) return@awaitEachGesture
-                        val padTop = 16.dp.toPx()
-                        val padBot = 22.dp.toPx()
-                        val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
+                        val plotH = (size.height - padTopPx - padBotPx).coerceAtLeast(1f)
+                        val startX = down.position.x
                         val startY = down.position.y
                         val downTime = down.uptimeMillis
                         var dragging = false
                         var startYZoom = yState.yZoom
+                        var lastReleaseUnconsumed = true
                         try {
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Main)
                                 val pressed = event.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
+                                if (pressed.isEmpty()) {
+                                    lastReleaseUnconsumed = event.changes.none { it.isConsumed }
+                                    break
+                                }
                                 val change = pressed.first()
+                                val dx = change.position.x - startX
                                 val dy = change.position.y - startY
+                                if (!dragging && abs(dx) > touchSlop * 1.5f && abs(dx) > abs(dy)) {
+                                    return@awaitEachGesture
+                                }
                                 if (!dragging && abs(dy) > touchSlop) {
                                     dragging = true
                                     yState.yAxisDragging = true
                                     if (yState.yAuto) {
-                                        val b = if (!yState.dispYMin.isNaN() && !yState.dispYMax.isNaN()) {
-                                            yState.dispYMin to yState.dispYMax
-                                        } else {
-                                            currentAutoBounds
-                                        }
+                                        val b = currentDispBounds
                                         val span = max(0.2, b.second - b.first)
                                         yState.yBaseRPerPx = span / plotH
                                         yState.yCenter = (b.first + b.second) / 2.0
@@ -826,12 +914,12 @@ internal fun BrktZoomableBarChart(
                                     startYZoom = yState.yZoom
                                 }
                                 if (dragging) {
-                                    val factor = exp(-dy / 140.0).toFloat()
+                                    val factor = exp(-dy / yDragScalePx).toFloat()
                                     yState.yZoom = (startYZoom * factor).coerceIn(MIN_Y_ZOOM, MAX_Y_ZOOM)
                                     change.consume()
                                 }
                             }
-                            if (!dragging) {
+                            if (!dragging && !down.isConsumed && lastReleaseUnconsumed) {
                                 if (downTime - lastYTapMs <= 320L && abs(startY - lastYTapY) <= doubleTapSlopPx) {
                                     yState.resetYAuto()
                                     lastYTapMs = 0L
@@ -846,36 +934,21 @@ internal fun BrktZoomableBarChart(
                     }
                 },
         ) {
-            val padTop = 16.dp.toPx()
-            val padBot = 22.dp.toPx()
+            val padTop = padTopPx
+            val padBot = padBotPx
             val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
             if (plotH < 8f) return@Canvas
             val plotBottom = padTop + plotH
             val (yMin, yMax) = if (!yState.yAuto && yState.yBaseRPerPx > 0.0) {
                 val span = max(0.2, (yState.yBaseRPerPx * plotH) / yState.yZoom)
-                val lo = yState.yCenter - span / 2.0
-                val hi = yState.yCenter + span / 2.0
-                yState.dispYMin = lo
-                yState.dispYMax = hi
-                lo to hi
+                (yState.yCenter - span / 2.0) to (yState.yCenter + span / 2.0)
             } else {
-                val lo = if (yState.dispYMin.isNaN()) autoBounds.first else yState.dispYMin
-                val hi = if (yState.dispYMax.isNaN()) autoBounds.second else yState.dispYMax
+                val lo = if (dispYMin.isNaN()) autoBounds.first else dispYMin
+                val hi = if (dispYMax.isNaN()) autoBounds.second else dispYMax
                 lo to hi
             }
             val ySpan = max(0.2, yMax - yMin)
             fun rToY(value: Double): Float = padTop + ((yMax - value) / ySpan).toFloat() * plotH
-
-            val nextStep = computeNiceYStep(ySpan, plotH, yState.yStep, density.density)
-            if (yState.yStep <= 0.0) {
-                yState.yStep = nextStep
-                yState.prevYStep = nextStep
-                yState.yStepBlend = 1.0f
-            } else if (abs(nextStep - yState.yStep) > 1e-9) {
-                yState.prevYStep = yState.yStep
-                yState.yStep = nextStep
-                yState.yStepBlend = 0.0f
-            }
 
             val axisTinted = !yState.yAuto || yState.yAxisDragging
             val axisColor = if (axisTinted) Colors.Blue else Colors.Muted
@@ -902,9 +975,9 @@ internal fun BrktZoomableBarChart(
                 )
             }
 
-            val curStep = yState.yStep
-            val prevStep = yState.prevYStep
-            val blend = yState.yStepBlend
+            val curStep = if (yStep > 0.0) yStep else computeNiceYStep(ySpan, plotH, 0.0, density.density)
+            val prevStep = prevYStep
+            val blend = yStepBlend
             val crossfading = blend < 0.999f && prevStep > 0.0 && abs(prevStep - curStep) > 1e-9
             if (crossfading) {
                 for ((k, tv) in niceYTicksInRange(yMin, yMax, prevStep)) {
@@ -932,19 +1005,26 @@ internal fun BrktZoomableBarChart(
                     .fillMaxSize()
                     .clipToBounds()
                     .semantics { contentDescription = "R bars chart" }
-                    .pointerInput(Unit) {
+                    .pointerInput(yState) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
                             yState.cancelZoomAnimation()
+                            var pinched = false
                             while (true) {
                                 val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val pressed = event.changes.filter { it.pressed }
-                                if (pressed.isEmpty()) break
+                                if (pressed.isEmpty()) {
+                                    if (pinched) event.changes.forEach { it.consume() }
+                                    break
+                                }
                                 if (pressed.size >= 2) {
+                                    pinched = true
                                     val gestureZoom = event.calculateZoom()
                                     if (abs(gestureZoom - 1f) > 0.005f) {
                                         currentOnZoom((currentZoom * gestureZoom).coerceIn(0.5f, 3.0f))
                                     }
+                                    event.changes.forEach { it.consume() }
+                                } else if (pinched) {
                                     event.changes.forEach { it.consume() }
                                 }
                             }
@@ -967,16 +1047,16 @@ internal fun BrktZoomableBarChart(
                             }
                         },
                 ) {
-                    val padTop = 16.dp.toPx()
-                    val padBot = 22.dp.toPx()
+                    val padTop = padTopPx
+                    val padBot = padBotPx
                     val plotH = (size.height - padTop - padBot).coerceAtLeast(1f)
                     val plotBottom = padTop + plotH
                     val (yMin, yMax) = if (!yState.yAuto && yState.yBaseRPerPx > 0.0) {
                         val span = max(0.2, (yState.yBaseRPerPx * plotH) / yState.yZoom)
                         (yState.yCenter - span / 2.0) to (yState.yCenter + span / 2.0)
                     } else {
-                        val lo = if (yState.dispYMin.isNaN()) autoBounds.first else yState.dispYMin
-                        val hi = if (yState.dispYMax.isNaN()) autoBounds.second else yState.dispYMax
+                        val lo = if (dispYMin.isNaN()) autoBounds.first else dispYMin
+                        val hi = if (dispYMax.isNaN()) autoBounds.second else dispYMax
                         lo to hi
                     }
                     val ySpan = max(0.2, yMax - yMin)
@@ -988,16 +1068,32 @@ internal fun BrktZoomableBarChart(
                     val radius = CornerRadius(if (barWDp >= 10f) 2.dp.toPx() else 1.dp.toPx())
                     val dashes = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))
                     val edgePad = 2.dp.toPx()
-                    val xAxisTop = size.height - 17.dp.toPx()
 
                     clipRect(left = 0f, top = padTop, right = size.width, bottom = plotBottom) {
-                        val step = yState.yStep
-                        if (step > 0.0) {
-                            for ((_, tv) in niceYTicksInRange(yMin, yMax, step)) {
-                                val gy = rToY(tv)
-                                if (gy in padTop..plotBottom) {
-                                    drawLine(Colors.Line, Offset(0f, gy), Offset(size.width, gy), 1.dp.toPx())
-                                }
+                        fun drawGridLine(tv: Double, stepAlpha: Float) {
+                            val gy = rToY(tv)
+                            if (gy < padTop - 1f || gy > plotBottom + 1f) return
+                            val edgeDist = min(gy - padTop, plotBottom - gy)
+                            val edgeAlpha = if (edgeFadePx > 0f) (edgeDist / edgeFadePx).coerceIn(0f, 1f) else 1f
+                            val alpha = (stepAlpha * edgeAlpha).coerceIn(0f, 1f)
+                            if (alpha <= 0.02f) return
+                            drawLine(Colors.Line.copy(alpha = alpha), Offset(0f, gy), Offset(size.width, gy), 1.dp.toPx())
+                        }
+                        val curStep = if (yStep > 0.0) yStep else computeNiceYStep(ySpan, plotH, 0.0, density.density)
+                        val prevStep = prevYStep
+                        val blend = yStepBlend
+                        val crossfading = blend < 0.999f && prevStep > 0.0 && abs(prevStep - curStep) > 1e-9
+                        if (crossfading) {
+                            for ((_, tv) in niceYTicksInRange(yMin, yMax, prevStep)) {
+                                if (!isSharedNiceTick(tv, curStep)) drawGridLine(tv, 1f - blend)
+                            }
+                            for ((_, tv) in niceYTicksInRange(yMin, yMax, curStep)) {
+                                val a = if (isSharedNiceTick(tv, prevStep)) 1f else blend
+                                drawGridLine(tv, a)
+                            }
+                        } else {
+                            for ((_, tv) in niceYTicksInRange(yMin, yMax, curStep)) {
+                                drawGridLine(tv, 1f)
                             }
                         }
                         if (0.0 in yMin..yMax) {
@@ -1034,7 +1130,8 @@ internal fun BrktZoomableBarChart(
                                 val ty = if (bar.r >= 0) {
                                     (y - layout.size.height - 2.dp.toPx()).coerceAtLeast(padTop + 1.dp.toPx())
                                 } else {
-                                    (y + rawH + 2.dp.toPx()).coerceAtMost((xAxisTop - layout.size.height).coerceAtLeast(zeroY))
+                                    val maxNegY = (plotBottom - layout.size.height - 1.dp.toPx()).coerceAtLeast(padTop + 1.dp.toPx())
+                                    (y + rawH + 2.dp.toPx()).coerceAtMost(maxNegY)
                                 }
                                 drawText(layout, topLeft = Offset(tx, ty))
                             }
@@ -1578,8 +1675,9 @@ internal fun BrktExpandedVisualsOverlay(
                         .coerceAtMost(340.dp)
                         .coerceAtMost(maxHistory)
                         .coerceAtLeast(if (maxHistory >= 110.dp) 110.dp else maxHistory)
+                    val showHistoryToggle = hasPullUpHistory && openHistoryHeight > 1.dp
                     val animatedHistoryHeight by animateDpAsState(
-                        targetValue = if (hasPullUpHistory && historyOpen) openHistoryHeight else 0.dp,
+                        targetValue = if (showHistoryToggle && historyOpen) openHistoryHeight else 0.dp,
                         animationSpec = tween(260, easing = BrktEase),
                         label = "pullUpHistoryHeight",
                     )
@@ -1609,7 +1707,7 @@ internal fun BrktExpandedVisualsOverlay(
                                 Modifier
                                     .fillMaxWidth()
                                     .then(
-                                        if (hasPullUpHistory) {
+                                        if (showHistoryToggle) {
                                             Modifier.draggable(
                                                 orientation = Orientation.Vertical,
                                                 state = rememberDraggableState { delta -> dragAccum += delta },
@@ -1634,7 +1732,7 @@ internal fun BrktExpandedVisualsOverlay(
                                     .padding(start = 8.dp, top = 5.dp, end = 8.dp, bottom = 7.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                if (hasPullUpHistory) {
+                                if (showHistoryToggle) {
                                     Row(
                                         Modifier
                                             .fillMaxWidth()

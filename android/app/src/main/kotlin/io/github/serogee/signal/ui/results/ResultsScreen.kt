@@ -113,7 +113,7 @@ import io.github.serogee.signal.ui.brkt.brktRowTimestamp
 import io.github.serogee.signal.ui.brkt.brktWinVerdictOf
 import io.github.serogee.signal.ui.brkt.brktYearMonthOf
 import io.github.serogee.signal.ui.brkt.buildCurveSeries
-import io.github.serogee.signal.ui.brkt.isPeriodSelectionPresent
+import io.github.serogee.signal.ui.brkt.resolveUpdatedPeriodSelection
 import io.github.serogee.signal.ui.brkt.sliceNewestFirstByCurveRange
 import io.github.serogee.signal.ui.brkt.formatRangeEndpoint
 import io.github.serogee.signal.ui.brkt.groupByBrktMonth
@@ -378,11 +378,19 @@ private fun V5LiveResultsSection(
     LaunchedEffect(period.trades, liveBars, monthBlocks, dayBlocks, chartMode, gran) {
         val sel = selectedPeriod ?: return@LaunchedEffect
         if (sel is BrktVisualSelection.Range) return@LaunchedEffect
-        if (period.trades == 0 || chartMode == BrktPerfMode.Curve ||
-            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, liveBars, monthBlocks, dayBlocks)
-        ) {
+        if (period.trades == 0 || chartMode == BrktPerfMode.Curve) {
             selectedPeriod = null
+            return@LaunchedEffect
         }
+        val updated = resolveUpdatedPeriodSelection(
+            sel = sel,
+            isBars = chartMode == BrktPerfMode.Bars,
+            isMonthGran = gran == VisualGranularity.Month,
+            bars = liveBars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+        )
+        if (updated != sel) selectedPeriod = updated
     }
     val filteredRecent = remember(period.recent, selectedPeriod, bucketZone, curveSeries.tradeCount) {
         val sel = selectedPeriod ?: return@remember period.recent
@@ -431,7 +439,14 @@ private fun V5LiveResultsSection(
             Modifier.fillMaxSize().padding(top = 52.dp),
             contentPadding = PaddingValues(14.dp, 8.dp),
         ) {
-            item { SpanPicker(span) { span = it; expanded = false } }
+            item {
+                SpanPicker(span) {
+                    barYZoom.cancelZoomAnimation()
+                    curveState.cancelZoomAnimation()
+                    span = it
+                    expanded = false
+                }
+            }
             item {
                 Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
                     if (period.trades == 0) {
@@ -660,26 +675,34 @@ private fun V5BacktestResultsSection(
         (stats.startDate.year..stats.endDate.year).toList()
     }
     val monthBlocks = remember(stats, activeYears) {
-        brktGroupByYearQuarters(
-            days = stats.days,
-            years = activeYears,
-            includeEmptyQuarters = stats.spanDays >= 180L,
-        )
+        if (stats.trades == 0) {
+            emptyList()
+        } else {
+            brktGroupByYearQuarters(
+                days = stats.days,
+                years = activeYears,
+                includeEmptyQuarters = stats.spanDays >= 180L,
+            )
+        }
     }
     val dayBlocks = remember(stats) {
-        val months = buildList {
-            var cursor = YearMonth.from(stats.startDate)
-            val endYm = YearMonth.from(stats.endDate)
-            while (!cursor.isAfter(endYm)) {
-                add(cursor)
-                cursor = cursor.plusMonths(1)
+        if (stats.trades == 0) {
+            emptyList()
+        } else {
+            val months = buildList {
+                var cursor = YearMonth.from(stats.startDate)
+                val endYm = YearMonth.from(stats.endDate)
+                while (!cursor.isAfter(endYm)) {
+                    add(cursor)
+                    cursor = cursor.plusMonths(1)
+                }
             }
+            brktGroupBySundayCalendar(
+                days = stats.days,
+                months = months,
+                maxDate = stats.endDate,
+            )
         }
-        brktGroupBySundayCalendar(
-            days = stats.days,
-            months = months,
-            maxDate = stats.endDate,
-        )
     }
     val bars = remember(stats, gran) {
         barsOf(stats.days, gran, fillMonthGaps = stats.spanDays >= 60L)
@@ -692,11 +715,19 @@ private fun V5BacktestResultsSection(
     LaunchedEffect(stats.trades, bars, monthBlocks, dayBlocks, chartMode, gran) {
         val sel = selectedPeriod ?: return@LaunchedEffect
         if (sel is BrktVisualSelection.Range) return@LaunchedEffect
-        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve ||
-            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, bars, monthBlocks, dayBlocks)
-        ) {
+        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve) {
             selectedPeriod = null
+            return@LaunchedEffect
         }
+        val updated = resolveUpdatedPeriodSelection(
+            sel = sel,
+            isBars = chartMode == BrktPerfMode.Bars,
+            isMonthGran = gran == VisualGranularity.Month,
+            bars = bars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+        )
+        if (updated != sel) selectedPeriod = updated
     }
     val filteredTrades = remember(stats.closedTrades, selectedPeriod, curveSeries.tradeCount) {
         val newestFirst = stats.closedTrades.asReversed()
@@ -763,7 +794,11 @@ private fun V5BacktestResultsSection(
                             )
                         },
                         onOpenRangePicker = { rangeSheetOpen = true },
-                        onSelectList = { listChoice = it },
+                        onSelectList = {
+                            barYZoom.cancelZoomAnimation()
+                            curveState.cancelZoomAnimation()
+                            listChoice = it
+                        },
                     )
                 }
                 item {
@@ -1131,7 +1166,7 @@ private fun buildV5LiveKpiSections(
     val avgRPerTrade = if (!hasTrades) 0.0 else period.r / period.trades
     val activeDays = liveDays.filter { it.trades > 0 }
     val greenDays = activeDays.count { it.r > 1e-6 }
-    val avgStop = if (hasTrades) "${String.format(Locale.US, "%.0f", defaultSlPct * 100.0)}%" else "-"
+    val avgStop = if (hasTrades) "${short(defaultSlPct * 100.0)}%" else "-"
 
     val primary = listOf(
         BrktKpiTile("Avg R / trade", if (hasTrades) inR(avgRPerTrade, 2) else "-", if (hasTrades) sign(avgRPerTrade) else Colors.Muted),
