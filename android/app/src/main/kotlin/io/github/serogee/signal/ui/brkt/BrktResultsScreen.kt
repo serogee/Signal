@@ -1729,7 +1729,7 @@ internal fun BrktPerformanceCard(
         mutableFloatStateOf(chartHeightDp.coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP))
     }
     var resizingChart by remember { mutableStateOf(false) }
-    LaunchedEffect(chartHeightDp, resizingChart) {
+    LaunchedEffect(chartHeightDp) {
         if (!resizingChart) {
             liveHeightDp = chartHeightDp.coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP)
         }
@@ -2353,19 +2353,19 @@ private fun buildBlendedKpiSections(
         BrktSpan.Month -> 30.0
         BrktSpan.All -> null
     }
-    val spanDays = computeLiveSpanDays(
-        hasTrades = hasTrades,
-        periodFromMs = blended.from,
-        accountAllFromMs = accountAllFromMs,
-        nowMs = now,
-        maxSpanDays = maxSpanDays,
-    )
     val (tradeSeq, hasExact) = extractLiveAnalyticsTrades(
         trades = blended.trades,
         curvePoints = blended.curvePoints,
         curve = blended.curve,
     )
     val spanEndMs = maxOf(now, tradeSeq.lastOrNull()?.timeMs ?: now)
+    val spanDays = computeLiveSpanDays(
+        hasTrades = hasTrades,
+        periodFromMs = blended.from,
+        accountAllFromMs = accountAllFromMs,
+        nowMs = spanEndMs,
+        maxSpanDays = maxSpanDays,
+    )
     val analytics = computeResultsAnalytics(
         trades = blended.trades,
         totalR = blended.r,
@@ -2845,7 +2845,7 @@ private fun BrktTile(
         ) {
             Column(
                 Modifier
-                    .width(214.dp)
+                    .width(240.dp)
                     .shadow(16.dp, RoundedCornerShape(11.dp))
                     .clip(RoundedCornerShape(11.dp))
                     .background(TIER_MENU_BG)

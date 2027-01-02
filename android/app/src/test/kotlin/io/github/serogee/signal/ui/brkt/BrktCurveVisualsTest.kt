@@ -16,10 +16,13 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.platform.testTag
+import kotlin.math.abs
 import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.CurvePoint
 import io.github.serogee.signal.ui.Screenshots
@@ -817,5 +820,190 @@ class BrktCurveVisualsTest : Screenshots() {
             compose.waitForIdle()
             compose.onNodeWithText("Tray entry row").assertIsDisplayed()
         }
+    }
+
+    @Test
+    fun `preview resizable readout panel commits drag without snap-back, ignores quick drags, and resets on double tap`() {
+        var committedHeight by mutableStateOf(280f)
+        var previewHeight by mutableStateOf(280f)
+        var resizing by mutableStateOf(false)
+        var commitCount = 0
+        show {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.width(340.dp).height(previewHeight.dp))
+                BrktResizableReadoutPanel(
+                    chartHeightDp = previewHeight,
+                    resizing = resizing,
+                    onResizingChange = { resizing = it },
+                    onHeightPreview = { previewHeight = it },
+                    onHeightCommit = {
+                        commitCount++
+                        committedHeight = it
+                    },
+                    modifier = Modifier.testTag("resizePanel"),
+                ) {
+                    Txt("Readout body", size = 12)
+                }
+            }
+        }
+        // 1. Quick vertical drag (< 250ms) does NOT trigger resize or commit.
+        compose.onNodeWithTag("resizePanel").performTouchInput {
+            down(center)
+            advanceEventTime(50L)
+            moveTo(center + Offset(0f, 80f))
+            advanceEventTime(40L)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0, commitCount)
+        assertEquals(280f, previewHeight, 0.5f)
+
+        // 2. 250ms+ hold + drag down commits taller height and retains it after release.
+        compose.onNodeWithTag("resizePanel").performTouchInput {
+            down(center)
+            advanceEventTime(300L)
+            moveTo(center + Offset(0f, 120f))
+            advanceEventTime(40L)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, commitCount)
+        assertTrue(committedHeight > 300f, "Expected committedHeight > 300f, was $committedHeight")
+        assertEquals(committedHeight, previewHeight, 0.5f)
+
+        // 3. Double-tap resets smoothly to 280dp.
+        compose.onNodeWithTag("resizePanel").performTouchInput {
+            click(center)
+            advanceEventTime(120L)
+            click(center)
+        }
+        compose.waitForIdle()
+        assertEquals(280f, committedHeight, 0.5f)
+        assertEquals(280f, previewHeight, 0.5f)
+    }
+
+    @Test
+    fun `expanded overlay fast 1-move flick toggles History and constrained stationary hold keeps saved Preview height`() {
+        var committedHeight = 360f
+        var commitCount = 0
+        show {
+            // Short constrained container (~460dp) where saved 360dp exceeds avail - minHistory.
+            Box(Modifier.width(360.dp).height(460.dp)) {
+                BrktExpandedVisualsOverlay(
+                    visible = true,
+                    title = "Brkt3 Curve",
+                    isHeatmap = false,
+                    onToggleHeatmap = {},
+                    isDayGranularity = false,
+                    onToggleDay = {},
+                    onClose = {},
+                    selection = null,
+                    emptyReadoutLabel = "Full range",
+                    emptyReadoutTrailing = "10 trades",
+                    footerHint = "Hint",
+                    showGranularity = false,
+                    chartHeightDp = committedHeight,
+                    onChartHeightChange = {
+                        commitCount++
+                        committedHeight = it
+                    },
+                    lazyTradeTray = {
+                        item { Txt("Tray flick row", size = 12) }
+                    },
+                ) { mod ->
+                    Box(mod)
+                }
+            }
+        }
+        compose.onNodeWithText("Tray flick row").assertIsDisplayed()
+
+        // 1. Stationary 300ms hold on constrained screen must NOT clobber saved 360dp Preview height.
+        compose.onNodeWithContentDescription("Collapse trade history").performTouchInput {
+            down(center)
+            advanceEventTime(320L)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0, commitCount)
+        assertEquals(360f, committedHeight, 0.1f)
+
+        // 2. Fast 1-move flick down collapses History cleanly.
+        compose.onNodeWithContentDescription("Collapse trade history").performTouchInput {
+            down(center)
+            advanceEventTime(20L)
+            moveTo(center + Offset(0f, 35f))
+            advanceEventTime(20L)
+            moveTo(center + Offset(0f, 90f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Tray flick row").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+
+        // 3. Fast 1-move flick up expands History cleanly.
+        compose.onNodeWithContentDescription("Expand trade history").performTouchInput {
+            down(center)
+            advanceEventTime(20L)
+            moveTo(center - Offset(0f, 35f))
+            advanceEventTime(20L)
+            moveTo(center - Offset(0f, 90f))
+            up()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tray flick row").assertIsDisplayed()
+    }
+
+    @Test
+    fun `rememberCurveZoomAnimator sibling disposal preserves zoom and RangeDrag keeps grab offset`() {
+        val series = sampleSeries(withUsdt = false)
+        val curveState = CurveInteractionState().apply {
+            anchorA = 1
+            anchorB = 3
+        }
+        var showSibling by mutableStateOf(true)
+        lateinit var primaryAnimateCurve: (Float) -> Unit
+        show {
+            Column(Modifier.fillMaxSize()) {
+                primaryAnimateCurve = rememberCurveZoomAnimator(curveState, series.points.size)
+                if (showSibling) {
+                    rememberCurveZoomAnimator(curveState, series.points.size)
+                }
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(220.dp).testTag("curveCanvas"),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Long-press inside selected range [1..3] (> RANGE_LONG_PRESS_MS 350ms) and drag right -> width stays 2.
+        compose.onNodeWithTag("curveCanvas").performTouchInput {
+            val start = Offset(width * 0.38f, height * 0.5f)
+            down(start)
+            advanceEventTime(400L)
+            moveTo(Offset(width * 0.72f, height * 0.5f))
+            advanceEventTime(50L)
+            up()
+        }
+        compose.waitForIdle()
+        val a = curveState.anchorA!!
+        val b = curveState.anchorB!!
+        assertEquals(2, abs(b - a), "RangeDrag must preserve range width (2)")
+        assertTrue(minOf(a, b) > 1, "RangeDrag should translate range right from idx 1, got $a..$b")
+
+        // Disposing sibling rememberCurveZoomAnimator must NOT cancel primary zoom animation.
+        compose.runOnIdle {
+            primaryAnimateCurve(2.0f)
+            showSibling = false
+        }
+        compose.waitForIdle()
+        assertEquals(2.0f, curveState.zoom, 0.05f)
     }
 }

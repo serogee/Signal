@@ -57,10 +57,13 @@ class ResultsAnalyticsTest {
         assertEquals(expected, res.sharpe!!, 1e-6)
         assertEquals(MetricTone.NEUTRAL, res.formatSharpe().tone)
 
-        // Tiny negative value that rounds to -0.00 normalizes cleanly to "0.00" NEUTRAL.
+        // Tiny negative value that rounds to -0.00 normalizes cleanly to "0.00" NEUTRAL; non-finite formats as "-".
         val tinyNeg = res.copy(sharpe = -0.0001, calmar = -0.01)
         assertEquals(FormattedMetric("0.00", MetricTone.NEUTRAL), tinyNeg.formatSharpe())
         assertEquals(FormattedMetric("0.0", MetricTone.NEUTRAL), tinyNeg.formatCalmar())
+        val nonFinite = res.copy(sharpe = Double.NaN, calmar = Double.POSITIVE_INFINITY)
+        assertEquals(FormattedMetric("-", MetricTone.MUTED), nonFinite.formatSharpe())
+        assertEquals(FormattedMetric("-", MetricTone.MUTED), nonFinite.formatCalmar())
     }
 
     @Test
@@ -84,10 +87,21 @@ class ResultsAnalyticsTest {
         // Calmar is annualized: (60 / (120 / 365.25)) / 5 = 36.525 -> "36.5"
         assertEquals("36.5", mid.formatCalmar().text)
 
-        // 89d span -> CAGR, R/yr, and Calmar gated to "-", R/mo still active (>= 28d).
-        val shortSpan = mid.copy(spanDays = 89.0, calmar = null)
+        // 89d span computed directly -> CAGR, R/yr, and Calmar gated to "-", R/mo still active (>= 28d).
+        val shortSpan = computeResultsAnalytics(
+            trades = wins.size,
+            totalR = 60.0,
+            maxDdAbs = 5.0,
+            fallbackLosingStreak = 0,
+            daily = emptyList(),
+            spanDays = 89.0,
+            spanEndMs = t0 + 89 * dayMs,
+            tradeSeq = wins,
+            hasExactTimestamps = true,
+        )
         assertEquals("-", shortSpan.evaluatePace(CagrMetricMode.CAGR_10).text)
         assertEquals("-", shortSpan.evaluatePace(CagrMetricMode.R_PER_YEAR).text)
+        assertEquals("-", shortSpan.formatCalmar().text)
         assertTrue(shortSpan.evaluatePace(CagrMetricMode.R_PER_MONTH).text.startsWith("+"))
 
         // 365.25d span -> plain CAGR without "~", scaling smoothly across 0.5% / 1% / 2%.
@@ -239,9 +253,24 @@ class ResultsAnalyticsTest {
         assertEquals("6d 4h", formatAnalyticsDuration(6L * dayMs + 4L * hourMs))
         assertEquals("<1m", formatAnalyticsDuration(10_000L))
 
-        // Live span clamping caps Month at 30d and clamps forward to accountAllFromMs.
+        // Live span clamping caps Month at 30d, absorbs <5m clock skew on rolling windows, and clamps forward to accountAllFromMs.
         assertEquals(30.0, computeLiveSpanDays(true, t0, null, t0 + 90 * dayMs, 30.0), 1e-6)
+        assertEquals(30.0, computeLiveSpanDays(true, t0, null, t0 + 30 * dayMs - 3 * 60_000L, 30.0), 1e-6)
+        assertEquals(7.0, computeLiveSpanDays(true, t0, null, t0 + 7 * dayMs - 3 * 60_000L, 7.0), 1e-6)
+        // Brand-new account forward-clamped by accountAllFromMs does NOT snap up to 30d.
+        assertTrue(computeLiveSpanDays(true, t0, t0 + 1 * dayMs, t0 + 30 * dayMs, 30.0) < 29.5)
         assertEquals(3.0, computeLiveSpanDays(true, t0, t0 + 27 * dayMs, t0 + 30 * dayMs, 30.0), 1e-6)
+
+        // Truncated legacy day-only delta closedTrades (closedTrades.size < trades) is rejected cleanly.
+        val (truncSeq, truncExact) = extractBacktestAnalyticsTrades(
+            trades = 5,
+            closedTrades = listOf(AnalyticsTrade(t0 + dayMs, 1.0, true)),
+            curvePoints = emptyList(),
+            curve = listOf(1.0f),
+        )
+        assertTrue(truncSeq.isEmpty())
+        assertEquals(false, truncExact)
+
         assertEquals(CagrMetricMode.CAGR_20, defaultCagrMetricMode(BrktBotSettings(riskMode = BotRiskMode.PCT, riskPct = 2.0)))
         assertEquals(CagrMetricMode.CAGR_10, defaultCagrMetricMode(BrktBotSettings(riskMode = BotRiskMode.FIXED, riskPct = 2.0)))
     }
