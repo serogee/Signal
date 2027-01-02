@@ -184,4 +184,47 @@ class SettingsStateTest {
         // Consumed failure must NOT permanently brick a later no-draft flushAndAwait (e.g. Reset Demo).
         assertEquals(true, state.flushAndAwait())
     }
+
+    @Test
+    fun `stale unrelated failed save does not drop Reset Demo while active or newly flushed failures still gate`() = runTest {
+        var nextOk = false
+        val gate = CompletableDeferred<Boolean>()
+        var useGate = false
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = {},
+            saveAwait = {
+                if (useGate) gate.await() else nextOk
+            },
+        )
+        state.onRead(Read(BrktBotSettings(enabled = true, mode = BotMode.DEMO, demoStartingUsdt = 100.0)))
+
+        // An earlier unrelated write fails synchronously (e.g. toggle 10 minutes earlier).
+        assertEquals(true, state.saveImmediately { it.copy(leverage = 3) })
+
+        // Reset Demo (onlyActiveOrPending = true) with no pending edit ignores the stale completed failure.
+        assertEquals(true, state.flushAndAwait(onlyActiveOrPending = true))
+
+        // A pending balance edit that fails on flush STILL returns false!
+        state.change { it.copy(demoStartingUsdt = 250.0) }
+        assertFalse(state.flushAndAwait(onlyActiveOrPending = true))
+
+        // An actively in-flight debounced save that fails STILL returns false!
+        useGate = true
+        state.change { it.copy(demoStartingUsdt = 300.0) }
+        state.flushNow()
+        var resetOk: Boolean? = null
+        val waiter = launch { resetOk = state.flushAndAwait(onlyActiveOrPending = true) }
+        runCurrent()
+        gate.complete(false)
+        waiter.join()
+        assertEquals(false, resetOk)
+
+        // saveImmediatelyAndAwait observes its own synchronous false and async true directly.
+        useGate = false
+        nextOk = false
+        assertFalse(state.saveImmediatelyAndAwait { it.copy(lockOnFailingHealth = false) })
+        nextOk = true
+        assertEquals(true, state.saveImmediatelyAndAwait { it.copy(lockOnFailingHealth = false) })
+    }
 }

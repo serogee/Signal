@@ -533,7 +533,7 @@ fun BrktBotScreen(
                             )
                         }
 
-                        if (account.walletUsdt > 0.0 && preview.floored) {
+                        if (!liveUnavailable && account.walletUsdt > 0.0 && preview.floored) {
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -550,7 +550,7 @@ fun BrktBotScreen(
                             }
                         }
 
-                        if (account.walletUsdt > 0.0 && (preview.severity == BotLeverageSeverity.INCOMPATIBLE || preview.severity == BotLeverageSeverity.TIGHT)) {
+                        if (!liveUnavailable && account.walletUsdt > 0.0 && (preview.severity == BotLeverageSeverity.INCOMPATIBLE || preview.severity == BotLeverageSeverity.TIGHT)) {
                             val isRed = preview.severity == BotLeverageSeverity.INCOMPATIBLE
                             Box(
                                 Modifier

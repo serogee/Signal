@@ -294,15 +294,14 @@ private fun MainScreens(app: SignalApp) {
                                 },
                                 onUnlockAndDisableHealthLock = {
                                     val st = botStatus?.value
-                                    if (!st.isLockedFor(botValue.mode)) return@BrktBotScreen
+                                    if (!st.isLockedFor(botValue.mode) || brktBotSettings.value == null) return@BrktBotScreen
                                     val targetMode = botValue.mode
                                     val observedAt = st?.updatedAt ?: now
                                     val expectedLock = st.lockAtFor(targetMode)
-                                    if (!brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }) {
-                                        return@BrktBotScreen
-                                    }
                                     app.scope.launch {
-                                        if (!brktBotSettings.flushAndAwait()) return@launch
+                                        if (!brktBotSettings.saveImmediatelyAndAwait { it.copy(lockOnFailingHealth = false) }) {
+                                            return@launch
+                                        }
                                         app.database.sendBrktBotAction(
                                             action = BotActionKind.UNLOCK,
                                             mode = targetMode,
@@ -486,7 +485,7 @@ private fun MainScreens(app: SignalApp) {
                             val observedAt = botStatus?.value?.updatedAt ?: now
                             val expectedEpoch = botStatus?.value?.demo?.demoEpoch
                             app.scope.launch {
-                                if (!brktBotSettings.flushAndAwait()) return@launch
+                                if (!brktBotSettings.flushAndAwait(onlyActiveOrPending = true)) return@launch
                                 app.database.sendBrktBotAction(
                                     action = BotActionKind.RESET_DEMO,
                                     mode = BotMode.DEMO,
