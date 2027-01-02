@@ -998,7 +998,7 @@ export class BinanceTrader implements LiveBotExecutor {
       ]);
     } catch (error) {
       if (error instanceof BinanceApiError && error.code !== null && HARD_LOCK_CODES.has(error.code)) {
-        return this.handleReconcileError(error, savedOpen);
+        return this.handleReconcileError(error, savedOpen, true);
       }
       throw error;
     }
@@ -1109,7 +1109,9 @@ export class BinanceTrader implements LiveBotExecutor {
           };
           const existingMeta = this.orderMeta.get(pending.symbol);
           const prevMeta =
-            existingMeta && existingMeta.slClientId.startsWith(pending.slClientId) ? existingMeta : undefined;
+            existingMeta && isSameBarClientId(existingMeta.slClientId, pending.slClientId)
+              ? existingMeta
+              : undefined;
           this.orderMeta.set(pending.symbol, {
             entryOrderId: prevMeta?.entryOrderId ?? entryOrderId,
             slClientId: prevMeta?.slClientId ?? pending.slClientId,
@@ -1187,7 +1189,7 @@ export class BinanceTrader implements LiveBotExecutor {
       });
       const existingOpenMeta = this.orderMeta.get(pending.symbol);
       const prevOpenMeta =
-        existingOpenMeta && existingOpenMeta.slClientId.startsWith(pending.slClientId)
+        existingOpenMeta && isSameBarClientId(existingOpenMeta.slClientId, pending.slClientId)
           ? existingOpenMeta
           : undefined;
       this.orderMeta.set(pending.symbol, {
@@ -1363,6 +1365,10 @@ export class BinanceTrader implements LiveBotExecutor {
       }
     }
 
+    if (!recoveryIncomplete) {
+      this.lastIdleBalanceAt = now;
+    }
+
     return {
       walletUsdt: bal.walletUsdt,
       freeMarginUsdt: bal.freeMarginUsdt,
@@ -1396,7 +1402,7 @@ export class BinanceTrader implements LiveBotExecutor {
         if (!rec.degradedOutage) this.lastIdleBalanceAt = now;
         return rec;
       } catch (error) {
-        return this.handleReconcileError(error, openPositions);
+        return this.handleReconcileError(error, openPositions, true);
       }
     }
 
@@ -1433,7 +1439,7 @@ export class BinanceTrader implements LiveBotExecutor {
           degradedOutage: false,
         };
       } catch (error) {
-        return this.handleReconcileError(error, openPositions);
+        return this.handleReconcileError(error, openPositions, false);
       }
     }
 
@@ -1454,13 +1460,16 @@ export class BinanceTrader implements LiveBotExecutor {
       const errors: LiveReconcileOutput['errors'] = [];
       let lockReason: string | null = null;
       let authHardLock = false;
+      let recoveryIncomplete = false;
 
       for (const pos of openPositions) {
+        let flatOnExchange = false;
         try {
           const risk = riskBySymbol.get(pos.symbol);
           const rawAmt = Number(risk?.positionAmt ?? 0);
           const liveAmt = Math.abs(rawAmt);
           if (liveAmt <= 0) {
+            flatOnExchange = true;
             const cancelRes = await this.cancelAllSymbolOrders(pos.symbol);
             if (!cancelRes.ok) {
               errors.push({
@@ -1492,6 +1501,9 @@ export class BinanceTrader implements LiveBotExecutor {
           }
 
           const checked = await this.verifyAndProtectOpenPosition(pos, risk!, now, sizeMismatch);
+          if (checked.deferredClose) {
+            recoveryIncomplete = true;
+          }
           if (checked.closedTrade) {
             closedTrades.push(checked.closedTrade);
             this.orderMeta.delete(pos.symbol);
@@ -1505,7 +1517,12 @@ export class BinanceTrader implements LiveBotExecutor {
             authHardLock = true;
             lockReason ??= `Binance auth/mode error: ${messageOf(error)}`;
           }
-          surviving.push(pos);
+          if (flatOnExchange) {
+            recoveryIncomplete = true;
+            surviving.push({ ...pos, slArmed: false, tpArmed: false });
+          } else {
+            surviving.push(pos);
+          }
           errors.push({
             key: `reconcile-pos:${pos.symbol}:${Math.floor(now / 3_600_000)}`,
             symbol: pos.symbol,
@@ -1525,16 +1542,18 @@ export class BinanceTrader implements LiveBotExecutor {
         errors,
         lockReason,
         degradedOutage: false,
+        ...(recoveryIncomplete ? { recoveryIncomplete } : {}),
         ...(authHardLock ? { authHardLock } : {}),
       };
     } catch (error) {
-      return this.handleReconcileError(error, openPositions);
+      return this.handleReconcileError(error, openPositions, false);
     }
   }
 
   private handleReconcileError(
     error: unknown,
     openPositions: readonly BotOpenPosition[],
+    recoveryIncomplete: boolean,
   ): LiveReconcileOutput {
     const isAuthLock =
       error instanceof BinanceApiError && error.code !== null && HARD_LOCK_CODES.has(error.code);
@@ -1548,7 +1567,7 @@ export class BinanceTrader implements LiveBotExecutor {
       errors: [],
       lockReason: isAuthLock ? `Binance auth/mode error: ${messageOf(error)}` : null,
       degradedOutage: true,
-      recoveryIncomplete: true,
+      ...(recoveryIncomplete ? { recoveryIncomplete: true } : {}),
       authHardLock: isAuthLock,
     };
   }
@@ -1833,7 +1852,13 @@ export class BinanceTrader implements LiveBotExecutor {
         effectiveTpOrderType: BotTpOrderType;
         fallbackNote?: string;
       }
-    | { kind: 'ALREADY_CLOSED'; reason: string; closedTrade?: BotClosedTrade }
+    | {
+        kind: 'ALREADY_CLOSED';
+        reason: string;
+        closedTrade?: BotClosedTrade;
+        orderId?: string | null;
+        clientId?: string;
+      }
     | { kind: 'PENDING_RETRY'; warning: string }
   > {
     const { symbol, takeProfit, decimals, qty } = position;
@@ -1870,10 +1895,22 @@ export class BinanceTrader implements LiveBotExecutor {
           );
           if (resp.status === 'FILLED') {
             const tpOrderId = resp.orderId !== undefined ? String(resp.orderId) : null;
-            const existingMeta = this.orderMeta.get(symbol);
-            if (existingMeta && tpOrderId) {
-              existingMeta.tpOrderId = tpOrderId;
-              existingMeta.tpClientId = currentTpClientId;
+            if (tpOrderId) {
+              const existingMeta = this.orderMeta.get(symbol);
+              if (existingMeta) {
+                existingMeta.tpOrderId = tpOrderId;
+                existingMeta.tpClientId = currentTpClientId;
+              } else {
+                this.orderMeta.set(symbol, {
+                  entryOrderId: position.entryOrderId ?? null,
+                  slClientId: buildCompactClientId('s', symbol, barOpenSec),
+                  slAlgoId: position.slAlgoId ?? null,
+                  tpClientId: currentTpClientId,
+                  tpOrderId,
+                  tpAlgoId: position.tpAlgoId ?? null,
+                  stepDecimals,
+                });
+              }
             }
             await this.cancelAllSymbolOrders(symbol);
             let closedTrade: BotClosedTrade | undefined;
@@ -1884,7 +1921,13 @@ export class BinanceTrader implements LiveBotExecutor {
                 `Deferred fill reconcile after immediate LIMIT TP fill on ${symbol}: ${messageOf(reconcileError)}`,
               );
             }
-            return { kind: 'ALREADY_CLOSED', reason: 'Limit TP filled immediately', closedTrade };
+            return {
+              kind: 'ALREADY_CLOSED',
+              reason: 'Limit TP filled immediately',
+              closedTrade,
+              orderId: tpOrderId,
+              clientId: currentTpClientId,
+            };
           }
           return {
             kind: 'ARMED',
@@ -2189,26 +2232,51 @@ export class BinanceTrader implements LiveBotExecutor {
         const emClose = await this.emergencyMarketClose(symbol, exitSide, liveQty, stepDecimals);
         if (emClose.closed) {
           const cancelRes = await this.cancelAllSymbolOrders(symbol);
-          const closedTrade = await this.reconcileClosedTrade(
-            updated,
-            emClose.orderId ? 'STOP_LOSS' : null,
-            emClose.orderId,
-            now,
-          );
-          return {
-            position: updated,
-            closedTrade,
-            ...(cancelRes.ok
-              ? {}
-              : {
-                  error: {
+          try {
+            const closedTrade = await this.reconcileClosedTrade(
+              updated,
+              emClose.orderId ? 'STOP_LOSS' : null,
+              emClose.orderId,
+              now,
+            );
+            return {
+              position: updated,
+              closedTrade,
+              ...(cancelRes.ok
+                ? {}
+                : {
+                    error: {
+                      key: `cancel:${symbol}:${pos.barOpenTime}`,
+                      symbol,
+                      title: 'Orphan order cancel failed',
+                      detail: cancelRes.error ?? `Failed to cancel open orders on ${symbol}`,
+                    },
+                  }),
+            };
+          } catch (reconcileError) {
+            this.log(
+              `Deferred fill reconcile after SL-breached emergency close on ${symbol}: ${messageOf(reconcileError)}`,
+            );
+            updated.slArmed = false;
+            updated.tpArmed = false;
+            return {
+              position: updated,
+              deferredClose: true,
+              error: !cancelRes.ok
+                ? {
                     key: `cancel:${symbol}:${pos.barOpenTime}`,
                     symbol,
                     title: 'Orphan order cancel failed',
                     detail: cancelRes.error ?? `Failed to cancel open orders on ${symbol}`,
+                  }
+                : {
+                    key: `close-reconcile:${symbol}:${pos.barOpenTime}`,
+                    symbol,
+                    title: 'Closed trade reconcile deferred',
+                    detail: messageOf(reconcileError),
                   },
-                }),
-          };
+            };
+          }
         }
         return {
           position: updated,
@@ -2290,6 +2358,7 @@ export class BinanceTrader implements LiveBotExecutor {
       );
       if (tpRes.kind === 'ALREADY_CLOSED') {
         if (!tpRes.closedTrade) {
+          if (tpRes.orderId) updated.tpOrderId = tpRes.orderId;
           updated.slArmed = false;
           updated.tpArmed = false;
           return {
@@ -3205,6 +3274,11 @@ function parseBarOpenSecFromClientId(id: string): number | null {
   if (parts.length < 4) return null;
   const parsed = Number.parseInt(parts[1], 36);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function isSameBarClientId(actual: string, expected: string): boolean {
+  const cut = expected.lastIndexOf('_');
+  return cut > 0 ? actual.startsWith(expected.slice(0, cut + 1)) : actual === expected;
 }
 
 function inferQtyDecimals(qty: number): number {

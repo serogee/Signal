@@ -3999,7 +3999,7 @@ test('PR1 follow-up: reconcile per-symbol isolation, live-clock userTrades endTi
         }
         if (call.params.get('type') === 'LIMIT') {
           limitPosts++;
-          return jsonResp({ orderId: 9102, status: 'FILLED', executedQty: '10', avgPrice: '1.2' });
+          return jsonResp({ orderId: 9102, status: 'FILLED', executedQty: '10', avgPrice: '1.10' });
         }
       }
       if (call.method === 'POST' && call.path === '/fapi/v1/algoOrder') {
@@ -4028,9 +4028,9 @@ test('PR1 follow-up: reconcile per-symbol isolation, live-clock userTrades endTi
             id: 2,
             orderId: 9102,
             side: 'SELL',
-            price: '1.2',
+            price: '1.10',
             qty: '10',
-            realizedPnl: '2.0',
+            realizedPnl: '1.0',
             commission: '0.002',
             commissionAsset: 'USDT',
             time: BASE + 1_000,
@@ -4071,7 +4071,7 @@ test('PR1 follow-up: reconcile per-symbol isolation, live-clock userTrades endTi
     assert.equal(retry1.recoveryIncomplete, true);
     assert.equal(trader.hasPendingEntries(), true);
 
-    // Step 1 heals -> matches exact tpOrderId=9102 as TAKE_PROFIT and removes bot-pending.json!
+    // Step 1 heals -> matches exact tpOrderId=9102 (inner-bracket price 1.10 proves order-ID attribution!) and removes bot-pending.json!
     userTrades503 = false;
     const retry2 = await trader.startupRecover([], BASE + 60_000);
     assert.equal(retry2.degradedOutage, false);
@@ -4081,5 +4081,405 @@ test('PR1 follow-up: reconcile per-symbol isolation, live-clock userTrades endTi
     assert.equal(trader.hasPendingEntries(), false);
   } finally {
     rmSync(tmp3.dir, { recursive: true, force: true });
+  }
+});
+
+test('Audit follow-up: nonce-preserving orderMeta, normal reconcile deferredClose/flat-503/-2015, empty-meta LIMIT FILLED, and manual close regCancelOk', async () => {
+  const makeOpen = (symbol: string, overrides: Partial<BotOpenPosition> = {}): BotOpenPosition => ({
+    tradeId: `${symbol}-t1`,
+    mode: 'LIVE',
+    symbol,
+    side: 'LONG',
+    openedAt: BASE - HOUR,
+    barOpenTime: BASE - 2 * HOUR,
+    qty: 10,
+    initialQty: 10,
+    stepDecimals: 0,
+    entryOrderId: '7001',
+    entrySignal: 1,
+    fillPrice: 1,
+    markPrice: 1.02,
+    stopLoss: 0.9,
+    takeProfit: 1.2,
+    slPct: 0.1,
+    tpPct: 0.2,
+    leverage: 4,
+    plannedRiskUsdt: 1,
+    actualRiskUsdt: 1,
+    marginUsdt: 2.5,
+    unrealizedPnlUsdt: 0.2,
+    unrealizedR: 0.2,
+    slArmed: true,
+    tpArmed: true,
+    tpOrderType: 'LIMIT',
+    decimals: 4,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+    ...overrides,
+  });
+
+  // 1. Step 1 orderMeta preserves -4116 nonce'd slClientId + slAlgoId across retries and rejects stale-bar meta.
+  const tmp1 = tempPendingPath();
+  try {
+    const barOpenSec = Math.floor((BASE - HOUR) / 1000);
+    const oldBarOpenSec = Math.floor((BASE - 5 * HOUR) / 1000);
+    const baseSlId = buildCompactClientId('s', 'NONCEUSDT', barOpenSec);
+    const noncedSlId = buildCompactClientId('s', 'NONCEUSDT', barOpenSec, 999);
+    const staleBarSlId = buildCompactClientId('s', 'STALEUSDT', oldBarOpenSec);
+    const baseTpId = buildCompactClientId('t', 'NONCEUSDT', barOpenSec);
+    assert.notEqual(noncedSlId, baseSlId);
+
+    const pendingBase = (symbol: string, slClientId: string, tpClientId: string) => ({
+      tradeId: `${symbol}-pend`,
+      symbol,
+      side: 'LONG' as const,
+      barOpenTime: BASE - HOUR,
+      createdAt: BASE - HOUR + 1_000,
+      entryClientId: buildCompactClientId('e', symbol, barOpenSec),
+      slClientId,
+      tpClientId,
+      qty: 10,
+      stepDecimals: 0,
+      entrySignal: 1,
+      stopLoss: 0.9,
+      takeProfit: 1.2,
+      slPct: 0.1,
+      tpPct: 0.2,
+      leverage: 4,
+      plannedRiskUsdt: 1,
+      tpOrderType: 'LIMIT' as const,
+      decimals: 4,
+      confidenceScore: 4,
+      confidenceTier: 'HIGH' as const,
+    });
+
+    let failUserTrades = true;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '100' }]);
+      if (call.path === '/fapi/v1/leverageBracket') return jsonResp([]);
+      if (call.path === '/fapi/v2/positionRisk') return jsonResp([]);
+      if (call.method === 'GET' && call.path === '/fapi/v1/order') {
+        return jsonResp({ orderId: 6001, status: 'FILLED', executedQty: '10', avgPrice: '1.0' });
+      }
+      if (call.method === 'DELETE') return jsonResp({ code: 200 });
+      if (call.path === '/fapi/v1/userTrades') {
+        if (failUserTrades) return jsonResp({ code: -1001, msg: '503' }, 503);
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 6001,
+            side: 'BUY',
+            price: '1.0',
+            qty: '10',
+            realizedPnl: '0',
+            commission: '0.005',
+            commissionAsset: 'USDT',
+            time: BASE - HOUR + 1_000,
+          },
+          {
+            id: 2,
+            orderId: 6002,
+            side: 'SELL',
+            price: '1.10',
+            qty: '10',
+            realizedPnl: '1.0',
+            commission: '0.005',
+            commissionAsset: 'USDT',
+            time: BASE - HOUR + 5_000,
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp1.path,
+      now: () => BASE,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    writeFileSync(
+      tmp1.path,
+      JSON.stringify({
+        NONCEUSDT: pendingBase('NONCEUSDT', baseSlId, baseTpId),
+        STALEUSDT: pendingBase(
+          'STALEUSDT',
+          buildCompactClientId('s', 'STALEUSDT', barOpenSec),
+          buildCompactClientId('t', 'STALEUSDT', barOpenSec),
+        ),
+      }),
+    );
+    trader['orderMeta'].set('NONCEUSDT', {
+      entryOrderId: '6001',
+      slClientId: noncedSlId,
+      slAlgoId: '8888',
+      tpClientId: baseTpId,
+      tpOrderId: '6002',
+      tpAlgoId: null,
+      stepDecimals: 0,
+    });
+    trader['orderMeta'].set('STALEUSDT', {
+      entryOrderId: '5001',
+      slClientId: staleBarSlId,
+      slAlgoId: '5555',
+      tpClientId: 'old-tp',
+      tpOrderId: '5002',
+      tpAlgoId: null,
+      stepDecimals: 0,
+    });
+
+    const first = await trader.startupRecover([], BASE);
+    assert.equal(first.recoveryIncomplete, true);
+    assert.equal(
+      trader['orderMeta'].get('NONCEUSDT')?.slClientId,
+      noncedSlId,
+      '-4116 nonced slClientId survived Step 1 503',
+    );
+    assert.equal(trader['orderMeta'].get('NONCEUSDT')?.tpOrderId, '6002');
+    assert.equal(
+      trader['orderMeta'].get('STALEUSDT'),
+      undefined,
+      'stale-bar metadata was rejected and not preserved',
+    );
+
+    failUserTrades = false;
+    const second = await trader.startupRecover([], BASE + 30_000);
+    assert.equal(second.recoveryIncomplete, false);
+    const nonceClosed = second.closedTrades.find((t) => t.symbol === 'NONCEUSDT');
+    assert.equal(
+      nonceClosed?.exitReason,
+      'TAKE_PROFIT',
+      'inner-bracket 1.10 matched preserved tpOrderId=6002',
+    );
+  } finally {
+    rmSync(tmp1.dir, { recursive: true, force: true });
+  }
+
+  // 2. Normal reconcile(): SL-breached deferredClose, flat-pos 503, and per-symbol -2015 isolation.
+  const tmp2 = tempPendingPath();
+  try {
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '90' }]);
+      if (call.path === '/fapi/v1/leverageBracket') return jsonResp([]);
+      if (call.path === '/fapi/v2/positionRisk') {
+        return jsonResp([
+          // BREACHUSDT: missing SL and markPrice <= stopLoss -> emergency close succeeds, userTrades 503s!
+          { symbol: 'BREACHUSDT', positionAmt: '10', entryPrice: '1', markPrice: '0.88', leverage: '4' },
+          // AUTHUSDT: openOrders throws -2015 -> authHardLock isolated while BREACHUSDT/FLATUSDT keep results!
+          { symbol: 'AUTHUSDT', positionAmt: '10', entryPrice: '1', markPrice: '1.01', leverage: '4' },
+          // FLATUSDT: absent (0 qty) -> userTrades 503s -> recoveryIncomplete=true + slArmed/tpArmed=false!
+        ]);
+      }
+      if (call.path === '/fapi/v1/openOrders') {
+        if (call.params.get('symbol') === 'AUTHUSDT')
+          return jsonResp({ code: -2015, msg: 'Invalid API-key' }, 401);
+        return jsonResp([]);
+      }
+      if (call.path === '/fapi/v1/openAlgoOrders') return jsonResp([]);
+      if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+        return jsonResp({ orderId: 7701, status: 'FILLED', executedQty: '10', avgPrice: '0.88' });
+      }
+      if (call.method === 'DELETE') return jsonResp({ code: 200 });
+      if (call.path === '/fapi/v1/userTrades') return jsonResp({ code: -1001, msg: '503' }, 503);
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp2.path,
+      now: () => BASE,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const rec = await trader.reconcile(
+      [makeOpen('BREACHUSDT', { slArmed: false }), makeOpen('FLATUSDT'), makeOpen('AUTHUSDT')],
+      false,
+      BASE,
+    );
+    assert.equal(rec.degradedOutage, false);
+    assert.equal(rec.recoveryIncomplete, true, 'deferred/failed closes mark normal reconcile incomplete');
+    assert.equal(
+      rec.authHardLock,
+      true,
+      'per-symbol -2015 sets authHardLock without discarding other symbols',
+    );
+    assert.match(rec.lockReason ?? '', /auth\/mode error/);
+    const breachOut = rec.openPositions.find((p) => p.symbol === 'BREACHUSDT');
+    assert.equal(breachOut?.slArmed, false);
+    assert.equal(breachOut?.tpArmed, false);
+    const flatOut = rec.openPositions.find((p) => p.symbol === 'FLATUSDT');
+    assert.equal(flatOut?.slArmed, false);
+    assert.equal(flatOut?.tpArmed, false);
+  } finally {
+    rmSync(tmp2.dir, { recursive: true, force: true });
+  }
+
+  // 3. Post-restart empty orderMeta + verifyAndProtectOpenPosition LIMIT TP immediate FILLED + 503 preserves tpOrderId.
+  const tmp3 = tempPendingPath();
+  try {
+    let failUserTrades = true;
+    let positionOpen = true;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/balance')
+        return jsonResp([{ asset: 'USDT', balance: '100', availableBalance: '95' }]);
+      if (call.path === '/fapi/v1/leverageBracket') return jsonResp([]);
+      if (call.path === '/fapi/v2/positionRisk') {
+        return jsonResp(
+          positionOpen
+            ? [{ symbol: 'HYDRUSDT', positionAmt: '10', entryPrice: '1', markPrice: '1.15', leverage: '4' }]
+            : [],
+        );
+      }
+      if (call.path === '/fapi/v1/openOrders') return jsonResp([]);
+      if (call.path === '/fapi/v1/openAlgoOrders') {
+        return jsonResp([
+          {
+            algoId: 8001,
+            clientAlgoId: buildCompactClientId('s', 'HYDRUSDT', Math.floor((BASE - 2 * HOUR) / 1000)),
+            side: 'SELL',
+            orderType: 'STOP_MARKET',
+            triggerPrice: '0.9',
+          },
+        ]);
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'LIMIT') {
+        positionOpen = false;
+        return jsonResp({ orderId: 8102, status: 'FILLED', executedQty: '10', avgPrice: '1.10' });
+      }
+      if (call.method === 'DELETE') return jsonResp({ code: 200 });
+      if (call.path === '/fapi/v1/userTrades') {
+        if (failUserTrades) return jsonResp({ code: -1001, msg: '503' }, 503);
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 7001,
+            side: 'BUY',
+            price: '1.0',
+            qty: '10',
+            realizedPnl: '0',
+            commission: '0.005',
+            commissionAsset: 'USDT',
+            time: BASE - HOUR,
+          },
+          {
+            id: 2,
+            orderId: 8102,
+            side: 'SELL',
+            price: '1.10',
+            qty: '10',
+            realizedPnl: '1.0',
+            commission: '0.002',
+            commissionAsset: 'USDT',
+            time: BASE + 500,
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp3.path,
+      now: () => BASE + 1_000,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    // Empty orderMeta simulates process restart before reconcile re-arms missing LIMIT TP.
+    const rec1 = await trader.reconcile(
+      [makeOpen('HYDRUSDT', { tpArmed: false, tpOrderId: null })],
+      false,
+      BASE,
+    );
+    assert.equal(rec1.recoveryIncomplete, true);
+    assert.equal(rec1.openPositions[0].tpOrderId, '8102', 'tpOrderId persisted onto surviving open position');
+    assert.equal(trader['orderMeta'].get('HYDRUSDT')?.tpOrderId, '8102', 'tpOrderId upserted into orderMeta');
+
+    // Simulate another restart (wipe orderMeta) -> next reconcile still matches tpOrderId='8102' from position!
+    trader['orderMeta'].clear();
+    failUserTrades = false;
+    const rec2 = await trader.reconcile(rec1.openPositions, false, BASE + 30_000);
+    assert.equal(rec2.closedTrades.length, 1);
+    assert.equal(rec2.closedTrades[0].exitReason, 'TAKE_PROFIT');
+  } finally {
+    rmSync(tmp3.dir, { recursive: true, force: true });
+  }
+
+  // 4. closePositionManual() tracks retry regCancelOk so post-close skips redundant regular cancel.
+  const tmp4 = tempPendingPath();
+  try {
+    let allOpenOrderDeletes = 0;
+    let marketAttempts = 0;
+    const { fetchImpl } = makeMockFetch((call) => {
+      if (call.path === '/fapi/v2/positionRisk') {
+        return jsonResp([
+          { symbol: 'MANUSDT', positionAmt: '10', entryPrice: '1', markPrice: '1.05', leverage: '4' },
+        ]);
+      }
+      if (call.method === 'DELETE' && call.path === '/fapi/v1/allOpenOrders') {
+        allOpenOrderDeletes++;
+        // First pre-close cancel fails (503); second retry cancel succeeds!
+        if (allOpenOrderDeletes === 1) return jsonResp({ code: -1001, msg: '503' }, 503);
+        return jsonResp({ code: 200 });
+      }
+      if (call.method === 'DELETE' && call.path === '/fapi/v1/algoOpenOrders') {
+        return jsonResp({ code: 200 });
+      }
+      if (call.method === 'POST' && call.path === '/fapi/v1/order' && call.params.get('type') === 'MARKET') {
+        marketAttempts++;
+        if (marketAttempts === 1) return jsonResp({ code: -2022, msg: 'ReduceOnly Order is rejected.' }, 400);
+        return jsonResp({ orderId: 9901, status: 'FILLED', executedQty: '10', avgPrice: '1.05' });
+      }
+      if (call.path === '/fapi/v1/userTrades') {
+        return jsonResp([
+          {
+            id: 1,
+            orderId: 7001,
+            side: 'BUY',
+            price: '1.0',
+            qty: '10',
+            realizedPnl: '0',
+            commission: '0.005',
+            commissionAsset: 'USDT',
+            time: BASE - HOUR,
+          },
+          {
+            id: 2,
+            orderId: 9901,
+            side: 'SELL',
+            price: '1.05',
+            qty: '10',
+            realizedPnl: '0.5',
+            commission: '0.005',
+            commissionAsset: 'USDT',
+            time: BASE + 100,
+          },
+        ]);
+      }
+      if (call.path === '/fapi/v1/income' || call.path === '/fapi/v1/allForceOrders') return jsonResp([]);
+      return jsonResp({});
+    });
+    const trader = new BinanceTrader({
+      apiKey: 'k',
+      apiSecret: 's',
+      pendingFilePath: tmp4.path,
+      now: () => BASE + 200,
+      fetchImpl,
+      retryDelaysMs: [0, 0, 0],
+    });
+    const closed = await trader.closePositionManual(makeOpen('MANUSDT'), BASE);
+    assert.ok(closed);
+    assert.equal(marketAttempts, 2);
+    assert.equal(
+      allOpenOrderDeletes,
+      2,
+      'retry regCancelOk=true prevents a 3rd redundant DELETE /fapi/v1/allOpenOrders after close',
+    );
+  } finally {
+    rmSync(tmp4.dir, { recursive: true, force: true });
   }
 });
