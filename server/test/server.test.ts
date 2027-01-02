@@ -1276,10 +1276,48 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
   let watchAttached = false;
   let brktWatchAttached = false;
   let botStartCalled = false;
+  let streamAdds = 0;
+  let brktStreamAdds = 0;
+  const fakeStream = {
+    add: () => {
+      streamAdds++;
+    },
+    drop: () => {},
+    close: () => {},
+    onCandleClose: () => () => {},
+  };
+  const fakeBrktStream = {
+    add: () => {
+      brktStreamAdds++;
+    },
+    drop: () => {},
+    close: () => {},
+    onCandleClose: () => () => {},
+  };
   const store2: Store = {
     load: async () => {
       await loadGate;
-      return { scan: null, orders: [], memory: null, trades: [] };
+      return {
+        scan: null,
+        orders: [],
+        memory: {
+          coins: [
+            {
+              symbol: 'WIFUSDT',
+              kind: 'volatile',
+              decimals: 4,
+              tick: 0.0001,
+              barTime: 0,
+              trade: null,
+            },
+          ],
+          alerts: [],
+          day: 0,
+          nextAlert: 1,
+          sent: [],
+        } as unknown as NonNullable<Awaited<ReturnType<Store['load']>>['memory']>,
+        trades: [],
+      };
     },
     watch: () => {
       watchAttached = true;
@@ -1288,7 +1326,26 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
     saveProgress: async () => {},
     deleteOld: async () => {},
     brkt: {
-      load: async () => ({ memory: null, trades: [] }),
+      load: async () => ({
+        memory: {
+          coins: [
+            {
+              symbol: 'ARCUSDT',
+              kind: 'volatile',
+              decimals: 4,
+              tick: 0.0001,
+              barTime: 0,
+              trade: null,
+            },
+          ],
+          alerts: [],
+          day: 0,
+          nextAlert: 1,
+          sent: [],
+          brkt2SettingsMigrated: true,
+        } as unknown as NonNullable<Awaited<ReturnType<NonNullable<Store['brkt']>['load']>>['memory']>,
+        trades: [],
+      }),
       watch: () => {
         brktWatchAttached = true;
       },
@@ -1316,12 +1373,12 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
     store2,
     async () => {},
     () => {},
-    null,
+    fakeStream as unknown as ConstructorParameters<typeof Server>[3],
     null,
     null,
     null,
     bot2,
-    null,
+    fakeBrktStream as unknown as ConstructorParameters<typeof Server>[8],
   );
   const startPromise = s2.start();
   await s2.stop();
@@ -1330,5 +1387,7 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
   assert.equal(botStartCalled, false);
   assert.equal(watchAttached, false);
   assert.equal(brktWatchAttached, false);
+  assert.equal(streamAdds, 0, 'mid-boot stop must not open V5 WebSockets via Watcher');
+  assert.equal(brktStreamAdds, 0, 'mid-boot stop must not open Brkt3 WebSockets via BrktWatcher');
   assert.equal(s2['quietWindowHook'], null);
 });
