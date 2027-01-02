@@ -2,8 +2,10 @@ package io.github.serogee.signal.ui.brkt
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,13 +16,10 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,12 +71,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -1498,6 +1504,183 @@ internal fun BrktExpandButton(
     }
 }
 
+internal const val DEFAULT_CHART_HEIGHT_DP = 280f
+internal const val MIN_CHART_HEIGHT_DP = 180f
+internal const val MAX_CHART_HEIGHT_DP = 380f
+private const val RESIZE_HOLD_MS = 250L
+private const val RESIZE_DOUBLE_TAP_MS = 320L
+
+@Composable
+internal fun BrktChartHeightBadge(
+    visible: Boolean,
+    heightDp: Float,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.92f),
+        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
+    ) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(Colors.BlueBack)
+                .border(1.dp, Colors.Blue.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+            Alignment.Center,
+        ) {
+            Txt("${heightDp.roundToInt()}dp", size = 10, color = Colors.Blue, weight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun BrktResizeGrabber(
+    resizing: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val barWidth by animateDpAsState(
+        targetValue = if (resizing) 54.dp else 36.dp,
+        animationSpec = tween(160, easing = BrktEase),
+        label = "resizeGrabberWidth",
+    )
+    val barColor by animateColorAsState(
+        targetValue = if (resizing) Colors.Blue else Colors.Line,
+        animationSpec = tween(140),
+        label = "resizeGrabberColor",
+    )
+    Box(
+        modifier
+            .width(barWidth)
+            .height(3.5.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(barColor),
+    )
+}
+
+/**
+ * Preview readout panel matching Expanded's pull-up panel feel:
+ * - Centered top grabber pill above the readout content.
+ * - Hold ~250ms and drag vertically to resize the shared chart height 1:1 (blue highlight + haptic).
+ * - Quick vertical drag passes straight through to outer LazyColumn scroll.
+ * - Double-tap resets smoothly to [DEFAULT_CHART_HEIGHT_DP].
+ * - Inner buttons (such as Clear filter X) consume their own clicks cleanly.
+ */
+@Composable
+internal fun BrktResizableReadoutPanel(
+    chartHeightDp: Float,
+    resizing: Boolean,
+    onResizingChange: (Boolean) -> Unit,
+    onHeightPreview: (Float) -> Unit,
+    onHeightCommit: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val doubleTapSlopPx = with(density) { 24.dp.toPx() }
+    val haptic = LocalHapticFeedback.current
+    val latestHeightDp by rememberUpdatedState(chartHeightDp)
+    val latestOnResizing by rememberUpdatedState(onResizingChange)
+    val latestOnPreview by rememberUpdatedState(onHeightPreview)
+    val latestOnCommit by rememberUpdatedState(onHeightCommit)
+    val coordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val panelBorder by animateColorAsState(
+        targetValue = if (resizing) Colors.Blue.copy(alpha = 0.55f) else Colors.Line,
+        animationSpec = tween(140),
+        label = "previewResizeBorder",
+    )
+
+    Column(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Colors.Surface)
+            .border(1.dp, panelBorder, RoundedCornerShape(10.dp))
+            .onGloballyPositioned { coordsRef[0] = it }
+            .pointerInput(Unit) {
+                var lastTapMs = 0L
+                var lastTapRoot = Offset.Zero
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    var lastPos = down.position
+                    var releasedEarly = false
+                    var movedBeforeHold = false
+                    val waited = withTimeoutOrNull(RESIZE_HOLD_MS) {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Main)
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            lastPos = ch.position
+                            if (ch.isConsumed) {
+                                movedBeforeHold = true
+                                break
+                            }
+                            if (!ch.pressed) {
+                                releasedEarly = true
+                                break
+                            }
+                            if ((ch.position - down.position).getDistance() > touchSlop) {
+                                movedBeforeHold = true
+                                break
+                            }
+                        }
+                        true
+                    }
+                    if (waited != null) {
+                        if (releasedEarly && !movedBeforeHold) {
+                            val downRoot = coordsRef[0]?.localToRoot(down.position) ?: down.position
+                            if (down.uptimeMillis - lastTapMs <= RESIZE_DOUBLE_TAP_MS &&
+                                (downRoot - lastTapRoot).getDistance() <= doubleTapSlopPx
+                            ) {
+                                latestOnPreview(DEFAULT_CHART_HEIGHT_DP)
+                                latestOnCommit(DEFAULT_CHART_HEIGHT_DP)
+                                lastTapMs = 0L
+                            } else {
+                                lastTapMs = down.uptimeMillis
+                                lastTapRoot = downRoot
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
+
+                    lastTapMs = 0L
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    latestOnResizing(true)
+                    val startRootY = coordsRef[0]?.localToRoot(lastPos)?.y ?: lastPos.y
+                    val startHeight = latestHeightDp
+                    var currentHeight = startHeight
+                    try {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Main)
+                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!ch.pressed) {
+                                ch.consume()
+                                break
+                            }
+                            val curRootY = coordsRef[0]?.localToRoot(ch.position)?.y ?: ch.position.y
+                            val nextDp = (startHeight + (curRootY - startRootY) / density.density)
+                                .coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP)
+                            currentHeight = nextDp
+                            latestOnPreview(nextDp)
+                            ch.consume()
+                        }
+                    } finally {
+                        latestOnResizing(false)
+                        latestOnCommit(currentHeight)
+                    }
+                }
+            }
+            .padding(start = 8.dp, top = 5.dp, end = 8.dp, bottom = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().height(12.dp), Alignment.Center) {
+            BrktResizeGrabber(resizing = resizing)
+        }
+        content()
+    }
+}
+
 @Composable
 internal fun BrktCloseButton(
     onClick: () -> Unit,
@@ -1516,9 +1699,9 @@ internal fun BrktCloseButton(
 }
 
 /**
- * Animated full-screen overlay for both Heatmap and R Bars shared across V5 and Brkt (Live and Backtest).
- * Preserves synced granularity, year, zoom, variant selector, and active selection, and supports an
- * optional scrollable inline trade tray beneath the readout bar in Live mode.
+ * Animated full-screen overlay for Curve, R Bars, and Heatmap shared across V5 and Brkt (Live and Backtest).
+ * Preserves synced granularity, year, zoom, variant selector, shared chart height, and active selection,
+ * and supports an inline pull-up trade history tray with single-tap toggle and hold-to-resize.
  */
 @Composable
 internal fun BrktExpandedVisualsOverlay(
@@ -1556,11 +1739,22 @@ internal fun BrktExpandedVisualsOverlay(
     customReadout: (@Composable () -> Unit)? = null,
     showFooter: Boolean = true,
     useClearIcon: Boolean = false,
+    chartHeightDp: Float = DEFAULT_CHART_HEIGHT_DP,
+    onChartHeightChange: (Float) -> Unit = {},
     lazyTradeTray: (LazyListScope.() -> Unit)? = null,
     viewportContent: @Composable (Modifier) -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onClose)
     var historyOpen by rememberSaveable { mutableStateOf(true) }
+    var liveHeightDp by remember {
+        mutableFloatStateOf(chartHeightDp.coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP))
+    }
+    var resizingChart by remember { mutableStateOf(false) }
+    LaunchedEffect(chartHeightDp, resizingChart) {
+        if (!resizingChart) {
+            liveHeightDp = chartHeightDp.coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP)
+        }
+    }
     AnimatedVisibility(
         visible = visible,
         modifier = Modifier.fillMaxSize(),
@@ -1573,6 +1767,8 @@ internal fun BrktExpandedVisualsOverlay(
     ) {
         val hasPullUpHistory = lazyTradeTray != null || tradeTray != null
         val density = LocalDensity.current
+        val touchSlop = LocalViewConfiguration.current.touchSlop
+        val haptic = LocalHapticFeedback.current
 
         Column(
             Modifier
@@ -1684,61 +1880,190 @@ internal fun BrktExpandedVisualsOverlay(
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val infoChromeHeight = if (customReadout != null) 128.dp else 72.dp
                     val avail = (maxHeight - infoChromeHeight).coerceAtLeast(0.dp)
-                    val maxHistory = (avail - 140.dp).coerceAtLeast(0.dp)
-                    val openHistoryHeight = (avail - 228.dp)
-                        .coerceAtMost(340.dp)
-                        .coerceAtMost(maxHistory)
-                        .coerceAtLeast(if (maxHistory >= 110.dp) 110.dp else maxHistory)
+                    val maxHistory = (avail - 160.dp).coerceAtLeast(0.dp)
+                    val minHistory = if (maxHistory >= 100.dp) 100.dp else maxHistory
+                    val openHistoryHeight = (avail - liveHeightDp.dp).coerceIn(minHistory, maxHistory)
                     val showHistoryToggle = hasPullUpHistory && openHistoryHeight > 1.dp
+                    val displayedChartDp = (avail - openHistoryHeight).value
+                        .coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP)
+                    val maxDragChartDp = maxOf(
+                        MIN_CHART_HEIGHT_DP,
+                        minOf(MAX_CHART_HEIGHT_DP, (avail - minHistory).value),
+                    )
+                    val minDragChartDp = MIN_CHART_HEIGHT_DP.coerceAtMost(maxDragChartDp)
+
                     val animatedHistoryHeight by animateDpAsState(
                         targetValue = if (showHistoryToggle && historyOpen) openHistoryHeight else 0.dp,
-                        animationSpec = tween(260, easing = BrktEase),
+                        animationSpec = if (resizingChart) snap() else tween(260, easing = BrktEase),
                         label = "pullUpHistoryHeight",
                     )
                     val historyAlpha by animateFloatAsState(
-                        targetValue = if (historyOpen) 1f else 0f,
+                        targetValue = if (showHistoryToggle && historyOpen) 1f else 0f,
                         animationSpec = tween(200),
                         label = "pullUpHistoryAlpha",
                     )
+                    val panelBorder by animateColorAsState(
+                        targetValue = if (resizingChart) Colors.Blue.copy(alpha = 0.55f) else Colors.Line,
+                        animationSpec = tween(140),
+                        label = "expandedPanelBorder",
+                    )
                     val chevronRot = animatedChevronRotation(!historyOpen)
-                    var dragAccum by remember { mutableFloatStateOf(0f) }
+                    val headerCoordsRef = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                    var historyRowHeightPx by remember { mutableFloatStateOf(0f) }
+
+                    val latestHistoryOpen by rememberUpdatedState(historyOpen)
+                    val latestDisplayedChartDp by rememberUpdatedState(displayedChartDp)
+                    val latestMinDragDp by rememberUpdatedState(minDragChartDp)
+                    val latestMaxDragDp by rememberUpdatedState(maxDragChartDp)
+                    val latestOnHeightCommit by rememberUpdatedState(onChartHeightChange)
 
                     Column(
                         Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        viewportContent(Modifier.weight(1f).fillMaxWidth())
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            viewportContent(Modifier.fillMaxSize())
+                            BrktChartHeightBadge(
+                                visible = resizingChart,
+                                heightDp = liveHeightDp,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 6.dp),
+                            )
+                        }
 
                         Column(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Colors.Surface)
-                                .border(1.dp, Colors.Line, RoundedCornerShape(10.dp)),
+                                .border(1.dp, panelBorder, RoundedCornerShape(10.dp)),
                         ) {
-                            // Drag & tap pull-up handle + Info header (isolated from inner History scroll).
+                            // Unified pull-up handle + Info header:
+                            // single tap on History row or quick vertical swipe toggles History immediately;
+                            // hold ~250ms while History is open resizes the shared chart height 1:1.
                             Column(
                                 Modifier
                                     .fillMaxWidth()
+                                    .onGloballyPositioned { headerCoordsRef[0] = it }
                                     .then(
                                         if (showHistoryToggle) {
-                                            Modifier.draggable(
-                                                orientation = Orientation.Vertical,
-                                                state = rememberDraggableState { delta -> dragAccum += delta },
-                                                onDragStarted = { dragAccum = 0f },
-                                                onDragStopped = { velocity ->
-                                                    val thresholdPx = with(density) { 28.dp.toPx() }
-                                                    val flingPx = with(density) { 400.dp.toPx() }
-                                                    historyOpen = when {
-                                                        velocity < -flingPx -> true
-                                                        velocity > flingPx -> false
-                                                        dragAccum < -thresholdPx -> true
-                                                        dragAccum > thresholdPx -> false
-                                                        else -> historyOpen
+                                            Modifier.pointerInput(showHistoryToggle) {
+                                                val topTapPadPx = with(density) { 10.dp.toPx() }
+                                                val swipeThreshPx = with(density) { 28.dp.toPx() }
+                                                val flingPxPerSec = with(density) { 400.dp.toPx() }
+                                                awaitEachGesture {
+                                                    val down = awaitFirstDown(requireUnconsumed = true)
+                                                    val startRootY = headerCoordsRef[0]?.localToRoot(down.position)?.y
+                                                        ?: down.position.y
+                                                    var lastPos = down.position
+                                                    var lastRootY = startRootY
+                                                    var lastTimeMs = down.uptimeMillis
+                                                    var releasedEarly = false
+                                                    var quickSwipe = false
+
+                                                    val waited = withTimeoutOrNull(RESIZE_HOLD_MS) {
+                                                        while (true) {
+                                                            val ev = awaitPointerEvent(PointerEventPass.Main)
+                                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                            lastPos = ch.position
+                                                            lastRootY = headerCoordsRef[0]?.localToRoot(ch.position)?.y
+                                                                ?: ch.position.y
+                                                            lastTimeMs = ch.uptimeMillis
+                                                            if (ch.isConsumed) {
+                                                                return@withTimeoutOrNull false
+                                                            }
+                                                            if (!ch.pressed) {
+                                                                releasedEarly = true
+                                                                break
+                                                            }
+                                                            val dist = (ch.position - down.position).getDistance()
+                                                            if (dist > touchSlop) {
+                                                                quickSwipe = true
+                                                                break
+                                                            }
+                                                        }
+                                                        true
                                                     }
-                                                    dragAccum = 0f
-                                                },
-                                            )
+
+                                                    if (waited == false) return@awaitEachGesture
+
+                                                    if (waited != null) {
+                                                        if (releasedEarly && !quickSwipe) {
+                                                            val tapZoneBottom = historyRowHeightPx + topTapPadPx
+                                                            if (down.position.y <= tapZoneBottom) {
+                                                                historyOpen = !latestHistoryOpen
+                                                            }
+                                                        } else if (quickSwipe) {
+                                                            var prevRootY = lastRootY
+                                                            var prevTimeMs = lastTimeMs
+                                                            var velocityY = 0f
+                                                            while (true) {
+                                                                val ev = awaitPointerEvent(PointerEventPass.Main)
+                                                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                                val curRootY = headerCoordsRef[0]?.localToRoot(ch.position)?.y
+                                                                    ?: ch.position.y
+                                                                val dtMs = (ch.uptimeMillis - prevTimeMs).coerceAtLeast(1L)
+                                                                if (ch.pressed) {
+                                                                    velocityY = ((curRootY - prevRootY) / dtMs) * 1000f
+                                                                    prevRootY = curRootY
+                                                                    prevTimeMs = ch.uptimeMillis
+                                                                    ch.consume()
+                                                                } else {
+                                                                    ch.consume()
+                                                                    break
+                                                                }
+                                                            }
+                                                            val totalDy = prevRootY - startRootY
+                                                            historyOpen = when {
+                                                                velocityY < -flingPxPerSec -> true
+                                                                velocityY > flingPxPerSec -> false
+                                                                totalDy < -swipeThreshPx -> true
+                                                                totalDy > swipeThreshPx -> false
+                                                                else -> latestHistoryOpen
+                                                            }
+                                                        }
+                                                        return@awaitEachGesture
+                                                    }
+
+                                                    // Hold reached >= 250ms: resize only when History is open.
+                                                    if (!latestHistoryOpen) {
+                                                        while (true) {
+                                                            val ev = awaitPointerEvent(PointerEventPass.Main)
+                                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                            if (!ch.pressed) break
+                                                        }
+                                                        return@awaitEachGesture
+                                                    }
+
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    resizingChart = true
+                                                    val holdStartRootY = headerCoordsRef[0]?.localToRoot(lastPos)?.y
+                                                        ?: lastRootY
+                                                    val startHeight = latestDisplayedChartDp
+                                                    var currentHeight = startHeight
+                                                    try {
+                                                        while (true) {
+                                                            val ev = awaitPointerEvent(PointerEventPass.Main)
+                                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                            if (!ch.pressed) {
+                                                                ch.consume()
+                                                                break
+                                                            }
+                                                            val curRootY = headerCoordsRef[0]?.localToRoot(ch.position)?.y
+                                                                ?: ch.position.y
+                                                            val nextDp = (startHeight + (curRootY - holdStartRootY) / density.density)
+                                                                .coerceIn(latestMinDragDp, latestMaxDragDp)
+                                                            currentHeight = nextDp
+                                                            liveHeightDp = nextDp
+                                                            ch.consume()
+                                                        }
+                                                    } finally {
+                                                        resizingChart = false
+                                                        latestOnHeightCommit(currentHeight)
+                                                    }
+                                                }
+                                            }
                                         } else {
                                             Modifier
                                         },
@@ -1747,35 +2072,40 @@ internal fun BrktExpandedVisualsOverlay(
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 if (showHistoryToggle) {
-                                    Row(
+                                    Box(
                                         Modifier
                                             .fillMaxWidth()
-                                            .press(
-                                                if (historyOpen) "Collapse trade history" else "Expand trade history",
-                                            ) { historyOpen = !historyOpen }
+                                            .onSizeChanged { historyRowHeightPx = it.height.toFloat() }
+                                            .semantics {
+                                                contentDescription =
+                                                    if (historyOpen) "Collapse trade history" else "Expand trade history"
+                                                role = Role.Button
+                                                onClick {
+                                                    historyOpen = !historyOpen
+                                                    true
+                                                }
+                                            }
                                             .padding(vertical = 2.dp),
-                                        Arrangement.SpaceBetween,
-                                        Alignment.CenterVertically,
                                     ) {
                                         Txt(
                                             if (historyOpen) "History" else "Pull up for history",
+                                            Modifier.align(Alignment.CenterStart),
                                             size = 10,
                                             color = Colors.Muted,
                                             weight = FontWeight.Medium,
                                         )
-                                        Box(
-                                            Modifier
-                                                .width(34.dp)
-                                                .height(3.5.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(Colors.Line),
+                                        BrktResizeGrabber(
+                                            resizing = resizingChart,
+                                            modifier = Modifier.align(Alignment.Center),
                                         )
                                         IconView(
                                             Icon.Down,
                                             11,
                                             Colors.Muted,
                                             2.0,
-                                            Modifier.graphicsLayer { rotationZ = chevronRot },
+                                            Modifier
+                                                .align(Alignment.CenterEnd)
+                                                .graphicsLayer { rotationZ = chevronRot },
                                         )
                                     }
                                 }

@@ -155,6 +155,7 @@ private fun MainScreens(app: SignalApp) {
     val brktOrderFormat by app.brktOrderFormat.collectAsStateWithLifecycle()
     val brktRememberEnterNow by app.brktRememberEnterNow.collectAsStateWithLifecycle()
     val brktSavedEnterNowMode by app.brktSavedEnterNowMode.collectAsStateWithLifecycle()
+    val resultsChartHeightDp by app.resultsChartHeightDp.collectAsStateWithLifecycle()
     val now by rememberNow()
     val settings = rememberSettings(app)
     val brktSettings = rememberBrktSettings(app)
@@ -323,6 +324,8 @@ private fun MainScreens(app: SignalApp) {
                                 settings = v5Value,
                                 timeDisplay = timeDisplay,
                                 backtestDelta = v5BacktestDelta,
+                                chartHeightDp = resultsChartHeightDp,
+                                onChartHeightChange = app::setResultsChartHeightDp,
                                 loadSnapshotCandles = { sym, interval, start, end ->
                                     app.candles.loadRange(sym, interval, start, end)
                                 },
@@ -338,6 +341,8 @@ private fun MainScreens(app: SignalApp) {
                                 botDemoResults = botDemoResults,
                                 botLiveResults = botLiveResults,
                                 timeDisplay = timeDisplay,
+                                chartHeightDp = resultsChartHeightDp,
+                                onChartHeightChange = app::setResultsChartHeightDp,
                                 loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                             )
                         }
