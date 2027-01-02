@@ -131,6 +131,8 @@ import io.github.serogee.signal.ui.theme.Colors
 import io.github.serogee.signal.ui.theme.Icon
 import io.github.serogee.signal.ui.theme.IconView
 import io.github.serogee.signal.ui.theme.Txt
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -1166,7 +1168,14 @@ private fun buildV5LiveKpiSections(
     val avgRPerTrade = if (!hasTrades) 0.0 else period.r / period.trades
     val activeDays = liveDays.filter { it.trades > 0 }
     val greenDays = activeDays.count { it.r > 1e-6 }
-    val avgStop = if (hasTrades) "${short(defaultSlPct * 100.0)}%" else "-"
+    val avgStop = if (hasTrades) {
+        BigDecimal.valueOf(defaultSlPct * 100.0)
+            .setScale(2, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString() + "%"
+    } else {
+        "-"
+    }
 
     val primary = listOf(
         BrktKpiTile("Avg R / trade", if (hasTrades) inR(avgRPerTrade, 2) else "-", if (hasTrades) sign(avgRPerTrade) else Colors.Muted),

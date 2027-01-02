@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -368,16 +369,27 @@ internal fun rememberBarZoomAnimator(
     val scope = rememberCoroutineScope()
     val latestZoom by rememberUpdatedState(currentZoom)
     val latestOnZoom by rememberUpdatedState(onZoomChange)
+    val ownedJobRef = remember(yZoomState) { arrayOfNulls<Job>(1) }
+    DisposableEffect(yZoomState) {
+        onDispose {
+            val owned = ownedJobRef[0]
+            if (owned != null && yZoomState.zoomAnimJob === owned) {
+                yZoomState.cancelZoomAnimation()
+            }
+            ownedJobRef[0] = null
+        }
+    }
     return remember(yZoomState) {
         { rawTarget ->
             val target = rawTarget.coerceIn(0.5f, 3.0f)
             yZoomState.cancelZoomAnimation()
             if (abs(target - latestZoom) < 0.005f) {
+                ownedJobRef[0] = null
                 latestOnZoom(target)
             } else {
                 yZoomState.activeZoomTarget = target
                 val startZoom = latestZoom
-                yZoomState.zoomAnimJob = scope.launch {
+                val job = scope.launch {
                     try {
                         var startNs = 0L
                         while (true) {
@@ -398,6 +410,8 @@ internal fun rememberBarZoomAnimator(
                         }
                     }
                 }
+                ownedJobRef[0] = job
+                yZoomState.zoomAnimJob = job
             }
         }
     }
@@ -739,7 +753,7 @@ internal fun BrktZoomableBarChart(
 
     val latestAutoBounds by rememberUpdatedState(autoBounds)
 
-    LaunchedEffect(yState.yAuto, yState.yCenter, yState.yZoom, yState.yBaseRPerPx, plotHPx) {
+    LaunchedEffect(yState, yState.resetToken, yState.yAuto, yState.yCenter, yState.yZoom, yState.yBaseRPerPx, plotHPx) {
         if (!yState.yAuto && yState.yBaseRPerPx > 0.0 && plotHPx > 1f) {
             val span = max(0.2, (yState.yBaseRPerPx * plotHPx) / yState.yZoom)
             dispYMin = yState.yCenter - span / 2.0
@@ -750,9 +764,9 @@ internal fun BrktZoomableBarChart(
     LaunchedEffect(yState.yAuto, yState, yState.resetToken) {
         if (!yState.yAuto) return@LaunchedEffect
         while (yState.yAuto) {
-            snapshotFlow { latestAutoBounds }.first { (tMin, tMax) ->
-                !dispYMin.isNaN() && !dispYMax.isNaN() &&
-                    (abs(tMin - dispYMin) > 0.008 || abs(tMax - dispYMax) > 0.008)
+            snapshotFlow { Triple(latestAutoBounds, dispYMin, dispYMax) }.first { (target, curMin, curMax) ->
+                !curMin.isNaN() && !curMax.isNaN() &&
+                    (abs(target.first - curMin) > 0.008 || abs(target.second - curMax) > 0.008)
             }
             var lastNs = 0L
             while (yState.yAuto) {

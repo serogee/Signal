@@ -327,10 +327,12 @@ class BrktBotScreenTest : Screenshots() {
     }
 
     @Test
-    fun `zero balance live switch sheet hides 3750 percent peak margin and small wallet tier tiles clamp to 0_65 floor`() {
-        val zeroLiveStatus = contractStatus.copy(
-            hasLiveKeys = false,
-            live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+    fun `zero balance live switch sheet hides 3750 percent peak margin and missing keys render muted dashes`() {
+        var botStatus by mutableStateOf(
+            contractStatus.copy(
+                hasLiveKeys = true,
+                live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+            ),
         )
         show {
             WithBar(Tab.Bot, dot = null) {
@@ -338,7 +340,7 @@ class BrktBotScreenTest : Screenshots() {
                     strategy = Strategy.BRKT,
                     botSettings = BrktBotSettings(enabled = false, mode = BotMode.DEMO),
                     appBrkt = BrktSettings(),
-                    status = Read(zeroLiveStatus),
+                    status = Read(botStatus),
                     results = null,
                     now = now,
                     onSwitchStrategy = {},
@@ -353,10 +355,17 @@ class BrktBotScreenTest : Screenshots() {
         }
         compose.onNodeWithContentDescription("Bot mode, Demo Bot").performClick()
         compose.onNodeWithContentDescription("Select Live Bot").performClick()
-        compose.onNodeWithText("Switch to Live Bot").assertIsDisplayed()
+        assertEquals(2, compose.onAllNodesWithText("Switch to Live Bot").fetchSemanticsNodes().size)
         compose.onNodeWithText("0.00 USDT").assertIsDisplayed()
         compose.onNodeWithText("-").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("3750% of wallet").fetchSemanticsNodes().isEmpty())
+
+        // Without Live API keys configured, balance / 1R / peak rows all display muted "-" and disable CTA.
+        compose.runOnIdle { botStatus = botStatus.copy(hasLiveKeys = false) }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("0.00 USDT").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("-").fetchSemanticsNodes().size >= 3)
+        compose.onNodeWithText("API keys required in .env").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test

@@ -481,7 +481,7 @@ private fun MainScreens(app: SignalApp) {
                             val observedAt = botStatus?.value?.updatedAt ?: now
                             val expectedEpoch = botStatus?.value?.demo?.demoEpoch
                             app.scope.launch {
-                                brktBotSettings.flushAndAwait()
+                                if (!brktBotSettings.flushAndAwait()) return@launch
                                 app.database.sendBrktBotAction(
                                     action = BotActionKind.RESET_DEMO,
                                     mode = BotMode.DEMO,

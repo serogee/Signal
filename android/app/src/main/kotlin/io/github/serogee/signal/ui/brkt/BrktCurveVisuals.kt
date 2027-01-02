@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -415,6 +416,16 @@ internal fun rememberCurveZoomAnimator(
 ): (Float) -> Unit {
     val scope = rememberCoroutineScope()
     val currentCount by rememberUpdatedState(pointCount)
+    val ownedJobRef = remember(state) { arrayOfNulls<Job>(1) }
+    DisposableEffect(state) {
+        onDispose {
+            val owned = ownedJobRef[0]
+            if (owned != null && state.zoomAnimJob === owned) {
+                state.cancelZoomAnimation()
+            }
+            ownedJobRef[0] = null
+        }
+    }
     return remember(state) {
         { rawTarget ->
             val count = currentCount
@@ -422,11 +433,12 @@ internal fun rememberCurveZoomAnimator(
             val target = rawTarget.coerceIn(MIN_CURVE_ZOOM, maxZoom)
             state.cancelZoomAnimation()
             if (count <= 2 || abs(target - state.zoom) < 0.005f) {
+                ownedJobRef[0] = null
                 state.zoomTo(target, count)
             } else {
                 state.activeZoomTarget = target
                 val startZoom = state.zoom
-                state.zoomAnimJob = scope.launch {
+                val job = scope.launch {
                     try {
                         var startNs = 0L
                         while (true) {
@@ -447,6 +459,8 @@ internal fun rememberCurveZoomAnimator(
                         }
                     }
                 }
+                ownedJobRef[0] = job
+                state.zoomAnimJob = job
             }
         }
     }
@@ -758,7 +772,7 @@ internal fun BrktInteractiveCurveCanvas(
         }
     }
 
-    LaunchedEffect(series.points) {
+    LaunchedEffect(state, series.points) {
         val hadRange = state.anchorA != null && state.anchorB != null && state.anchorA != state.anchorB
         val mutated = state.clampFor(series.points.size)
         if (mutated || hadRange) {
@@ -795,7 +809,7 @@ internal fun BrktInteractiveCurveCanvas(
     val latestAutoBounds by rememberUpdatedState(autoBounds)
 
     // Keep local dispY synced when manual Y-zoom moves so returning to Auto glides smoothly from exact manual bounds.
-    LaunchedEffect(state.yAuto, state.yCenter, state.yZoom, state.yBaseRPerPx, plotHPx) {
+    LaunchedEffect(state, state.resetToken, state.yAuto, state.yCenter, state.yZoom, state.yBaseRPerPx, plotHPx) {
         if (!state.yAuto && state.yBaseRPerPx > 0.0 && plotHPx > 1f) {
             val manualSpan = max(0.1, (state.yBaseRPerPx * plotHPx) / state.yZoom)
             dispYMin = state.yCenter - manualSpan / 2.0
@@ -804,12 +818,12 @@ internal fun BrktInteractiveCurveCanvas(
     }
 
     // Critically damped smooth Auto-Y chase that keeps tracking continuously during pan, pinch, and button zoom.
-    LaunchedEffect(state.yAuto, pointCount, state.resetToken) {
+    LaunchedEffect(state.yAuto, state, pointCount, state.resetToken) {
         if (!state.yAuto || pointCount < 2) return@LaunchedEffect
         while (state.yAuto) {
-            snapshotFlow { latestAutoBounds }.first { (tMin, tMax) ->
-                !dispYMin.isNaN() && !dispYMax.isNaN() &&
-                    (abs(tMin - dispYMin) > AUTO_Y_SETTLE_EPS || abs(tMax - dispYMax) > AUTO_Y_SETTLE_EPS)
+            snapshotFlow { Triple(latestAutoBounds, dispYMin, dispYMax) }.first { (target, curMin, curMax) ->
+                !curMin.isNaN() && !curMax.isNaN() &&
+                    (abs(target.first - curMin) > AUTO_Y_SETTLE_EPS || abs(target.second - curMax) > AUTO_Y_SETTLE_EPS)
             }
             var lastNs = 0L
             while (state.yAuto) {
@@ -900,7 +914,7 @@ internal fun BrktInteractiveCurveCanvas(
     var activeEdgeLastX by remember { mutableFloatStateOf(0f) }
     var activeEdgePlotW by remember { mutableFloatStateOf(1f) }
 
-    LaunchedEffect(activeEdgeDir, activeEdgeMode) {
+    LaunchedEffect(state, activeEdgeDir, activeEdgeMode) {
         if (activeEdgeDir == 0) return@LaunchedEffect
         var lastNs = 0L
         while (activeEdgeDir != 0) {
