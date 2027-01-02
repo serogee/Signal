@@ -8,10 +8,15 @@ import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -97,8 +102,7 @@ class BrktBotSettingsState(
     private var read by mutableStateOf<Read<BrktBotSettings>?>(null)
     private var draft by mutableStateOf<BrktBotSettings?>(null)
     private var saving: Job? = null
-    private var inFlightSave: Job? = null
-    private var lastSaveOk = true
+    private var inFlightSave: Deferred<Boolean>? = null
 
     val value get() = draft ?: read?.let { it.value ?: BrktBotSettings() }
 
@@ -127,10 +131,23 @@ class BrktBotSettingsState(
      */
     suspend fun flushAndAwait(): Boolean {
         if (draft != null) flushNow()
-        val job = inFlightSave ?: return lastSaveOk
-        if (!job.isActive) return lastSaveOk
-        val completed = withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.join(); true }
-        return if (completed == null) true else lastSaveOk
+        val job = inFlightSave ?: return true
+        val ok = if (job.isCancelled) {
+            false
+        } else {
+            try {
+                withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.await() } ?: true
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (inFlightSave === job && !ok) {
+            inFlightSave = null
+        }
+        return ok
     }
 
     /** Writes immediately without debounce; returns false if settings have not loaded yet. */
@@ -149,6 +166,7 @@ class BrktBotSettingsState(
         val current = value ?: BrktBotSettings()
         val next = current.copy(enabled = false)
         saving?.cancel()
+        inFlightSave = null
         draft = null
         read = Read(next)
         emergencyDisable(next)
@@ -162,13 +180,13 @@ class BrktBotSettingsState(
     }
 
     private fun launchSave(next: BrktBotSettings) {
-        lastSaveOk = true
         if (saveAwait == null) {
+            inFlightSave = null
             save(next)
             return
         }
-        inFlightSave = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            lastSaveOk = saveAwait.invoke(next)
+        inFlightSave = scope.async(start = CoroutineStart.UNDISPATCHED) {
+            saveAwait.invoke(next)
         }
     }
 

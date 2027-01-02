@@ -155,4 +155,33 @@ class SettingsStateTest {
         assertEquals(true, state.flushAndAwait())
         slowGate.complete(Unit)
     }
+
+    @Test
+    fun `overlapping saves do not clobber newer flushAndAwait and consumed failure does not brick later flushes`() = runTest {
+        val gate1 = CompletableDeferred<Boolean>()
+        val gate2 = CompletableDeferred<Boolean>()
+        var call = 0
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = {},
+            saveAwait = {
+                call++
+                if (call == 1) gate1.await() else gate2.await()
+            },
+        )
+        state.onRead(Read(BrktBotSettings(enabled = true, mode = BotMode.LIVE, lockOnFailingHealth = true)))
+
+        // Start slow save #1, then immediately overlap with save #2.
+        state.change { it.copy(leverage = 3) }
+        state.flushNow()
+        assertEquals(true, state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+
+        // Save #2 fails while save #1 later succeeds: flushAndAwait must observe save #2's false result!
+        gate2.complete(false)
+        gate1.complete(true)
+        assertFalse(state.flushAndAwait())
+
+        // Consumed failure must NOT permanently brick a later no-draft flushAndAwait (e.g. Reset Demo).
+        assertEquals(true, state.flushAndAwait())
+    }
 }

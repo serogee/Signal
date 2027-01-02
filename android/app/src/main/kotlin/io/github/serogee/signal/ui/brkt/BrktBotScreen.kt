@@ -808,6 +808,8 @@ fun BrktBotScreen(
                             maxLines = 3,
                         )
                     }
+                    val missingLiveKeys = isLiveTarget && liveStatus != null && !liveStatus.hasLiveKeys
+                    val hideLiveNumbers = statusLoading || missingLiveKeys
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -817,15 +819,22 @@ fun BrktBotScreen(
                     ) {
                         ConfirmRow(
                             if (isLiveTarget) "Futures wallet" else "Demo portfolio",
-                            if (statusLoading) "Waiting for server" else "${fmtUsdt(targetAcc.walletUsdt)} USDT",
+                            when {
+                                statusLoading -> "Waiting for server"
+                                missingLiveKeys -> "-"
+                                else -> "${fmtUsdt(targetAcc.walletUsdt)} USDT"
+                            },
+                            valueColor = if (missingLiveKeys) Colors.Muted else Colors.Text,
                         )
                         ConfirmRow(
                             "Effective 1R / Runway",
-                            if (statusLoading) "-" else "${fmtUsdt(targetPreview.effectiveRiskUsdt)} USDT (${targetPreview.runwayR}R)",
+                            if (hideLiveNumbers) "-" else "${fmtUsdt(targetPreview.effectiveRiskUsdt)} USDT (${targetPreview.runwayR}R)",
+                            valueColor = if (hideLiveNumbers) Colors.Muted else Colors.Text,
                         )
                         ConfirmRow(
                             "Peak margin (${capMode.pillLabel})",
-                            if (statusLoading || targetAcc.walletUsdt <= 0.0) "-" else "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
+                            if (hideLiveNumbers || targetAcc.walletUsdt <= 0.0) "-" else "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
+                            valueColor = if (hideLiveNumbers || targetAcc.walletUsdt <= 0.0) Colors.Muted else Colors.Text,
                         )
                         ConfirmRow(
                             "Safety lock / Margin",
@@ -833,7 +842,6 @@ fun BrktBotScreen(
                             last = true,
                         )
                     }
-                    val missingLiveKeys = isLiveTarget && liveStatus != null && !liveStatus.hasLiveKeys
                     WideButton(
                         text = when {
                             statusLoading -> "Waiting for server status"
@@ -1296,7 +1304,7 @@ private fun BotOpenPositionRow(
 }
 
 @Composable
-private fun ConfirmRow(label: String, value: String, last: Boolean = false) {
+private fun ConfirmRow(label: String, value: String, last: Boolean = false, valueColor: Color = Colors.Text) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1306,6 +1314,6 @@ private fun ConfirmRow(label: String, value: String, last: Boolean = false) {
         Alignment.CenterVertically,
     ) {
         Txt(label, size = 12, color = Colors.Muted)
-        Txt(value, size = 12, weight = FontWeight.SemiBold)
+        Txt(value, size = 12, color = valueColor, weight = FontWeight.SemiBold)
     }
 }

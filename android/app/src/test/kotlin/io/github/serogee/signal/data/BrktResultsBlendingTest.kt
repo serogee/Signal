@@ -754,5 +754,31 @@ class BrktResultsBlendingTest {
         assertEquals(0, emptyMerged.trades)
         assertEquals(3, emptyMerged.skippedCount)
         assertEquals(2, emptyMerged.liveSkippedCount)
+
+        // ALL with paper == null and 0 bot trades still preserves live and demo skip counts.
+        val paperNullAll = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = null,
+            demo = BotResultsPeriod(from = t0, won = 0, trades = 0, skippedCount = 1),
+            live = liveDayWithSkip,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+        )
+        assertEquals(0, paperNullAll.trades)
+        assertEquals(3, paperNullAll.skippedCount)
+        assertEquals(2, paperNullAll.liveSkippedCount)
+
+        // LIVE filter with 0 trades still preserves liveSkippedCount.
+        val liveZeroTrades = blendBrktResults(
+            source = BrktResultsSource.LIVE,
+            paper = null,
+            demo = null,
+            live = liveDayWithSkip,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+        )
+        assertEquals(0, liveZeroTrades.trades)
+        assertEquals(2, liveZeroTrades.skippedCount)
+        assertEquals(2, liveZeroTrades.liveSkippedCount)
     }
 }
