@@ -687,4 +687,54 @@ class BrktCurveVisualsTest : Screenshots() {
             ),
         )
     }
+
+    @Test
+    fun `replacing CurveInteractionState with same pointCount keeps Auto-Y tracking and sibling disposal keeps zoom alive`() {
+        val series = sampleSeries(withUsdt = true)
+        var curveState by mutableStateOf(CurveInteractionState())
+        val sharedBarState = BarYZoomState()
+        var showSiblingAnimator by mutableStateOf(true)
+        var barZoom by mutableStateOf(1.0f)
+        lateinit var primaryAnimateBar: (Float) -> Unit
+        show {
+            Column(Modifier.fillMaxSize()) {
+                primaryAnimateBar = rememberBarZoomAnimator(barZoom, sharedBarState) { barZoom = it }
+                if (showSiblingAnimator) {
+                    rememberBarZoomAnimator(barZoom, sharedBarState) { barZoom = it }
+                }
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(220.dp),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Replace state instance while keeping exact same pointCount, then zoom + pan under Auto-Y.
+        compose.runOnIdle {
+            curveState = CurveInteractionState()
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            curveState.zoomTo(3.5f, series.points.size)
+            curveState.panTo(3.0f, series.points.size)
+        }
+        compose.waitForIdle()
+        assertEquals(3.5f, curveState.zoom, 0.001f)
+
+        // Disposing a sibling rememberBarZoomAnimator must NOT cancel the primary animator's zoom.
+        compose.runOnIdle {
+            primaryAnimateBar(2.0f)
+            showSiblingAnimator = false
+        }
+        compose.waitForIdle()
+        assertEquals(2.0f, barZoom, 0.01f)
+    }
 }

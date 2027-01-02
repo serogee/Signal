@@ -448,4 +448,11 @@ class ResultsScreenTest : Screenshots() {
         compose.onNodeWithText("−$1.20").assertIsDisplayed()
         compose.onNodeWithText("Backtest 41%").assertDoesNotExist()
     }
+
+    @Test
+    fun `v5 live avg stop formats fractional stop losses cleanly without float noise`() {
+        showResults(results, settings = Settings(stopLoss = 3.5))
+        compose.onNodeWithText("3.5%").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("3.5000000000000004%").fetchSemanticsNodes().size)
+    }
 }
