@@ -1282,6 +1282,7 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
     add: () => {
       streamAdds++;
     },
+    remove: () => {},
     drop: () => {},
     close: () => {},
     onCandleClose: () => () => {},
@@ -1290,32 +1291,51 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
     add: () => {
       brktStreamAdds++;
     },
+    remove: () => {},
     drop: () => {},
     close: () => {},
     onCandleClose: () => () => {},
   };
+  const validV5Memory = {
+    alertNumber: 0,
+    unsent: [],
+    coins: {
+      WIFUSDT: {
+        kind: 'volatile' as const,
+        rank: 1,
+        decimals: 4,
+        tick: 0.0001,
+        step: 0.01,
+        memory: { bigger: '15m' as const, trade: null, alertedAt: 0 },
+      },
+    },
+  } as unknown as NonNullable<Awaited<ReturnType<Store['load']>>['memory']>;
+  const validBrktMemory = {
+    alertNumber: 0,
+    lastScanDay: 0,
+    unsent: [],
+    brkt2SettingsMigrated: true,
+    currentMarket: null,
+    previousMarket: null,
+    coins: {
+      ARCUSDT: {
+        kind: 'volatile' as const,
+        rank: 1,
+        decimals: 4,
+        tick: 0.0001,
+        step: 0.01,
+        memory: { trade: null, shadowTrade: null, lastBarTime: 0 },
+      },
+    },
+  } as unknown as NonNullable<Awaited<ReturnType<NonNullable<Store['brkt']>['load']>>['memory']>;
+
   const store2: Store = {
     load: async () => {
       await loadGate;
       return {
         scan: null,
         orders: [],
-        memory: {
-          coins: [
-            {
-              symbol: 'WIFUSDT',
-              kind: 'volatile',
-              decimals: 4,
-              tick: 0.0001,
-              barTime: 0,
-              trade: null,
-            },
-          ],
-          alerts: [],
-          day: 0,
-          nextAlert: 1,
-          sent: [],
-        } as unknown as NonNullable<Awaited<ReturnType<Store['load']>>['memory']>,
+        memory: validV5Memory,
         trades: [],
       };
     },
@@ -1327,23 +1347,7 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
     deleteOld: async () => {},
     brkt: {
       load: async () => ({
-        memory: {
-          coins: [
-            {
-              symbol: 'ARCUSDT',
-              kind: 'volatile',
-              decimals: 4,
-              tick: 0.0001,
-              barTime: 0,
-              trade: null,
-            },
-          ],
-          alerts: [],
-          day: 0,
-          nextAlert: 1,
-          sent: [],
-          brkt2SettingsMigrated: true,
-        } as unknown as NonNullable<Awaited<ReturnType<NonNullable<Store['brkt']>['load']>>['memory']>,
+        memory: validBrktMemory,
         trades: [],
       }),
       watch: () => {
@@ -1390,4 +1394,21 @@ test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cle
   assert.equal(streamAdds, 0, 'mid-boot stop must not open V5 WebSockets via Watcher');
   assert.equal(brktStreamAdds, 0, 'mid-boot stop must not open Brkt3 WebSockets via BrktWatcher');
   assert.equal(s2['quietWindowHook'], null);
+
+  // Control check: the exact same valid fixtures DO call stream.add when start() is not stopped.
+  const sControl = new Server(
+    store2,
+    async () => {},
+    () => {},
+    fakeStream as unknown as ConstructorParameters<typeof Server>[3],
+    null,
+    null,
+    null,
+    bot2,
+    fakeBrktStream as unknown as ConstructorParameters<typeof Server>[8],
+  );
+  await sControl.start();
+  assert.ok(streamAdds > 0, 'valid V5 fixture actually subscribes WebSocket on normal start');
+  assert.ok(brktStreamAdds > 0, 'valid Brkt3 fixture actually subscribes WebSocket on normal start');
+  await sControl.stop();
 });
