@@ -136,7 +136,7 @@ data class BrktBacktestStats(
     val rPerTrade: Double get() = if (trades == 0) 0.0 else totalR / trades
     val rPerMonth: Double get() = totalR / (spanDays / DAYS_PER_MONTH)
     val rPerYear: Double get() = totalR / (spanDays / DAYS_PER_YEAR)
-    val calmar: Double get() = if (maxDd <= 0.0) 0.0 else totalR / maxDd
+    val calmar: Double get() = if (maxDd <= 0.0) 0.0 else rPerYear / maxDd
     val tradesPerWeek: Double get() = trades / (spanDays / 7.0)
 }
 
