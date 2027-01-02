@@ -3024,3 +3024,186 @@ test('PR1 follow-up: mid-run recoveryIncomplete updates liveLedger.open and re-g
 
   await bot.stop();
 });
+
+test('Audit follow-up: top-level 503 with pending entry gates :00 entries and same-bar pending halts candidate #2', async () => {
+  let now = BASE + 3_000;
+  let hasPending = false;
+  let failStartupRecover = false;
+  let startupRecoverCalls = 0;
+  let openedSymbols: string[] = [];
+
+  const store = new FakeBotStore();
+  store.saved.settings = {
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    enabled: true,
+    mode: 'LIVE',
+    lockOnFailingHealth: false,
+  };
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    hasPendingEntries: () => hasPending,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 100 }),
+    getSymbolMaxLeverage: async () => 10,
+    startupRecover: async (savedOpen) => {
+      startupRecoverCalls++;
+      if (failStartupRecover) {
+        return {
+          walletUsdt: 100,
+          freeMarginUsdt: 100,
+          lockedMarginUsdt: 0,
+          unrealizedPnlUsdt: 0,
+          openPositions: [...savedOpen],
+          closedTrades: [],
+          errors: [],
+          lockReason: null,
+          degradedOutage: true,
+          recoveryIncomplete: true,
+        };
+      }
+      hasPending = false;
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [...savedOpen],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+        recoveryIncomplete: false,
+      };
+    },
+    openPosition: async (req) => {
+      openedSymbols.push(req.candidate.symbol);
+      // First candidate leaves a pending entry behind (e.g. deferred immediate SL 503).
+      hasPending = true;
+      return { ok: false, kind: 'IMMEDIATE_SL', reason: 'deferred close' };
+    },
+    closePositionManual: async () => null,
+    reconcile: async (open) => {
+      if (hasPending && failStartupRecover) {
+        return {
+          walletUsdt: 100,
+          freeMarginUsdt: 100,
+          lockedMarginUsdt: 0,
+          unrealizedPnlUsdt: 0,
+          openPositions: [...open],
+          closedTrades: [],
+          errors: [],
+          lockReason: null,
+          degradedOutage: true,
+          recoveryIncomplete: true,
+        };
+      }
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 100,
+        lockedMarginUsdt: 0,
+        unrealizedPnlUsdt: 0,
+        openPositions: [...open],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+      };
+    },
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    sendAlerts: async () => {},
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(bot.currentStatus()?.startupRecovered, true);
+  assert.equal(startupRecoverCalls, 1);
+
+  // 1. Candidate #1 leaves bot-pending.json -> candidate #2 must NOT execute in the same :00 bar!
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'ARCUSDT',
+        rank: 1,
+        barOpenTime: BASE - HOUR,
+        barCloseTime: BASE - 1,
+        openedAt: BASE,
+      }),
+      makeCandidate({
+        symbol: 'WIFUSDT',
+        rank: 2,
+        barOpenTime: BASE - HOUR,
+        barCloseTime: BASE - 1,
+        openedAt: BASE,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.deepEqual(openedSymbols, ['ARCUSDT'], 'candidate #2 halted once candidate #1 left pending entry');
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
+
+  // 2. Top-level 503 during pending reconcile resets startupRecovered=false even when degradedOutage=true,
+  //    and blocks the next :00 bar!
+  bot['startupRecovered'] = true;
+  failStartupRecover = true;
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(
+    bot.currentStatus()?.startupRecovered,
+    false,
+    'degradedOutage + recoveryIncomplete resets flag',
+  );
+
+  openedSymbols = [];
+  now = BASE + HOUR + 3_000;
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'WIFUSDT',
+        rank: 1,
+        barOpenTime: BASE,
+        barCloseTime: BASE + HOUR - 1,
+        openedAt: BASE + HOUR,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.deepEqual(openedSymbols, [], 'next :00 bar stays gated while pending recovery fails with 503');
+
+  // 3. Even if startupRecovered is true when :00 fires while hasPending=true, onBarSignals runs startupRecover first!
+  bot['startupRecovered'] = true;
+  failStartupRecover = true;
+  now = BASE + 2 * HOUR + 3_000;
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'WIFUSDT',
+        rank: 1,
+        barOpenTime: BASE + HOUR,
+        barCloseTime: BASE + 2 * HOUR - 1,
+        openedAt: BASE + 2 * HOUR,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.deepEqual(openedSymbols, [], 'onBarSignals forces pending recovery before opening new :00 entries');
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
+
+  // 4. Once pending recovery heals, startupRecovered flips back to true!
+  failStartupRecover = false;
+  now += 30_000;
+  await bot.reconcile(now);
+  assert.equal(bot.currentStatus()?.startupRecovered, true);
+
+  await bot.stop();
+});

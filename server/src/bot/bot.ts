@@ -540,7 +540,7 @@ export class BrktBot {
         let liveRecoveryReady = true;
         if (this.botSettings.mode === 'LIVE' && this.botSettings.enabled) {
           if (!this.locks.LIVE.locked) {
-            await this.recoverLiveIfNeeded(liveNow, alerts, newLiveTrades);
+            await this.recoverLiveIfNeeded(liveNow, alerts, newLiveTrades, true);
           }
           if (!this.startupRecovered && this.liveExecutor && this.hasLiveKeys) {
             liveRecoveryReady = false;
@@ -589,6 +589,10 @@ export class BrktBot {
           });
           for (const candidate of sorted) {
             if (this.locks[this.botSettings.mode].locked || !this.acceptingEntries) break;
+            if (this.botSettings.mode === 'LIVE' && this.liveExecutor?.hasPendingEntries?.()) {
+              this.startupRecovered = false;
+              break;
+            }
             await this.tryOpenCandidate(candidate, alerts, newLiveTrades, liveNow);
           }
         }
@@ -969,8 +973,10 @@ export class BrktBot {
     now: number,
     alerts: BotAlertDocument[],
     newLiveTrades: BotClosedTrade[],
+    forceIfPending = false,
   ): Promise<boolean> {
-    if (this.startupRecovered || !this.liveExecutor || !this.hasLiveKeys) return false;
+    const hasPending = forceIfPending && Boolean(this.liveExecutor?.hasPendingEntries?.());
+    if ((this.startupRecovered && !hasPending) || !this.liveExecutor || !this.hasLiveKeys) return false;
     const leased = await this.renewLiveLease(now);
     if (!leased) return false;
     this.inFlight = true;
@@ -985,6 +991,7 @@ export class BrktBot {
         this.evaluatePostCloseLocks('LIVE', alerts, now);
       }
       if (rec.degradedOutage || rec.recoveryIncomplete) {
+        this.startupRecovered = false;
         return false;
       }
       this.startupRecovered = true;
@@ -1016,6 +1023,7 @@ export class BrktBot {
       }
       return true;
     } catch (error) {
+      if (hasPending) this.startupRecovered = false;
       this.log(`Live startup recovery failed: ${messageOf(error)}`);
       return false;
     } finally {
@@ -1424,13 +1432,13 @@ export class BrktBot {
     newLiveTrades: BotClosedTrade[],
     now: number,
   ): void {
+    if (rec.recoveryIncomplete) {
+      this.startupRecovered = false;
+    }
     if (!rec.degradedOutage) {
       if (!rec.authHardLock) {
         this.liveAuthBlocked = false;
         this.liveAuthRetryAfter = 0;
-      }
-      if (rec.recoveryIncomplete) {
-        this.startupRecovered = false;
       }
       if (this.liveLedger.startingUsdt <= 0 && rec.walletUsdt > 0) {
         this.liveLedger.startingUsdt = rec.walletUsdt;
