@@ -105,6 +105,8 @@ export interface LiveReconcileOutput {
   errors: { key: string; symbol: string | null; title: string; detail: string }[];
   lockReason: string | null;
   degradedOutage: boolean;
+  /** True when startupRecover had a partial Step 1-3 symbol failure while balance/positionRisk succeeded. */
+  recoveryIncomplete?: boolean;
   /** Internal-only signal that Binance rejected auth/mode (HARD_LOCK_CODES) to throttle retries safely. */
   authHardLock?: boolean;
 }
@@ -982,7 +984,7 @@ export class BrktBot {
       if (newLiveTrades.length > 0) {
         this.evaluatePostCloseLocks('LIVE', alerts, now);
       }
-      if (rec.degradedOutage) {
+      if (rec.degradedOutage || rec.recoveryIncomplete) {
         return false;
       }
       this.startupRecovered = true;
@@ -1423,8 +1425,13 @@ export class BrktBot {
     now: number,
   ): void {
     if (!rec.degradedOutage) {
-      this.liveAuthBlocked = false;
-      this.liveAuthRetryAfter = 0;
+      if (!rec.authHardLock) {
+        this.liveAuthBlocked = false;
+        this.liveAuthRetryAfter = 0;
+      }
+      if (rec.recoveryIncomplete) {
+        this.startupRecovered = false;
+      }
       if (this.liveLedger.startingUsdt <= 0 && rec.walletUsdt > 0) {
         this.liveLedger.startingUsdt = rec.walletUsdt;
       }

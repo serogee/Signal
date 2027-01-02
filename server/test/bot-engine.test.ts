@@ -2892,3 +2892,135 @@ test('v0.7.7 PR 1: reconcile uses fresh post-queue now, IMMEDIATE_SL without clo
 
   await bot.stop();
 });
+
+test('PR1 follow-up: mid-run recoveryIncomplete updates liveLedger.open and re-gates startupRecovered until healed', async () => {
+  let now = BASE;
+  let hasPending = false;
+  let startupRecoverCalls = 0;
+  let nextRecoverIncomplete = true;
+  let openCalls = 0;
+  const openPosA: BotOpenPosition = {
+    tradeId: 'SYMAUSDT-1',
+    mode: 'LIVE',
+    symbol: 'SYMAUSDT',
+    side: 'LONG',
+    openedAt: BASE - HOUR,
+    barOpenTime: BASE - 2 * HOUR,
+    qty: 10,
+    initialQty: 10,
+    stepDecimals: 0,
+    entrySignal: 1,
+    fillPrice: 1,
+    markPrice: 1.02,
+    stopLoss: 0.9,
+    takeProfit: 1.2,
+    slPct: 0.1,
+    tpPct: 0.2,
+    leverage: 4,
+    plannedRiskUsdt: 1,
+    actualRiskUsdt: 1,
+    marginUsdt: 2.5,
+    unrealizedPnlUsdt: 0.2,
+    unrealizedR: 0.2,
+    slArmed: true,
+    tpArmed: true,
+    tpOrderType: 'LIMIT',
+    decimals: 4,
+    confidenceScore: 4,
+    confidenceTier: 'HIGH',
+  };
+
+  const store = new FakeBotStore();
+  store.saved.settings = {
+    ...DEFAULT_BRKT_BOT_SETTINGS,
+    enabled: true,
+    mode: 'LIVE',
+    lockOnFailingHealth: false,
+  };
+  const liveExecutor: LiveBotExecutor = {
+    hasInFlightOrder: () => false,
+    hasPendingEntries: () => hasPending,
+    fetchBalance: async () => ({ walletUsdt: 100, freeMarginUsdt: 97.5 }),
+    getSymbolMaxLeverage: async () => 10,
+    startupRecover: async () => {
+      startupRecoverCalls++;
+      return {
+        walletUsdt: 100,
+        freeMarginUsdt: 97.5,
+        lockedMarginUsdt: 2.5,
+        unrealizedPnlUsdt: 0.2,
+        openPositions: startupRecoverCalls === 1 ? [] : [openPosA],
+        closedTrades: [],
+        errors: [],
+        lockReason: null,
+        degradedOutage: false,
+        recoveryIncomplete: startupRecoverCalls === 1 ? false : nextRecoverIncomplete,
+      };
+    },
+    openPosition: async () => {
+      openCalls++;
+      return { ok: false, kind: 'SKIP', reason: 'mock' };
+    },
+    closePositionManual: async () => null,
+    reconcile: async () => ({
+      walletUsdt: 100,
+      freeMarginUsdt: 97.5,
+      lockedMarginUsdt: 2.5,
+      unrealizedPnlUsdt: 0.2,
+      openPositions: [openPosA],
+      closedTrades: [],
+      errors: [],
+      lockReason: null,
+      degradedOutage: false,
+      recoveryIncomplete: hasPending,
+    }),
+  };
+
+  const bot = new BrktBot({
+    store,
+    env: { ...DEMO_ENV, mainnetApiKey: 'k', mainnetApiSecret: 's' },
+    sendAlerts: async () => {},
+    now: () => now,
+    lotRules: seededLots(),
+    liveExecutor,
+    reconcileIntervalMs: 0,
+  });
+  await bot.start(DEFAULT_BRKT_SETTINGS);
+  assert.equal(bot.currentStatus()?.startupRecovered, true);
+
+  // Mid-run reconcile delegates to startupRecover and returns degradedOutage=false + recoveryIncomplete=true:
+  // SYMAUSDT MUST be adopted into liveLedger.open AND startupRecovered MUST flip back to false!
+  hasPending = true;
+  now += 30_000;
+  await bot.reconcile();
+  assert.equal(bot.currentStatus()?.openPositions.length, 1);
+  assert.equal(bot.currentStatus()?.openPositions[0].symbol, 'SYMAUSDT');
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
+
+  // Next :00 bar while recoveryIncomplete stays true -> recoverLiveIfNeeded retries and keeps :00 entries gated!
+  now = BASE + HOUR + 3_000;
+  await bot.onBarSignals({
+    candidates: [
+      makeCandidate({
+        symbol: 'WIFUSDT',
+        barOpenTime: BASE,
+        barCloseTime: BASE + HOUR - 1,
+        openedAt: BASE + HOUR,
+      }),
+    ],
+    barUpdates: [],
+    paperTrades: [],
+    now,
+  });
+  assert.equal(openCalls, 0, 'new :00 entries stay blocked while recoveryIncomplete persists');
+  assert.equal(bot.currentStatus()?.startupRecovered, false);
+
+  // Once recovery heals (recoveryIncomplete=false), startupRecovered flips back to true!
+  hasPending = false;
+  nextRecoverIncomplete = false;
+  now += 30_000;
+  await bot.reconcile();
+  assert.equal(bot.currentStatus()?.startupRecovered, true);
+
+  await bot.stop();
+});
