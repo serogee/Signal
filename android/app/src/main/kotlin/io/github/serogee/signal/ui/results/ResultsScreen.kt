@@ -1236,19 +1236,19 @@ private fun buildV5LiveKpiSections(
         Span.Month -> 30.0
         Span.All -> null
     }
-    val spanDays = computeLiveSpanDays(
-        hasTrades = hasTrades,
-        periodFromMs = period.from,
-        accountAllFromMs = accountAllFromMs,
-        nowMs = now,
-        maxSpanDays = maxSpanDays,
-    )
     val (tradeSeq, hasExact) = extractLiveAnalyticsTrades(
         trades = period.trades,
         curvePoints = enrichedCurvePoints,
         curve = period.curve,
     )
     val spanEndMs = maxOf(now, tradeSeq.lastOrNull()?.timeMs ?: now)
+    val spanDays = computeLiveSpanDays(
+        hasTrades = hasTrades,
+        periodFromMs = period.from,
+        accountAllFromMs = accountAllFromMs,
+        nowMs = spanEndMs,
+        maxSpanDays = maxSpanDays,
+    )
     val analytics = computeResultsAnalytics(
         trades = period.trades,
         totalR = period.r,

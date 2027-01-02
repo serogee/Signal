@@ -16,6 +16,7 @@ private const val ANALYTICS_MIN_MS = 60_000L
 private const val ANALYTICS_DAYS_PER_MONTH = 30.4375
 private const val ANALYTICS_DAYS_PER_YEAR = 365.25
 private const val ANALYTICS_EPS = 1e-6
+private const val LIVE_SPAN_CLOCK_SKEW_DAYS = 5.0 / 1440.0
 
 /** Selectable return-pace modes inside the tappable CAGR KPI tile dropdown. */
 enum class CagrMetricMode(
@@ -76,6 +77,7 @@ data class ResultsAnalytics(
 ) {
     fun formatSharpe(): FormattedMetric {
         val v = sharpe ?: return FormattedMetric("-", MetricTone.MUTED)
+        if (!v.isFinite()) return FormattedMetric("-", MetricTone.MUTED)
         val rounded = BigDecimal.valueOf(v).setScale(2, RoundingMode.HALF_UP)
         if (rounded.compareTo(BigDecimal.ZERO) == 0) {
             return FormattedMetric("0.00", MetricTone.NEUTRAL)
@@ -90,6 +92,7 @@ data class ResultsAnalytics(
 
     fun formatCalmar(): FormattedMetric {
         val v = calmar ?: return FormattedMetric("-", MetricTone.MUTED)
+        if (!v.isFinite()) return FormattedMetric("-", MetricTone.MUTED)
         val rounded = BigDecimal.valueOf(v).setScale(1, RoundingMode.HALF_UP)
         if (rounded.compareTo(BigDecimal.ZERO) == 0) {
             return FormattedMetric("0.0", MetricTone.NEUTRAL)
@@ -161,8 +164,15 @@ fun computeLiveSpanDays(
     } else {
         periodFromMs
     }
+    val clampedByAccount = effectiveFrom != periodFromMs
     val raw = ((nowMs - effectiveFrom).coerceAtLeast(ANALYTICS_DAY_MS.toLong()) / ANALYTICS_DAY_MS).coerceAtLeast(1.0)
-    return if (maxSpanDays != null) minOf(raw, maxSpanDays) else raw
+    if (maxSpanDays == null) return raw
+    val adjusted = if (!clampedByAccount && raw >= maxSpanDays - LIVE_SPAN_CLOCK_SKEW_DAYS) {
+        maxSpanDays
+    } else {
+        raw
+    }
+    return minOf(adjusted, maxSpanDays)
 }
 
 /** Extracts chronological trades from Live full-history curvePoints (or un-truncated float curve fallback). */
@@ -205,7 +215,7 @@ fun extractBacktestAnalyticsTrades(
     curve: List<Float>,
 ): Pair<List<AnalyticsTrade>, Boolean> {
     if (trades <= 0) return emptyList<AnalyticsTrade>() to false
-    if (closedTrades.isNotEmpty()) return closedTrades to true
+    if (closedTrades.size == trades) return closedTrades to true
     return extractLiveAnalyticsTrades(trades, curvePoints, curve)
 }
 
@@ -317,7 +327,7 @@ fun computeResultsAnalytics(
             }
             eq += batchDelta
             if (eq >= peak - ANALYTICS_EPS) {
-                peak = eq
+                peak = max(peak, eq)
                 val start = underwaterStartMs
                 if (start != null) {
                     episodes += (batchTime - start).coerceAtLeast(0L)

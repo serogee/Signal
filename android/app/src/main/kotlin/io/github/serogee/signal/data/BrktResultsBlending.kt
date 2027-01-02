@@ -454,7 +454,7 @@ fun blendBrktResults(
             buildList {
                 if (liveSkips > 0) add("$liveSkips Live skip")
                 if (demoSkips > 0) add("$demoSkips Demo skip")
-                add("${p.trades} Paper")
+                if (p.trades > 0) add("${p.trades} Paper")
             }.joinToString(", ")
         } else {
             null

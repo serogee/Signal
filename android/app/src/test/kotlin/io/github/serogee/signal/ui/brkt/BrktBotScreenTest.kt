@@ -931,4 +931,57 @@ class BrktBotScreenTest : Screenshots() {
         compose.onAllNodesWithText("Unlock")[1].performClick()
         assertEquals(listOf("unlock"), events)
     }
+
+    @Test
+    fun `missing Live keys suppresses stale wallet warning banners on Bot screen and Risk per trade in settings`() {
+        val removedKeysWithStaleWallet = contractStatus.copy(
+            mode = BotMode.LIVE,
+            enabled = false,
+            hasLiveKeys = false,
+            live = BotAccountSummary(walletUsdt = 10.0, freeMarginUsdt = 10.0, startingUsdt = 10.0, runwayR = 15),
+            openPositions = emptyList(),
+        )
+        var showSettings by mutableStateOf(false)
+        show {
+            if (!showSettings) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.LIVE, riskPct = 2.0, leverage = 2),
+                    appBrkt = BrktSettings(),
+                    status = Read(removedKeysWithStaleWallet),
+                    results = null,
+                    now = now,
+                    settingsLoaded = true,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                    onUnlockAndDisableHealthLock = {},
+                )
+            } else {
+                BrktBotSettingsPage(
+                    settings = BrktBotSettings(enabled = false, mode = BotMode.LIVE, riskPct = 2.0, leverage = 2),
+                    appBrkt = BrktSettings(),
+                    status = removedKeysWithStaleWallet,
+                    onChange = {},
+                    onResetDemoLedger = {},
+                    onBack = {},
+                )
+            }
+        }
+        // Portfolio card must NOT render stale floor or peak-margin warnings when keys are missing.
+        assertEquals(0, compose.onAllNodesWithText("Minimum 0.65 USDT floor active", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Peak margin", substring = true).fetchSemanticsNodes().size)
+
+        // Settings page shows muted "-" for Risk per trade (only static Minimum risk label keeps "0.65 USDT")
+        // and suppresses stale wallet floor warning.
+        compose.runOnIdle { showSettings = true }
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithText("0.65 USDT").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Active (", substring = true).fetchSemanticsNodes().size)
+        assertTrue(compose.onAllNodesWithText("-").fetchSemanticsNodes().isNotEmpty())
+    }
 }

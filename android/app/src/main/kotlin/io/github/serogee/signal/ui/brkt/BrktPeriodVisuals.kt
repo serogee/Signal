@@ -1510,6 +1510,9 @@ internal const val MAX_CHART_HEIGHT_DP = 380f
 private const val RESIZE_HOLD_MS = 250L
 private const val RESIZE_DOUBLE_TAP_MS = 320L
 
+private fun LayoutCoordinates?.safeRoot(pos: Offset): Offset =
+    if (this != null && isAttached) localToRoot(pos) else pos
+
 @Composable
 internal fun BrktChartHeightBadge(
     visible: Boolean,
@@ -1629,7 +1632,7 @@ internal fun BrktResizableReadoutPanel(
                     }
                     if (waited != null) {
                         if (releasedEarly && !movedBeforeHold) {
-                            val downRoot = coordsRef[0]?.localToRoot(down.position) ?: down.position
+                            val downRoot = coordsRef[0].safeRoot(down.position)
                             if (down.uptimeMillis - lastTapMs <= RESIZE_DOUBLE_TAP_MS &&
                                 (downRoot - lastTapRoot).getDistance() <= doubleTapSlopPx
                             ) {
@@ -1647,9 +1650,10 @@ internal fun BrktResizableReadoutPanel(
                     lastTapMs = 0L
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     latestOnResizing(true)
-                    val startRootY = coordsRef[0]?.localToRoot(lastPos)?.y ?: lastPos.y
+                    val startRootY = coordsRef[0].safeRoot(lastPos).y
                     val startHeight = latestHeightDp
                     var currentHeight = startHeight
+                    var didDrag = false
                     try {
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Main)
@@ -1658,16 +1662,20 @@ internal fun BrktResizableReadoutPanel(
                                 ch.consume()
                                 break
                             }
-                            val curRootY = coordsRef[0]?.localToRoot(ch.position)?.y ?: ch.position.y
-                            val nextDp = (startHeight + (curRootY - startRootY) / density.density)
-                                .coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP)
-                            currentHeight = nextDp
-                            latestOnPreview(nextDp)
+                            val curRootY = coordsRef[0].safeRoot(ch.position).y
+                            val dyPx = curRootY - startRootY
+                            if (abs(dyPx) > 1f) {
+                                didDrag = true
+                                val nextDp = (startHeight + dyPx / density.density)
+                                    .coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP)
+                                currentHeight = nextDp
+                                latestOnPreview(nextDp)
+                            }
                             ch.consume()
                         }
                     } finally {
                         latestOnResizing(false)
-                        latestOnCommit(currentHeight)
+                        if (didDrag) latestOnCommit(currentHeight)
                     }
                 }
             }
@@ -1750,7 +1758,8 @@ internal fun BrktExpandedVisualsOverlay(
         mutableFloatStateOf(chartHeightDp.coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP))
     }
     var resizingChart by remember { mutableStateOf(false) }
-    LaunchedEffect(chartHeightDp, resizingChart) {
+    var badgeHeightDp by remember { mutableFloatStateOf(liveHeightDp) }
+    LaunchedEffect(chartHeightDp) {
         if (!resizingChart) {
             liveHeightDp = chartHeightDp.coerceIn(MIN_CHART_HEIGHT_DP, MAX_CHART_HEIGHT_DP)
         }
@@ -1925,7 +1934,7 @@ internal fun BrktExpandedVisualsOverlay(
                             viewportContent(Modifier.fillMaxSize())
                             BrktChartHeightBadge(
                                 visible = resizingChart,
-                                heightDp = liveHeightDp,
+                                heightDp = badgeHeightDp,
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(top = 6.dp, end = 6.dp),
@@ -1954,11 +1963,12 @@ internal fun BrktExpandedVisualsOverlay(
                                                 val flingPxPerSec = with(density) { 400.dp.toPx() }
                                                 awaitEachGesture {
                                                     val down = awaitFirstDown(requireUnconsumed = true)
-                                                    val startRootY = headerCoordsRef[0]?.localToRoot(down.position)?.y
-                                                        ?: down.position.y
+                                                    val startRootY = headerCoordsRef[0].safeRoot(down.position).y
                                                     var lastPos = down.position
                                                     var lastRootY = startRootY
                                                     var lastTimeMs = down.uptimeMillis
+                                                    var prevSwipeRootY = startRootY
+                                                    var prevSwipeTimeMs = down.uptimeMillis
                                                     var releasedEarly = false
                                                     var quickSwipe = false
 
@@ -1966,9 +1976,11 @@ internal fun BrktExpandedVisualsOverlay(
                                                         while (true) {
                                                             val ev = awaitPointerEvent(PointerEventPass.Main)
                                                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                                            val curRootY = headerCoordsRef[0].safeRoot(ch.position).y
+                                                            prevSwipeRootY = lastRootY
+                                                            prevSwipeTimeMs = lastTimeMs
                                                             lastPos = ch.position
-                                                            lastRootY = headerCoordsRef[0]?.localToRoot(ch.position)?.y
-                                                                ?: ch.position.y
+                                                            lastRootY = curRootY
                                                             lastTimeMs = ch.uptimeMillis
                                                             if (ch.isConsumed) {
                                                                 return@withTimeoutOrNull false
@@ -1997,22 +2009,26 @@ internal fun BrktExpandedVisualsOverlay(
                                                         } else if (quickSwipe) {
                                                             var prevRootY = lastRootY
                                                             var prevTimeMs = lastTimeMs
-                                                            var velocityY = 0f
+                                                            val initDt = (lastTimeMs - prevSwipeTimeMs).coerceAtLeast(1L)
+                                                            val initDy = lastRootY - prevSwipeRootY
+                                                            var velocityY = if (abs(initDy) > 0.5f) {
+                                                                (initDy / initDt) * 1000f
+                                                            } else {
+                                                                0f
+                                                            }
                                                             while (true) {
                                                                 val ev = awaitPointerEvent(PointerEventPass.Main)
                                                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                                                val curRootY = headerCoordsRef[0]?.localToRoot(ch.position)?.y
-                                                                    ?: ch.position.y
+                                                                val curRootY = headerCoordsRef[0].safeRoot(ch.position).y
                                                                 val dtMs = (ch.uptimeMillis - prevTimeMs).coerceAtLeast(1L)
-                                                                if (ch.pressed) {
-                                                                    velocityY = ((curRootY - prevRootY) / dtMs) * 1000f
-                                                                    prevRootY = curRootY
-                                                                    prevTimeMs = ch.uptimeMillis
-                                                                    ch.consume()
-                                                                } else {
-                                                                    ch.consume()
-                                                                    break
+                                                                val dy = curRootY - prevRootY
+                                                                if (abs(dy) > 0.5f) {
+                                                                    velocityY = (dy / dtMs) * 1000f
                                                                 }
+                                                                prevRootY = curRootY
+                                                                prevTimeMs = ch.uptimeMillis
+                                                                ch.consume()
+                                                                if (!ch.pressed) break
                                                             }
                                                             val totalDy = prevRootY - startRootY
                                                             historyOpen = when {
@@ -2026,8 +2042,8 @@ internal fun BrktExpandedVisualsOverlay(
                                                         return@awaitEachGesture
                                                     }
 
-                                                    // Hold reached >= 250ms: resize only when History is open.
-                                                    if (!latestHistoryOpen) {
+                                                    // Hold reached >= 250ms: resize only when History is open and viewport has room.
+                                                    if (!latestHistoryOpen || latestMaxDragDp - latestMinDragDp < 1f) {
                                                         while (true) {
                                                             val ev = awaitPointerEvent(PointerEventPass.Main)
                                                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
@@ -2037,11 +2053,12 @@ internal fun BrktExpandedVisualsOverlay(
                                                     }
 
                                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    resizingChart = true
-                                                    val holdStartRootY = headerCoordsRef[0]?.localToRoot(lastPos)?.y
-                                                        ?: lastRootY
+                                                    val holdStartRootY = headerCoordsRef[0].safeRoot(lastPos).y
                                                     val startHeight = latestDisplayedChartDp
+                                                    badgeHeightDp = startHeight
+                                                    resizingChart = true
                                                     var currentHeight = startHeight
+                                                    var didDrag = false
                                                     try {
                                                         while (true) {
                                                             val ev = awaitPointerEvent(PointerEventPass.Main)
@@ -2050,17 +2067,21 @@ internal fun BrktExpandedVisualsOverlay(
                                                                 ch.consume()
                                                                 break
                                                             }
-                                                            val curRootY = headerCoordsRef[0]?.localToRoot(ch.position)?.y
-                                                                ?: ch.position.y
-                                                            val nextDp = (startHeight + (curRootY - holdStartRootY) / density.density)
-                                                                .coerceIn(latestMinDragDp, latestMaxDragDp)
-                                                            currentHeight = nextDp
-                                                            liveHeightDp = nextDp
+                                                            val curRootY = headerCoordsRef[0].safeRoot(ch.position).y
+                                                            val dyPx = curRootY - holdStartRootY
+                                                            if (abs(dyPx) > 1f) {
+                                                                didDrag = true
+                                                                val nextDp = (startHeight + dyPx / density.density)
+                                                                    .coerceIn(latestMinDragDp, latestMaxDragDp)
+                                                                currentHeight = nextDp
+                                                                badgeHeightDp = nextDp
+                                                                liveHeightDp = nextDp
+                                                            }
                                                             ch.consume()
                                                         }
                                                     } finally {
                                                         resizingChart = false
-                                                        latestOnHeightCommit(currentHeight)
+                                                        if (didDrag) latestOnHeightCommit(currentHeight)
                                                     }
                                                 }
                                             }

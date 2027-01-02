@@ -780,5 +780,16 @@ class BrktResultsBlendingTest {
         assertEquals(0, liveZeroTrades.trades)
         assertEquals(2, liveZeroTrades.skippedCount)
         assertEquals(2, liveZeroTrades.liveSkippedCount)
+
+        // ALL with non-null 0-trade Paper period and Live skips omits "0 Paper" from sourceSubtitle.
+        val zeroPaperWithSkip = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = paperPeriod(from = t0, won = 0, trades = 0, r = 0.0, dollars = 0.0, recent = emptyList()),
+            demo = BotResultsPeriod(from = t0, won = 0, trades = 0),
+            live = liveDayWithSkip,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+        )
+        assertEquals("2 Live skip", zeroPaperWithSkip.sourceSubtitle)
     }
 }

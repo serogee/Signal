@@ -108,6 +108,9 @@ class BrktBotSettingsState(
 
     fun onRead(settings: Read<BrktBotSettings>?) {
         read = settings
+        if (inFlightSave?.isCompleted == true) {
+            inFlightSave = null
+        }
     }
 
     fun change(with: (BrktBotSettings) -> BrktBotSettings) {
@@ -128,26 +131,17 @@ class BrktBotSettingsState(
     /**
      * Flushes any pending edit and awaits the active save briefly before sending dependent bot actions.
      * Returns true when acknowledged or queued offline (timeout), and false only on an explicit write failure.
+     * When [onlyActiveOrPending] is true, ignores stale already-completed failures from earlier unrelated writes.
      */
-    suspend fun flushAndAwait(): Boolean {
-        if (draft != null) flushNow()
+    suspend fun flushAndAwait(onlyActiveOrPending: Boolean = false): Boolean {
+        val hadDraft = draft != null
+        if (hadDraft) flushNow()
         val job = inFlightSave ?: return true
-        val ok = if (job.isCancelled) {
-            false
-        } else {
-            try {
-                withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.await() } ?: true
-            } catch (e: CancellationException) {
-                if (!currentCoroutineContext().isActive) throw e
-                false
-            } catch (_: Exception) {
-                false
-            }
-        }
-        if (inFlightSave === job && !ok) {
+        if (onlyActiveOrPending && !hadDraft && !job.isActive) {
             inFlightSave = null
+            return true
         }
-        return ok
+        return awaitSaveJob(job)
     }
 
     /** Writes immediately without debounce; returns false if settings have not loaded yet. */
@@ -159,6 +153,17 @@ class BrktBotSettingsState(
         read = Read(next)
         launchSave(next)
         return true
+    }
+
+    /** Writes immediately and awaits that exact save directly without being affected by unrelated writes. */
+    suspend fun saveImmediatelyAndAwait(with: (BrktBotSettings) -> BrktBotSettings): Boolean {
+        val current = value ?: return false
+        val next = with(current)
+        saving?.cancel()
+        draft = null
+        read = Read(next)
+        val job = launchSave(next) ?: return true
+        return awaitSaveJob(job)
     }
 
     /** Instant emergency disable using partial update(enabled=false) rules bypass without wiping settings. */
@@ -179,15 +184,36 @@ class BrktBotSettingsState(
         launchSave(changed)
     }
 
-    private fun launchSave(next: BrktBotSettings) {
+    private fun launchSave(next: BrktBotSettings): Deferred<Boolean>? {
         if (saveAwait == null) {
             inFlightSave = null
             save(next)
-            return
+            return null
         }
-        inFlightSave = scope.async(start = CoroutineStart.UNDISPATCHED) {
+        val deferred = scope.async(start = CoroutineStart.UNDISPATCHED) {
             saveAwait.invoke(next)
         }
+        inFlightSave = deferred
+        return deferred
+    }
+
+    private suspend fun awaitSaveJob(job: Deferred<Boolean>): Boolean {
+        val ok = if (job.isCancelled) {
+            false
+        } else {
+            try {
+                withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.await() } ?: true
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (inFlightSave === job && !ok) {
+            inFlightSave = null
+        }
+        return ok
     }
 
     private companion object {

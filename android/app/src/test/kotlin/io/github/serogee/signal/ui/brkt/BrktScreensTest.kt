@@ -3,6 +3,7 @@ package io.github.serogee.signal.ui.brkt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -11,7 +12,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
@@ -2620,5 +2623,79 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Results source, All (Recommended)").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("R / yr").assertIsDisplayed()
+    }
+
+    @Test
+    fun `backtest 6-row KPIs and CAGR dropdown render cleanly at 1_15x fontScale and empty Heatmap shows no trades message`() {
+        show {
+            val base = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(base.density, fontScale = 1.15f)) {
+                Column(Modifier.fillMaxSize()) {
+                    BrktResultsScreen(
+                        results = null,
+                        now = now,
+                        initialBacktest = true,
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
+        compose.onNodeWithText("Sharpe").assertIsDisplayed()
+        compose.onNodeWithText("CAGR 1%").assertIsDisplayed()
+        compose.onNodeWithText("Calmar").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Return pace metric, CAGR (1% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("CAGR (1.5% risk)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("CAGR (1.5% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("CAGR 1.5%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Last lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max losing days").assertIsDisplayed()
+        compose.onNodeWithText("Max underwater").assertIsDisplayed()
+        compose.onNodeWithText("Avg underwater").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+    }
+
+    @Test
+    fun `backtest 0-trade custom range heatmap displays empty state instead of blank blocks`() {
+        val emptyDays = emptyList<BrktDayBucket>()
+        show {
+            Column(Modifier.fillMaxSize()) {
+                BrktPerformanceCard(
+                    mode = BrktPerfMode.Heatmap,
+                    gran = VisualGranularity.Month,
+                    zoom = 1.0f,
+                    curveSeries = buildCurveSeries(emptyList(), emptyList(), 0L, 0L),
+                    curveState = CurveInteractionState(),
+                    curveZone = java.time.ZoneOffset.UTC,
+                    curveSameDay = false,
+                    totalR = 0.0,
+                    curveFromLabel = "",
+                    curveToLabel = "",
+                    days = emptyDays,
+                    bars = emptyList(),
+                    monthBlocks = emptyList(),
+                    dayBlocks = emptyList(),
+                    monthHeatScale = 18.0,
+                    greenMo = 0,
+                    totalMo = 0,
+                    totalTrades = 0,
+                    selection = null,
+                    barSource = "Binance FULL",
+                    onMode = {},
+                    onGran = {},
+                    onZoom = {},
+                    onSelect = {},
+                    onSelectRange = {},
+                    onClear = {},
+                    onExpand = {},
+                )
+            }
+        }
+        compose.onNodeWithText("No closed trades yet").assertIsDisplayed()
+        compose.onNodeWithText("0 / 0 green").assertIsDisplayed()
     }
 }
