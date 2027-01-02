@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import io.github.serogee.signal.data.CurvePoint
+import io.github.serogee.signal.data.formatAnalyticsDuration
 import io.github.serogee.signal.ui.press
 import io.github.serogee.signal.ui.shortTime
 import io.github.serogee.signal.ui.theme.Colors
@@ -158,27 +159,8 @@ internal fun curvePointsSameDay(startMs: Long, endMs: Long, zone: ZoneId): Boole
     return startDate == endDate
 }
 
-/** Formats elapsed range duration concisely without middle dots (e.g. "24d", "6d", "14h 30m"). */
-internal fun formatCurveDuration(spanMs: Long): String {
-    val safe = spanMs.coerceAtLeast(0L)
-    if (safe < MIN_MS_LONG) return "<1m"
-    val totalMins = safe / MIN_MS_LONG
-    val days = totalMins / (60L * 24L)
-    val hours = (totalMins / 60L) % 24L
-    val mins = totalMins % 60L
-    return when {
-        days >= 365L -> {
-            val yrs = days / 365L
-            val remDays = days % 365L
-            val mos = remDays / 30L
-            if (mos > 0L) "${yrs}y ${mos}mo" else "${yrs}y"
-        }
-        days >= 14L -> "${days}d"
-        days >= 1L -> if (hours > 0L) "${days}d ${hours}h" else "${days}d"
-        hours >= 1L -> if (mins > 0L) "${hours}h ${mins}m" else "${hours}h"
-        else -> "${mins}m"
-    }
-}
+/** Formats elapsed range duration concisely without middle dots (e.g. "24d", "6d 4h", "14h 30m"). */
+internal fun formatCurveDuration(spanMs: Long): String = formatAnalyticsDuration(spanMs)
 
 /**
  * Slices a newest-first trade list matching chronological curve indices `(startIdx + 1)..endIdx`
@@ -1783,7 +1765,22 @@ internal fun BrktCurveReadoutCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Txt("Max DD", size = 10, color = Colors.Muted)
                 Txt(formatCurveSignedR(stats.maxDd, 1), size = 11.5, color = ddColor, weight = FontWeight.SemiBold)
-                Spacer(Modifier.height(13.dp))
+                val ddStartIdx = if (stats.ddPeakIdx == 0) 1 else stats.ddPeakIdx
+                val ddDuration = if (
+                    stats.maxDd < -1e-4 &&
+                    stats.ddTroughIdx > ddStartIdx &&
+                    series.hasExactTimestamps
+                ) {
+                    val ms = (pts[stats.ddTroughIdx].time - pts[ddStartIdx].time).coerceAtLeast(0L)
+                    if (ms > 0L) formatCurveDuration(ms) else null
+                } else {
+                    null
+                }
+                if (ddDuration != null) {
+                    Txt(ddDuration, Modifier.heightIn(min = 13.dp), size = 9.5, color = Colors.Muted)
+                } else {
+                    Spacer(Modifier.height(13.dp))
+                }
             }
             Column(Modifier.weight(1.15f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Txt("W / L", size = 10, color = Colors.Muted)

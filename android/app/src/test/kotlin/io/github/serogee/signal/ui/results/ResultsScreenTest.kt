@@ -450,9 +450,47 @@ class ResultsScreenTest : Screenshots() {
     }
 
     @Test
-    fun `v5 live avg stop formats fractional stop losses cleanly without float noise`() {
-        showResults(results, settings = Settings(stopLoss = 3.5))
-        compose.onNodeWithText("3.5%").assertIsDisplayed()
-        assertEquals(0, compose.onAllNodesWithText("3.5000000000000004%").fetchSemanticsNodes().size)
+    fun `v5 live and backtest render 5-row analytics KPIs with persistent CAGR dropdown`() {
+        showResults(results, initialBacktest = true)
+        compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
+        compose.onNodeWithText("Avg hold").assertIsDisplayed()
+        compose.onNodeWithText("Trades / week").assertIsDisplayed()
+        compose.onNodeWithText("Sharpe").assertIsDisplayed()
+        compose.onNodeWithText("CAGR 1%").assertIsDisplayed()
+        compose.onNodeWithText("Calmar").assertIsDisplayed()
+
+        // Open CAGR dropdown -> pick CAGR (1.5% risk) -> verify label updates cleanly in place.
+        compose.onNodeWithContentDescription("Return pace metric, CAGR (1% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("CAGR (1.5% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("CAGR 1.5%").assertIsDisplayed()
+
+        // Expand More stats: verify V5 5-row layout (Rows 3-5 present, Bot Row 6 omitted).
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Day WR").assertIsDisplayed()
+        compose.onNodeWithText("Green months").assertIsDisplayed()
+        compose.onNodeWithText("Green years").assertIsDisplayed()
+        compose.onNodeWithText("Last lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max losing days").assertIsDisplayed()
+        compose.onNodeWithText("Deepest drop").assertIsDisplayed()
+        compose.onNodeWithText("Max underwater").assertIsDisplayed()
+        compose.onNodeWithText("Avg underwater").assertIsDisplayed()
+        assertEquals(0, compose.onAllNodesWithText("vs Paper").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Fees + fund").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Skipped").fetchSemanticsNodes().size)
+        assertNoForbiddenPunctuation()
+
+        // Switch Backtest -> Live and verify CAGR 1.5% selection persists across modes.
+        compose.onNodeWithContentDescription("Live").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("CAGR 1.5%").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Return pace metric, CAGR (1.5% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Avg / month (R)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("R / mo").assertIsDisplayed()
     }
 }

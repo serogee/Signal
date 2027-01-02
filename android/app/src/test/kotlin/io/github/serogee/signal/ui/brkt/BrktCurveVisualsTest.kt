@@ -737,4 +737,85 @@ class BrktCurveVisualsTest : Screenshots() {
         compose.waitForIdle()
         assertEquals(2.0f, barZoom, 0.01f)
     }
+
+    @Test
+    fun `curve readout card displays Max DD duration sub-line only for real drawdowns with exact timestamps`() {
+        // sampleSeries: idx 0 = origin (day 0), idx 1 = +2R (day 1), idx 2 = +4R (day 2, peak),
+        // idx 3 = +3R (day 3), idx 4 = +2R (day 4), idx 5 = +1R (day 5, trough = 3d after peak).
+        val exactSeries = sampleSeries(withUsdt = false)
+        val noDdPts = listOf(
+            CurvePoint(t0 + 24L * hour, 2.0, won = true),
+            CurvePoint(t0 + 48L * hour, 4.0, won = true),
+        )
+        val noDdSeries = buildCurveSeries(noDdPts, emptyList(), t0, t0 + 72L * hour)
+        val synthSeries = buildCurveSeries(emptyList(), listOf(2f, 4f, 1f, 3f), t0, t0 + 96L * hour)
+        var activeSeries by mutableStateOf(exactSeries)
+        val state = CurveInteractionState()
+        show {
+            BrktCurveReadoutCard(
+                series = activeSeries,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onClear = {},
+            )
+        }
+        compose.onNodeWithText("−3.0R").assertIsDisplayed()
+        compose.onNodeWithText("3d").assertIsDisplayed()
+
+        // Monotonic up series (0 drawdown) omits duration sub-line cleanly.
+        compose.runOnIdle { activeSeries = noDdSeries }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("3d").fetchSemanticsNodes().size)
+
+        // Synthetic float curve (hasExactTimestamps = false) omits duration sub-line cleanly.
+        compose.runOnIdle { activeSeries = synthSeries }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("3d").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `expanded visuals overlay accepts shared chartHeightDp and toggles History on single tap across modes`() {
+        var modeIdx by mutableStateOf(0)
+        var sharedHeight by mutableStateOf(320f)
+        show {
+            BrktExpandedVisualsOverlay(
+                visible = true,
+                title = "Brkt3 Visuals",
+                isHeatmap = modeIdx == 2,
+                onToggleHeatmap = {},
+                isDayGranularity = false,
+                onToggleDay = {},
+                onClose = {},
+                modeLabels = listOf("Curve", "Bars", "Heatmap"),
+                selectedModeIndex = modeIdx,
+                onSelectMode = { modeIdx = it },
+                selection = null,
+                emptyReadoutLabel = "Tap item",
+                emptyReadoutTrailing = "10 trades",
+                footerHint = "Hint",
+                chartHeightDp = sharedHeight,
+                onChartHeightChange = { sharedHeight = it },
+                lazyTradeTray = {
+                    item { Txt("Tray entry row", size = 12) }
+                },
+            ) { mod ->
+                Box(mod)
+            }
+        }
+        for (idx in listOf(0, 1, 2)) {
+            compose.runOnIdle { modeIdx = idx }
+            compose.waitForIdle()
+            compose.onNodeWithText("Tray entry row").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Collapse trade history").performClick()
+            compose.waitForIdle()
+            assertEquals(0, compose.onAllNodesWithText("Tray entry row").fetchSemanticsNodes().size)
+            compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Expand trade history").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Tray entry row").assertIsDisplayed()
+        }
+    }
 }

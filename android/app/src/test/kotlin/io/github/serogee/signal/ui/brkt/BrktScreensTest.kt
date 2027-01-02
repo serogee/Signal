@@ -27,6 +27,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
+import io.github.serogee.signal.data.BotRiskMode
 import io.github.serogee.signal.data.Brkt3Gates
 import io.github.serogee.signal.data.BrktAlert
 import io.github.serogee.signal.data.BrktAlertType
@@ -34,6 +35,7 @@ import io.github.serogee.signal.data.BrktBacktestDelta
 import io.github.serogee.signal.data.BrktBacktestPresetDelta
 import io.github.serogee.signal.data.BrktBacktestTierDelta
 import io.github.serogee.signal.data.BrktBacktestTrade
+import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktChaseState
 import io.github.serogee.signal.data.BrktClosedTrade
 import io.github.serogee.signal.data.BrktCoin
@@ -820,11 +822,19 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithText("Still crosses 34%").assertIsDisplayed()
         compose.onNodeWithText("Performance").assertIsDisplayed()
         compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
+        compose.onNodeWithText("Sharpe").assertIsDisplayed()
+        compose.onNodeWithText("CAGR 1%").assertIsDisplayed()
+        compose.onNodeWithText("Calmar").assertIsDisplayed()
         compose.onNodeWithText("Backtest 39%").assertIsDisplayed()
         compose.onNodeWithContentDescription("More stats").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Avg / month").assertIsDisplayed()
-        compose.onNodeWithText("Calmar").assertIsDisplayed()
+        compose.onNodeWithText("Day WR").assertIsDisplayed()
+        compose.onNodeWithText("Last lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max losing days").assertIsDisplayed()
+        compose.onNodeWithText("Deepest drop").assertIsDisplayed()
+        compose.onNodeWithText("Max underwater").assertIsDisplayed()
+        compose.onNodeWithText("Avg underwater").assertIsDisplayed()
         compose.onNodeWithContentDescription("Less stats").performClick()
         compose.waitForIdle()
         // Forward Health is strictly Backtest-only and never rendered on Live Results.
@@ -877,8 +887,12 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Close expanded view").performClick()
         compose.waitForIdle()
 
-        // Tap Dec 18 tile inline to filter closed trades to 1, then clear filter via X button.
+        // Tap Dec 18 tile inline to filter closed trades to 1, scroll outer page slightly above heatmap so 280dp readout is visible, then clear.
         compose.onNodeWithContentDescription("2026-12-18").performClick()
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput {
+            swipe(Offset(centerX, bottom * 0.42f), Offset(centerX, bottom * 0.20f), durationMillis = 300)
+        }
         compose.waitForIdle()
         compose.onNodeWithText("2026-12-18").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear filter").performClick()
@@ -894,6 +908,12 @@ class BrktScreensTest : Screenshots() {
         compose.onNodeWithContentDescription("Bars").performClick()
         compose.waitForIdle()
         compose.onNodeWithText("100%").assertIsDisplayed()
+
+        // Scroll back to top so span tabs are visible again.
+        compose.onRoot().performTouchInput {
+            swipe(Offset(centerX, bottom * 0.22f), Offset(centerX, bottom * 0.52f), durationMillis = 300)
+        }
+        compose.waitForIdle()
 
         // Week tab (9 trades < 20) adapts KPI tiles to short-span metrics (Avg R / trade, Avg hold, Green days).
         compose.onNodeWithText("Week").performClick()
@@ -2521,5 +2541,84 @@ class BrktScreensTest : Screenshots() {
         compose.waitForIdle()
         val waitingBareHeight = reportedPreview!!
         assertTrue(waitingBareHeight in 440f..480f, "Waiting bare height was $waitingBareHeight")
+    }
+
+    @Test
+    fun `brkt results 6-row analytics KPIs seed CAGR from async botSettings and persist dropdown selection across Live and Backtest`() {
+        var botSettings by mutableStateOf<BrktBotSettings?>(null)
+        show {
+            BrktResultsScreen(
+                results = Read(
+                    BrktResults(
+                        atrMult = 3.0,
+                        rr = 2.0,
+                        breakEven = 0.34,
+                        backtest = 0.39,
+                        day = BrktPeriod(now, 0, 0, 0.0, 0.0, 0.60, null, 0, 0.0, emptyList(), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), emptyList()),
+                        week = BrktPeriod(now, 0, 0, 0.0, 0.0, 0.60, null, 0, 0.0, emptyList(), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), emptyList()),
+                        month = BrktPeriod(now, 0, 0, 0.0, 0.0, 0.60, null, 0, 0.0, emptyList(), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), emptyList()),
+                        all = BrktPeriod(now, 0, 0, 0.0, 0.0, 0.60, null, 0, 0.0, emptyList(), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), Count(0, 0), emptyList()),
+                        minConfidence = BrktConfidenceTier.MED,
+                        allByTier = BrktTierBreakdown(),
+                    ),
+                ),
+                now = now,
+                initialBacktest = true,
+                botSettings = botSettings,
+            )
+        }
+        // Starts at default CAGR 1% before async botSettings loads.
+        compose.onNodeWithText("Avg R / trade").assertIsDisplayed()
+        compose.onNodeWithText("Avg hold").assertIsDisplayed()
+        compose.onNodeWithText("Trades / week").assertIsDisplayed()
+        compose.onNodeWithText("Sharpe").assertIsDisplayed()
+        compose.onNodeWithText("CAGR 1%").assertIsDisplayed()
+        compose.onNodeWithText("Calmar").assertIsDisplayed()
+
+        // Async Firestore botSettings load with 2% PCT risk updates default CAGR tile seamlessly.
+        compose.runOnIdle {
+            botSettings = BrktBotSettings(riskMode = BotRiskMode.PCT, riskPct = 2.0)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("CAGR 2%").assertIsDisplayed()
+
+        // Open CAGR dropdown -> pick CAGR (0.5% risk) -> verify subsequent botSettings update does NOT override user choice.
+        compose.onNodeWithContentDescription("Return pace metric, CAGR (2% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("CAGR (0.5% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("CAGR 0.5%").assertIsDisplayed()
+        compose.runOnIdle {
+            botSettings = BrktBotSettings(riskMode = BotRiskMode.PCT, riskPct = 1.5)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("CAGR 0.5%").assertIsDisplayed()
+
+        // Switch to Avg / year (R) and verify all 4 extra rows render cleanly with zero forbidden punctuation.
+        compose.onNodeWithContentDescription("Return pace metric, CAGR (0.5% risk)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Avg / year (R)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("R / yr").assertIsDisplayed()
+        compose.onNodeWithContentDescription("More stats").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Day WR").assertIsDisplayed()
+        compose.onNodeWithText("Green months").assertIsDisplayed()
+        compose.onNodeWithText("Green years").assertIsDisplayed()
+        compose.onNodeWithText("Last lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max lose streak").assertIsDisplayed()
+        compose.onNodeWithText("Max losing days").assertIsDisplayed()
+        compose.onNodeWithText("Deepest drop").assertIsDisplayed()
+        compose.onNodeWithText("Max underwater").assertIsDisplayed()
+        compose.onNodeWithText("Avg underwater").assertIsDisplayed()
+        compose.onNodeWithText("vs Paper").assertIsDisplayed()
+        compose.onNodeWithText("Fees + fund").assertIsDisplayed()
+        compose.onNodeWithText("Skipped").assertIsDisplayed()
+        assertNoForbiddenPunctuation()
+
+        // Switching Backtest -> Live preserves the selected R / yr mode.
+        compose.onNodeWithContentDescription("Results source, All (Recommended)").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("R / yr").assertIsDisplayed()
     }
 }
