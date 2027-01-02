@@ -108,8 +108,9 @@ fun BrktBotSettingsPage(
 ) {
     val defaults = BrktBotSettings()
     val serverCap = status?.serverMaxRiskUsd ?: 10.0
+    val liveUnavailable = settings.mode == BotMode.LIVE && (status == null || !status.hasLiveKeys)
     val walletUsdt = when (settings.mode) {
-        BotMode.LIVE -> status?.live?.walletUsdt ?: 0.0
+        BotMode.LIVE -> if (liveUnavailable) 0.0 else status?.live?.walletUsdt ?: 0.0
         BotMode.DEMO -> status?.demo?.walletUsdt ?: settings.demoStartingUsdt
     }
     val effectiveCap = settings.effectiveCapMode(appBrkt)
@@ -201,9 +202,9 @@ fun BrktBotSettingsPage(
                             ) {
                                 Txt("Risk per trade")
                                 Txt(
-                                    "${fmt2(preview.effectiveRiskUsdt)} USDT",
+                                    if (liveUnavailable) "-" else "${fmt2(preview.effectiveRiskUsdt)} USDT",
                                     size = 12,
-                                    color = if (walletUsdt > 0.0 && preview.floored) Colors.Yellow else Colors.Muted,
+                                    color = if (!liveUnavailable && walletUsdt > 0.0 && preview.floored) Colors.Yellow else Colors.Muted,
                                     weight = FontWeight.Medium,
                                 )
                             }
@@ -443,7 +444,8 @@ fun BrktBotSettingsPage(
                             } else {
                                 walletUsdt.coerceAtLeast(0.0) * (settings.riskPct / 100.0)
                             }
-                            fun tierEffectiveRisk(mult: Double): Double {
+                            fun tierEffectiveRisk(mult: Double): Double? {
+                                if (liveUnavailable && settings.riskMode == BotRiskMode.PCT) return null
                                 val afterFloor = maxOf(rawBaseRiskUsdt * mult, BrktBotSettings.MIN_RISK_FLOOR_USDT)
                                 return if (serverCap > 0.0) minOf(afterFloor, serverCap) else afterFloor
                             }
@@ -689,7 +691,7 @@ private fun InlineSegChip(text: String, selected: Boolean, label: String, onClic
 private fun BotTierMultTile(
     tier: BrktConfidenceTier,
     value: Double,
-    effectiveRiskUsdt: Double,
+    effectiveRiskUsdt: Double?,
     skipped: Boolean,
     modifier: Modifier,
     onStep: (Double) -> Unit,
@@ -709,7 +711,11 @@ private fun BotTierMultTile(
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Txt(tier.label, size = 11, color = labelColor, weight = FontWeight.SemiBold)
             Txt(
-                if (skipped) "Skip" else "$${fmt2(effectiveRiskUsdt)}",
+                when {
+                    skipped -> "Skip"
+                    effectiveRiskUsdt == null -> "-"
+                    else -> "$${fmt2(effectiveRiskUsdt)}"
+                },
                 size = 11,
                 color = Colors.Muted,
             )

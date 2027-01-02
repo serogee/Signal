@@ -707,4 +707,89 @@ class BrktResultsBlendingTest {
         )
         assertEquals(listOf("WIFUSDT"), crossView.recent.map { it.symbol })
     }
+
+    @Test
+    fun `ALL preserves skippedCount and liveSkippedCount when merged trades become empty`() {
+        val bar1 = t0
+        val liveAll = BotResultsPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 2.0,
+            usdt = 2.0,
+            recent = listOf(
+                botTrade("live-arc", BotMode.LIVE, "ARCUSDT", Side.SHORT, bar1, bar1 + 4 * hour, 2.0, 2.0),
+            ),
+        )
+        val liveDayWithSkip = BotResultsPeriod(
+            from = t0,
+            won = 0,
+            trades = 0,
+            skippedCount = 2,
+            skips = listOf(
+                BotSkippedEntry("WIFUSDT", Side.LONG, bar1 + hour, bar1 + 2 * hour, "Price drifted"),
+                BotSkippedEntry("ENAUSDT", Side.SHORT, bar1 + 2 * hour, bar1 + 3 * hour, "Insufficient free margin"),
+            ),
+        )
+        val demoDayManualOnLiveBar = BotResultsPeriod(
+            from = t0,
+            won = 1,
+            trades = 1,
+            r = 0.5,
+            usdt = 0.5,
+            skippedCount = 1,
+            recent = listOf(
+                botTrade("demo-arc", BotMode.DEMO, "ARCUSDT", Side.SHORT, bar1, bar1 + 2 * hour, 0.5, 0.5, exitReason = BotExitReason.MANUAL_CLOSE),
+            ),
+        )
+        val emptyMerged = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = null,
+            demo = demoDayManualOnLiveBar,
+            live = liveDayWithSkip,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+            liveAll = liveAll,
+        )
+        assertEquals(0, emptyMerged.trades)
+        assertEquals(3, emptyMerged.skippedCount)
+        assertEquals(2, emptyMerged.liveSkippedCount)
+
+        // ALL with paper == null and 0 bot trades still preserves live and demo skip counts.
+        val paperNullAll = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = null,
+            demo = BotResultsPeriod(from = t0, won = 0, trades = 0, skippedCount = 1),
+            live = liveDayWithSkip,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+        )
+        assertEquals(0, paperNullAll.trades)
+        assertEquals(3, paperNullAll.skippedCount)
+        assertEquals(2, paperNullAll.liveSkippedCount)
+
+        // LIVE filter with 0 trades still preserves liveSkippedCount.
+        val liveZeroTrades = blendBrktResults(
+            source = BrktResultsSource.LIVE,
+            paper = null,
+            demo = null,
+            live = liveDayWithSkip,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+        )
+        assertEquals(0, liveZeroTrades.trades)
+        assertEquals(2, liveZeroTrades.skippedCount)
+        assertEquals(2, liveZeroTrades.liveSkippedCount)
+
+        // ALL with non-null 0-trade Paper period and Live skips omits "0 Paper" from sourceSubtitle.
+        val zeroPaperWithSkip = blendBrktResults(
+            source = BrktResultsSource.ALL,
+            paper = paperPeriod(from = t0, won = 0, trades = 0, r = 0.0, dollars = 0.0, recent = emptyList()),
+            demo = BotResultsPeriod(from = t0, won = 0, trades = 0),
+            live = liveDayWithSkip,
+            appBrkt = BrktSettings(),
+            botSettings = BrktBotSettings(),
+        )
+        assertEquals("2 Live skip", zeroPaperWithSkip.sourceSubtitle)
+    }
 }

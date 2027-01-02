@@ -155,6 +155,7 @@ private fun MainScreens(app: SignalApp) {
     val brktOrderFormat by app.brktOrderFormat.collectAsStateWithLifecycle()
     val brktRememberEnterNow by app.brktRememberEnterNow.collectAsStateWithLifecycle()
     val brktSavedEnterNowMode by app.brktSavedEnterNowMode.collectAsStateWithLifecycle()
+    val resultsChartHeightDp by app.resultsChartHeightDp.collectAsStateWithLifecycle()
     val now by rememberNow()
     val settings = rememberSettings(app)
     val brktSettings = rememberBrktSettings(app)
@@ -260,6 +261,7 @@ private fun MainScreens(app: SignalApp) {
                                 status = botStatus,
                                 results = if (botValue.mode == BotMode.LIVE) botLiveResults else botDemoResults,
                                 now = now,
+                                settingsLoaded = brktBotSettings.value != null,
                                 timeDisplay = timeDisplay,
                                 openDirection = openDirection,
                                 onOpenBinance = { sym -> botContext.openBinance(sym) },
@@ -292,13 +294,14 @@ private fun MainScreens(app: SignalApp) {
                                 },
                                 onUnlockAndDisableHealthLock = {
                                     val st = botStatus?.value
-                                    if (!st.isLockedFor(botValue.mode)) return@BrktBotScreen
+                                    if (!st.isLockedFor(botValue.mode) || brktBotSettings.value == null) return@BrktBotScreen
                                     val targetMode = botValue.mode
                                     val observedAt = st?.updatedAt ?: now
                                     val expectedLock = st.lockAtFor(targetMode)
-                                    brktBotSettings.saveImmediately { it.copy(lockOnFailingHealth = false) }
                                     app.scope.launch {
-                                        brktBotSettings.flushAndAwait()
+                                        if (!brktBotSettings.saveImmediatelyAndAwait { it.copy(lockOnFailingHealth = false) }) {
+                                            return@launch
+                                        }
                                         app.database.sendBrktBotAction(
                                             action = BotActionKind.UNLOCK,
                                             mode = targetMode,
@@ -320,6 +323,8 @@ private fun MainScreens(app: SignalApp) {
                                 settings = v5Value,
                                 timeDisplay = timeDisplay,
                                 backtestDelta = v5BacktestDelta,
+                                chartHeightDp = resultsChartHeightDp,
+                                onChartHeightChange = app::setResultsChartHeightDp,
                                 loadSnapshotCandles = { sym, interval, start, end ->
                                     app.candles.loadRange(sym, interval, start, end)
                                 },
@@ -335,6 +340,8 @@ private fun MainScreens(app: SignalApp) {
                                 botDemoResults = botDemoResults,
                                 botLiveResults = botLiveResults,
                                 timeDisplay = timeDisplay,
+                                chartHeightDp = resultsChartHeightDp,
+                                onChartHeightChange = app::setResultsChartHeightDp,
                                 loadSnapshotCandles = { sym, start, end -> app.candles.loadRange(sym, "1h", start, end) },
                             )
                         }
@@ -478,7 +485,7 @@ private fun MainScreens(app: SignalApp) {
                             val observedAt = botStatus?.value?.updatedAt ?: now
                             val expectedEpoch = botStatus?.value?.demo?.demoEpoch
                             app.scope.launch {
-                                brktBotSettings.flushAndAwait()
+                                if (!brktBotSettings.flushAndAwait(onlyActiveOrPending = true)) return@launch
                                 app.database.sendBrktBotAction(
                                     action = BotActionKind.RESET_DEMO,
                                     mode = BotMode.DEMO,

@@ -96,6 +96,7 @@ class SettingsStateTest {
             saveAwait = { s ->
                 written += s
                 gate.await()
+                true
             },
         )
         val initial = BrktBotSettings(enabled = true, mode = BotMode.LIVE, demoStartingUsdt = 100.0)
@@ -104,7 +105,7 @@ class SettingsStateTest {
         state.change { it.copy(demoStartingUsdt = 250.0) }
         var flushed = false
         val waiter = launch {
-            state.flushAndAwait()
+            assertEquals(true, state.flushAndAwait())
             flushed = true
         }
         runCurrent()
@@ -122,5 +123,108 @@ class SettingsStateTest {
         assertEquals(1, written.size)
         assertEquals(1, emergencyDisables.size)
         assertFalse(emergencyDisables.single().enabled)
+    }
+
+    @Test
+    fun `saveImmediately returns false before settings load and flushAndAwait distinguishes explicit failure from offline timeout`() = runTest {
+        var nextSaveOk = false
+        val slowGate = CompletableDeferred<Unit>()
+        var blockOnGate = false
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = {},
+            saveAwait = {
+                if (blockOnGate) slowGate.await()
+                nextSaveOk
+            },
+        )
+
+        // Before initial settings load, saveImmediately returns false so UNLOCK does not fire blindly.
+        assertFalse(state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+
+        state.onRead(Read(BrktBotSettings(enabled = true, mode = BotMode.LIVE, lockOnFailingHealth = true)))
+
+        // Explicit Firestore failure makes flushAndAwait return false.
+        assertEquals(true, state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+        assertFalse(state.flushAndAwait())
+
+        // Offline write that hangs past timeout returns true (queued locally in Firestore SDK).
+        blockOnGate = true
+        nextSaveOk = true
+        assertEquals(true, state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+        assertEquals(true, state.flushAndAwait())
+        slowGate.complete(Unit)
+    }
+
+    @Test
+    fun `overlapping saves do not clobber newer flushAndAwait and consumed failure does not brick later flushes`() = runTest {
+        val gate1 = CompletableDeferred<Boolean>()
+        val gate2 = CompletableDeferred<Boolean>()
+        var call = 0
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = {},
+            saveAwait = {
+                call++
+                if (call == 1) gate1.await() else gate2.await()
+            },
+        )
+        state.onRead(Read(BrktBotSettings(enabled = true, mode = BotMode.LIVE, lockOnFailingHealth = true)))
+
+        // Start slow save #1, then immediately overlap with save #2.
+        state.change { it.copy(leverage = 3) }
+        state.flushNow()
+        assertEquals(true, state.saveImmediately { it.copy(lockOnFailingHealth = false) })
+
+        // Save #2 fails while save #1 later succeeds: flushAndAwait must observe save #2's false result!
+        gate2.complete(false)
+        gate1.complete(true)
+        assertFalse(state.flushAndAwait())
+
+        // Consumed failure must NOT permanently brick a later no-draft flushAndAwait (e.g. Reset Demo).
+        assertEquals(true, state.flushAndAwait())
+    }
+
+    @Test
+    fun `stale unrelated failed save does not drop Reset Demo while active or newly flushed failures still gate`() = runTest {
+        var nextOk = false
+        val gate = CompletableDeferred<Boolean>()
+        var useGate = false
+        val state = BrktBotSettingsState(
+            scope = this,
+            save = {},
+            saveAwait = {
+                if (useGate) gate.await() else nextOk
+            },
+        )
+        state.onRead(Read(BrktBotSettings(enabled = true, mode = BotMode.DEMO, demoStartingUsdt = 100.0)))
+
+        // An earlier unrelated write fails synchronously (e.g. toggle 10 minutes earlier).
+        assertEquals(true, state.saveImmediately { it.copy(leverage = 3) })
+
+        // Reset Demo (onlyActiveOrPending = true) with no pending edit ignores the stale completed failure.
+        assertEquals(true, state.flushAndAwait(onlyActiveOrPending = true))
+
+        // A pending balance edit that fails on flush STILL returns false!
+        state.change { it.copy(demoStartingUsdt = 250.0) }
+        assertFalse(state.flushAndAwait(onlyActiveOrPending = true))
+
+        // An actively in-flight debounced save that fails STILL returns false!
+        useGate = true
+        state.change { it.copy(demoStartingUsdt = 300.0) }
+        state.flushNow()
+        var resetOk: Boolean? = null
+        val waiter = launch { resetOk = state.flushAndAwait(onlyActiveOrPending = true) }
+        runCurrent()
+        gate.complete(false)
+        waiter.join()
+        assertEquals(false, resetOk)
+
+        // saveImmediatelyAndAwait observes its own synchronous false and async true directly.
+        useGate = false
+        nextOk = false
+        assertFalse(state.saveImmediatelyAndAwait { it.copy(lockOnFailingHealth = false) })
+        nextOk = true
+        assertEquals(true, state.saveImmediatelyAndAwait { it.copy(lockOnFailingHealth = false) })
     }
 }

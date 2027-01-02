@@ -16,10 +16,14 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
+import androidx.compose.ui.platform.testTag
+import kotlin.math.abs
+import io.github.serogee.signal.data.BrktDayBucket
 import io.github.serogee.signal.data.CurvePoint
 import io.github.serogee.signal.ui.Screenshots
 import io.github.serogee.signal.ui.theme.Colors
@@ -352,7 +356,11 @@ class BrktCurveVisualsTest : Screenshots() {
         assertTrue(fullBounds.first < 0.0 && fullBounds.second > 5.0)
         assertTrue(midBounds.first > 0.0 && midBounds.second > 4.0)
 
-        // resetAll clears all Y-zoom, smoothing, tick crossfade, and drag state fields.
+        // Non-finite bounds return empty ticks without crashing.
+        assertEquals(emptyList(), niceYTicksInRange(Double.NaN, 5.0, 1.0))
+        assertEquals(emptyList(), niceYTicksInRange(-5.0, Double.POSITIVE_INFINITY, 1.0))
+
+        // resetAll clears logical Y-zoom and drag fields and increments resetToken for per-viewport canvases.
         val st = CurveInteractionState().apply {
             zoom = 3.0f
             panStart = 2.0f
@@ -362,22 +370,16 @@ class BrktCurveVisualsTest : Screenshots() {
             yZoom = 2.5f
             yCenter = 4.0
             yBaseRPerPx = 0.05
-            dispYMin = -2.0
-            dispYMax = 10.0
-            yStep = 2.0
-            prevYStep = 1.0
-            yStepBlend = 0.4f
             rangeDragActive = true
             yAxisDragging = true
             activeZoomTarget = 4.0f
         }
+        val prevCurveResetToken = st.resetToken
         st.resetAll()
         assertTrue(st.yAuto)
         assertEquals(1.0f, st.yZoom, 1e-6f)
         assertEquals(0.0, st.yBaseRPerPx, 1e-6)
-        assertTrue(st.dispYMin.isNaN() && st.dispYMax.isNaN())
-        assertEquals(0.0, st.yStep, 1e-6)
-        assertEquals(1.0f, st.yStepBlend, 1e-6f)
+        assertEquals(prevCurveResetToken + 1, st.resetToken)
         assertFalse(st.rangeDragActive)
         assertFalse(st.yAxisDragging)
         assertNull(st.activeZoomTarget)
@@ -388,13 +390,12 @@ class BrktCurveVisualsTest : Screenshots() {
             yAuto = false
             yZoom = 2.0f
             yBaseRPerPx = 0.1
-            dispYMin = -3.0
-            dispYMax = 9.0
         }
+        val prevBarResetToken = barSt.resetToken
         barSt.resetAll()
         assertTrue(barSt.yAuto)
         assertEquals(1.0f, barSt.yZoom, 1e-6f)
-        assertTrue(barSt.dispYMin.isNaN())
+        assertEquals(prevBarResetToken + 1, barSt.resetToken)
     }
 
     @Test
@@ -538,5 +539,471 @@ class BrktCurveVisualsTest : Screenshots() {
         compose.runOnIdle { selection = null }
         compose.waitForIdle()
         compose.onNodeWithText("History sample trade").assertIsDisplayed()
+    }
+
+    @Test
+    fun `simultaneous preview and expanded curve and bar canvases settle cleanly without shared Y-state thrash`() {
+        val series = sampleSeries(withUsdt = true)
+        val curveState = CurveInteractionState()
+        val barState = BarYZoomState()
+        val bars = listOf(
+            BrktBarItem(
+                key = "2026-12-01",
+                shortLabel = "Dec 1",
+                emphasizeLabel = false,
+                r = 2.0,
+                won = 1,
+                lost = 0,
+                selection = BrktVisualSelection.Day(BrktDayBucket(LocalDate.of(2026, 12, 1), 2.0, 1, 0)),
+            ),
+            BrktBarItem(
+                key = "2026-12-02",
+                shortLabel = "Dec 2",
+                emphasizeLabel = false,
+                r = -1.5,
+                won = 0,
+                lost = 1,
+                selection = BrktVisualSelection.Day(BrktDayBucket(LocalDate.of(2026, 12, 2), -1.5, 0, 1)),
+            ),
+        )
+        show {
+            Column(Modifier.fillMaxSize()) {
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(180.dp),
+                )
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(420.dp),
+                )
+                BrktZoomableBarChart(
+                    bars = bars,
+                    isMonthGranularity = false,
+                    zoom = 1.0f,
+                    onZoomChange = {},
+                    selectedKey = null,
+                    onSelect = {},
+                    modifier = Modifier.width(340.dp).height(140.dp),
+                    yZoomState = barState,
+                )
+                BrktZoomableBarChart(
+                    bars = bars,
+                    isMonthGranularity = false,
+                    zoom = 1.0f,
+                    onZoomChange = {},
+                    selectedKey = null,
+                    onSelect = {},
+                    modifier = Modifier.width(340.dp).height(320.dp),
+                    yZoomState = barState,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Panning under Auto-Y and switching to manual Y-zoom across dual-height viewports both settle cleanly.
+        compose.runOnIdle {
+            curveState.zoomTo(3.0f, series.points.size)
+            curveState.panTo(2.0f, series.points.size)
+        }
+        compose.waitForIdle()
+
+        compose.runOnIdle {
+            curveState.yAuto = false
+            curveState.yZoom = 1.8f
+            curveState.yBaseRPerPx = 0.03
+            curveState.yCenter = 2.0
+            barState.yAuto = false
+            barState.yZoom = 1.6f
+            barState.yBaseRPerPx = 0.02
+            barState.yCenter = 0.5
+        }
+        compose.waitForIdle()
+
+        compose.runOnIdle {
+            curveState.resetYAuto()
+            barState.resetYAuto()
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `single-point origin anchor on multi-day series shows date and resolveUpdatedPeriodSelection refreshes totals`() {
+        val series = sampleSeries(withUsdt = true)
+        val state = CurveInteractionState().apply { anchorA = 0 }
+        show {
+            BrktCurveReadoutCard(
+                series = series,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onClear = {},
+            )
+        }
+        compose.onNodeWithText("Start: Dec 1 (0.0R)").assertIsDisplayed()
+
+        // resolveUpdatedPeriodSelection returns updated totals when the same day gets a new trade, and null when removed.
+        val day = LocalDate.of(2026, 12, 1)
+        val stale = BrktVisualSelection.Day(BrktDayBucket(day, 2.0, 1, 0))
+        val updatedBar = BrktBarItem(
+            key = day.toString(),
+            shortLabel = "Dec 1",
+            emphasizeLabel = false,
+            r = 4.0,
+            won = 2,
+            lost = 0,
+            selection = BrktVisualSelection.Day(BrktDayBucket(day, 4.0, 2, 0)),
+        )
+        val refreshed = resolveUpdatedPeriodSelection(
+            sel = stale,
+            isBars = true,
+            isMonthGran = false,
+            bars = listOf(updatedBar),
+            monthBlocks = emptyList(),
+            dayBlocks = emptyList(),
+        )
+        assertEquals(4.0, refreshed?.r ?: 0.0, 1e-6)
+        assertEquals(2, refreshed?.won)
+        assertNull(
+            resolveUpdatedPeriodSelection(
+                sel = stale,
+                isBars = true,
+                isMonthGran = false,
+                bars = emptyList(),
+                monthBlocks = emptyList(),
+                dayBlocks = emptyList(),
+            ),
+        )
+    }
+
+    @Test
+    fun `replacing CurveInteractionState with same pointCount keeps Auto-Y tracking and sibling disposal keeps zoom alive`() {
+        val series = sampleSeries(withUsdt = true)
+        var curveState by mutableStateOf(CurveInteractionState())
+        val sharedBarState = BarYZoomState()
+        var showSiblingAnimator by mutableStateOf(true)
+        var barZoom by mutableStateOf(1.0f)
+        lateinit var primaryAnimateBar: (Float) -> Unit
+        show {
+            Column(Modifier.fillMaxSize()) {
+                primaryAnimateBar = rememberBarZoomAnimator(barZoom, sharedBarState) { barZoom = it }
+                if (showSiblingAnimator) {
+                    rememberBarZoomAnimator(barZoom, sharedBarState) { barZoom = it }
+                }
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(220.dp),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Replace state instance while keeping exact same pointCount, then zoom + pan under Auto-Y.
+        compose.runOnIdle {
+            curveState = CurveInteractionState()
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            curveState.zoomTo(3.5f, series.points.size)
+            curveState.panTo(3.0f, series.points.size)
+        }
+        compose.waitForIdle()
+        assertEquals(3.5f, curveState.zoom, 0.001f)
+
+        // Disposing a sibling rememberBarZoomAnimator must NOT cancel the primary animator's zoom.
+        compose.runOnIdle {
+            primaryAnimateBar(2.0f)
+            showSiblingAnimator = false
+        }
+        compose.waitForIdle()
+        assertEquals(2.0f, barZoom, 0.01f)
+    }
+
+    @Test
+    fun `curve readout card displays Max DD duration sub-line only for real drawdowns with exact timestamps`() {
+        // sampleSeries: idx 0 = origin (day 0), idx 1 = +2R (day 1), idx 2 = +4R (day 2, peak),
+        // idx 3 = +3R (day 3), idx 4 = +2R (day 4), idx 5 = +1R (day 5, trough = 3d after peak).
+        val exactSeries = sampleSeries(withUsdt = false)
+        val noDdPts = listOf(
+            CurvePoint(t0 + 24L * hour, 2.0, won = true),
+            CurvePoint(t0 + 48L * hour, 4.0, won = true),
+        )
+        val noDdSeries = buildCurveSeries(noDdPts, emptyList(), t0, t0 + 72L * hour)
+        val synthSeries = buildCurveSeries(emptyList(), listOf(2f, 4f, 1f, 3f), t0, t0 + 96L * hour)
+        var activeSeries by mutableStateOf(exactSeries)
+        val state = CurveInteractionState()
+        show {
+            BrktCurveReadoutCard(
+                series = activeSeries,
+                state = state,
+                zone = ZoneOffset.UTC,
+                fromLabel = "Dec 1",
+                toLabel = "Dec 8",
+                sameDay = false,
+                onClear = {},
+            )
+        }
+        compose.onNodeWithText("−3.0R").assertIsDisplayed()
+        compose.onNodeWithText("3d").assertIsDisplayed()
+
+        // Monotonic up series (0 drawdown) omits duration sub-line cleanly.
+        compose.runOnIdle { activeSeries = noDdSeries }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("3d").fetchSemanticsNodes().size)
+
+        // Synthetic float curve (hasExactTimestamps = false) omits duration sub-line cleanly.
+        compose.runOnIdle { activeSeries = synthSeries }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("3d").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `expanded visuals overlay accepts shared chartHeightDp and toggles History on single tap across modes`() {
+        var modeIdx by mutableStateOf(0)
+        var sharedHeight by mutableStateOf(320f)
+        show {
+            BrktExpandedVisualsOverlay(
+                visible = true,
+                title = "Brkt3 Visuals",
+                isHeatmap = modeIdx == 2,
+                onToggleHeatmap = {},
+                isDayGranularity = false,
+                onToggleDay = {},
+                onClose = {},
+                modeLabels = listOf("Curve", "Bars", "Heatmap"),
+                selectedModeIndex = modeIdx,
+                onSelectMode = { modeIdx = it },
+                selection = null,
+                emptyReadoutLabel = "Tap item",
+                emptyReadoutTrailing = "10 trades",
+                footerHint = "Hint",
+                chartHeightDp = sharedHeight,
+                onChartHeightChange = { sharedHeight = it },
+                lazyTradeTray = {
+                    item { Txt("Tray entry row", size = 12) }
+                },
+            ) { mod ->
+                Box(mod)
+            }
+        }
+        for (idx in listOf(0, 1, 2)) {
+            compose.runOnIdle { modeIdx = idx }
+            compose.waitForIdle()
+            compose.onNodeWithText("Tray entry row").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Collapse trade history").performClick()
+            compose.waitForIdle()
+            assertEquals(0, compose.onAllNodesWithText("Tray entry row").fetchSemanticsNodes().size)
+            compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Expand trade history").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Tray entry row").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `preview resizable readout panel commits drag without snap-back, ignores quick drags, and resets on double tap`() {
+        var committedHeight by mutableStateOf(280f)
+        var previewHeight by mutableStateOf(280f)
+        var resizing by mutableStateOf(false)
+        var commitCount = 0
+        show {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.width(340.dp).height(previewHeight.dp))
+                BrktResizableReadoutPanel(
+                    chartHeightDp = previewHeight,
+                    resizing = resizing,
+                    onResizingChange = { resizing = it },
+                    onHeightPreview = { previewHeight = it },
+                    onHeightCommit = {
+                        commitCount++
+                        committedHeight = it
+                    },
+                    modifier = Modifier.testTag("resizePanel"),
+                ) {
+                    Txt("Readout body", size = 12)
+                }
+            }
+        }
+        // 1. Quick vertical drag (< 250ms) does NOT trigger resize or commit.
+        compose.onNodeWithTag("resizePanel").performTouchInput {
+            down(center)
+            advanceEventTime(50L)
+            moveTo(center + Offset(0f, 80f))
+            advanceEventTime(40L)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0, commitCount)
+        assertEquals(280f, previewHeight, 0.5f)
+
+        // 2. 250ms+ hold + drag down commits taller height and retains it after release.
+        compose.onNodeWithTag("resizePanel").performTouchInput {
+            down(center)
+            advanceEventTime(300L)
+            moveTo(center + Offset(0f, 120f))
+            advanceEventTime(40L)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(1, commitCount)
+        assertTrue(committedHeight > 300f, "Expected committedHeight > 300f, was $committedHeight")
+        assertEquals(committedHeight, previewHeight, 0.5f)
+
+        // 3. Double-tap resets smoothly to 280dp.
+        compose.onNodeWithTag("resizePanel").performTouchInput {
+            click(center)
+            advanceEventTime(120L)
+            click(center)
+        }
+        compose.waitForIdle()
+        assertEquals(280f, committedHeight, 0.5f)
+        assertEquals(280f, previewHeight, 0.5f)
+    }
+
+    @Test
+    fun `expanded overlay fast 1-move flick toggles History and constrained stationary hold keeps saved Preview height`() {
+        var committedHeight = 360f
+        var commitCount = 0
+        show {
+            // Short constrained container (~460dp) where saved 360dp exceeds avail - minHistory.
+            Box(Modifier.width(360.dp).height(460.dp)) {
+                BrktExpandedVisualsOverlay(
+                    visible = true,
+                    title = "Brkt3 Curve",
+                    isHeatmap = false,
+                    onToggleHeatmap = {},
+                    isDayGranularity = false,
+                    onToggleDay = {},
+                    onClose = {},
+                    selection = null,
+                    emptyReadoutLabel = "Full range",
+                    emptyReadoutTrailing = "10 trades",
+                    footerHint = "Hint",
+                    showGranularity = false,
+                    chartHeightDp = committedHeight,
+                    onChartHeightChange = {
+                        commitCount++
+                        committedHeight = it
+                    },
+                    lazyTradeTray = {
+                        item { Txt("Tray flick row", size = 12) }
+                    },
+                ) { mod ->
+                    Box(mod)
+                }
+            }
+        }
+        compose.onNodeWithText("Tray flick row").assertIsDisplayed()
+
+        // 1. Stationary 300ms hold on constrained screen must NOT clobber saved 360dp Preview height.
+        compose.onNodeWithContentDescription("Collapse trade history").performTouchInput {
+            down(center)
+            advanceEventTime(320L)
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0, commitCount)
+        assertEquals(360f, committedHeight, 0.1f)
+
+        // 2. Fast 1-move flick down collapses History cleanly.
+        compose.onNodeWithContentDescription("Collapse trade history").performTouchInput {
+            down(center)
+            advanceEventTime(20L)
+            moveTo(center + Offset(0f, 35f))
+            advanceEventTime(20L)
+            moveTo(center + Offset(0f, 90f))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodesWithText("Tray flick row").fetchSemanticsNodes().size)
+        compose.onNodeWithText("Pull up for history").assertIsDisplayed()
+
+        // 3. Fast 1-move flick up expands History cleanly.
+        compose.onNodeWithContentDescription("Expand trade history").performTouchInput {
+            down(center)
+            advanceEventTime(20L)
+            moveTo(center - Offset(0f, 35f))
+            advanceEventTime(20L)
+            moveTo(center - Offset(0f, 90f))
+            up()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Tray flick row").assertIsDisplayed()
+    }
+
+    @Test
+    fun `rememberCurveZoomAnimator sibling disposal preserves zoom and RangeDrag keeps grab offset`() {
+        val series = sampleSeries(withUsdt = false)
+        val curveState = CurveInteractionState().apply {
+            anchorA = 1
+            anchorB = 3
+        }
+        var showSibling by mutableStateOf(true)
+        lateinit var primaryAnimateCurve: (Float) -> Unit
+        show {
+            Column(Modifier.fillMaxSize()) {
+                primaryAnimateCurve = rememberCurveZoomAnimator(curveState, series.points.size)
+                if (showSibling) {
+                    rememberCurveZoomAnimator(curveState, series.points.size)
+                }
+                BrktInteractiveCurveCanvas(
+                    series = series,
+                    totalR = 5.0,
+                    state = curveState,
+                    zone = ZoneOffset.UTC,
+                    fromLabel = "Dec 1",
+                    toLabel = "Dec 8",
+                    sameDay = false,
+                    onSelectRange = {},
+                    modifier = Modifier.width(340.dp).height(220.dp).testTag("curveCanvas"),
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Long-press inside selected range [1..3] (> RANGE_LONG_PRESS_MS 350ms) and drag right -> width stays 2.
+        compose.onNodeWithTag("curveCanvas").performTouchInput {
+            val start = Offset(width * 0.38f, height * 0.5f)
+            down(start)
+            advanceEventTime(400L)
+            moveTo(Offset(width * 0.72f, height * 0.5f))
+            advanceEventTime(50L)
+            up()
+        }
+        compose.waitForIdle()
+        val a = curveState.anchorA!!
+        val b = curveState.anchorB!!
+        assertEquals(2, abs(b - a), "RangeDrag must preserve range width (2)")
+        assertTrue(minOf(a, b) > 1, "RangeDrag should translate range right from idx 1, got $a..$b")
+
+        // Disposing sibling rememberCurveZoomAnimator must NOT cancel primary zoom animation.
+        compose.runOnIdle {
+            primaryAnimateCurve(2.0f)
+            showSibling = false
+        }
+        compose.waitForIdle()
+        assertEquals(2.0f, curveState.zoom, 0.05f)
     }
 }

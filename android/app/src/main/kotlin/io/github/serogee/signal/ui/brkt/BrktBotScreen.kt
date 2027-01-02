@@ -184,6 +184,7 @@ fun BrktBotScreen(
     onClosePosition: (BotOpenPosition) -> Unit,
     onUnlock: () -> Unit,
     onUnlockAndDisableHealthLock: () -> Unit = onUnlock,
+    settingsLoaded: Boolean = true,
     timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
     openDirection: OpenDirection = OpenDirection.ENTRY,
     onOpenBinance: (String) -> Unit = {},
@@ -414,38 +415,45 @@ fun BrktBotScreen(
                             Alignment.Top,
                         ) {
                             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                                val liveUnavailable = activeMode == BotMode.LIVE && (liveStatus == null || !liveStatus.hasLiveKeys)
                                 Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                                     Txt(
                                         if (activeMode == BotMode.LIVE) "Futures wallet" else "Demo portfolio",
                                         size = 12,
                                         color = Colors.Muted,
                                     )
-                                    val lowRunway = preview.runwayR < 33
-                                    Box(
-                                        Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(if (lowRunway) Colors.RedBack else Colors.GreenBack)
-                                            .padding(horizontal = 6.dp, vertical = 1.5.dp),
-                                    ) {
-                                        Txt(
-                                            "${preview.runwayR}R runway",
-                                            size = 10.5,
-                                            color = if (lowRunway) Colors.Red else Colors.Green,
-                                            weight = FontWeight.Medium,
-                                        )
+                                    if (!liveUnavailable) {
+                                        val lowRunway = preview.runwayR < 33
+                                        Box(
+                                            Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(if (lowRunway) Colors.RedBack else Colors.GreenBack)
+                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                        ) {
+                                            Txt(
+                                                "${preview.runwayR}R runway",
+                                                size = 10.5,
+                                                color = if (lowRunway) Colors.Red else Colors.Green,
+                                                weight = FontWeight.Medium,
+                                            )
+                                        }
                                     }
                                 }
                                 Row(Modifier, Arrangement.spacedBy(5.dp), Alignment.Bottom) {
-                                    Txt(fmtUsdt(account.walletUsdt), size = 24, weight = FontWeight.SemiBold, lineHeight = 1.15)
-                                    Txt("USDT", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
-                                    if (openPositions.isNotEmpty() || account.unrealizedPnlUsdt != 0.0) {
-                                        val pnlCol = profitColor(account.unrealizedPnlUsdt)
-                                        Txt(
-                                            "${fmtUsdt(account.unrealizedPnlUsdt, signedPrefix = true)} open",
-                                            size = 12,
-                                            color = pnlCol,
-                                            weight = FontWeight.Medium,
-                                        )
+                                    if (liveUnavailable) {
+                                        Txt("-", size = 24, color = Colors.Muted, weight = FontWeight.SemiBold, lineHeight = 1.15)
+                                    } else {
+                                        Txt(fmtUsdt(account.walletUsdt), size = 24, weight = FontWeight.SemiBold, lineHeight = 1.15)
+                                        Txt("USDT", size = 12, color = Colors.Muted, weight = FontWeight.SemiBold)
+                                        if (openPositions.isNotEmpty() || account.unrealizedPnlUsdt != 0.0) {
+                                            val pnlCol = profitColor(account.unrealizedPnlUsdt)
+                                            Txt(
+                                                "${fmtUsdt(account.unrealizedPnlUsdt, signedPrefix = true)} open",
+                                                size = 12,
+                                                color = pnlCol,
+                                                weight = FontWeight.Medium,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -494,9 +502,20 @@ fun BrktBotScreen(
                         }
 
                         // 4-column telemetry grid
+                        val liveUnavailable = activeMode == BotMode.LIVE && (liveStatus == null || !liveStatus.hasLiveKeys)
                         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                            PortfolioStat("Free", "${fmtUsdt(account.freeMarginUsdt)} USDT", Modifier.weight(1f))
-                            PortfolioStat("1R risk", "${fmtUsdt(preview.effectiveRiskUsdt)} USDT", Modifier.weight(1f))
+                            PortfolioStat(
+                                "Free",
+                                if (liveUnavailable) "-" else "${fmtUsdt(account.freeMarginUsdt)} USDT",
+                                Modifier.weight(1f),
+                                valueColor = if (liveUnavailable) Colors.Muted else Colors.Text,
+                            )
+                            PortfolioStat(
+                                "1R risk",
+                                if (liveUnavailable) "-" else "${fmtUsdt(preview.effectiveRiskUsdt)} USDT",
+                                Modifier.weight(1f),
+                                valueColor = if (liveUnavailable) Colors.Muted else Colors.Text,
+                            )
                             PortfolioStat("Margin", "Iso ${botSettings.leverage}x", Modifier.weight(1f))
                             val health = liveStatus.healthStatusFor(activeMode)
                             val healthColor = when (health) {
@@ -514,7 +533,7 @@ fun BrktBotScreen(
                             )
                         }
 
-                        if (account.walletUsdt > 0.0 && preview.floored) {
+                        if (!liveUnavailable && account.walletUsdt > 0.0 && preview.floored) {
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -531,7 +550,7 @@ fun BrktBotScreen(
                             }
                         }
 
-                        if (account.walletUsdt > 0.0 && (preview.severity == BotLeverageSeverity.INCOMPATIBLE || preview.severity == BotLeverageSeverity.TIGHT)) {
+                        if (!liveUnavailable && account.walletUsdt > 0.0 && (preview.severity == BotLeverageSeverity.INCOMPATIBLE || preview.severity == BotLeverageSeverity.TIGHT)) {
                             val isRed = preview.severity == BotLeverageSeverity.INCOMPATIBLE
                             Box(
                                 Modifier
@@ -789,6 +808,8 @@ fun BrktBotScreen(
                             maxLines = 3,
                         )
                     }
+                    val missingLiveKeys = isLiveTarget && liveStatus != null && !liveStatus.hasLiveKeys
+                    val hideLiveNumbers = statusLoading || missingLiveKeys
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -798,15 +819,22 @@ fun BrktBotScreen(
                     ) {
                         ConfirmRow(
                             if (isLiveTarget) "Futures wallet" else "Demo portfolio",
-                            if (statusLoading) "Waiting for server" else "${fmtUsdt(targetAcc.walletUsdt)} USDT",
+                            when {
+                                statusLoading -> "Waiting for server"
+                                missingLiveKeys -> "-"
+                                else -> "${fmtUsdt(targetAcc.walletUsdt)} USDT"
+                            },
+                            valueColor = if (missingLiveKeys) Colors.Muted else Colors.Text,
                         )
                         ConfirmRow(
                             "Effective 1R / Runway",
-                            if (statusLoading) "-" else "${fmtUsdt(targetPreview.effectiveRiskUsdt)} USDT (${targetPreview.runwayR}R)",
+                            if (hideLiveNumbers) "-" else "${fmtUsdt(targetPreview.effectiveRiskUsdt)} USDT (${targetPreview.runwayR}R)",
+                            valueColor = if (hideLiveNumbers) Colors.Muted else Colors.Text,
                         )
                         ConfirmRow(
                             "Peak margin (${capMode.pillLabel})",
-                            if (statusLoading || targetAcc.walletUsdt <= 0.0) "-" else "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
+                            if (hideLiveNumbers || targetAcc.walletUsdt <= 0.0) "-" else "${targetPreview.peakMarginPct.roundToInt()}% of wallet",
+                            valueColor = if (hideLiveNumbers || targetAcc.walletUsdt <= 0.0) Colors.Muted else Colors.Text,
                         )
                         ConfirmRow(
                             "Safety lock / Margin",
@@ -814,7 +842,6 @@ fun BrktBotScreen(
                             last = true,
                         )
                     }
-                    val missingLiveKeys = isLiveTarget && liveStatus != null && !liveStatus.hasLiveKeys
                     WideButton(
                         text = when {
                             statusLoading -> "Waiting for server status"
@@ -882,11 +909,12 @@ fun BrktBotScreen(
                     WideButton(
                         text = "Unlock & turn off Lock on Failing",
                         onClick = {
-                            if (!unlockConfirmOpen) return@WideButton
+                            if (!unlockConfirmOpen || !settingsLoaded) return@WideButton
                             unlockConfirmOpen = false
                             onUnlockAndDisableHealthLock()
                         },
                         main = false,
+                        enabled = settingsLoaded,
                     )
                 }
             }
@@ -1276,7 +1304,7 @@ private fun BotOpenPositionRow(
 }
 
 @Composable
-private fun ConfirmRow(label: String, value: String, last: Boolean = false) {
+private fun ConfirmRow(label: String, value: String, last: Boolean = false, valueColor: Color = Colors.Text) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1286,6 +1314,6 @@ private fun ConfirmRow(label: String, value: String, last: Boolean = false) {
         Alignment.CenterVertically,
     ) {
         Txt(label, size = 12, color = Colors.Muted)
-        Txt(value, size = 12, weight = FontWeight.SemiBold)
+        Txt(value, size = 12, color = valueColor, weight = FontWeight.SemiBold)
     }
 }

@@ -430,11 +430,15 @@ fun blendBrktResults(
     }
 
     fun paperOnlyView(): BlendedResultsView {
+        val isAll = source == BrktResultsSource.ALL
+        val liveSkips = if (isAll) live?.skippedCount ?: 0 else 0
+        val demoSkips = if (isAll) demo?.skippedCount ?: 0 else 0
         val p = paper
         if (p == null) {
-            return emptyBlendedView(source)
+            return emptyBlendedView(source, skippedCount = liveSkips + demoSkips).copy(
+                liveSkippedCount = liveSkips,
+            )
         }
-        val isAll = source == BrktResultsSource.ALL
         val rows = p.recent.mapIndexed { idx, tr ->
             annotatePaperRow(tr.toBlended(idx, paperRisk))
         }
@@ -444,15 +448,13 @@ fun blendBrktResults(
             p.recent.map { Triple(it.time, it.r, it.won) },
             zone,
         )
-        val liveSkips = if (isAll) live?.skippedCount ?: 0 else 0
-        val demoSkips = if (isAll) demo?.skippedCount ?: 0 else 0
         val anyTagged = isAll && rows.any { it.modifier != null }
         val showSubtitle = isAll && (anyTagged || liveSkips > 0 || demoSkips > 0)
         val subtitle = if (showSubtitle) {
             buildList {
                 if (liveSkips > 0) add("$liveSkips Live skip")
                 if (demoSkips > 0) add("$demoSkips Demo skip")
-                add("${p.trades} Paper")
+                if (p.trades > 0) add("${p.trades} Paper")
             }.joinToString(", ")
         } else {
             null
@@ -501,7 +503,10 @@ fun blendBrktResults(
 
     fun botOnlyView(period: BotResultsPeriod?, origin: BrktTradeOrigin): BlendedResultsView {
         if (period == null || period.trades == 0) {
-            return emptyBlendedView(source, skippedCount = period?.skippedCount ?: 0)
+            val skips = period?.skippedCount ?: 0
+            return emptyBlendedView(source, skippedCount = skips).copy(
+                liveSkippedCount = if (origin == BrktTradeOrigin.LIVE) skips else 0,
+            )
         }
         val rows = period.recent.map { it.toBlended(origin) }
         val (daily, usesServerUtc) = bucketsFromPeriod(
@@ -636,7 +641,12 @@ fun blendBrktResults(
                 }
             }
 
-            if (merged.isEmpty()) return emptyBlendedView(source)
+            if (merged.isEmpty()) {
+                return emptyBlendedView(source).copy(
+                    skippedCount = liveSkips + demoSkips,
+                    liveSkippedCount = liveSkips,
+                )
+            }
 
             val oldestFirst = merged.sortedBy { it.time }
             val newestFirst = oldestFirst.asReversed()

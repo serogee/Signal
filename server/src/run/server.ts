@@ -221,11 +221,13 @@ export class Server {
   }
 
   async start(): Promise<void> {
+    if (this.stopped) return;
     const startNow = this.now();
     const [v5Load, brktLoad] = await Promise.allSettled([
       this.store.load(startNow),
       this.store.brkt ? this.store.brkt.load(startNow) : Promise.resolve(null),
     ]);
+    if (this.stopped) return;
 
     if (v5Load.status === 'fulfilled') {
       const saved = v5Load.value;
@@ -239,6 +241,7 @@ export class Server {
           this.v5Log(`Backtest memory could not be loaded: ${messageOf(error)}`);
           return null;
         });
+        if (this.stopped) return;
         this.v5BacktestSync = new V5BacktestSync(v5BtMemory);
       }
     } else {
@@ -247,6 +250,7 @@ export class Server {
       this.watcher = null;
       this.v5Log(`Could not start: ${messageOf(v5Load.reason)}. Brkt3 keeps running`);
       this.sharedScan = (await this.store.loadScan?.().catch(() => null)) ?? null;
+      if (this.stopped) return;
     }
 
     let loadedBrktSettings: BrktSettings | undefined;
@@ -259,6 +263,7 @@ export class Server {
           loadedBrktTrades = brktSaved.trades;
           if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
             brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
+            if (this.stopped) return;
           }
           this.brktWatcher = new BrktWatcher(brktSaved, this.brktStream, this.brktLog, this.brktHistory);
           this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
@@ -267,6 +272,7 @@ export class Server {
               this.brktLog(`Backtest memory could not be loaded: ${messageOf(error)}`);
               return null;
             });
+            if (this.stopped) return;
             this.brktBacktestSync = new BrktBacktestSync(btMemory);
           }
         } catch (error) {
@@ -281,14 +287,19 @@ export class Server {
       throw v5Load.reason;
     }
 
+    if (this.stopped) return;
+
     if (this.bot) {
       try {
         await this.readClock(true);
+        if (this.stopped) return;
         await this.bot.start(this.brktInputs?.settings ?? loadedBrktSettings, loadedBrktTrades);
       } catch (error) {
         this.brktLog(`Bot could not start: ${messageOf(error)}. Brkt3 and V5 keep running`);
       }
     }
+
+    if (this.stopped) return;
 
     if (this.brktWatcher || this.bot) {
       this.quietWindowHook = {
@@ -298,7 +309,7 @@ export class Server {
       setBackgroundQuietWindow(this.quietWindowHook);
     }
 
-    if (this.brktStream && this.brktWatcher) {
+    if (this.brktStream && this.brktWatcher && !this.stopped) {
       this.unsubCandleClose = this.brktStream.onCandleClose((symbol, interval, openTime) => {
         this.onCandleClose(symbol, interval, openTime);
       });
@@ -317,7 +328,7 @@ export class Server {
       }
     }
 
-    if (this.watcher) {
+    if (this.watcher && !this.stopped) {
       this.store.watch((inputs) => {
         const asked = inputs.rescanAt > Math.max(this.scannedFor, this.inputs?.rescanAt ?? 0);
         this.inputs = inputs;
@@ -326,7 +337,7 @@ export class Server {
         this.checkV5Now();
       });
     }
-    this.plan();
+    if (!this.stopped) this.plan();
   }
 
   async stop(): Promise<void> {
@@ -390,7 +401,9 @@ export class Server {
       this.brktAgain = true;
       return;
     }
-    this.brktRunning = this.runBrktLane().finally(() => this.drainBrktQueue());
+    this.brktRunning = this.runBrktLane()
+      .catch((error) => this.brktLog(`Unexpected Brkt3 lane error: ${messageOf(error)}`))
+      .finally(() => this.drainBrktQueue());
   }
 
   private checkV5Now(): void {
@@ -399,7 +412,9 @@ export class Server {
       this.v5Again = true;
       return;
     }
-    this.v5Running = this.runV5Lane().finally(() => this.drainV5Queue());
+    this.v5Running = this.runV5Lane()
+      .catch((error) => this.v5Log(`Unexpected V5 lane error: ${messageOf(error)}`))
+      .finally(() => this.drainV5Queue());
   }
 
   private onCandleClose(symbol: string, interval: string, openTime: number): void {
@@ -459,7 +474,9 @@ export class Server {
   }
 
   private startFastBrkt(hourStart: number): void {
-    this.brktRunning = this.runBrktOnly(hourStart).finally(() => this.drainBrktQueue());
+    this.brktRunning = this.runBrktOnly(hourStart)
+      .catch((error) => this.brktLog(`Unexpected fast Brkt3 error: ${messageOf(error)}`))
+      .finally(() => this.drainBrktQueue());
   }
 
   private async runBrktOnly(hourStart: number): Promise<void> {
@@ -527,9 +544,13 @@ export class Server {
       V5BacktestSync.targetDayFor(now) > this.v5BacktestSync!.lastDay;
     if (!needsBrkt && !needsV5) return;
     const symbols = [...scan.scan.symbols];
-    this.backtestRunning = this.runBacktestLane(symbols).finally(() => {
-      this.backtestRunning = null;
-    });
+    this.backtestRunning = this.runBacktestLane(symbols)
+      .catch((error) => {
+        this.brktLog(`Backtest sync failed: ${messageOf(error)}`);
+      })
+      .finally(() => {
+        this.backtestRunning = null;
+      });
   }
 
   private async runBacktestLane(symbols: string[]): Promise<void> {
@@ -742,7 +763,11 @@ export class Server {
     }
     if (checkOk) {
       if (bot !== null) {
-        await bot.updatePaperTrades?.(this.brktWatcher.allTrades(), this.now());
+        try {
+          await bot.updatePaperTrades?.(this.brktWatcher.allTrades(), this.now());
+        } catch (error) {
+          this.brktLog(`Bot Paper trade sync failed: ${messageOf(error)}`);
+        }
       }
       const prewarmNow = this.now();
       const prewarmDate = new Date(prewarmNow);
@@ -755,7 +780,11 @@ export class Server {
         } catch (error) {
           this.brktLog(`Metric pre-warm failed: ${messageOf(error)}`);
         }
-        await this.bot?.prewarmLotRules?.(prewarmNow);
+        try {
+          await this.bot?.prewarmLotRules?.(prewarmNow);
+        } catch (error) {
+          this.brktLog(`Lot rules pre-warm failed: ${messageOf(error)}`);
+        }
       }
     }
     return { ok, hadProblems };

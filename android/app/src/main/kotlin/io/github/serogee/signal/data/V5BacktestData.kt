@@ -98,7 +98,7 @@ data class V5BacktestStats(
     val winRate: Double get() = if (trades == 0) 0.0 else wins.toDouble() / trades
     val rPerMonth: Double get() = totalR / (spanDays / 30.4375).coerceAtLeast(1.0)
     val rPerYear: Double get() = totalR / (spanDays / 365.25).coerceAtLeast(0.1)
-    val calmar: Double get() = if (maxDd <= 0.0) 0.0 else totalR / maxDd
+    val calmar: Double get() = if (maxDd <= 0.0) 0.0 else rPerYear / maxDd
     val tradesPerWeek: Double get() = trades / (spanDays / 7.0).coerceAtLeast(1.0)
 }
 

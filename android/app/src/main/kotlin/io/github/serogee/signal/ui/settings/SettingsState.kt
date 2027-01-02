@@ -8,10 +8,15 @@ import io.github.serogee.signal.data.BrktBotSettings
 import io.github.serogee.signal.data.BrktSettings
 import io.github.serogee.signal.data.Read
 import io.github.serogee.signal.data.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -92,18 +97,20 @@ class BrktBotSettingsState(
     private val scope: CoroutineScope,
     private val save: (BrktBotSettings) -> Unit,
     private val emergencyDisable: (BrktBotSettings) -> Unit = {},
-    private val saveAwait: (suspend (BrktBotSettings) -> Unit)? = null,
+    private val saveAwait: (suspend (BrktBotSettings) -> Boolean)? = null,
 ) {
     private var read by mutableStateOf<Read<BrktBotSettings>?>(null)
     private var draft by mutableStateOf<BrktBotSettings?>(null)
     private var saving: Job? = null
-    private var inFlightSave: Job? = null
-    private var saveEpoch = 0L
+    private var inFlightSave: Deferred<Boolean>? = null
 
     val value get() = draft ?: read?.let { it.value ?: BrktBotSettings() }
 
     fun onRead(settings: Read<BrktBotSettings>?) {
         read = settings
+        if (inFlightSave?.isCompleted == true) {
+            inFlightSave = null
+        }
     }
 
     fun change(with: (BrktBotSettings) -> BrktBotSettings) {
@@ -121,29 +128,50 @@ class BrktBotSettingsState(
         saveNow()
     }
 
-    /** Flushes any pending edit and awaits the active save briefly before sending dependent bot actions. */
-    suspend fun flushAndAwait() {
-        if (draft != null) flushNow()
-        val job = inFlightSave ?: return
-        if (!job.isActive) return
-        withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.join() }
+    /**
+     * Flushes any pending edit and awaits the active save briefly before sending dependent bot actions.
+     * Returns true when acknowledged or queued offline (timeout), and false only on an explicit write failure.
+     * When [onlyActiveOrPending] is true, ignores stale already-completed failures from earlier unrelated writes.
+     */
+    suspend fun flushAndAwait(onlyActiveOrPending: Boolean = false): Boolean {
+        val hadDraft = draft != null
+        if (hadDraft) flushNow()
+        val job = inFlightSave ?: return true
+        if (onlyActiveOrPending && !hadDraft && !job.isActive) {
+            inFlightSave = null
+            return true
+        }
+        return awaitSaveJob(job)
     }
 
-    /** Writes immediately without debounce (used on confirmation sheet acceptance). */
-    fun saveImmediately(with: (BrktBotSettings) -> BrktBotSettings) {
-        val next = with(value ?: return)
+    /** Writes immediately without debounce; returns false if settings have not loaded yet. */
+    fun saveImmediately(with: (BrktBotSettings) -> BrktBotSettings): Boolean {
+        val current = value ?: return false
+        val next = with(current)
         saving?.cancel()
         draft = null
         read = Read(next)
         launchSave(next)
+        return true
+    }
+
+    /** Writes immediately and awaits that exact save directly without being affected by unrelated writes. */
+    suspend fun saveImmediatelyAndAwait(with: (BrktBotSettings) -> BrktBotSettings): Boolean {
+        val current = value ?: return false
+        val next = with(current)
+        saving?.cancel()
+        draft = null
+        read = Read(next)
+        val job = launchSave(next) ?: return true
+        return awaitSaveJob(job)
     }
 
     /** Instant emergency disable using partial update(enabled=false) rules bypass without wiping settings. */
     fun turnOffNow() {
         val current = value ?: BrktBotSettings()
         val next = current.copy(enabled = false)
-        saveEpoch++
         saving?.cancel()
+        inFlightSave = null
         draft = null
         read = Read(next)
         emergencyDisable(next)
@@ -156,16 +184,36 @@ class BrktBotSettingsState(
         launchSave(changed)
     }
 
-    private fun launchSave(next: BrktBotSettings) {
-        val epoch = saveEpoch
+    private fun launchSave(next: BrktBotSettings): Deferred<Boolean>? {
         if (saveAwait == null) {
+            inFlightSave = null
             save(next)
-            return
+            return null
         }
-        inFlightSave = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (epoch != saveEpoch) return@launch
+        val deferred = scope.async(start = CoroutineStart.UNDISPATCHED) {
             saveAwait.invoke(next)
         }
+        inFlightSave = deferred
+        return deferred
+    }
+
+    private suspend fun awaitSaveJob(job: Deferred<Boolean>): Boolean {
+        val ok = if (job.isCancelled) {
+            false
+        } else {
+            try {
+                withTimeoutOrNull(FLUSH_TIMEOUT_MS) { job.await() } ?: true
+            } catch (e: CancellationException) {
+                if (!currentCoroutineContext().isActive) throw e
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+        if (inFlightSave === job && !ok) {
+            inFlightSave = null
+        }
+        return ok
     }
 
     private companion object {

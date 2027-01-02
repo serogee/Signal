@@ -1206,3 +1206,209 @@ test('Server attaches brkt.watch after bot.start, syncs paperTrades unconditiona
     'failed post-sleep /time retries immediately on next tick',
   );
 });
+
+test('Server isolates throwing updatePaperTrades in runBrkt and aborts start cleanly when stopped mid-boot', async (t) => {
+  const startAt = Date.UTC(2026, 11, 16, 6, 0, 3);
+  t.mock.timers.enable({ apis: ['Date'], now: startAt });
+  const binance = new FakeBinance(startAt, ['BTCUSDT', ...ALTCOINS, ...COINS], 3);
+  t.mock.method(globalThis, 'fetch', (url: string) => {
+    if (url.endsWith('/time')) t.mock.timers.tick(1);
+    return binance.fetch(url);
+  });
+
+  // 1. Throwing updatePaperTrades is isolated inside runBrkt (does not crash the Brkt lane).
+  let v5Watch!: (inputs: LiveInputs) => void;
+  const logs: string[] = [];
+  const store1: Store = {
+    load: async () => ({ scan: null, orders: [], memory: null, trades: [] }),
+    watch: (cb) => {
+      v5Watch = cb;
+    },
+    save: async () => {},
+    saveProgress: async () => {},
+    deleteOld: async () => {},
+    brkt: {
+      load: async () => ({ memory: null, trades: [] }),
+      watch: (cb) => cb({ settings: DEFAULT_BRKT_SETTINGS, watchlist: [] }),
+      save: async () => {},
+      deleteOld: async () => {},
+    },
+  };
+  const throwingBot = {
+    start: async () => {},
+    beginStopping: () => {},
+    stop: async () => {},
+    isEnabled: () => true,
+    isActive: () => true,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    updatePaperTrades: async () => {
+      throw new Error('simulated paper sync failure');
+    },
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const s1 = new Server(
+    store1,
+    async () => {},
+    (line) => logs.push(line),
+    null,
+    null,
+    null,
+    null,
+    throwingBot,
+    null,
+  );
+  await s1.start();
+  v5Watch({ settings: DEFAULT_SETTINGS, watchlist: [], rescanAt: 0 });
+  while (s1['running']) await s1['running'];
+  assert.ok(logs.some((l) => l.includes('Bot Paper trade sync failed')));
+  await s1.stop();
+
+  // 2. Stopping mid-boot prevents attaching store.watch / brkt.watch / quietWindowHook.
+  let releaseLoad!: () => void;
+  const loadGate = new Promise<void>((r) => {
+    releaseLoad = r;
+  });
+  let watchAttached = false;
+  let brktWatchAttached = false;
+  let botStartCalled = false;
+  let streamAdds = 0;
+  let brktStreamAdds = 0;
+  const fakeStream = {
+    add: () => {
+      streamAdds++;
+    },
+    remove: () => {},
+    drop: () => {},
+    close: () => {},
+    onCandleClose: () => () => {},
+  };
+  const fakeBrktStream = {
+    add: () => {
+      brktStreamAdds++;
+    },
+    remove: () => {},
+    drop: () => {},
+    close: () => {},
+    onCandleClose: () => () => {},
+  };
+  const validV5Memory = {
+    alertNumber: 0,
+    unsent: [],
+    coins: {
+      WIFUSDT: {
+        kind: 'volatile' as const,
+        rank: 1,
+        decimals: 4,
+        tick: 0.0001,
+        step: 0.01,
+        memory: { bigger: '15m' as const, trade: null, alertedAt: 0 },
+      },
+    },
+  } as unknown as NonNullable<Awaited<ReturnType<Store['load']>>['memory']>;
+  const validBrktMemory = {
+    alertNumber: 0,
+    lastScanDay: 0,
+    unsent: [],
+    brkt2SettingsMigrated: true,
+    currentMarket: null,
+    previousMarket: null,
+    coins: {
+      ARCUSDT: {
+        kind: 'volatile' as const,
+        rank: 1,
+        decimals: 4,
+        tick: 0.0001,
+        step: 0.01,
+        memory: { trade: null, shadowTrade: null, lastBarTime: 0 },
+      },
+    },
+  } as unknown as NonNullable<Awaited<ReturnType<NonNullable<Store['brkt']>['load']>>['memory']>;
+
+  const store2: Store = {
+    load: async () => {
+      await loadGate;
+      return {
+        scan: null,
+        orders: [],
+        memory: validV5Memory,
+        trades: [],
+      };
+    },
+    watch: () => {
+      watchAttached = true;
+    },
+    save: async () => {},
+    saveProgress: async () => {},
+    deleteOld: async () => {},
+    brkt: {
+      load: async () => ({
+        memory: validBrktMemory,
+        trades: [],
+      }),
+      watch: () => {
+        brktWatchAttached = true;
+      },
+      save: async () => {},
+      deleteOld: async () => {},
+    },
+  };
+  const bot2 = {
+    start: async () => {
+      botStartCalled = true;
+    },
+    beginStopping: () => {},
+    stop: async () => {},
+    isEnabled: () => false,
+    isActive: () => false,
+    allOpenSymbols: () => [],
+    effectiveStrategy: () => DEFAULT_BRKT_SETTINGS,
+    shouldMutePaperAlerts: () => false,
+    updateAppBrktSettings: () => {},
+    hasInFlightOrder: () => false,
+    onBarSignals: async () => {},
+  } as unknown as BrktBot;
+
+  const s2 = new Server(
+    store2,
+    async () => {},
+    () => {},
+    fakeStream as unknown as ConstructorParameters<typeof Server>[3],
+    null,
+    null,
+    null,
+    bot2,
+    fakeBrktStream as unknown as ConstructorParameters<typeof Server>[8],
+  );
+  const startPromise = s2.start();
+  await s2.stop();
+  releaseLoad();
+  await startPromise;
+  assert.equal(botStartCalled, false);
+  assert.equal(watchAttached, false);
+  assert.equal(brktWatchAttached, false);
+  assert.equal(streamAdds, 0, 'mid-boot stop must not open V5 WebSockets via Watcher');
+  assert.equal(brktStreamAdds, 0, 'mid-boot stop must not open Brkt3 WebSockets via BrktWatcher');
+  assert.equal(s2['quietWindowHook'], null);
+
+  // Control check: the exact same valid fixtures DO call stream.add when start() is not stopped.
+  const sControl = new Server(
+    store2,
+    async () => {},
+    () => {},
+    fakeStream as unknown as ConstructorParameters<typeof Server>[3],
+    null,
+    null,
+    null,
+    bot2,
+    fakeBrktStream as unknown as ConstructorParameters<typeof Server>[8],
+  );
+  await sControl.start();
+  assert.ok(streamAdds > 0, 'valid V5 fixture actually subscribes WebSocket on normal start');
+  assert.ok(brktStreamAdds > 0, 'valid Brkt3 fixture actually subscribes WebSocket on normal start');
+  await sControl.stop();
+});

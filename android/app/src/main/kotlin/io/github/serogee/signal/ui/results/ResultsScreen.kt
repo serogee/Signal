@@ -44,7 +44,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import io.github.serogee.signal.data.AnalyticsTrade
 import io.github.serogee.signal.data.BrktDayBucket
+import io.github.serogee.signal.data.CagrMetricMode
 import io.github.serogee.signal.data.Candle
 import io.github.serogee.signal.data.ClosedTrade
 import io.github.serogee.signal.data.Count
@@ -68,8 +70,12 @@ import io.github.serogee.signal.data.brktGroupByMonthBars
 import io.github.serogee.signal.data.brktGroupBySundayCalendar
 import io.github.serogee.signal.data.brktGroupByYearQuarters
 import io.github.serogee.signal.data.brktLiveDayBuckets
+import io.github.serogee.signal.data.computeLiveSpanDays
+import io.github.serogee.signal.data.computeResultsAnalytics
 import io.github.serogee.signal.data.computeStrategyHealth
 import io.github.serogee.signal.data.defaultHealthWindow
+import io.github.serogee.signal.data.extractBacktestAnalyticsTrades
+import io.github.serogee.signal.data.extractLiveAnalyticsTrades
 import io.github.serogee.signal.data.mergeV5Backtest
 import io.github.serogee.signal.data.sliceV5Backtest
 import io.github.serogee.signal.data.toHealthBaseline
@@ -89,7 +95,6 @@ import io.github.serogee.signal.ui.brkt.BrktEmptyStatusBanner
 import io.github.serogee.signal.ui.brkt.BrktExpandableKpiGrid
 import io.github.serogee.signal.ui.brkt.BrktGroupedItem
 import io.github.serogee.signal.ui.brkt.BrktKpiSections
-import io.github.serogee.signal.ui.brkt.BrktKpiTile
 import io.github.serogee.signal.ui.brkt.BrktMonthSeparator
 import io.github.serogee.signal.ui.brkt.BrktPerfMode
 import io.github.serogee.signal.ui.brkt.BrktPerformanceCard
@@ -104,6 +109,7 @@ import io.github.serogee.signal.ui.brkt.BrktUnifiedTradeRow
 import io.github.serogee.signal.ui.brkt.BrktVisualSelection
 import io.github.serogee.signal.ui.brkt.BrktWinRangeSection
 import io.github.serogee.signal.ui.brkt.CurveInteractionState
+import io.github.serogee.signal.ui.brkt.DEFAULT_CHART_HEIGHT_DP
 import io.github.serogee.signal.ui.brkt.HeaderChip
 import io.github.serogee.signal.ui.brkt.RESULTS_FEW_TRADES
 import io.github.serogee.signal.ui.brkt.StrategyHealthCard
@@ -112,8 +118,9 @@ import io.github.serogee.signal.ui.brkt.brktPanelPalette
 import io.github.serogee.signal.ui.brkt.brktRowTimestamp
 import io.github.serogee.signal.ui.brkt.brktWinVerdictOf
 import io.github.serogee.signal.ui.brkt.brktYearMonthOf
+import io.github.serogee.signal.ui.brkt.buildAnalyticsKpiSections
 import io.github.serogee.signal.ui.brkt.buildCurveSeries
-import io.github.serogee.signal.ui.brkt.isPeriodSelectionPresent
+import io.github.serogee.signal.ui.brkt.resolveUpdatedPeriodSelection
 import io.github.serogee.signal.ui.brkt.sliceNewestFirstByCurveRange
 import io.github.serogee.signal.ui.brkt.formatRangeEndpoint
 import io.github.serogee.signal.ui.brkt.groupByBrktMonth
@@ -147,8 +154,6 @@ enum class Span(val of: (Results) -> Period) {
 }
 
 private const val V5_BACKTEST_BREAK_EVEN = 0.34768211920529807
-private const val DAY_MS = 86_400_000.0
-private const val DAYS_PER_MONTH = 30.4375
 private val LIST_MENU_BG = Color(0xFF141820)
 private val LIST_MENU_BORDER = Color(0xFF2A3140)
 private val LIST_MENU_SELECTED = Color(0xFF1B2230)
@@ -255,10 +260,14 @@ fun ResultsScreen(
     initialBacktest: Boolean = false,
     backtestDelta: V5BacktestDelta? = null,
     timeDisplay: TimeDisplay = TimeDisplay.LOCAL,
+    chartHeightDp: Float = DEFAULT_CHART_HEIGHT_DP,
+    onChartHeightChange: (Float) -> Unit = {},
     loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle> =
         { _, _, _, _ -> emptyList() },
 ) {
     var showBacktest by rememberSaveable { mutableStateOf(initialBacktest) }
+    var userCagrMode by rememberSaveable { mutableStateOf<CagrMetricMode?>(null) }
+    val cagrMode = userCagrMode ?: CagrMetricMode.CAGR_10
     val value = results?.value
     val titleBar: @Composable () -> Unit = {
         StrategyTitleBar("Results", strategy, active = strategyActive, onSwitch = onSwitchStrategy) {
@@ -297,6 +306,10 @@ fun ResultsScreen(
                     backtestDelta = backtestDelta,
                     customRef = value != null && value.backtest == null,
                     now = now,
+                    cagrMode = cagrMode,
+                    onSelectCagrMode = { userCagrMode = it },
+                    chartHeightDp = chartHeightDp,
+                    onChartHeightChange = onChartHeightChange,
                     loadSnapshotCandles = loadSnapshotCandles,
                 )
             } else if (value == null) {
@@ -310,6 +323,10 @@ fun ResultsScreen(
                     now = now,
                     start = start,
                     timeDisplay = timeDisplay,
+                    cagrMode = cagrMode,
+                    onSelectCagrMode = { userCagrMode = it },
+                    chartHeightDp = chartHeightDp,
+                    onChartHeightChange = onChartHeightChange,
                     onOpenBacktest = { showBacktest = true },
                     loadSnapshotCandles = loadSnapshotCandles,
                 )
@@ -325,6 +342,10 @@ private fun V5LiveResultsSection(
     now: Long,
     start: Span,
     timeDisplay: TimeDisplay,
+    cagrMode: CagrMetricMode,
+    onSelectCagrMode: (CagrMetricMode) -> Unit,
+    chartHeightDp: Float,
+    onChartHeightChange: (Float) -> Unit,
     onOpenBacktest: () -> Unit,
     loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle>,
 ) {
@@ -354,8 +375,8 @@ private fun V5LiveResultsSection(
         val cap = maxOf(today, liveDays.maxOfOrNull { it.date } ?: today)
         brktGroupBySundayCalendar(liveDays, maxDate = cap)
     }
-    val curveSeries = remember(period.curvePoints, period.curve, period.recent, period.from, now) {
-        val enriched = if (period.curvePoints.isNotEmpty() && period.recent.isNotEmpty()) {
+    val enrichedCurvePoints = remember(period.curvePoints, period.recent) {
+        if (period.curvePoints.isNotEmpty() && period.recent.isNotEmpty()) {
             val recentOldest = period.recent.asReversed()
             val offset = period.curvePoints.size - recentOldest.size
             if (offset >= 0) {
@@ -373,16 +394,26 @@ private fun V5LiveResultsSection(
         } else {
             period.curvePoints
         }
-        buildCurveSeries(enriched, period.curve, period.from, now)
+    }
+    val curveSeries = remember(enrichedCurvePoints, period.curve, period.from, now) {
+        buildCurveSeries(enrichedCurvePoints, period.curve, period.from, now)
     }
     LaunchedEffect(period.trades, liveBars, monthBlocks, dayBlocks, chartMode, gran) {
         val sel = selectedPeriod ?: return@LaunchedEffect
         if (sel is BrktVisualSelection.Range) return@LaunchedEffect
-        if (period.trades == 0 || chartMode == BrktPerfMode.Curve ||
-            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, liveBars, monthBlocks, dayBlocks)
-        ) {
+        if (period.trades == 0 || chartMode == BrktPerfMode.Curve) {
             selectedPeriod = null
+            return@LaunchedEffect
         }
+        val updated = resolveUpdatedPeriodSelection(
+            sel = sel,
+            isBars = chartMode == BrktPerfMode.Bars,
+            isMonthGran = gran == VisualGranularity.Month,
+            bars = liveBars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+        )
+        if (updated != sel) selectedPeriod = updated
     }
     val filteredRecent = remember(period.recent, selectedPeriod, bucketZone, curveSeries.tradeCount) {
         val sel = selectedPeriod ?: return@remember period.recent
@@ -399,8 +430,36 @@ private fun V5LiveResultsSection(
             keyOf = { idx, tr -> "v5-live-${tr.symbol}-${tr.time}-$idx" },
         )
     }
-    val liveKpiSections = remember(period, span, now, liveDays, greenMo, totalMo, greenYr, totalYr, settings.stopLoss) {
-        buildV5LiveKpiSections(period, span, now, liveDays, greenMo, totalMo, greenYr, totalYr, settings.stopLoss / 100.0)
+    val accountAllFromMs = remember(value.all) {
+        value.all.takeIf { it.trades > 0 && it.from > 0L }?.from
+    }
+    val liveKpiSections = remember(
+        period,
+        enrichedCurvePoints,
+        span,
+        now,
+        accountAllFromMs,
+        liveDays,
+        greenMo,
+        totalMo,
+        greenYr,
+        totalYr,
+        cagrMode,
+    ) {
+        buildV5LiveKpiSections(
+            period = period,
+            enrichedCurvePoints = enrichedCurvePoints,
+            span = span,
+            now = now,
+            accountAllFromMs = accountAllFromMs,
+            liveDays = liveDays,
+            greenMo = greenMo,
+            totalMo = totalMo,
+            greenYr = greenYr,
+            totalYr = totalYr,
+            cagrMode = cagrMode,
+            onSelectCagrMode = onSelectCagrMode,
+        )
     }
     val toggleSelect: (BrktVisualSelection) -> Unit = { hit ->
         selectedPeriod = if (selectedPeriod?.key == hit.key) null else hit
@@ -431,7 +490,14 @@ private fun V5LiveResultsSection(
             Modifier.fillMaxSize().padding(top = 52.dp),
             contentPadding = PaddingValues(14.dp, 8.dp),
         ) {
-            item { SpanPicker(span) { span = it; expanded = false } }
+            item {
+                SpanPicker(span) {
+                    barYZoom.cancelZoomAnimation()
+                    curveState.cancelZoomAnimation()
+                    span = it
+                    expanded = false
+                }
+            }
             item {
                 Column(Modifier.padding(top = 8.dp, bottom = 14.dp), Arrangement.spacedBy(11.dp)) {
                     if (period.trades == 0) {
@@ -486,6 +552,8 @@ private fun V5LiveResultsSection(
                         totalTrades = period.trades,
                         selection = selectedPeriod,
                         barSource = liveBarSource,
+                        chartHeightDp = chartHeightDp,
+                        onChartHeightChange = onChartHeightChange,
                         onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll(); barYZoom.resetAll() },
                         onGran = { gran = it; zoom = 1.0f; barYZoom.resetAll() },
                         onZoom = { zoom = it },
@@ -547,6 +615,8 @@ private fun V5LiveResultsSection(
             totalTrades = period.trades,
             selection = selectedPeriod,
             barSource = liveBarSource,
+            chartHeightDp = chartHeightDp,
+            onChartHeightChange = onChartHeightChange,
             onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll(); barYZoom.resetAll() },
             onGran = { gran = it; zoom = 1.0f; barYZoom.resetAll() },
             onZoom = { zoom = it },
@@ -588,6 +658,10 @@ private fun V5BacktestResultsSection(
     backtestDelta: V5BacktestDelta?,
     customRef: Boolean,
     now: Long,
+    cagrMode: CagrMetricMode,
+    onSelectCagrMode: (CagrMetricMode) -> Unit,
+    chartHeightDp: Float,
+    onChartHeightChange: (Float) -> Unit,
     loadSnapshotCandles: suspend (symbol: String, interval: String, startTime: Long, endTime: Long) -> List<Candle>,
 ) {
     val context = LocalContext.current
@@ -660,26 +734,34 @@ private fun V5BacktestResultsSection(
         (stats.startDate.year..stats.endDate.year).toList()
     }
     val monthBlocks = remember(stats, activeYears) {
-        brktGroupByYearQuarters(
-            days = stats.days,
-            years = activeYears,
-            includeEmptyQuarters = stats.spanDays >= 180L,
-        )
+        if (stats.trades == 0) {
+            emptyList()
+        } else {
+            brktGroupByYearQuarters(
+                days = stats.days,
+                years = activeYears,
+                includeEmptyQuarters = stats.spanDays >= 180L,
+            )
+        }
     }
     val dayBlocks = remember(stats) {
-        val months = buildList {
-            var cursor = YearMonth.from(stats.startDate)
-            val endYm = YearMonth.from(stats.endDate)
-            while (!cursor.isAfter(endYm)) {
-                add(cursor)
-                cursor = cursor.plusMonths(1)
+        if (stats.trades == 0) {
+            emptyList()
+        } else {
+            val months = buildList {
+                var cursor = YearMonth.from(stats.startDate)
+                val endYm = YearMonth.from(stats.endDate)
+                while (!cursor.isAfter(endYm)) {
+                    add(cursor)
+                    cursor = cursor.plusMonths(1)
+                }
             }
+            brktGroupBySundayCalendar(
+                days = stats.days,
+                months = months,
+                maxDate = stats.endDate,
+            )
         }
-        brktGroupBySundayCalendar(
-            days = stats.days,
-            months = months,
-            maxDate = stats.endDate,
-        )
     }
     val bars = remember(stats, gran) {
         barsOf(stats.days, gran, fillMonthGaps = stats.spanDays >= 60L)
@@ -692,11 +774,19 @@ private fun V5BacktestResultsSection(
     LaunchedEffect(stats.trades, bars, monthBlocks, dayBlocks, chartMode, gran) {
         val sel = selectedPeriod ?: return@LaunchedEffect
         if (sel is BrktVisualSelection.Range) return@LaunchedEffect
-        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve ||
-            !isPeriodSelectionPresent(sel, chartMode == BrktPerfMode.Bars, gran == VisualGranularity.Month, bars, monthBlocks, dayBlocks)
-        ) {
+        if (stats.trades == 0 || chartMode == BrktPerfMode.Curve) {
             selectedPeriod = null
+            return@LaunchedEffect
         }
+        val updated = resolveUpdatedPeriodSelection(
+            sel = sel,
+            isBars = chartMode == BrktPerfMode.Bars,
+            isMonthGran = gran == VisualGranularity.Month,
+            bars = bars,
+            monthBlocks = monthBlocks,
+            dayBlocks = dayBlocks,
+        )
+        if (updated != sel) selectedPeriod = updated
     }
     val filteredTrades = remember(stats.closedTrades, selectedPeriod, curveSeries.tradeCount) {
         val newestFirst = stats.closedTrades.asReversed()
@@ -714,7 +804,9 @@ private fun V5BacktestResultsSection(
             keyOf = { idx, tr -> "v5-bt-${tr.symbol}-${tr.closedAt}-${tr.openedAt}-$idx" },
         )
     }
-    val backtestKpiSections = remember(stats) { buildV5BacktestKpiSections(stats) }
+    val backtestKpiSections = remember(stats, cagrMode) {
+        buildV5BacktestKpiSections(stats, cagrMode, onSelectCagrMode)
+    }
     val curveFromLabel = formatRangeEndpoint(stats.startDate, exactDay = stats.spanDays < 90L)
     val curveToLabel = if (range.preset != BrktRangePreset.Custom || range.toToday) {
         "Today"
@@ -763,7 +855,11 @@ private fun V5BacktestResultsSection(
                             )
                         },
                         onOpenRangePicker = { rangeSheetOpen = true },
-                        onSelectList = { listChoice = it },
+                        onSelectList = {
+                            barYZoom.cancelZoomAnimation()
+                            curveState.cancelZoomAnimation()
+                            listChoice = it
+                        },
                     )
                 }
                 item {
@@ -861,6 +957,8 @@ private fun V5BacktestResultsSection(
                             totalTrades = stats.trades,
                             selection = selectedPeriod,
                             barSource = "Binance 1m replay",
+                            chartHeightDp = chartHeightDp,
+                            onChartHeightChange = onChartHeightChange,
                             onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll(); barYZoom.resetAll() },
                             onGran = { gran = it; zoom = 1.0f; barYZoom.resetAll() },
                             onZoom = { zoom = it },
@@ -920,6 +1018,8 @@ private fun V5BacktestResultsSection(
             totalTrades = stats.trades,
             selection = selectedPeriod,
             barSource = "Binance 1m replay",
+            chartHeightDp = chartHeightDp,
+            onChartHeightChange = onChartHeightChange,
             onMode = { chartMode = it; zoom = 1.0f; curveState.resetAll(); barYZoom.resetAll() },
             onGran = { gran = it; zoom = 1.0f; barYZoom.resetAll() },
             onZoom = { zoom = it },
@@ -1108,14 +1208,17 @@ private fun V5BacktestHeaderBar(
 
 private fun buildV5LiveKpiSections(
     period: Period,
+    enrichedCurvePoints: List<io.github.serogee.signal.data.CurvePoint>,
     span: Span,
     now: Long,
+    accountAllFromMs: Long?,
     liveDays: List<BrktDayBucket>,
     greenMo: Int,
     totalMo: Int,
     greenYr: Int,
     totalYr: Int,
-    defaultSlPct: Double,
+    cagrMode: CagrMetricMode,
+    onSelectCagrMode: (CagrMetricMode) -> Unit,
 ): BrktKpiSections {
     val hasTrades = period.trades > 0
     val avgHoldMs = if (hasTrades) {
@@ -1127,121 +1230,89 @@ private fun buildV5LiveKpiSections(
     } else {
         null
     }
-    val avgHold = avgHoldMs?.let(::duration) ?: "-"
-    val avgRPerTrade = if (!hasTrades) 0.0 else period.r / period.trades
-    val activeDays = liveDays.filter { it.trades > 0 }
-    val greenDays = activeDays.count { it.r > 1e-6 }
-    val avgStop = if (hasTrades) "${String.format(Locale.US, "%.0f", defaultSlPct * 100.0)}%" else "-"
-
-    val primary = listOf(
-        BrktKpiTile("Avg R / trade", if (hasTrades) inR(avgRPerTrade, 2) else "-", if (hasTrades) sign(avgRPerTrade) else Colors.Muted),
-        BrktKpiTile("Deepest drop", if (hasTrades) inR(period.deepestDrop, 1) else "-", if (hasTrades) Colors.Text else Colors.Muted),
-        BrktKpiTile("Losing streak", if (hasTrades) "${period.losingStreak}" else "-", if (hasTrades) Colors.Text else Colors.Muted),
-        BrktKpiTile("Avg hold", avgHold, if (avgHold == "-") Colors.Muted else Colors.Text),
-        BrktKpiTile("Avg stop", avgStop, if (avgStop == "-") Colors.Muted else Colors.Text),
-        BrktKpiTile(
-            "Green days",
-            if (activeDays.isNotEmpty()) "$greenDays / ${activeDays.size}" else "0 / 0",
-            if (activeDays.isNotEmpty()) Colors.Green else Colors.Muted,
-        ),
-    )
-
-    val spanDays = if (hasTrades && period.from > 0L) {
-        val raw = ((now - period.from).coerceAtLeast(DAY_MS.toLong()) / DAY_MS).coerceAtLeast(1.0)
-        when (span) {
-            Span.Day -> 1.0
-            Span.Week -> minOf(raw, 7.0)
-            Span.Month -> raw
-            Span.All -> raw
-        }
-    } else {
-        0.0
+    val maxSpanDays = when (span) {
+        Span.Day -> 1.0
+        Span.Week -> 7.0
+        Span.Month -> 30.0
+        Span.All -> null
     }
-    val rPerMonth = if (hasTrades && spanDays >= 28.0) period.r / (spanDays / DAYS_PER_MONTH) else null
-    val rPerYear = if (hasTrades && spanDays >= 180.0) period.r / (spanDays / 365.0) else null
-    val calmar = if (!hasTrades || abs(period.deepestDrop) <= 1e-6) {
-        "-"
-    } else {
-        String.format(Locale.US, "%.1f", period.r / abs(period.deepestDrop))
-    }
-    val tradesPerWeek = if (hasTrades && spanDays >= 7.0) {
-        String.format(Locale.US, "%.1f", period.trades / (spanDays / 7.0))
-    } else {
-        "-"
-    }
-
-    val row3 = listOf(
-        BrktKpiTile("Avg / month", rPerMonth?.let { inR(it, 1) } ?: "-", rPerMonth?.let(::sign) ?: Colors.Muted),
-        BrktKpiTile("Calmar", calmar, if (calmar == "-") Colors.Muted else Colors.Text),
-        BrktKpiTile("Trades / week", tradesPerWeek, if (tradesPerWeek == "-") Colors.Muted else Colors.Text),
+    val (tradeSeq, hasExact) = extractLiveAnalyticsTrades(
+        trades = period.trades,
+        curvePoints = enrichedCurvePoints,
+        curve = period.curve,
     )
-    val row4 = listOf(
-        BrktKpiTile(
-            "Green months",
-            if (hasTrades && spanDays >= 28.0 && totalMo > 0) "$greenMo / $totalMo" else "-",
-            if (hasTrades && spanDays >= 28.0 && totalMo > 0) Colors.Green else Colors.Muted,
-        ),
-        BrktKpiTile(
-            "Green years",
-            if (hasTrades && spanDays >= 180.0 && totalYr > 0) "$greenYr / $totalYr" else "-",
-            if (hasTrades && spanDays >= 180.0 && totalYr > 0) Colors.Green else Colors.Muted,
-        ),
-        BrktKpiTile("Avg / year", rPerYear?.let { inR(it, 1) } ?: "-", rPerYear?.let(::sign) ?: Colors.Muted),
+    val spanEndMs = maxOf(now, tradeSeq.lastOrNull()?.timeMs ?: now)
+    val spanDays = computeLiveSpanDays(
+        hasTrades = hasTrades,
+        periodFromMs = period.from,
+        accountAllFromMs = accountAllFromMs,
+        nowMs = spanEndMs,
+        maxSpanDays = maxSpanDays,
     )
-    return BrktKpiSections(primary = primary, extraRows = listOf(row3, row4))
+    val analytics = computeResultsAnalytics(
+        trades = period.trades,
+        totalR = period.r,
+        maxDdAbs = abs(period.deepestDrop),
+        fallbackLosingStreak = period.losingStreak,
+        daily = liveDays,
+        spanDays = spanDays,
+        spanEndMs = spanEndMs,
+        tradeSeq = tradeSeq,
+        hasExactTimestamps = hasExact,
+    )
+    return buildAnalyticsKpiSections(
+        analytics = analytics,
+        avgHoldMs = avgHoldMs,
+        deepestDropSignedR = period.deepestDrop,
+        greenMo = greenMo,
+        totalMo = totalMo,
+        greenYr = greenYr,
+        totalYr = totalYr,
+        cagrMode = cagrMode,
+        onSelectCagrMode = onSelectCagrMode,
+        trailingRow = null,
+    )
 }
 
-private fun buildV5BacktestKpiSections(stats: V5BacktestStats): BrktKpiSections {
-    val hasTrades = stats.trades > 0
-    val activeDays = stats.days.filter { it.trades > 0 }
-    val greenDays = activeDays.count { it.r > 1e-6 }
-    val avgR = if (!hasTrades) 0.0 else stats.totalR / stats.trades
-    val avgHold = if (hasTrades) stats.avgHoldMs?.let(::duration) ?: "-" else "-"
-
-    val primary = listOf(
-        BrktKpiTile("Avg R / trade", if (hasTrades) inR(avgR, 2) else "-", if (hasTrades) sign(avgR) else Colors.Muted),
-        BrktKpiTile("Deepest drop", if (hasTrades) inR(-stats.maxDd, 1) else "-", if (hasTrades) Colors.Text else Colors.Muted),
-        BrktKpiTile("Losing streak", if (hasTrades) "${stats.losingStreak}" else "-", if (hasTrades) Colors.Text else Colors.Muted),
-        BrktKpiTile("Avg hold", avgHold, if (avgHold == "-") Colors.Muted else Colors.Text),
-        BrktKpiTile("Avg stop", if (hasTrades) "4%" else "-", if (hasTrades) Colors.Text else Colors.Muted),
-        BrktKpiTile(
-            "Green days",
-            if (activeDays.isNotEmpty()) "$greenDays / ${activeDays.size}" else "0 / 0",
-            if (activeDays.isNotEmpty()) Colors.Green else Colors.Muted,
-        ),
-    )
-
-    val calmar = if (!hasTrades || stats.maxDd <= 1e-6) {
-        "-"
-    } else {
-        String.format(Locale.US, "%.1f", stats.totalR / stats.maxDd)
+private fun buildV5BacktestKpiSections(
+    stats: V5BacktestStats,
+    cagrMode: CagrMetricMode,
+    onSelectCagrMode: (CagrMetricMode) -> Unit,
+): BrktKpiSections {
+    val closedAnalytics = stats.closedTrades.map {
+        AnalyticsTrade(timeMs = it.closedAt, deltaR = it.netR, won = it.won)
     }
-    val tradesPerWeek = if (hasTrades && stats.spanDays >= 7L) {
-        String.format(Locale.US, "%.1f", stats.tradesPerWeek)
-    } else {
-        "-"
-    }
-    val showMonths = hasTrades && stats.spanDays >= 28L
-    val showYears = hasTrades && stats.spanDays >= 180L
-    val row3 = listOf(
-        BrktKpiTile("Avg / month", if (showMonths) inR(stats.rPerMonth, 1) else "-", if (showMonths) sign(stats.rPerMonth) else Colors.Muted),
-        BrktKpiTile("Calmar", calmar, if (calmar == "-") Colors.Muted else Colors.Text),
-        BrktKpiTile("Trades / week", tradesPerWeek, if (tradesPerWeek == "-") Colors.Muted else Colors.Text),
+    val (tradeSeq, hasExact) = extractBacktestAnalyticsTrades(
+        trades = stats.trades,
+        closedTrades = closedAnalytics,
+        curvePoints = stats.curvePoints,
+        curve = stats.curve,
     )
-    val row4 = listOf(
-        BrktKpiTile(
-            "Green months",
-            if (showMonths && stats.totalMonths > 0) "${stats.greenMonths} / ${stats.totalMonths}" else "-",
-            if (showMonths && stats.totalMonths > 0) Colors.Green else Colors.Muted,
-        ),
-        BrktKpiTile(
-            "Green years",
-            if (showYears && stats.totalYears > 0) "${stats.greenYears} / ${stats.totalYears}" else "-",
-            if (showYears && stats.totalYears > 0) Colors.Green else Colors.Muted,
-        ),
-        BrktKpiTile("Avg / year", if (showYears) inR(stats.rPerYear, 1) else "-", if (showYears) sign(stats.rPerYear) else Colors.Muted),
+    val endOfDayMs = stats.endDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    val spanEndMs = maxOf(endOfDayMs, tradeSeq.lastOrNull()?.timeMs ?: endOfDayMs)
+    val analytics = computeResultsAnalytics(
+        trades = stats.trades,
+        totalR = stats.totalR,
+        maxDdAbs = stats.maxDd,
+        fallbackLosingStreak = stats.losingStreak,
+        daily = stats.days,
+        spanDays = stats.spanDays.toDouble(),
+        spanEndMs = spanEndMs,
+        tradeSeq = tradeSeq,
+        hasExactTimestamps = hasExact,
     )
-    return BrktKpiSections(primary = primary, extraRows = listOf(row3, row4))
+    return buildAnalyticsKpiSections(
+        analytics = analytics,
+        avgHoldMs = stats.avgHoldMs,
+        deepestDropSignedR = -stats.maxDd,
+        greenMo = stats.greenMonths,
+        totalMo = stats.totalMonths,
+        greenYr = stats.greenYears,
+        totalYr = stats.totalYears,
+        cagrMode = cagrMode,
+        onSelectCagrMode = onSelectCagrMode,
+        trailingRow = null,
+    )
 }
 
 private fun LazyListScope.v5GroupedLiveTradeItems(

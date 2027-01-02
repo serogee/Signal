@@ -327,10 +327,12 @@ class BrktBotScreenTest : Screenshots() {
     }
 
     @Test
-    fun `zero balance live switch sheet hides 3750 percent peak margin and small wallet tier tiles clamp to 0_65 floor`() {
-        val zeroLiveStatus = contractStatus.copy(
-            hasLiveKeys = false,
-            live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+    fun `zero balance live switch sheet hides 3750 percent peak margin and missing keys render muted dashes`() {
+        var botStatus by mutableStateOf(
+            contractStatus.copy(
+                hasLiveKeys = true,
+                live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+            ),
         )
         show {
             WithBar(Tab.Bot, dot = null) {
@@ -338,7 +340,7 @@ class BrktBotScreenTest : Screenshots() {
                     strategy = Strategy.BRKT,
                     botSettings = BrktBotSettings(enabled = false, mode = BotMode.DEMO),
                     appBrkt = BrktSettings(),
-                    status = Read(zeroLiveStatus),
+                    status = Read(botStatus),
                     results = null,
                     now = now,
                     onSwitchStrategy = {},
@@ -353,10 +355,17 @@ class BrktBotScreenTest : Screenshots() {
         }
         compose.onNodeWithContentDescription("Bot mode, Demo Bot").performClick()
         compose.onNodeWithContentDescription("Select Live Bot").performClick()
-        compose.onNodeWithText("Switch to Live Bot").assertIsDisplayed()
+        assertEquals(2, compose.onAllNodesWithText("Switch to Live Bot").fetchSemanticsNodes().size)
         compose.onNodeWithText("0.00 USDT").assertIsDisplayed()
         compose.onNodeWithText("-").assertIsDisplayed()
         assertTrue(compose.onAllNodesWithText("3750% of wallet").fetchSemanticsNodes().isEmpty())
+
+        // Without Live API keys configured, balance / 1R / peak rows all display muted "-" and disable CTA.
+        compose.runOnIdle { botStatus = botStatus.copy(hasLiveKeys = false) }
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithText("0.00 USDT").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("-").fetchSemanticsNodes().size >= 3)
+        compose.onNodeWithText("API keys required in .env").assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test
@@ -876,5 +885,103 @@ class BrktBotScreenTest : Screenshots() {
         compose.onNodeWithText("Isolated, ~19% liq").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Tight liq (~19%). Prefer 4x.").performScrollTo().assertIsDisplayed()
         assertEquals(0, compose.onAllNodesWithText("Active (100.0% of wallet)").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `Live pre-key portfolio shows muted dashes and unlock sheet disables disable-health-lock while settings are unloaded`() {
+        val noKeysLocked = contractStatus.copy(
+            mode = BotMode.LIVE,
+            enabled = false,
+            locked = true,
+            lockReason = "Realized loss reached -5.1R in 24h.",
+            hasLiveKeys = false,
+            live = BotAccountSummary(walletUsdt = 0.0, freeMarginUsdt = 0.0, startingUsdt = 0.0, runwayR = 0),
+            openPositions = emptyList(),
+        )
+        val events = mutableListOf<String>()
+        show {
+            WithBar(Tab.Bot, Colors.Red) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.LIVE, lockOnFailingHealth = true),
+                    appBrkt = BrktSettings(),
+                    status = Read(noKeysLocked),
+                    results = null,
+                    now = now,
+                    settingsLoaded = false,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = { events += "unlock" },
+                    onUnlockAndDisableHealthLock = { events += "unlock-disable" },
+                )
+            }
+        }
+        // Portfolio card displays muted "-" instead of "0.00" USDT / red "0R runway" when Live API keys are missing.
+        assertEquals(0, compose.onAllNodesWithText("0.00").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("0R runway").fetchSemanticsNodes().size)
+
+        // Unlock confirmation disables only "Unlock & turn off Lock on Failing" when settingsLoaded is false.
+        compose.onNodeWithContentDescription("Unlock bot").performClick()
+        compose.onNodeWithText("Unlock Live Bot?").assertIsDisplayed()
+        compose.onNodeWithText("Unlock & turn off Lock on Failing").assertIsNotEnabled()
+        compose.onAllNodesWithText("Unlock")[1].performClick()
+        assertEquals(listOf("unlock"), events)
+    }
+
+    @Test
+    fun `missing Live keys suppresses stale wallet warning banners on Bot screen and Risk per trade in settings`() {
+        val removedKeysWithStaleWallet = contractStatus.copy(
+            mode = BotMode.LIVE,
+            enabled = false,
+            hasLiveKeys = false,
+            live = BotAccountSummary(walletUsdt = 10.0, freeMarginUsdt = 10.0, startingUsdt = 10.0, runwayR = 15),
+            openPositions = emptyList(),
+        )
+        var showSettings by mutableStateOf(false)
+        show {
+            if (!showSettings) {
+                BrktBotScreen(
+                    strategy = Strategy.BRKT,
+                    botSettings = BrktBotSettings(enabled = false, mode = BotMode.LIVE, riskPct = 2.0, leverage = 2),
+                    appBrkt = BrktSettings(),
+                    status = Read(removedKeysWithStaleWallet),
+                    results = null,
+                    now = now,
+                    settingsLoaded = true,
+                    onSwitchStrategy = {},
+                    onOpenSettings = {},
+                    onOpenResults = {},
+                    onEnableOrSwitchMode = { _, _ -> },
+                    onTurnOffNow = {},
+                    onClosePosition = {},
+                    onUnlock = {},
+                    onUnlockAndDisableHealthLock = {},
+                )
+            } else {
+                BrktBotSettingsPage(
+                    settings = BrktBotSettings(enabled = false, mode = BotMode.LIVE, riskPct = 2.0, leverage = 2),
+                    appBrkt = BrktSettings(),
+                    status = removedKeysWithStaleWallet,
+                    onChange = {},
+                    onResetDemoLedger = {},
+                    onBack = {},
+                )
+            }
+        }
+        // Portfolio card must NOT render stale floor or peak-margin warnings when keys are missing.
+        assertEquals(0, compose.onAllNodesWithText("Minimum 0.65 USDT floor active", substring = true).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Peak margin", substring = true).fetchSemanticsNodes().size)
+
+        // Settings page shows muted "-" for Risk per trade (only static Minimum risk label keeps "0.65 USDT")
+        // and suppresses stale wallet floor warning.
+        compose.runOnIdle { showSettings = true }
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodesWithText("0.65 USDT").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Active (", substring = true).fetchSemanticsNodes().size)
+        assertTrue(compose.onAllNodesWithText("-").fetchSemanticsNodes().isNotEmpty())
     }
 }

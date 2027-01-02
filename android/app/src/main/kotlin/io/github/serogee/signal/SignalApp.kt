@@ -142,6 +142,20 @@ class SignalApp : Application() {
         screen.edit { putString(BRKT_ENTER_NOW_MODE_KEY, next.key) }
     }
 
+    /** Phone-local shared Results chart height (dp) synced across Curve, Bars, Heatmap, Preview, and Expanded. */
+    val resultsChartHeightDp by lazy {
+        MutableStateFlow(
+            screen.getFloat(RESULTS_CHART_HEIGHT_KEY, DEFAULT_RESULTS_CHART_HEIGHT_DP)
+                .coerceIn(MIN_RESULTS_CHART_HEIGHT_DP, MAX_RESULTS_CHART_HEIGHT_DP),
+        )
+    }
+
+    fun setResultsChartHeightDp(next: Float) {
+        val clamped = next.coerceIn(MIN_RESULTS_CHART_HEIGHT_DP, MAX_RESULTS_CHART_HEIGHT_DP)
+        resultsChartHeightDp.value = clamped
+        screen.edit { putFloat(RESULTS_CHART_HEIGHT_KEY, clamped) }
+    }
+
     private val phone by lazy { getSharedPreferences("phone", MODE_PRIVATE) }
 
     override fun onCreate() {
@@ -172,6 +186,10 @@ class SignalApp : Application() {
         const val BRKT_ORDER_FORMAT_KEY = "brkt_order_format"
         const val BRKT_REMEMBER_ENTER_NOW_KEY = "brkt_remember_enter_now"
         const val BRKT_ENTER_NOW_MODE_KEY = "brkt_enter_now_mode"
+        const val RESULTS_CHART_HEIGHT_KEY = "results_chart_height_dp"
+        const val DEFAULT_RESULTS_CHART_HEIGHT_DP = 280f
+        const val MIN_RESULTS_CHART_HEIGHT_DP = 180f
+        const val MAX_RESULTS_CHART_HEIGHT_DP = 380f
     }
 }
 
