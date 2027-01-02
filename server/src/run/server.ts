@@ -221,11 +221,13 @@ export class Server {
   }
 
   async start(): Promise<void> {
+    if (this.stopped) return;
     const startNow = this.now();
     const [v5Load, brktLoad] = await Promise.allSettled([
       this.store.load(startNow),
       this.store.brkt ? this.store.brkt.load(startNow) : Promise.resolve(null),
     ]);
+    if (this.stopped) return;
 
     if (v5Load.status === 'fulfilled') {
       const saved = v5Load.value;
@@ -239,6 +241,7 @@ export class Server {
           this.v5Log(`Backtest memory could not be loaded: ${messageOf(error)}`);
           return null;
         });
+        if (this.stopped) return;
         this.v5BacktestSync = new V5BacktestSync(v5BtMemory);
       }
     } else {
@@ -247,6 +250,7 @@ export class Server {
       this.watcher = null;
       this.v5Log(`Could not start: ${messageOf(v5Load.reason)}. Brkt3 keeps running`);
       this.sharedScan = (await this.store.loadScan?.().catch(() => null)) ?? null;
+      if (this.stopped) return;
     }
 
     let loadedBrktSettings: BrktSettings | undefined;
@@ -259,6 +263,7 @@ export class Server {
           loadedBrktTrades = brktSaved.trades;
           if (this.store.brkt.migrateBrkt2Settings && !brktSaved.memory?.brkt2SettingsMigrated) {
             brktSaved.memory = await this.store.brkt.migrateBrkt2Settings(brktSaved.memory);
+            if (this.stopped) return;
           }
           this.brktWatcher = new BrktWatcher(brktSaved, this.brktStream, this.brktLog, this.brktHistory);
           this.brktWaiting = this.brktWatcher.takeUnsent(this.now());
@@ -267,6 +272,7 @@ export class Server {
               this.brktLog(`Backtest memory could not be loaded: ${messageOf(error)}`);
               return null;
             });
+            if (this.stopped) return;
             this.brktBacktestSync = new BrktBacktestSync(btMemory);
           }
         } catch (error) {
@@ -538,9 +544,13 @@ export class Server {
       V5BacktestSync.targetDayFor(now) > this.v5BacktestSync!.lastDay;
     if (!needsBrkt && !needsV5) return;
     const symbols = [...scan.scan.symbols];
-    this.backtestRunning = this.runBacktestLane(symbols).finally(() => {
-      this.backtestRunning = null;
-    });
+    this.backtestRunning = this.runBacktestLane(symbols)
+      .catch((error) => {
+        this.brktLog(`Backtest sync failed: ${messageOf(error)}`);
+      })
+      .finally(() => {
+        this.backtestRunning = null;
+      });
   }
 
   private async runBacktestLane(symbols: string[]): Promise<void> {
